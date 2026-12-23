@@ -4784,7 +4784,7 @@ Not changed, and why:
 
 ### Minecraft client r22
 
-Source patches `0192` to `0196` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
+Source patches `0192` to `0197` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
 the game's commands, a jukebox's notes —, one file per part, all three on Space Squid:
 
 | patch | what it does | where |
@@ -4794,6 +4794,7 @@ the game's commands, a jukebox's notes —, one file per part, all three on Spac
 | `0194-single-player-commands` | the game's 38 commands read, refused, completed and answered as the vanilla server does; `/give` and `/clear` with item components, `/enchant` by the registry, command blocks in chains | below, "Single player commands" |
 | `0195-single-player-jukebox-notes` | a playing jukebox's note each second and the allays that dance to it, from the versions that have them; what stops a song in each version | "Signs, books and every item kept in this browser's worlds", "A playing jukebox's notes" |
 | `0196-r22-assembly` | what the reviews had left (below) | this section |
+| `0197-r22-fixes` | what the reviews of the assembled state found: rails on a piston, the entities' data of a LAN guest, a cart left behind, a cart sent to another world, the fire's rule (below) | this section |
 
 The three packages were made and reviewed apart, each on r21; their Space Squids were merged as sources, one after the other
 (minecarts, commands, jukebox), so `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that
@@ -4823,9 +4824,27 @@ place. `0193` also changes `browserfs`, `minecraft-worldgen`, `prismarine-provid
 - A stack on the ground is named by its item in the commands' answers, not by the name given to it (`ItemEntity.getName`); a disc leaves its jukebox
   from a height that varies too.
 
-Applied in order on the pinned sources, `0001` to `0196` give the assembled tree file for file (package.json and the lockfile apart,
+`0197`, found on the assembled state (each reproduced, then gone):
+
+- **A rail moved by a piston with the block under it stays.** Set down before that block, it found a moving block under it, dropped and
+  lay as an item: a track lift destroyed itself (since r21). It asks what `PistonMovingBlockEntity.getCollisionShape` answers: a moving block that has
+  come to its place bears it (`engine.arrivedStateAt`), one still on its way does not. Two scenarios more as vanilla.
+- **A LAN guest reads the entities' data in every version.** Their types have names from 1.19.4 and numbers before, others in 1.19.3, 1.13 and
+  1.9; a wrong one is written and cannot be read: a guest saw no item on the ground from 1.19.3 on (at another index before 1.13), nor a cart's name, command
+  or fire in 1.19.3 to 1.20.4. Space Squid now writes the names everywhere, and one place gives each version its own
+  (`lib/entityData.js`, in `modules/communication.js`). An experience orb could not be told at all from 1.21.5 (no UUID); its value is in its data there.
+- **A cart left long ago no longer calls its rider back.** r21 keeps the `RootVehicle` it does not know at every save: opened in r22, the player
+  was put on that cart, however far. One saved more than 8 blocks from the player is put with the entities of its chunk instead
+  (in the Overworld: nothing says which world it was in), and leaves the player's data.
+- **A cart or a mob `/tp` sends to another world** is shown to a player who had it near before going there too (in a world open to LAN).
+- **`doFireTick` is saved for the real 1.21.4 only when the fire is off**, `fireSpreadRadiusAroundPlayer` saying it otherwise.
+- The copy to Orthros (`tools/minecraft/world-import.md`; the worlds' manager is restarted with this release, before or with the client): it refused every world
+  saved by r22 — the game makes one rule of those two —, doubled each explored mineshaft's chest minecart, and put
+  quotes around the name of the cart its player was on.
+
+Applied in order on the pinned sources, `0001` to `0197` give the assembled tree file for file (package.json and the lockfile apart,
 which the build derives). Checked on it (2026-12-23), without a browser: `squid-check.mjs`, `squid-redstone-check.mjs`,
-`squid-minecart-check.mjs` (35 scenarios as vanilla, the saves with 800 number keys of 1.8, the versions),
+`squid-minecart-check.mjs` (37 scenarios as vanilla, the saves with 800 number keys of 1.8, the versions),
 `squid-commands-check.mjs` (1,884 lines as vanilla, 52 of them the commands on minecarts, recorded for this assembly on a vanilla
 1.21.4 server); the client's `tsc --noEmit` and unit tests; Orthros' `make test`. 648.3 KB before the title screen and
 1,776.7 more for a join (r21's sources built the same day: 648.0 and 1,776.6): the page and a join do not carry it. Single player's
@@ -4835,6 +4854,11 @@ assembled one in one French session (143 s, SwiftShader): carts made by `/summon
 components, a refused `/enchant`, an error's place, a jukebox's notes, the world opened again with its cart and rider; no page error,
 no request outside the site. The release built from the source patches by `build.sh` gives the same files as the development
 build of that tree, build stamps apart (single player's chunk to the byte).
+With `0197` (2026-12-23), the same checks again (37 scenarios of minecarts), and the full-depth import test on the installed 26.4 server; a world of seed 12345 made by
+this Space Squid, its mineshafts' carts, one of them broken, its player on a cart, copied as it is. 648.3 and 1,776.7 KB, single player's chunk 263.9. A tick
+of the assembled server (Node): 0.06 ms with nothing about (r21: 0.06), 0.23 with ten carts, 0.69 with thirty items more. In a browser (SwiftShader, one page,
+fr-FR): a rail lifted by a piston, three stacks on the ground and a cart drawn, the world opened again; no page error, no request
+outside the site. A LAN guest's packets were read again in Node, 14 versions from 1.8.8 to 1.21.6; no second browser.
 
 ### The inventory screens after an evening's play
 
@@ -10208,8 +10232,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   description, the game's French) over the hotbar in the game's cycling colours (`Gui`'s `hsvToArgb(t / 50, 0.7, 0.6)`,
   3 s); 1011 (from 1.19.4; before, 1010 without a disc), the jukebox replaced, the world left or changed stop it. An explosion sounds its packet's sound (else
   `entity.generic.explode`: before 1.20.3, Space Squid) at volume 4, pitch (1 + (r − r) × 0.2) × 0.7, at its centre
-  (26.3: only when the packet's `playSound` says so). Not done: parrots dancing near a playing jukebox, jukeboxes in
-  Space Squid (it has none). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's
+  (26.3: only when the packet's `playSound` says so). Not done then: parrots dancing near a playing jukebox (since: the mobs'
+  poses), jukeboxes in Space Squid (since r21; their notes since r22). Checked 2026-12-11 on a scratch vanilla 26.1.2 server (dev server, RCON): a dispenser's
   fail and launch, a falling anvil, bone meal, a disc in and out of a jukebox (streamed with a range request, "Lecture
   en cours : C418 - cat" in changing colours, stopped on 1011), honeycomb on a copper block (heard once), TNT — each
   with the game's sound, volume and pitch, no outside request.
@@ -10724,8 +10748,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   item frames (Space Squid's are inert), jukeboxes, lecterns, chiseled bookshelves, sculk sensors (nothing fills a crafter
   either: hoppers pass it by); sculk sensors, lightning rods, lecterns' and crafters' redstone; dispensing armour,
   boats, spawn eggs, bone meal and shears (thrown or failing); hoppers into or out of furnaces and brewing stands (minecarts since r22); a furnace's comparator signal follows
-  Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow);
-  chain and repeating command blocks.
+  Space Squid's own saving of its slots (each second); fluids washing redstone away (Space Squid's fluids do not flow).
+  Chain and repeating command blocks: since r22, "Single player commands".
 - **Single player pistons** (`src-patches/0188-single-player-pistons.patch`, 2026-12-20, wave 7, on the redstone engine above: the dependency patch of
   `@zardoy/flying-squid` — its new `dist/lib/redstone/pistons.js`, the engine's block entities and block events,
   `modules/entities.js`, `entityPhysics.js`, `mobs.js` —; read in the 1.21.4 server's classes with javap, Mojang's names
@@ -10873,7 +10897,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`modules/spawn.js`, `placePacket` in `modules/updatePositions.js`).
   *Saved* (`vehicles/saved.js`) in the game's NBT: with its chunk's entities, its mobs in its `Passengers`; the one a player rides
   alone in the player's `RootVehicle`, back under the player when the world opens. A `RootVehicle` that is not ridden here (a
-  world of the game's left on a horse, in a boat with a chest) is nowhere else in the world's data: as the world opens it is
+  world of the game's left on a horse, in a boat with a chest), or was left more than 8 blocks away, is nowhere else in the world's data: as the world opens it is
   put with its chunk's entities (`serv.keepEntity`: a horse stands there, a boat is kept as it was read), and leaves the
   player's data once written there. In every version (`modules/entityStore.js`: before 1.17 the entities are in their chunk's
   own data, with that version's ids, health and UUIDs).
@@ -10931,14 +10955,14 @@ no account of the game's publisher — single player (an Orthros account's priva
   Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
   other kind (a hopper's the most: 0.6 with 40 items about); 24 KB in brotli in single player's chunk.
   The save made as the game goes: once a second at most, 0.1 ms when nothing changed, 8 ms for twelve full carts that all did.
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~3 min): 35 scenarios whose
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~4 min): 37 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
   detector rail with lamps and a comparator, activator rails, carts colliding, three pressed together across a section's
   border, carts with a mob or a cart on them chasing each other, mobs picked up and pushed, off the rails (stone, soul sand,
   slime, a wall, a cobweb), landings at speed on slime and past the edge of a block, riders wider than a block thrown out
-  between two walls, blows that push, riders' falls (hay, slime, water, eight types of mobs), water, pistons, a junction switched, 32
+  between two walls, blows that push, riders' falls (hay, slime, water, eight types of mobs), water, pistons, rails they move with what bears them or take it from, a junction switched, 32
   placements among every set of neighbours and 8 up or down a block, carts placed by hand and by dispensers, broken, a cart
   ridden along a launcher, a slope and a curve with its rider's keys and the place it gets off at, and the packets of each
   tick; the others: carts from empty to full slowing down, their comparators, hoppers and droppers both ways (every slot at
@@ -10947,12 +10971,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   players are told of each (data, events, windows). A player's cart is never frozen by `/tick freeze`: `ridden` and the two
   `network` ones were read on the running game, 2 or 5 ticks a second. Then a
   world left while riding and opened again, what breaks a cart and what it leaves, the place its rider is told, teleports, deaths and respawns, a horse and
-  a chest boat the player was saved on; each kind saved and read again, a loot table, a window and what leaves it, TNT set
-  off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; what
+  a chest boat the player was saved on, a cart left far away; each kind saved and read again, a loot table, a window and what leaves it, TNT set
+  off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; a cart sent to another world; what
   carts hold after a page closed without leaving the world, after values out of range (as a vanilla server reads them), after
   clicks in a window (every number key of 1.8 among them), and the entities of each version saved, read twice, taken away, put away with their chunk; and the
   same loop, then each kind, in
-  1.21.6, 1.20.4, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol (every version single player offers passed
+  1.21.6, 1.20.4, 1.19.3, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol, the entities' data read again (every version single player offers passed
   once). `squid-redstone-check.mjs` shares the stage (`vanilla-harness.mjs`), every check the vanilla server (`vanilla-server.mjs`).
   Checked 2026-12-22 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 86 s, SwiftShader at 9
   to 13 frames a second): a creative superflat world made from the menu, a loop with two slopes set by commands; a cart put

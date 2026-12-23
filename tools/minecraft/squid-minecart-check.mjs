@@ -565,6 +565,53 @@ const SCENARIOS = {
     await d.ticks(70);
     await d.cmd('kill @e[type=item]');
   },
+  /** rails a piston moves with what bears them, a cart on each: a rail alone pushed along, one on a slime block sideways, a
+   * detector rail lifted by its stone (the rail set down before the block under it), and back */
+  async railsPushed(d) {
+    await d.cmd(`setblock 1 ${Y} 73 piston[facing=east]`);
+    await d.cmd(`setblock 2 ${Y} 73 rail[shape=east_west]`);
+    await d.cart('a', 2.5, ON, 73.5);
+    await d.cmd(`setblock 11 ${Y} 73 piston[facing=east]`);
+    await d.cmd(`setblock 12 ${Y} 73 slime_block`);
+    await d.cmd(`setblock 12 ${Y + 1} 73 rail[shape=north_south]`);
+    await d.cart('b', 12.5, ON + 1, 73.5);
+    await d.cmd(`setblock 18 ${Y} 73 sticky_piston[facing=up]`);
+    await d.cmd(`setblock 18 ${Y + 1} 73 stone`);
+    await d.cmd(`setblock 18 ${Y + 2} 73 detector_rail[shape=east_west]`);
+    await d.cart('c', 18.5, ON + 2, 73.5);
+    await d.cmd(`setblock 24 ${Y} 73 piston[facing=south]`);
+    await d.cmd(`setblock 24 ${Y} 74 detector_rail[shape=north_south]`);
+    await d.cart('e', 24.5, ON, 74.5);
+    await d.watch([[2, Y, 73], [3, Y, 73], [12, Y, 73], [13, Y, 73], [12, Y + 1, 73], [13, Y + 1, 73], [18, Y + 2, 73], [18, Y + 3, 73], [24, Y, 74], [24, Y, 75]]);
+    await d.ticks(4);
+    const power = [[1, Y, 74], [11, Y, 74], [18, Y, 74], [23, Y, 73]];
+    for (const at of power) await d.cmd(`setblock ${at.join(' ')} redstone_block`);
+    await d.ticks(20);
+    for (const at of power) await d.cmd(`setblock ${at.join(' ')} air`);
+    await d.ticks(20);
+  },
+  /** the other way about: what bears a rail taken from under it, another block on its way there or not (gone: that one is not
+   * in its place yet); a slope's upper block; a rail on slime in the air, pushed and pulled back */
+  async railsLeft(d) {
+    await d.cmd(`setblock 1 ${Y} 63 sticky_piston[facing=east]`);
+    await d.cmd(`fill 2 ${Y} 63 3 ${Y} 63 stone`);
+    await d.cmd(`fill 2 ${Y + 1} 63 3 ${Y + 1} 63 rail[shape=north_south]`);
+    await d.cmd(`setblock 11 ${Y + 2} 73 sticky_piston[facing=east]`);
+    await d.cmd(`setblock 12 ${Y + 2} 73 slime_block`);
+    await d.cmd(`setblock 12 ${Y + 3} 73 rail[shape=north_south]`);
+    await d.cart('b', 12.5, ON + 3, 73.5);
+    await d.cmd(`fill 18 ${Y} 60 19 ${Y} 60 stone`);
+    await d.cmd(`setblock 18 ${Y + 1} 60 powered_rail[shape=north_south]`);
+    await d.cmd(`setblock 18 ${Y} 61 powered_rail[shape=ascending_north]`);
+    await d.cmd(`setblock 17 ${Y} 60 piston[facing=east]`);
+    await d.watch([[2, Y, 63], [3, Y, 63], [4, Y, 63], [2, Y + 1, 63], [3, Y + 1, 63], [12, Y + 2, 73], [13, Y + 2, 73], [12, Y + 3, 73], [13, Y + 3, 73], [18, Y + 1, 60], [18, Y, 60], [18, Y, 61]]);
+    await d.ticks(4);
+    const power = [[1, Y, 64], [11, Y + 2, 74], [17, Y, 61]];
+    for (const at of power) await d.cmd(`setblock ${at.join(' ')} redstone_block`);
+    await d.ticks(20);
+    for (const at of power) await d.cmd(`setblock ${at.join(' ')} air`);
+    await d.ticks(20);
+  },
   /** carts with a furnace: burning, along a curve and a slope, until the fuel ends; pushing another cart; lit by hand, away
    * from the player, turned back by hand; in water */
   async furnaceCarts(d) {
@@ -1348,7 +1395,8 @@ async function extras() {
   await sleep(300);
 
   // ---- saved on what is not ridden here (a world of the game's left on a horse, in a boat with a chest): nowhere else in the
-  // world's data than the player's, it is put with its chunk's entities, once, whole, and stays there
+  // world's data than the player's, it is put with its chunk's entities, once, whole, and stays there; so is a cart left far
+  // behind (clients before r22 kept what a player was once saved on), the player where they were
   const nbt = req('prismarine-nbt');
   const Anvil = createRequire(req.resolve('flying-squid/package.json'))('prismarine-provider-anvil').Anvil('1.21.4');
   const file = path.join(world, 'playerdata', `${player.uuid}.dat`);
@@ -1358,10 +1406,11 @@ async function extras() {
   const string = (value) => ({ type: 'string', value }), compound = (value) => ({ type: 'compound', value });
   const saddle = compound({ id: string('minecraft:saddle'), count: { type: 'int', value: 1 } });
   await leave();
-  for (const [n, vehicle] of [[1, { id: string('minecraft:horse'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:oak_chest_boat'), Items: { type: 'list', value: { type: 'compound', value: [{ Slot: { type: 'byte', value: 3 }, ...saddle.value }] } } }]]) {
+  for (const [n, vehicle] of [[1, { id: string('minecraft:horse'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:oak_chest_boat'), Items: { type: 'list', value: { type: 'compound', value: [{ Slot: { type: 'byte', value: 3 }, ...saddle.value }] } } }], [3, { id: string('minecraft:minecart') }]]) {
     const data = await readPlayer();
     const UUID = { type: 'intArray', value: [11, 22, 33, n] };
-    Object.assign(vehicle, { Pos: data.value.Pos, UUID });
+    const here = data.value.Pos.value.value, far = n === 3 ? 90 : 0;
+    Object.assign(vehicle, { Pos: { type: 'list', value: { type: 'double', value: [here[0] + far, here[1], here[2] + far] } }, UUID });
     data.value.RootVehicle = compound({ Attach: UUID, Entity: compound(vehicle) });
     fs.writeFileSync(file, zlib.gzipSync(nbt.writeUncompressed(data)));
     const [x, , z] = vehicle.Pos.value.value.map((v) => Math.floor(v / 16));
@@ -1369,6 +1418,7 @@ async function extras() {
       await reopen();
       const { player: rider } = stage, dir = stage.serv.entitiesDirOf(rider.world);
       await until('the vehicle out of the player\'s data', () => !rider.savedRootVehicle);
+      assert.ok(!rider.vehicle && rider.position.distanceTo(new Vec3(...here)) < 1, `not on it, where they were (${rider.position})`);
       await go(5);
       await leave();
       assert.ok(!(await readPlayer()).value.RootVehicle, 'the player rides nothing');
@@ -1522,8 +1572,26 @@ async function extrasKinds() {
   assert.ok(cart?.uuid === first.uuid && cart.loot && !more.length, 'the same one, once');
   cart.kill();
   assert.deepEqual(await again(), [], 'taken away, it does not come back');
+  // (its chunk's record says so, though empty: tools/minecraft/WorldImportTerrain.java leaves the game's own out)
+  const dir = there.serv.entitiesDirOf(there.player.world);
   await there.stop();
+  const record = (await new (createRequire(h.req.resolve('flying-squid/package.json'))('prismarine-provider-anvil').Anvil('1.21.4'))(dir).loadRaw(0, 0)).value;
+  assert.deepEqual([record.Entities.value.value.length, record.flyingsquidGenerated?.value], [0, 1], 'the record of a chunk with its generator\'s entities');
   process.stderr.write('kinds: a mineshaft\'s cart, once\n');
+
+  // ---- a world open to LAN: a cart sent after the player who was beside it and has gone to another world is shown to them there
+  const lan = await h.start(path.join(scratch, 'lan'), { gameMode: 1, 'max-players': 2, 'view-distance': 2 });
+  await lan.join('Invite');
+  const { nether } = lan.serv.worlds;
+  const sent = lan.serv.vehicles.spawn('minecart', lan.player.world, lan.player.position.offset(1, 0, 0));
+  await until('the cart shown to its maker', () => lan.bot.entities[sent.id]);
+  void lan.player.changeWorld(nether, { dimension: nether.dimensionId, position: at(8.5, 70, 8.5) });
+  await until('the player in the Nether', () => lan.player.world === nether && lan.player.position.y === 70);
+  await sleep(300);
+  await useCommand(lan.serv, lan.player, `tp ${sent.uuid} ${lan.player.username}`);
+  assert.ok(sent.world === nether, 'the cart in the Nether');
+  await until('the cart shown to the player there', () => lan.bot.entities[sent.id]?.name === 'minecart');
+  await lan.stop();
 }
 
 /** the version's own names and forms of what the checks below summon */
@@ -1906,7 +1974,7 @@ async function saves() {
  * the version's (a player of a world opened to LAN gets them serialized) */
 async function versions() {
   const places = {};
-  for (const version of (arg('--versions') ?? '1.21.4,1.21.6,1.20.4,1.16.5,1.12.2,1.8.8').split(',')) {
+  for (const version of (arg('--versions') ?? '1.21.4,1.21.6,1.20.4,1.19.3,1.16.5,1.12.2,1.8.8').split(',')) {
     const { serv, bot, player, stop } = await h.start(path.join(scratch, `v${version}`), { gameMode: 1, version, 'view-distance': 4, 'simulation-distance': 8 }, (s) => s.stopTickInterval());
     const { mcData } = serv;
     const flat = serv.supportFeature('theFlattening');
@@ -1927,10 +1995,21 @@ async function versions() {
         try { serializer.createPacketBuffer({ name, params }); } catch (e) { bad.push(`${name} ${JSON.stringify(params)}: ${e.message}`); }
       });
     }
+    // (the entities' data read again as a guest does: a type of another version's form is written, not read)
+    const deserializer = h.req('minecraft-protocol').createDeserializer({ state: 'play', isServer: false, version, customPackets: {}, noErrorLogging: true });
+    const read = [];
+    bot._client.on('entity_metadata', (params) => {
+      try {
+        const { metadata } = deserializer.parsePacketBuffer(serializer.createPacketBuffer({ name: 'entity_metadata', params })).data.params;
+        const words = (all) => all.map(({ key, type, value }) => [key, type, value?.itemCount ? [value.itemId ?? value.blockId, value.itemCount] : value?.value ?? value]);
+        assert.deepEqual(words(metadata), words(params.metadata));
+        read.push(...metadata.map(({ value }) => value));
+      } catch (e) { bad.push(`entity_metadata ${JSON.stringify(params)}: ${e.message}`); }
+    });
     // (what a player who joins the world is told of the others, a place whole too: written as the version's)
     const pig = Object.values(mcData.entitiesByName).find((e) => /^pig$/i.test(e.name));
-    const stack = new serv.PrismarineItem(mcData.itemsByName.stick.id, 1);
-    for (const e of [player, serv.spawnMob(pig.id, player.world, player.position), serv.spawnObject(serv.entityTypeId(['item'], 'object'), player.world, player.position, { item: stack })]) {
+    const stack = new serv.PrismarineItem(mcData.itemsByName.stick.id, 3);
+    for (const e of [player, serv.spawnMob(pig.id, player.world, player.position), serv.spawnObject(serv.entityTypeId(['item'], 'object'), player.world, player.position, { item: stack }), serv.spawnExperienceOrb(player.world, player.position, 5)].filter(Boolean)) {
       for (const [name, params] of [[e.spawnPacketName, e.getSpawnPacket()], h.req('flying-squid/dist/lib/modules/updatePositions').placePacket(serv, e)]) {
         try { serializer.createPacketBuffer({ name, params }); } catch (err) { bad.push(`${name} of ${e.name ?? e.type}: ${err.message}`); }
       }
@@ -2019,7 +2098,7 @@ async function versions() {
     await until(`${version}: its window`, () => bot.currentWindow?.slots[0]?.count === 7);
     player.customWindow.close();
     const burning = await summon('furnace', 6, 12, '{Fuel:3s}');
-    await summon('command_block', 9, 12, '{Command:"say x"}');
+    await summon('command_block', 9, 12, `{Command:"say x",CustomName:${mcData.version['>=']('1.13') ? '\'"Nom"\'' : '"Nom"'}}`);
     const tnt = await summon('tnt', 12, 12);
     await serv.hurt(tnt, 1, { cause: 'lava' });
     // (not before what follows: its time is random)
@@ -2042,7 +2121,8 @@ async function versions() {
     const sum = {};
     for (const [name, count] of fallen()) sum[name] = (sum[name] ?? 0) + count;
     assert.deepEqual(sum, mcData.version['<']('1.19') ? { chest: 1, hopper: 1, minecart: 2, stick: 2, stone: 7 } : { chest_minecart: 1, hopper_minecart: 1, stick: 2, stone: 7 }, `${version}: what they leave`);
-    assert.deepEqual(bad, [], `${version}: packets its protocol does not write`);
+    assert.ok(read.some((v) => v?.itemCount === 3) && read.includes('say x') && read.some((v) => /Nom/.test(JSON.stringify(v))), `${version}: a stack on the ground, a cart's command and its name read by a guest`);
+    assert.deepEqual(bad, [], `${version}: packets its protocol does not write, or not as they are read`);
     await set(8, y0, 6, 'air');
     assert.equal(L.getBlockState({ x: 8, y, z: 6 }), 0, `${version}: a rail without its block goes`);
     await stop();

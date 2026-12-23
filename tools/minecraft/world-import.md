@@ -204,6 +204,24 @@ world, its stack read —, the files copied; the game adds them to its own mobs 
 chunk it has just left (a page closed while Space Squid was saving, before r18's `entityStore.js`
 took them all at once) is copied too: the game puts an entity by its position.
 
+Since r22 those entities have the **minecarts**, with what they hold, and Space Squid puts a mineshaft's chest
+minecarts in its world itself, once, marking the record of their chunk (`flyingsquidGenerated`, even when the record is empty). The
+game makes the same ones with the land: in a marked chunk they are taken out (`WorldImportTerrain.java`
+`withoutCarts`), so that each is there once, where the browser world has it, or not at all when it was
+broken there. The land left out of a large archive is made at once where such a record is. A chunk without
+the mark (explored before r22, when no such cart was there) gets the game's.
+
+What the player was on (`RootVehicle`, since r22) is 1.21.4's and checked as the other entities; they are on it when they join. One saved more than 8
+blocks from them was left long ago (the clients before r22 kept it at every save): it is put where it was, in the Overworld.
+
+## Game rules
+
+Those of `level.dat`, by the game's own `GameRuleRegistryFix`; each must be there after it, with a value the server reads, else
+the copy is refused (`source-rules`). Not counted: the ones that fix takes away (`spawnChunkRadius`,
+`entitiesWithPassengersCanUsePortals`, `gameLoopFunction`) and the fire's, of which it makes one —
+`doFireTick` and `allowFireTicksAwayFromPlayer`, which `fireSpreadRadiusAroundPlayer` stands for when
+Space Squid has saved it.
+
 `world-import-blocks.json` is made by `world-import-blocks.mjs` from the client's `minecraft-data` and the substitutions of Space
 Squid's generator (`worldGenerations/noise.js` `mapState`): for each block of the generator's version (26.3) that 1.21.4
 lacks, the one put in its place; the biomes 1.21.4 lacks, and those the generator's version lacks; and the server the copies are made for (`target`, from
@@ -227,7 +245,7 @@ Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the r
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
 shulker box, a sign written on both sides, dyed, glowing and waxed, a lectern with a signed book,
 a banner's patterns, a cow; then a forest dug and floored, a chest of the plain Nether with too large
-stacks — runs at full depth only (25-55 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
+stacks; every rule Space Squid saves, the cart a player is on and one left behind, a mineshaft's carts moved, broken, never seen and in land left out — runs at full depth only (25-55 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js
