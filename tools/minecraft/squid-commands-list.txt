@@ -1911,3 +1911,69 @@ banlist
 =attribute_modifiers=[]
 =attribute_modifiers=[{type:"generic.attack_damage",id:"b",amount:5,operation:"add_value"}]
 =use_cooldown={seconds:1,cooldown_group:""}
+
+# --------------------------------------------------------------- the minecarts, under every command
+kill @e[type=!player]
+kill @e[type=item]
+gamemode creative
+tp @s -6.5 100 -6.5 0 0
+? summon chest_m
+summon minecart 3.5 100 3.5 {Tags:["plain","cart"],CustomName:'"Cart"',UUID:[I;1,2,3,4]}
+summon minecart 3.5 100 5.5 {UUID:[I;1,2,3,4]}
+summon minecraft:chest_minecart 5.5 100 3.5 {Tags:["cart","chest"],Items:[{Slot:0b,id:"minecraft:diamond",count:5}]}
+summon hopper_minecart 1.5 100 3.5 {Tags:["cart"]}
+summon furnace_minecart 1.5 100 5.5 {Tags:["cart"]}
+summon tnt_minecart 5.5 100 5.5 {Tags:["cart"]}
+summon spawner_minecart 5.5 100 1.5 {Tags:["cart"]}
+summon command_block_minecart 1.5 100 1.5 {Tags:["cart"],Command:"say hello"}
+tp @e[tag=plain] 3.5 100 4
+tp @e[tag=cart] ~ ~ ~ 0 0
+tp @e[name=Cart] 3.5 100 3.5
+tp @s @e[type=chest_minecart,limit=1]
+!state
+tp @s -6.5 100 -6.5 0 0
+effect give @e[tag=plain] speed 10
+enchant @e[tag=plain] sharpness
+kill @e[type=tnt_minecart]
+kill @e[nbt={Command:"say hello"}]
+kill @e[tag=cart,type=!minecart,type=!chest_minecart]
+kill @e[nbt={Items:[{id:"minecraft:diamond"}]}]
+kill @e[type=chest_minecart]
+kill @e[type=item]
+damage @e[tag=plain,limit=1] 3
+damage @e[tag=plain,limit=1] 1 minecraft:cactus
+damage @e[tag=plain,limit=1] 2
+kill @e[tag=plain]
+kill @e[type=item]
+summon minecart 3.5 100 3.5 {Tags:["plain"],Invulnerable:1b}
+damage @e[tag=plain,limit=1] 50
+damage @e[tag=plain,limit=1] 50 generic_kill
+kill @e[type=item]
+summon minecart 3.5 100 3.5 {Tags:["plain"],Passengers:[{id:"minecraft:pig",NoAI:1b,Tags:["rider"],CustomName:'"Rider"'},{id:"minecraft:nosuch"},{id:"minecraft:zombie",NoAI:1b,Tags:["second"],HandItems:[{id:"minecraft:iron_sword",count:1},{}]}]}
+kill @e[tag=plain,nbt={Passengers:[{Tags:["rider"]},{HandItems:[{id:"minecraft:iron_sword"}]}]}]
+tp @e[tag=rider] -3.5 100 3.5
+kill @e[tag=rider,x=-3.5,y=100,z=3.5,distance=..0.1]
+kill @e[tag=second]
+kill @e[type=item]
+summon minecart 3.5 100 3.5 {Tags:["plain"],Passengers:[{id:"minecraft:pig",NoAI:1b,Tags:["rider"]}]}
+tp @e[tag=rider] -3.5 100 3.5
+kill @e[tag=plain,nbt={Passengers:[{}]}]
+kill @e[tag=rider,x=-3.5,y=100,z=3.5,distance=..0.1]
+kill @e[tag=plain]
+summon minecart 3.5 100 3.5 {Tags:["plain"],Passengers:[{id:"minecraft:pig",NoAI:1b,Tags:["rider"]}]}
+tp @e[tag=plain] -3.5 100 3.5
+kill @e[tag=plain,nbt={Passengers:[{}]}]
+kill @e[tag=rider,x=-3.5,y=100,z=3.5,distance=..1]
+kill @e[type=!player]
+
+# --------------------------------------------------------------- one orb of its whole value; a container's window after its new contents
+summon experience_orb 6 100 6 {Value:100s,Tags:["orb"]}
+kill @e[tag=orb]
+kill @e[type=experience_orb]
+tp @s 0.5 100 -1.5 0 0
+setblock 0 100 0 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:dirt",count:2}]}
+!open 0 100 0
+setblock 0 100 0 chest[facing=south]{Items:[{Slot:3b,id:"minecraft:diamond",count:5}]}
+!window
+setblock 0 100 0 air
+!window

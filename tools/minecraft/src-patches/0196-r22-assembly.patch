@@ -1,0 +1,455 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 1351b4e..25b8623 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -2570,7 +2570,7 @@ index 0000000000000000000000000000000000000000..20c8819ba418c9cddc587b4574ad4f51
+ +exports.givenStack = givenStack;
+ diff --git a/dist/lib/commands/game.js b/dist/lib/commands/game.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..66e144db66e3682f0a662bbbe4b1dd465249533f
++index 0000000000000000000000000000000000000000..08269e3fcc4c60bdb95b14dcfa3bbc8ce1052df8
+ --- /dev/null
+ +++ b/dist/lib/commands/game.js
+ @@ -0,0 +1,192 @@
+@@ -2648,8 +2648,8 @@ index 0000000000000000000000000000000000000000..66e144db66e3682f0a662bbbe4b1dd46
+ +    const infoOf = (e) => mcData.entitiesByName[e.name];
+ +    const isLiving = (e) => e.type === 'player' || (!!e.effects && LIVING.has(infoOf(e)?.type) && typeOf(e) !== 'minecraft:item');
+ +    const isAlive = (e) => !e.dead && !(e.health <= 0);
+-+    /** Entity.getName: a player's name, a custom name, a stack's, its type's */
+-+    const nameOf = (e) => (e.item && !e.customName && e.type !== 'player' ? hoverName(e.item) : (0, vanillaText_1.nameOf)(e));
+++    /** Entity.getName: a player's name, a custom name, a stack's item's (ItemEntity: not the name given to the stack), its type's */
+++    const nameOf = (e) => (e.item && !e.customName && e.type !== 'player' ? itemName(e.item) : (0, vanillaText_1.nameOf)(e));
+ +    /** Entity.getDisplayName: its name, its tooltip, its insertion; a player's click (/tell them) */
+ +    const displayName = (e) => {
+ +        const name = nameOf(e);
+@@ -6847,7 +6847,7 @@ index 0000000000000000000000000000000000000000..8defab04c97d79f039f85e634ff1d0a3
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/blocks.js b/dist/lib/modules/blocks.js
+-index 4aa7366e8e963d660a68af98f45ff033fb7eecef..e8237f8b4e99da0d10e608d1a8101fe11a9c1eba 100644
++index 4aa7366e8e963d660a68af98f45ff033fb7eecef..490d2eb6d6c99e09de28cd30b15ce62418c69161 100644
+ --- a/dist/lib/modules/blocks.js
+ +++ b/dist/lib/modules/blocks.js
+ @@ -6,8 +6,14 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -6875,7 +6875,7 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..e8237f8b4e99da0d10e608d1a8101fe1
+          if (blockData) {
+              await player.world.setBlockData(position, blockData);
+          }
+-@@ -80,74 +88,164 @@ const server = function (serv, { version }) {
++@@ -80,74 +88,167 @@ const server = function (serv, { version }) {
+      const mcData = require('prismarine-registry')(version);
+      const blocks = mcData.blocks;
+      const postFlatenning = serv.supportFeature('theFlattening');
+@@ -7029,6 +7029,9 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..e8237f8b4e99da0d10e608d1a8101fe1
+ +                serv.redstone.commandBlocks?.loaded(serv.redstone.level(world), at);
+ +            world.saveAt?.(at);
+ +            void serv.sendBlockEntity?.(world, at);
+++            // (the same block in another state: who looks into it sees what the command put there)
+++            if (nbt && serv.containers?.viewersAt(world, at))
+++                serv.containers.refreshViewers(world, at);
+ +        }
+ +        return changed;
+ +    };
+@@ -7099,7 +7102,7 @@ index 4aa7366e8e963d660a68af98f45ff033fb7eecef..e8237f8b4e99da0d10e608d1a8101fe1
+          tab: ['blockX', 'blockY', 'blockZ', 'number', 'number'],
+          parse(str) {
+              const results = str.match(/^(-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)?/);
+-@@ -156,92 +254,34 @@ const server = function (serv, { version }) {
++@@ -156,92 +257,34 @@ const server = function (serv, { version }) {
+              return results;
+          },
+          action(params, ctx) {
+@@ -9431,10 +9434,10 @@ index aeeb7e01558ca36bbb26dd81f8238142f68ba9b1..d5ec04e875db8af7ff3b147b6a39fd25
+  };
+ diff --git a/dist/lib/modules/death.js b/dist/lib/modules/death.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..eaec7c08efca17b64bae79172f55efd8b501e92c
++index 0000000000000000000000000000000000000000..69b32f1861ded53dd21aec22ac8720a2cbfec9c3
+ --- /dev/null
+ +++ b/dist/lib/modules/death.js
+-@@ -0,0 +1,211 @@
++@@ -0,0 +1,215 @@
+ +"use strict";
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = exports.player = exports.orbSizes = void 0;
+@@ -9468,33 +9471,37 @@ index 0000000000000000000000000000000000000000..eaec7c08efca17b64bae79172f55efd8
+ +    const mcData = serv.mcData;
+ +    const orbType = mcData.entitiesByName?.experience_orb ?? mcData.entitiesByName?.xp_orb;
+ +    // ------------------------------------------------------------ experience orbs
+++    /** one orb worth `value` points (ExperienceOrb: /summon's too, spawn.js) */
+++    serv.spawnExperienceOrb = (world, position, value) => {
+++        if (!orbType)
+++            return undefined;
+++        const orb = serv.initEntity('object', orbType.id, world, position.clone());
+++        orb.name = 'experience_orb';
+++        orb.xpValue = value;
+++        orb.data = value;
+++        // (blocks per tick in the game, per second here)
+++        orb.velocity = new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 2, Math.random() * 0.2 * 2, (Math.random() * 0.2 - 0.1) * 2).scaled(20);
+++        orb.pitch = 0;
+++        orb.yaw = 0;
+++        orb.gravity = new vec3_1.Vec3(0, -12, 0);
+++        orb.terminalvelocity = new vec3_1.Vec3(27, 27, 27);
+++        orb.friction = new vec3_1.Vec3(15, 0, 15);
+++        orb.size = new vec3_1.Vec3(0.5, 0.5, 0.5);
+++        orb.deathTime = 5 * 60 * 1000;
+++        orb.metadata = [];
+++        // (1.21.4 and older: its own spawn packet, the value with it)
+++        if (mcData.protocol?.play?.toClient?.types?.packet_spawn_entity_experience_orb) {
+++            orb.spawnPacketName = 'spawn_entity_experience_orb';
+++            orb.getSpawnPacket = () => ({ entityId: orb.id, x: orb.position.x, y: orb.position.y, z: orb.position.z, count: orb.xpValue });
+++        }
+++        orb.updateAndSpawn();
+++        return orb;
+++    };
+ +    /** orbs worth `amount` points at `position` (ExperienceOrb.award) */
+ +    serv.spawnExperience = (world, position, amount) => {
+ +        if (!orbType || !(amount > 0))
+ +            return [];
+-+        return (0, exports.orbSizes)(Math.floor(amount)).map(value => {
+-+            const orb = serv.initEntity('object', orbType.id, world, position.clone());
+-+            orb.name = 'experience_orb';
+-+            orb.xpValue = value;
+-+            orb.data = value;
+-+            // (blocks per tick in the game, per second here)
+-+            orb.velocity = new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 2, Math.random() * 0.2 * 2, (Math.random() * 0.2 - 0.1) * 2).scaled(20);
+-+            orb.pitch = 0;
+-+            orb.yaw = 0;
+-+            orb.gravity = new vec3_1.Vec3(0, -12, 0);
+-+            orb.terminalvelocity = new vec3_1.Vec3(27, 27, 27);
+-+            orb.friction = new vec3_1.Vec3(15, 0, 15);
+-+            orb.size = new vec3_1.Vec3(0.5, 0.5, 0.5);
+-+            orb.deathTime = 5 * 60 * 1000;
+-+            orb.metadata = [];
+-+            // (1.21.4 and older: its own spawn packet, the value with it)
+-+            if (mcData.protocol?.play?.toClient?.types?.packet_spawn_entity_experience_orb) {
+-+                orb.spawnPacketName = 'spawn_entity_experience_orb';
+-+                orb.getSpawnPacket = () => ({ entityId: orb.id, x: orb.position.x, y: orb.position.y, z: orb.position.z, count: orb.xpValue });
+-+            }
+-+            orb.updateAndSpawn();
+-+            return orb;
+-+        });
+++        return (0, exports.orbSizes)(Math.floor(amount)).map(value => serv.spawnExperienceOrb(world, position, value));
+ +    };
+ +    serv.on('tick', () => {
+ +        for (const orb of Object.values(serv.entities)) {
+@@ -10438,10 +10445,10 @@ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..9a14d364e3b85f10ee86065870c1b011
+                  await entity.sendPosition(position, onGround);
+ diff --git a/dist/lib/modules/entityStore.js b/dist/lib/modules/entityStore.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..b3c14b741e5be92553f459b30ff89ce579c47735
++index 0000000000000000000000000000000000000000..3204dd3814e29508d1eb594dfcb8586cc71db6c6
+ --- /dev/null
+ +++ b/dist/lib/modules/entityStore.js
+-@@ -0,0 +1,407 @@
++@@ -0,0 +1,409 @@
+ +"use strict";
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = void 0;
+@@ -10574,9 +10581,11 @@ index 0000000000000000000000000000000000000000..b3c14b741e5be92553f459b30ff89ce5
+ +        }
+ +        else if (isOrb(name)) {
+ +            const value = shortOf(saved.Value);
+-+            for (let i = 0; i < Math.min(64, intOf(saved.Count, 1)); i++)
+-+                for (const orb of serv.spawnExperience?.(world, at, value) ?? [])
+-+                    entity = orb, orb.bornTime -= age * 50;
+++            for (let i = 0; value > 0 && i < Math.min(64, intOf(saved.Count, 1)); i++) {
+++                entity = serv.spawnExperienceOrb?.(world, at, value);
+++                if (entity)
+++                    entity.bornTime -= age * 50;
+++            }
+ +            return entity ?? {};
+ +        }
+ +        else {
+@@ -12726,10 +12735,10 @@ index 0000000000000000000000000000000000000000..c2e260bc4c13cff6e4e62f24cd5cfb48
+ +exports.server = server;
+ diff --git a/dist/lib/modules/jukebox.js b/dist/lib/modules/jukebox.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..c296f272116df0139e9ce457f94bb037d56f1cf7
++index 0000000000000000000000000000000000000000..e6bd7212324eac292dab17205c47d992557f7e56
+ --- /dev/null
+ +++ b/dist/lib/modules/jukebox.js
+-@@ -0,0 +1,315 @@
++@@ -0,0 +1,319 @@
+ +"use strict";
+ +// (Orthros) Jukeboxes as the game's, from 1.19 (JukeboxBlock, JukeboxBlockEntity; JukeboxSongPlayer since 1.21): a disc
+ +// put in and taken out, the song counted, and while it plays, each second, the game event the allays hear
+@@ -12828,9 +12837,10 @@ index 0000000000000000000000000000000000000000..c296f272116df0139e9ce457f94bb037
+ +            serv.levelEvent(world, pos, 1011);
+ +        else if (!stopEvent && drop && record)
+ +            serv.levelEvent(world, pos, 1010, 0);
+-+        // (an ItemEntity's own first speed, in blocks a second)
+++        // (Vec3.offsetRandom: its height too; an ItemEntity's own first speed, in blocks a second)
+++        const spread = () => (Math.random() - 0.5) * 0.7;
+ +        if (drop && record)
+-+            serv.popItemFromBlock(world, pos.offset(0.5 + (Math.random() - 0.5) * 0.7, 1.01, 0.5 + (Math.random() - 0.5) * 0.7), record, new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 20, 0.2 * 20, (Math.random() * 0.2 - 0.1) * 20));
+++            serv.popItemFromBlock(world, pos.offset(0.5 + spread(), 1.01 + spread(), 0.5 + spread()), record, new vec3_1.Vec3((Math.random() * 0.2 - 0.1) * 20, 0.2 * 20, (Math.random() * 0.2 - 0.1) * 20));
+ +        world.saveAt?.(pos);
+ +        return playing;
+ +    };
+@@ -12853,6 +12863,9 @@ index 0000000000000000000000000000000000000000..c296f272116df0139e9ce457f94bb037
+ +            else {
+ +                column.setBlockStateId(new vec3_1.Vec3(pos.x & 15, pos.y, pos.z & 15), next);
+ +                world.saveAt?.(pos);
+++                for (const p of serv.players)
+++                    if (p.world === world)
+++                        p.sendBlock(pos, next);
+ +            }
+ +        }
+ +        if (playing)
+@@ -18330,7 +18343,7 @@ index d2aeca9be37ed63846694298c1570d22d19cb66c..0900f30aabd3a1918cafca293687e8c9
+      });
+  };
+ diff --git a/dist/lib/modules/spawn.js b/dist/lib/modules/spawn.js
+-index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199f8dea2e9 100644
++index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..858a00ca4f80cee0f0805d013eff1e335aafef33 100644
+ --- a/dist/lib/modules/spawn.js
+ +++ b/dist/lib/modules/spawn.js
+ @@ -8,6 +8,16 @@ const uuid_1345_1 = __importDefault(require("uuid-1345"));
+@@ -18428,7 +18441,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+          object.updateAndSpawn();
+          return object;
+      };
+-@@ -123,131 +159,242 @@ const server = function (serv, options) {
++@@ -123,131 +159,237 @@ const server = function (serv, options) {
+          });
+          delete serv.entities[entity.id];
+      };
+@@ -18481,13 +18494,8 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+ +                velocity, item, pickupTime: delay >= 32767 ? 32767 * 50 : Math.max(1, delay * 50), deathTime: age === -32768 ? undefined : (6000 - age) * 50
+ +            });
+ +        },
+-+        experience_orb(world, position, nbt) {
+-+            const value = Math.max(0, whole(nbt.Value));
+-+            const orb = serv.spawnExperience?.(world, position, value || 1)?.[0];
+-+            if (orb && !value)
+-+                orb.xpValue = 0;
+-+            return orb;
+-+        },
+++        // (one of its Value, however large)
+++        experience_orb: (world, position, nbt) => serv.spawnExperienceOrb?.(world, position, Math.max(0, whole(nbt.Value))),
+ +        lightning_bolt: (world, position) => serv.strikeLightning?.(world, position),
+ +        // (PrimedTnt.readAdditionalSaveData: its fuse 0 when the NBT has none, off at its first tick)
+ +        tnt(world, position, nbt, { velocity }) {
+@@ -18767,7 +18775,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+              carrier.attach(attached);
+          }
+      });
+-@@ -263,10 +410,11 @@ const player = function (player, serv, options) {
++@@ -263,10 +405,11 @@ const player = function (player, serv, options) {
+          }
+          if (typeof entity.itemId !== 'undefined') {
+              if (serv.supportFeature('theFlattening')) {
+@@ -18781,7 +18789,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+                              present: true,
+                              itemId: entity.itemId,
+                              itemCount: entity.itemCount
+-@@ -285,38 +433,31 @@ const player = function (player, serv, options) {
++@@ -285,38 +428,31 @@ const player = function (player, serv, options) {
+                      }]);
+              }
+          }
+@@ -18840,7 +18848,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+      entity.initEntity = (type, entityType, world, position) => {
+          entity.type = type;
+          entity.spawnPacketName = '';
+-@@ -330,7 +471,8 @@ const entity = function (entity, serv) {
++@@ -330,7 +466,8 @@ const entity = function (entity, serv) {
+          entity.bornTime = Date.now();
+          serv.entities[entity.id] = entity;
+          if (entity.type === 'player')
+@@ -18850,7 +18858,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+          else if (entity.type === 'object')
+              entity.spawnPacketName = 'spawn_entity';
+          else if (entity.type === 'mob') {
+-@@ -371,7 +513,8 @@ const entity = function (entity, serv) {
++@@ -371,7 +508,8 @@ const entity = function (entity, serv) {
+              playerUUID: entity.uuid,
+              entityUUID: entity.uuid,
+              objectUUID: entity.uuid,
+@@ -18860,7 +18868,7 @@ index e10aeabbef555f7bf7b8dd44d656fd5fe9a5f369..ed0b521cc04edd6c3a50efdbf684e199
+              x: entityPosition.x,
+              y: entityPosition.y,
+              z: entityPosition.z,
+-@@ -380,6 +523,8 @@ const entity = function (entity, serv) {
++@@ -380,6 +518,8 @@ const entity = function (entity, serv) {
+              headPitch: convToProtocol(entity.headPitch),
+              currentItem: 0,
+              objectData: entity.data,
+diff --git a/patches/prismarine-windows.patch b/patches/prismarine-windows.patch
+index e3e5ef2..96271fa 100644
+--- a/patches/prismarine-windows.patch
++++ b/patches/prismarine-windows.patch
+@@ -53,7 +53,7 @@ index ff509874f2bed313f139c537d72f7d01a52b4647..1285b93f02ff766d3863239c8967a96d
+      windows['minecraft:smoker'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+      windows['minecraft:cartography'] = { type: protocolId++, inventory: { start: 3, end: 38 }, slots: 39, craft: 2, requireConfirmation: true }
+ diff --git a/lib/Window.js b/lib/Window.js
+-index 1733ff194b38736a1695f657c1c8425bca3dc3e3..d4b959dffbfe313e2bf02f93576ef973ec5e2617 100644
++index 1733ff194b38736a1695f657c1c8425bca3dc3e3..0bbc24173ae0644363a6a88508c4c40e54b4701e 100644
+ --- a/lib/Window.js
+ +++ b/lib/Window.js
+ @@ -2,6 +2,70 @@ const assert = require('assert')
+@@ -168,7 +168,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..d4b959dffbfe313e2bf02f93576ef973
+            return this.numberClick(click)
+  
+          case 3:
+-@@ -53,117 +134,241 @@ module.exports = (Item, registry) => {
++@@ -53,157 +134,407 @@ module.exports = (Item, registry) => {
+            return this.dropClick(click)
+  
+          case 5:
+@@ -415,6 +415,29 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..d4b959dffbfe313e2bf02f93576ef973
+ +     */
+      numberClick (click) {
+        if (this.selectedItem) return
++-      const { item } = click
++-      const hotbarSlot = this.hotbarStart + click.mouseButton
++-      const itemAtHotbarSlot = this.slots[hotbarSlot]
++-      if (Item.equal(item, itemAtHotbarSlot) && item?.slot === hotbarSlot) return
++-      if (item) {
++-        if (itemAtHotbarSlot) {
++-          if ((this.type === 'minecraft:inventory' || registry.version['>=']('1.9')) && click.slot !== this.craftingResultSlot) {
++-            this.updateSlot(click.slot, itemAtHotbarSlot)
++-            this.updateSlot(hotbarSlot, item)
++-          } else {
++-            this.dumpItem(itemAtHotbarSlot, this.hotbarStart, this.inventoryEnd)
++-            if (this.slots[hotbarSlot]) {
++-              this.dumpItem(itemAtHotbarSlot, this.inventoryStart, this.hotbarStart - 1)
++-            }
++-            if (this.slots[hotbarSlot] === null) {
++-              this.updateSlot(item.slot, null)
++-              this.updateSlot(hotbarSlot, item)
++-              let slots = this.findItemsRange(this.hotbarStart, this.inventoryEnd, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt)
++-              slots.push(...this.findItemsRange(this.inventoryStart, this.hotbarStart - 1, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt))
++-              slots = slots.filter(slot => slot.slot !== itemAtHotbarSlot.slot)
++-              this.fillSlotsWithItem(slots, itemAtHotbarSlot)
++-            }
++-          }
+ +      if (this.type !== 'minecraft:inventory' && registry.version['<']('1.9')) return this.legacyNumberClick(click)
+ +      const { slot } = click
+ +      const offhand = click.mouseButton === 40
+@@ -438,59 +461,64 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..d4b959dffbfe313e2bf02f93576ef973
+ +          held.count -= max
+ +          this.updateSlot(slot, copyItem(held, max))
+ +          target.updateSlot(targetSlot, held)
+-+        } else {
++         } else {
++-          this.updateSlot(item.slot, null)
++-          this.updateSlot(hotbarSlot, item)
+ +          target.updateSlot(targetSlot, null)
+ +          this.updateSlot(slot, held)
+-+        }
++         }
++-      } else if (itemAtHotbarSlot && click.slot !== this.craftingResultSlot) {
++-        this.updateSlot(click.slot, itemAtHotbarSlot)
++-        this.updateSlot(hotbarSlot, null)
+ +      } else {
+ +        // (more than the slot holds: the game puts that much in and the slot's stack into the inventory — left to the
+ +        // server's answer)
+ +        if (!this.mayPickup(slot) || !this.mayPlace(slot, held) || held.count > this.maxStackSizeAt(slot, held)) return
+ +        this.updateSlot(slot, held)
+ +        target.updateSlot(targetSlot, item)
++       }
++     }
++ 
+++    /**
+++     * Before 1.9, a number key over a slot of a container's window (1.8's Container.slotClick, mode 2): the player's own
+++     * slots swap with the hotbar's; any other slot's stack goes to the hotbar, the one that was there into the inventory —
+++     * onto its like, else in the first free slot; nothing moves when there is none —, never into the container; an empty
+++     * slot takes the hotbar's. By the window's own numbers, never the stacks' `slot`: a server's window shares its stacks
+++     * with the player's inventory, whose numbers they have.
+++     */
+++    legacyNumberClick (click) {
+++      const { slot, mouseButton } = click
+++      const key = this.hotbarStart + mouseButton
+++      if (slot < 0 || mouseButton > 8 || slot === key || !this.mayPickup(slot)) return
+++      const item = this.slots[slot]
+++      const held = this.slots[key]
+++      if (!item) {
+++        if (!held || !this.mayPlace(slot, held)) return
+++        this.updateSlot(key, null)
+++        this.updateSlot(slot, held)
+++        return
+++      }
+++      const own = slot >= this.inventoryStart
+++      if (held && !own && this.firstEmptyInventorySlot() === null) return
+++      this.updateSlot(slot, own ? held : null)
+++      this.updateSlot(key, item)
+++      if (!held || own) return
+++      // (InventoryPlayer.addItemStackToInventory: the hotbar first)
+++      const free = this.firstEmptyInventorySlot()
+++      const count = this.inventoryEnd - this.inventoryStart
+++      for (let k = 0; k < count && held.count > 0 && stackSizeOf(held) > 1; k++) {
+++        const i = this.inventoryStart + (this.hotbarStart - this.inventoryStart + k) % count
+++        const other = this.slots[i]
+++        const n = sameItem(other, held) ? Math.min(held.count, stackSizeOf(other) - other.count) : 0
+++        if (n <= 0) continue
+++        other.count += n
+++        held.count -= n
+++        this.updateSlot(i, other)
+ +      }
+++      if (held.count > 0) this.updateSlot(free, held)
+ +    }
+ +
+-+    /** Before 1.9, a number key over a container's slot moved the stacks around instead of swapping them. */
+-+    legacyNumberClick (click) {
+-+      // (each stack's `slot`, read below, this window's: splitSlot)
+-+      this.slots.forEach((item, i) => { if (item) item.slot = i })
+-       const { item } = click
+-       const hotbarSlot = this.hotbarStart + click.mouseButton
+-       const itemAtHotbarSlot = this.slots[hotbarSlot]
+-       if (Item.equal(item, itemAtHotbarSlot) && item?.slot === hotbarSlot) return
+-       if (item) {
+-         if (itemAtHotbarSlot) {
+--          if ((this.type === 'minecraft:inventory' || registry.version['>=']('1.9')) && click.slot !== this.craftingResultSlot) {
+--            this.updateSlot(click.slot, itemAtHotbarSlot)
+-+          this.dumpItem(itemAtHotbarSlot, this.hotbarStart, this.inventoryEnd)
+-+          if (this.slots[hotbarSlot]) {
+-+            this.dumpItem(itemAtHotbarSlot, this.inventoryStart, this.hotbarStart - 1)
+-+          }
+-+          if (this.slots[hotbarSlot] === null) {
+-+            this.updateSlot(item.slot, null)
+-             this.updateSlot(hotbarSlot, item)
+--          } else {
+--            this.dumpItem(itemAtHotbarSlot, this.hotbarStart, this.inventoryEnd)
+--            if (this.slots[hotbarSlot]) {
+--              this.dumpItem(itemAtHotbarSlot, this.inventoryStart, this.hotbarStart - 1)
+--            }
+--            if (this.slots[hotbarSlot] === null) {
+--              this.updateSlot(item.slot, null)
+--              this.updateSlot(hotbarSlot, item)
+--              let slots = this.findItemsRange(this.hotbarStart, this.inventoryEnd, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt)
+--              slots.push(...this.findItemsRange(this.inventoryStart, this.hotbarStart - 1, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt))
+--              slots = slots.filter(slot => slot.slot !== itemAtHotbarSlot.slot)
+--              this.fillSlotsWithItem(slots, itemAtHotbarSlot)
+--            }
+-+            let slots = this.findItemsRange(this.hotbarStart, this.inventoryEnd, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt)
+-+            slots.push(...this.findItemsRange(this.inventoryStart, this.hotbarStart - 1, itemAtHotbarSlot.type, itemAtHotbarSlot.metadata, true, itemAtHotbarSlot.nbt))
+-+            slots = slots.filter(slot => slot.slot !== itemAtHotbarSlot.slot)
+-+            this.fillSlotsWithItem(slots, itemAtHotbarSlot)
+-           }
+-         } else {
+-           this.updateSlot(item.slot, null)
+-@@ -179,31 +384,150 @@ module.exports = (Item, registry) => {
++     middleClick (click, gamemode) {
+        if (this.selectedItem) return []
+        const { item } = click
+        if (gamemode === 1 && item) {
+@@ -653,7 +681,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..d4b959dffbfe313e2bf02f93576ef973
+      }
+  
+      acceptOutsideWindowClick = this.acceptClick
+-@@ -240,18 +564,19 @@ module.exports = (Item, registry) => {
++@@ -240,18 +571,19 @@ module.exports = (Item, registry) => {
+      }
+  
+      fillSlotWithSelectedItem (item, untilFull) {
+@@ -676,7 +704,7 @@ index 1733ff194b38736a1695f657c1c8425bca3dc3e3..d4b959dffbfe313e2bf02f93576ef973
+            item.count++
+            if (--this.selectedItem.count === 0) this.selectedItem = null
+          }
+-@@ -267,11 +592,16 @@ module.exports = (Item, registry) => {
++@@ -267,11 +599,16 @@ module.exports = (Item, registry) => {
+        }
+      }
+  

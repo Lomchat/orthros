@@ -4782,6 +4782,59 @@ Not changed, and why:
 - **Minecarts do not ride rails in single player**, and **`/give` takes no item components**: limits of Space Squid, the
   same on r20 (on r22 they do and it does: "Single player minecarts, rails and riding" and "Single player commands" below).
 
+### Minecraft client r22
+
+Source patches `0192` to `0196` (2026-12-23, wave 8): what the owner asked of this browser's worlds after r21 — minecarts,
+the game's commands, a jukebox's notes —, one file per part, all three on Space Squid:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0192-single-player-minecarts` | rails that join, detector and activator rails, the minecart, its riders and what they are told and saved with, tick by tick the 1.21.4 server's | below, "Single player minecarts, rails and riding" |
+| `0193-single-player-minecart-variants` | the carts with a chest, a hopper, a furnace, TNT, a command block and a spawner; a mineshaft's chest minecarts; what goes from a container to another in one module; a world's files, its players, chunks and entities saved as one, a file still being copied to the browser's storage waited for | same |
+| `0194-single-player-commands` | the game's 38 commands read, refused, completed and answered as the vanilla server does; `/give` and `/clear` with item components, `/enchant` by the registry, command blocks in chains | below, "Single player commands" |
+| `0195-single-player-jukebox-notes` | a playing jukebox's note each second and the allays that dance to it, from the versions that have them; what stops a song in each version | "Signs, books and every item kept in this browser's worlds", "A playing jukebox's notes" |
+| `0196-r22-assembly` | what the reviews had left (below) | this section |
+
+The three packages were made and reviewed apart, each on r21; their Space Squids were merged as sources, one after the other
+(minecarts, commands, jukebox), so `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that
+place. `0193` also changes `browserfs`, `minecraft-worldgen`, `prismarine-provider-anvil` and `prismarine-windows`, `0196`
+`prismarine-windows`. Where they met (`0194` and `0195` carry it):
+
+- **`/summon` makes the minecarts**, by each version's names (`MinecartRideable`, `MinecartChest`… before 1.11, `commandblock_minecart`
+  before 1.13; the chat line completes them), with their NBT, their `UUID` refused when it is taken, and their `Passengers` on
+  them (a mob with its gear and its name: `serv.summon` makes each and `serv.vehicles.startRiding` seats it; a mob's own still
+  stand on top of it).
+- **Every command reaches a cart**: `/kill` (a chest's spills what it holds, nothing else is left), `/damage` (`VehicleEntity.hurtServer`: 40
+  breaks it, its item left with its name; `Invulnerable` refused), `/tp` (a rider gets off, a cart takes its riders along, in its
+  world), a selector's `type`, `name`, `tag` and `nbt` (its `Items`, its `Passengers`).
+- **A command block's minecart runs the game's dispatcher** as a command block does (`commands/source.js` `commandBlockSource`): level 2, `@s` the cart,
+  its last output, the operators' grey line.
+- `/setblock` and `/fill` stop a jukebox's song through `serv.clearJukebox`, now at once as the commands are.
+- A player's level and bar are among what is copied as a save starts (`playerDat.js` `SAVED`): a field the save writes is added there.
+
+`0196`, what the reviews had left:
+
+- **A number key over a container's window froze a 1.8 world** (a blocker, in no release): the window's stacks are the player's own, and a
+  search for a place went by the slot number they carry, back and forth until the server's memory was full (12 s and 2.7 GB, then nothing
+  moved); r21 doubled or lost stacks there instead. `prismarine-windows`' pre-1.9 number key is written again as 1.8's
+  `Container.slotClick`, by the window's own numbers.
+- `/summon experience_orb` makes one orb of its whole `Value` (several, the NBT on the first alone); a saved orb comes back whole too.
+- A container `/setblock` puts again in another state shows its new `Items` in the window open on it.
+- A stack on the ground is named by its item in the commands' answers, not by the name given to it (`ItemEntity.getName`); a disc leaves its jukebox
+  from a height that varies too.
+
+Applied in order on the pinned sources, `0001` to `0196` give the assembled tree file for file (package.json and the lockfile apart,
+which the build derives). Checked on it (2026-12-23), without a browser: `squid-check.mjs`, `squid-redstone-check.mjs`,
+`squid-minecart-check.mjs` (35 scenarios as vanilla, the saves with 800 number keys of 1.8, the versions),
+`squid-commands-check.mjs` (1,884 lines as vanilla, 52 of them the commands on minecarts, recorded for this assembly on a vanilla
+1.21.4 server); the client's `tsc --noEmit` and unit tests; Orthros' `make test`. 648.3 KB before the title screen and
+1,776.7 more for a join (r21's sources built the same day: 648.0 and 1,776.6): the page and a join do not carry it. Single player's
+chunk, loaded for a browser world alone, goes from 194.2 to 263.5 KB in brotli: 24 for the minecarts, 45 for the
+commands (14 of them their tables), 1 for the jukebox. Each part was seen in a browser on its own tree, and the
+assembled one in one French session (143 s, SwiftShader): carts made by `/summon`, a pig on one, `/kill` spilling a chest's, `/give` with
+components, a refused `/enchant`, an error's place, a jukebox's notes, the world opened again with its cart and rider; no page error,
+no request outside the site.
+
 ### The inventory screens after an evening's play
 
 The source patch `0175-evening-interface.patch` (2026-12-16): nine defects two testers met in an evening in a private 26.4 world
@@ -5205,7 +5258,7 @@ two ticks (`signalPageChange`, level event 1043), a book put on or taken resets 
 blown up throws out what it held and its stored experience and loses its block entity (`AbstractFurnaceBlock.onRemove`:
 its entity stayed on the air block, full, and a furnace placed there found its items again); `squid-check.mjs` checks it.
 
-**A playing jukebox's notes** (r22; Space Squid, `modules/jukebox.js`, which now has the whole jukebox). From 1.21,
+**A playing jukebox's notes** (r22, `0195-single-player-jukebox-notes.patch`; Space Squid, `modules/jukebox.js`, which now has the whole jukebox). From 1.21,
 `JukeboxSongPlayer.tick`: on the song's first tick and every 20 after, the game event `JUKEBOX_PLAY` and a note particle
 (`spawnMusicParticles`: the block's bottom centre 1.2 up, count 0, x offset `nextInt(4)/24` — the note's colour —, speed 1)
 to the players whose block is within 32, a LAN world's guests too; over at its length and 20 ticks, or its disc out, it
@@ -10775,7 +10828,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   `spill`). `pistonExtras` checks the box holding them; squid-redstone-check passes whole on r21 (27 scenarios), and the
   browser session again, on the r21 build (20 checks, 77 s): the box dropped with its 8 items in it on the server and in
   the client's world, a line at the edge of the loaded chunks (the chunk two east of the player let go) staying in place.
-- **Single player minecarts, rails and riding** (r22, 2026-12-22, the dependency patch of `@zardoy/flying-squid`: its new
+- **Single player minecarts, rails and riding** (r22, `src-patches/0192-single-player-minecarts.patch` and
+  `0193-single-player-minecart-variants.patch`, 2026-12-22: the dependency patch of `@zardoy/flying-squid`: its new
   `dist/lib/vehicles/`, `modules/vehicles.js`, `redstone/rails.js` and `redstone/railsOnly.js`; read in the 1.21.4
   server's classes with their names given back — `official-server.mjs` `namedServer` —, decompiled): Space Squid had no
   riding at all, no minecart (an entity thrown at random by `/summon`, an item that did nothing) and rails that did not
@@ -10874,7 +10928,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   `player.vehicleInput`; `serv.entityToNbt(e)`, `serv.entityFromNbt(world, nbt)`; `serv.itemUseOnHandlers` for an item used on a
   block that is not a block itself. A kind's item is placed, dispensed and dropped, its NBT saved, by being in `kinds`.
   Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
-  other kind (a hopper's the most: 0.6 with 40 items about); single player's chunk 217.9 KB in brotli, 194.2 before (r21).
+  other kind (a hopper's the most: 0.6 with 40 items about); 24 KB in brotli in single player's chunk.
   The save made as the game goes: once a second at most, 0.1 ms when nothing changed, 8 ms for twelve full carts that all did.
   Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~3 min): 35 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
@@ -10895,10 +10949,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   a chest boat the player was saved on; each kind saved and read again, a loot table, a window and what leaves it, TNT set
   off, a command edited, a mineshaft's cart (its place and its loot's seed read on a vanilla server), put there once; what
   carts hold after a page closed without leaving the world, after values out of range (as a vanilla server reads them), after
-  clicks in a window, and the entities of each version saved, read twice, taken away, put away with their chunk; and the
+  clicks in a window (every number key of 1.8 among them), and the entities of each version saved, read twice, taken away, put away with their chunk; and the
   same loop, then each kind, in
   1.21.6, 1.20.4, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol (every version single player offers passed
-  once). `squid-redstone-check.mjs` shares the vanilla server and the stage (`vanilla-harness.mjs`).
+  once). `squid-redstone-check.mjs` shares the stage (`vanilla-harness.mjs`), every check the vanilla server (`vanilla-server.mjs`).
   Checked 2026-12-22 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, one session of 86 s, SwiftShader at 9
   to 13 frames a second): a creative superflat world made from the menu, a loop with two slopes set by commands; a cart put
   on it and got on with the right button, pushed with W onto the powered rail, 60 blocks around and over the slopes, the
@@ -10920,7 +10974,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
   cart through a Nether portal (a rider does not go through either); boats and mounts;
   the experiment's own behaviour; a cart does not burn in the client's eyes.
-- **Single player commands** (r22, Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
+- **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
   `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
   `/help`, `/kick`, `/kill`, `/loot`, `/msg`, `/tell` and `/w`, `/particle`, `/playsound`, `/say`, `/seed`, `/setblock`, `/summon`,
   `/teleport` and `/tp`, `/time`, `/title`, `/weather`, `/ban`, `/ban-ip`, `/banlist`, `/deop`, `/op`, `/pardon`, `/pardon-ip`, `/stop` —
@@ -10973,7 +11027,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   `/summon` plays of an entity's NBT its name, `Tags`, `Rotation`, `Motion`, `Health`, `NoAI`, `NoGravity`, `Invulnerable`, `UUID` (one
   of each in the world), what a mob holds and wears (`HandItems`, `ArmorItems`; `equipment` from 1.21.5: shown, enchanted by
   `/enchant`, saved), an item's stack, its delay and age, an orb's value, a TNT's `fuse` (none: off at once, as the game's), and its
-  `Passengers`, each an entity of its own put on top of it: mobs do not ride here, one with its AI comes down (`serv.summon` takes them out of the mob's own
+  `Passengers`: on a minecart they ride ("Single player minecarts, rails and riding"), on a mob each is an entity of its own put on top
+  of it — mobs do not ride each other here, one with its AI comes down (`serv.summon` takes them out of the mob's own
   NBT: an entity saved with any stays asleep in the world's file). A container that `/setblock` or `/fill` clears is emptied in the
   windows that show it, and they close when its block is another; the two halves of a chest join and part by the redstone
   engine's `ChestBlock.updateShape`, the right one first in the window.
@@ -10982,9 +11037,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   `serv.applyEntityNbt`, `serv.entityNbt`, `serv.selectorOf(text).find(source)`, `serv.enchantmentRules`, `player.sendCommands()`.
   A command costs 0.03 to 0.1 ms in Node, about 1 ms with components (6 ms the first time), nothing between two of them;
   a ring of chain command blocks, walked `max_command_sequence_length` (65,536) steps as the game does, 28 ms each time.
-  Checked without a browser by `node tools/minecraft/squid-commands-check.mjs <client tree>` (~1.5 min): the 1,800 lines of
+  Checked without a browser by `node tools/minecraft/squid-commands-check.mjs <client tree>` (~1.5 min): the 1,884 lines of
   `squid-commands-list.txt` typed by a player — each command's successes and refusals, syntax errors, selectors, arguments,
-  suggestions, command blocks, 615 values of the item components (refused in the same words, or saved the same, written,
+  suggestions, command blocks, the minecarts under each command, 615 values of the item components (refused in the same words, or saved the same, written,
   read back and sent) — and everything the player and a second one are told, hold and see, equal to what a vanilla
   1.21.4 server answered the same player (`squid-commands-traces.json`, recorded by `--vanilla`: `vanilla-server.mjs`), the
   commands' tree equal to its own; `/enchant` over the 42 enchantments and 1,384 items, their levels and each beside every

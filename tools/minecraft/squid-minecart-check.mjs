@@ -830,7 +830,7 @@ async function squidDriver(name) {
       const k = [...nbts.map(held), ...slots.map((p) => held(stage.L.getBlockEntity(p))), ...counted.map((name) => `${Object.values(serv.entities).filter((e) => e.name === name).length} ${name}`), ...(items ? [items] : [])];
       trace.push({ t: label, s: watched.map(state), e: nbts.map(entitySample), ...(packets ? { p: packets.take() } : {}), ...(k.some((v) => v) ? { k } : {}) });
     },
-    cmd: async (c) => { const r = await cmd(c); if (r?.error && !/^commands\.|No entity/.test(r.error)) errors.push(`${c}: ${r.error}`); await sleep(0); },
+    cmd: async (c) => { const r = await cmd(c); if (r?.error && !/^(commands|argument\.entity\.notfound)\./.test(r.error)) errors.push(`${c}: ${r.error}`); await sleep(0); },
     async watch(list) { watched = list; await d.sample('start'); },
     async ticks(n) { for (let i = 0; i < n; i++) { await tick(); if (packets) await sleep(10); await d.sample(trace.length); there(tracked, trace.at(-1)); } },
     async track(tag) { const e = tagged(tag); assert.ok(e, `${name}: ${tag} is there`); tracked.push({ tag, e }); await d.sample(`track ${tag}`); },
@@ -1780,6 +1780,42 @@ async function saves() {
       window.close();
       await sleep(50);
     }
+    await w.stop();
+  });
+
+  // ---- before 1.9, the number keys over every slot of a window, among stacks alike and not, full and not: a sword was lost, and
+  // the search for a place went back on the stacks' own slot numbers until the server's memory was full
+  await part('1.8.8, the number keys lose and double nothing', async () => {
+    const w = await open(path.join(scratch, 'number-keys'), '1.8.8', { savingInterval: false });
+    const { serv, bot, player } = w;
+    await stand(w);
+    const errors = [];
+    serv.on('error', (e) => errors.push(String(e)));
+    const cart = await w.summon('chest', 4.5, y, 4.5);
+    const stock = [['stone', 5], ['stone', 64], ['diamond', 10], ['iron_sword', 1], ['stick', 40], null, ['iron_sword', 1], null];
+    let moved = 0;
+    for (const every of [2, 1]) {
+      // (half of the slots free, then none in the inventory: put there before the window, which shares the player's stacks)
+      for (let i = 0; i < 63; i++) {
+        const s = i % every ? null : stock[(i >> 1) * 3 % 8] ?? (every === 1 ? ['stick', 64] : null);
+        if (i < 27) cart.slots[i] = s && w.item(...s);
+        else player.inventory.updateSlot(i - 18, s && w.item(...s));
+      }
+      await w.openCart(cart);
+      const window = player.customWindow;
+      const all = w.sums(), started = Date.now();
+      for (let i = 0; i < 400; i++) {
+        const slot = i * 20 % 63, key = (i + Math.floor(i / 63)) % 9, was = window.slots[slot];
+        bot._client.write('window_click', { windowId: player.windowId, slot, mouseButton: key, mode: 2, action: i, item: { blockId: -1 } });
+        await sleep(4);
+        if (window.slots[slot] !== was) moved++;
+        assert.deepEqual([w.sums(), errors], [all, []], `the key ${key + 1} over the slot ${slot} (click ${i})`);
+      }
+      assert.ok(Date.now() - started < 20000, 'each at once');
+      window.close();
+      await sleep(50);
+    }
+    assert.ok(moved > 200, `the keys move the stacks (${moved} times)`);
     await w.stop();
   });
 

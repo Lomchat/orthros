@@ -116,21 +116,24 @@ about the game that let the client behave as it does, no file of the game:
   server's classes read with `javap`;
 - where a rider sits on each entity type (its attachment points) and what a fall does to it (its safe distance and share of
   the damage, the vanilla data pack's tag `fall_damage_immune`), read from the 1.21.4 server's classes by
-  `tools/minecraft/riding-tables.mjs` with `DumpRidingTables.java`, checked by `lock.json` `client.ridingTables` (the same
-  dependency patch: `dist/lib/vehicles/entityTables.json`); the rules of its minecarts, rails and riding (`RailState`, the rail
+  `tools/minecraft/riding-tables.mjs` with `DumpRidingTables.java`, checked by `lock.json` `client.ridingTables` (Space
+  Squid's dependency patch in `0192-single-player-minecarts.patch`: `dist/lib/vehicles/entityTables.json`); the rules of its minecarts, rails and riding (`RailState`, the rail
   blocks, `AbstractMinecart`, `OldMinecartBehavior`, `VehicleEntity`, `Entity`'s move and riding, `DismountHelper`,
-  `ServerEntity`) are ported from that server's classes, decompiled;
+  `ServerEntity`), and of the carts that carry something (`0193-single-player-minecart-variants.patch`:
+  `AbstractMinecartContainer`, `MinecartFurnace`, `MinecartTNT`, `BaseCommandBlock`, `BaseSpawner`, `HopperBlockEntity`), are
+  ported from that server's classes, decompiled;
 - what single player's commands need of 1.21.4 (the tags of the items, blocks, entity types and enchantments, each
   item's own data components and their values, the items' rarities, the names that are an item's and not its block's), read from the
   reports and the data pack the 1.21.4 server's own generator writes by `tools/minecraft/command-tables.mjs`, checked by
-  `lock.json` `client.commandTables` (Space Squid's dependency patch: `dist/lib/commands/tables.json`); the commands' rules
+  `lock.json` `client.commandTables` (Space Squid's dependency patch in
+  `0194-single-player-commands.patch`: `dist/lib/commands/tables.json`); the commands' rules
   (`GiveCommand`, `EnchantCommand` and the others, `EntitySelectorParser`, `ItemParser`, `ComponentPredicateParser`,
   `BlockStateParser`, `CommandSourceStack`, `CommandBlockEntity`, `BaseCommandBlock`) and its codecs (`DataComponents`,
   `ItemStack`, `ComponentSerialization`, `ItemSubPredicates`, `ParticleTypes`: `dist/lib/commands/codecs.js`, written after
   what that server answers) are ported from that server's classes;
   `tools/minecraft/squid-commands-traces.json` holds what that server answered to `squid-commands-list.txt`, and its
   enchantments' items, levels and exclusions;
-- single player's jukeboxes (Space Squid's dependency patch, `dist/lib/modules/jukebox.js`): the note particle and the
+- single player's jukeboxes (Space Squid's dependency patch in `0195-single-player-jukebox-notes.patch`: `dist/lib/modules/jukebox.js`): the note particle and the
   game events of a playing song and the allays that dance to them, ported from the 1.21.4 server's classes (and 1.19.2's,
   1.19.3's and 1.19.4's, to know from which version) read with `javap`, and the music discs' lengths before 1.21 (`RecordItem`),
   read from the 1.19.4 server's;
