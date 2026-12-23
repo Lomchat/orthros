@@ -10769,7 +10769,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   it had before its cart's move, `Entity.rideTick`), mobs picked up at speed, the rider's own keys, activator rails (the rider thrown out, the shake), pistons. Placed on a rail
   by the item (half a block up on a slope, a named item's name kept, a creative player's stack kept), a dispenser or
   `/summon <entity> [<x> <y> <z>] [<nbt>]` — which puts any entity where it is asked, without the random throw it gave —;
-  hit (ten times the blow's damage, by how long since the last one; broken past 40, at once in creative), blown up, shot,
+  hit (ten times the blow's damage, by how long since the last one; broken past 40, at once in creative; pushed the way the
+  player looks by a sprinting blow or Knockback), blown up, shot,
   burnt by lava or fire, pricked by a cactus, taken by the void; its item left with its name, unless `entity_drops` is off;
   `/kill` leaves nothing.
   *Riding* (`vehicles/riding.js`), for any vehicle: the right button gets on (not while sneaking, a mob not within 60 ticks of
@@ -10780,6 +10781,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   the spectator mode, 20 ticks after a death or at the respawn if it comes before, when the cart is broken; a fall hurts the
   riders by their type — the safe distance, the share of the damage and those no fall hurts are in the same table
   (`lib/fallDamage.js`, the falls on foot too: a chicken or a cat took a player's) —; `minecart_one_cm` counts.
+  A cart gone under its rider (`/kill`, an explosion, another player's blow): the game sends nothing but the cart's end, its
+  client then sinks into the floor from the seat and `handleMovePlayer` refuses that move and sends it back; Space Squid
+  takes its players' moves, so it sends the place they got off at right after the cart's end (`riding.tellPlace`) — without
+  it a player stood stuck in the floor, or fell through one a block thick.
   *What the players are told* (`vehicles/tracker.js`: `ServerEntity`): the moves every 3 ticks in 1/4096 of a block, the
   rotation, the motion, the data (hurt time, way, damage) as they change, `set_passengers` (`attach_entity` before 1.9), the
   player who got on or off placed with its look kept; packet for packet the vanilla server's in 1.21.4. A player who joined
@@ -10806,18 +10811,19 @@ no account of the game's publisher — single player (an Orthros account's priva
   `player.vehicleInput`; `serv.entityToNbt(e)`, `serv.entityFromNbt(world, nbt)`; `serv.itemUseOnHandlers` for an item used on a
   block that is not a block itself. A kind's item is placed, dispensed and dropped, its NBT saved, by being in `kinds`.
   Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); single player's chunk
-  211.6 KB in brotli, 194.2 before (r21).
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1.5 min): 23 scenarios whose
+  211.8 KB in brotli, 194.2 before (r21).
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1.75 min): 26 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
   detector rail with lamps and a comparator, activator rails, carts colliding, three pressed together across a section's
   border, carts with a mob or a cart on them chasing each other, mobs picked up and pushed, off the rails (stone, soul sand,
-  slime, a wall, a cobweb), riders' falls (hay, slime, water, eight types of mobs), water, pistons, a junction switched, 32
+  slime, a wall, a cobweb), landings at speed on slime and past the edge of a block, riders wider than a block thrown out
+  between two walls, blows that push, riders' falls (hay, slime, water, eight types of mobs), water, pistons, a junction switched, 32
   placements among every set of neighbours and 8 up or down a block, carts placed by hand and by dispensers, broken, a cart
   ridden along a launcher, a slope and a curve with its rider's keys and the place it gets off at, and the packets of each
   tick. A player's cart is never frozen by `/tick freeze`: those two were read on the running game, 5 ticks a second. Then a
-  world left while riding and opened again, what breaks a cart and what it leaves, teleports, deaths and respawns, a horse and
+  world left while riding and opened again, what breaks a cart and what it leaves, the place its rider is told, teleports, deaths and respawns, a horse and
   a chest boat the player was saved on; and the same loop in
   1.21.6, 1.20.4, 1.16.5, 1.12.2 and 1.8.8, their packets written by each protocol (every version single player offers passed
   once). `squid-redstone-check.mjs` shares the vanilla server and the stage (`vanilla-harness.mjs`).
@@ -10827,7 +10833,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   camera on the cart; Save and Quit while riding, opened again on the cart, going on; off with Shift; the cart broken with
   the left button; no page error, no request outside the site. Again after the review's fixes, two pages, the world opened to
   LAN: the guest sees its host, a pig, an item and the cart, the host on it; the host dies on the cart, its respawn asked for
-  at once: at the spawn point, off the cart, walking, where the guest sees it.
+  at once: at the spawn point, off the cart, walking, where the guest sees it. And (2026-12-23, one page) the cart taken from
+  under its rider by `/kill`, then by TNT: standing on the floor, walking off; an empty cart sent along its rail by a
+  sprinting blow.
   With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
   server refused was counted as walked; a `piston` pushing a cart. Not done: the chest, hopper, furnace, TNT, command block
   and spawner carts (`kinds`); a cart through a Nether portal (a rider does not go through either); boats and mounts;

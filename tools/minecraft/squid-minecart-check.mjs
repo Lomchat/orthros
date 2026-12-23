@@ -4,8 +4,8 @@
 // rails, pushed, ridden, broken — the same on both servers —, each cart's place, motion, rotation and ground, each rail's
 // state read after every tick and compared with what a vanilla 1.21.4 server did (tools/minecraft/squid-minecart-traces.json,
 // recorded with --vanilla). Then what a trace does not show (extras): what the players are told, a world saved and opened
-// again while riding, mobs saved as passengers, what breaks a cart and what it leaves, a rider's fall and its respawn, a
-// vehicle that is not played kept, the older versions.
+// again while riding, mobs saved as passengers, what breaks a cart and what it leaves, the place its rider is told when it goes,
+// a rider's fall and its respawn, a vehicle that is not played kept, the older versions.
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> [--squid <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-minecart-check.mjs <client tree> --vanilla [--port 26101]   records the traces: a scratch
 //     vanilla 1.21.4 server (vanilla-harness.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick
@@ -234,6 +234,36 @@ const SCENARIOS = {
     await d.cart('f', 27.5, Y + 4, 55.5);
     await d.ticks(60);
   },
+  /** coming down with some speed: along slime (thrown back, then slowed by it), and past the edge of a slime block, a bed or a
+   * stone on the tick it lands there (each at six places a step apart: one of them does) */
+  async landings(d) {
+    await d.cmd(`fill 2 ${Y - 1} 2 12 ${Y - 1} 4 slime_block`);
+    await d.cart('a', 3.5, Y + 1, 3.5, '{Motion:[0.35d,0.0d,0.02d]}');
+    await d.cart('b', 10.5, Y, 3.5, '{Motion:[-0.3d,0.0d,0.0d]}');
+    for (const [row, block] of ['slime_block', 'red_bed', 'stone'].entries()) {
+      for (let i = 0; i < 6; i++) {
+        const x = 2 + i * 5, z = 10 + row * 4;
+        await d.cmd(`setblock ${x} ${Y + 1} ${z} ${block}`);
+        await d.cart(`${row}${i}`, x - 1.4 + i * 0.07, Y + 3.2, z + 0.5, '{Motion:[0.4d,0.0d,0.0d]}');
+      }
+    }
+    await d.ticks(40);
+    await d.cmd('kill @e[type=item]');
+  },
+  /** riders wider than a block thrown out by an activator rail between two walls: into the block beside it all the same */
+  async wideRiders(d) {
+    for (const [i, type] of ['horse', 'iron_golem', 'polar_bear', 'sniffer'].entries()) {
+      const x = 2 + i * 7, z = 30;
+      await d.cmd(`fill ${x - 1} ${Y} ${z - 2} ${x + 5} ${Y + 2} ${z - 2} glass`);
+      await d.cmd(`fill ${x - 1} ${Y} ${z + 2} ${x + 5} ${Y + 2} ${z + 2} glass`);
+      await d.cmd(`fill ${x} ${Y} ${z} ${x + 4} ${Y} ${z} rail[shape=east_west]`);
+      await d.cmd(`setblock ${x + 2} ${Y - 1} ${z} redstone_block`);
+      await d.cmd(`setblock ${x + 2} ${Y} ${z} activator_rail[shape=east_west]`);
+      await d.cart(`c${i}`, x + 0.5, ON, z + 0.5, `{Motion:[0.3d,0.0d,0.0d],Passengers:[{id:"minecraft:${type}",Health:10.0f,NoAI:1b,Tags:["r${i}"]}]}`);
+      await d.track(`r${i}`);
+    }
+    await d.ticks(20);
+  },
   /** riders falling with their cart: hurt past 3 blocks, less on hay, not on slime nor into water; then by their type (its
    * safe distance, its share, those no fall hurts) */
   async riderFalls(d) {
@@ -397,6 +427,28 @@ const SCENARIOS = {
     await d.ticks(12);
     await d.cmd('kill @e[type=item]');
   },
+  /** hits that push: a sprinting player's (once: it stops the sprint), those of an item with Knockback, each the way the
+   * player looks, away from it — on stone, on a rail */
+  async hits(d) {
+    await d.cmd('gamemode survival Testeur');
+    await d.cmd(`fill 8 ${Y} 40 20 ${Y} 40 rail[shape=east_west]`);
+    await d.cart('a', 4.5, Y, 40.5);
+    await d.cart('b', 10.5, ON, 40.5);
+    await d.cart('c', 26.5, Y, 40.5);
+    await d.ticks(12);
+    await d.attack('a', { look: [0, 20], sprint: true });
+    await d.ticks(12);
+    await d.attack('a', { look: [0, 20] });
+    await d.ticks(12);
+    await d.attack('b', { look: [-50, 20], sprint: true });
+    await d.ticks(12);
+    await d.hold('stick', 2);
+    await d.ticks(12);
+    await d.attack('c', { look: [50, 0] });
+    await d.ticks(20);
+    await d.hold('air');
+    await d.cmd('gamemode creative Testeur');
+  },
   /** ridden: got on, launched, up and down a slope, around a corner, the rider's keys on a cart at rest, sneaking off —
    * where the player ends */
   async ridden(d) {
@@ -463,6 +515,7 @@ const packetRecorder = (bot, isCart) => {
   }
   return () => { const out = got; got = []; return out; };
 };
+const startSprinting = (bot, entityId) => bot._client.write('entity_action', { entityId, actionId: 'start_sprinting', jumpBoost: 0 });
 const ENTITY_KEYS = ['Pos', 'Motion', 'Rotation'];
 /** an entity's NBT (typed) as a trace has it: a cart's place, motion, rotation, whether it is on the ground, its riders; a
  * mob's place and health (its own physics is Space Squid's) */
@@ -537,13 +590,21 @@ async function squidDriver(name) {
       assert.equal(player.vehicle, e, `${name}: the player got on (it is ${player.vehicle?.name}, at ${player.position})`);
       await d.sample('mount');
     },
-    async attack(tag, { stay } = {}) {
+    async attack(tag, { stay, look, sprint } = {}) {
       const { e } = tracked.find((t) => t.tag === tag);
       if (!stay) await player.teleport(new Vec3(e.position.x, e.position.y, e.position.z - 1.5));
       await sleep(10);
+      if (look) actions.look(...look);
+      if (sprint) startSprinting(bot, player.id);
       bot._client.write('use_entity', { target: e.id, mouse: 1, sneaking: false });
       await sleep(20);
       await d.sample(`attack ${tag}`);
+    },
+    async hold(name, knockback) {
+      const item = name === 'air' ? null : new serv.PrismarineItem(serv.mcData.itemsByName[name].id, 1);
+      if (knockback) item.enchants = [{ name: 'knockback', lvl: knockback }];
+      player.inventory.updateSlot(36, item);
+      player.heldItemSlot = 0;
     },
     async keys(inputs, look) {
       if (look) actions.look(look.yaw, look.pitch);
@@ -651,16 +712,19 @@ async function vanillaDriver(server, name, registry) {
       await until('the player got on', async () => (await nbtOf(selector)).Pos && /has the following/.test(await run('data get entity Testeur RootVehicle.Entity.id')), 3000);
       await d.sample('mount');
     },
-    async attack(tag, { stay } = {}) {
+    async attack(tag, { stay, look, sprint } = {}) {
       const { selector } = tracked.find((t) => t.tag === tag);
       const { Pos } = await nbtOf(selector);
       const [x, y, z] = Pos.value.value;
       if (!stay) await run(`tp Testeur ${x} ${y} ${z - 1.5}`);
       const target = stay ? { id: [...carts].at(-1) } : await cartSeen(x, y, z);
+      if (look) actions.look(...look);
+      if (sprint) startSprinting(bot, bot.entity.id);
       bot._client.write('use_entity', { target: target.id, mouse: 1, sneaking: false });
       await sleep(stay ? 20 : 150);
       await d.sample(`attack ${tag}`);
     },
+    async hold(name, knockback) { await d.cmd(`item replace entity Testeur hotbar.0 with ${name}${knockback ? `[enchantments={levels:{"minecraft:knockback":${knockback}}}]` : ''}`); },
     async keys(inputs, look) {
       const before = await gameTime();
       if (look) actions.look(look.yaw, look.pitch);
@@ -822,6 +886,28 @@ async function extras() {
   assert.ok(!player.vehicle && cartsNow().length === 0 && player.position.distanceTo(under) < 2, 'a cart killed leaves its rider there');
   assert.equal(itemsNear(under, 30).length, 0, '/kill leaves no item');
   await until('the client off it', () => !stage.bot.vehicle);
+  // ---- one that goes under its rider, whatever takes it: its client, off it where it sat, half a block into the floor, is told
+  // the place it got off at, after the cart's end (else it sinks, and Space Squid takes its moves)
+  const heard = [];
+  stage.bot._client.on('position', (p) => heard.push(p));
+  stage.bot._client.on('entity_destroy', () => heard.push('gone'));
+  for (const [how, end] of Object.entries({
+    'by a command': () => stage.cmd('kill @e[type=minecart]'),
+    'by an explosion': (c) => stage.serv.hurt(c, 10, { cause: 'explosion' }),
+    'just after the player got off': (c) => { stage.serv.vehicles.stopRiding(player); stage.serv.vehicles.remove(c); }
+  })) {
+    const c = await summon('{}', 5.5, Y, 10.5);
+    await remount(c);
+    await go(2);
+    await sleep(20);
+    heard.length = 0;
+    await end(c);
+    await sleep(20);
+    assert.ok(c.removed && !player.vehicle && player.position.y === Y, `a cart gone ${how}: its rider on the floor (${player.position})`);
+    const { x, y, z } = heard.at(-1) ?? {};
+    assert.ok(heard.includes('gone') && player.position.distanceTo(at(x, y, z)) < 1e-9, `and its client told so (${JSON.stringify(heard)})`);
+  }
+  clearItems();
   const other = await summon('{}', 5.5, Y, 10.5);
   await remount(other);
   player.setGameMode(3);
@@ -873,9 +959,10 @@ async function extras() {
   await player.teleport(at(12.5, Y + 12, 25));
   await sleep(40);
   await use(falling);
-  await go(40);
-  // (the last tick's move is not counted: Entity.checkFallDamage)
-  assert.equal(player.health, 12, `a fall of 12 blocks hurts the rider 8 (${player.health})`);
+  // (read as it lands: its health comes back by itself after)
+  for (let i = 0; i < 40 && player.health === 20; i++) await go();
+  // (as the cow of riderFalls from the same height)
+  assert.equal(player.health, 11, `a fall of 12 blocks hurts the rider 9 (${player.health})`);
   assert.equal(player.vehicle, falling, 'still on it');
   await stage.serv.hurt(player, 100, { cause: 'generic_kill' });
   assert.ok(player.dead, 'dead on its cart');
