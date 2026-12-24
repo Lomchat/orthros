@@ -10,7 +10,7 @@ const COMP_IDX = { x: 0, y: 1, z: 2, w: 3, r: 0, g: 1, b: 2, a: 3, s: 0, t: 1, p
 const XYZW = ['x', 'y', 'z', 'w'];
 
 const VARY_RE = /\b(v_color0|v_color1|v_fog|v_tex[0-7])\b/g;
-const LOCAL_REMOVABLE_RE = /^(?:r\d+|t\d+|oPos|oD0|oD1|oFog|oPts|oT\d+|oC0|i_s\d+_\d+|posView|nView|diffuse|specular|current|temp|tex|result|_p_v_\w+|c\d+|ci\d+|a0|aL|p0)$/;
+const LOCAL_REMOVABLE_RE = /^(?:r\d+|t\d+|oPos|oD0|oD1|oFog|oPts|oT\d+|oC0|i_s\d+_\d+|posView|nView|eye|mDiffuse|mSpecular|mAmbient|mEmissive|diffuseAcc|specAcc|ambientAcc|diffuse|specular|current|temp|tex|result|_p_v_\w+|c\d+|ci\d+|a0|aL|p0)$/;
 
 export function swizzleMask(sw) {
   let m = 0;

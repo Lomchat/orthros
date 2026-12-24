@@ -306,7 +306,7 @@ export class WebGLDevice {
     this.multiDraw = gl.getExtension('WEBGL_multi_draw');
     this.hasUbo = (gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8;
     const maxVVec = (gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) | 0) || 256;
-    this.instMaxVec4s = maxVVec >= 512 ? INST_UNIFORM_VEC4S : 96;
+    this.instMaxVec4s = maxVVec >= 256 ? INST_UNIFORM_VEC4S : 32;
     this.floatExts();
     this.uploadUnit = Math.min(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) || 32, 32) - 1; // (stages and shader samplers use units 0..15; see bindForUpload)
     this.firstVertexConvention();
@@ -327,6 +327,7 @@ export class WebGLDevice {
     this.tmpWv = new Float32Array(16); this.tmpMvp = new Float32Array(16);
     this.stats = { draws: 0, batchedDraws: 0, shadowSkips: 0, programs: 0, uploads: 0, errors: 0, vaos: 0 };
     const instF32 = new Float32Array(UBO_INST_VEC4S * 4);
+    const d0VcF32 = new Float32Array(1024), d0PcF32 = new Float32Array(256);
     this.batch = {
       kind: 0, mode: 0, d3dType: 0, idxType: 0, idxBytes: 2, n: 0,
       counts: new Int32Array(256), offsets: new Int32Array(256),
@@ -340,6 +341,8 @@ export class WebGLDevice {
       varN: 0, varStages: new Int32Array(2), varSpecKey: ['', ''], varSlab: [null, null], varProg: null,
       instN: 0, instMax: 0, instR0: 0, instK: 0, instProg: null,
       instF32, instU32: new Uint32Array(instF32.buffer),
+      progDeferred: false, d0VcF32, d0VcU32: new Uint32Array(d0VcF32.buffer), d0VcLim: 0, d0VcSrc: null,
+      d0PcF32, d0PcU32: new Uint32Array(d0PcF32.buffer), d0PcLim: 0, d0PcSrc: null,
       upBuf: new Uint8Array(262144), upBytes: 0, upVerts: 0, upStride: 0, upP: null, upL: null,
     };
     this.swAvgRender = 0; this.swLastBusy = 0; this.swShadowPeriod = 1;
@@ -1729,8 +1732,8 @@ export class WebGLDevice {
 
   /** True when shared UBOs (UboGlobal / UboFF) are active for this device. */
   get useUbo() { return this.hasUbo && globalThis.ORTHROS_GL_UBO !== 0 && !this.uniformCheck; }
-  /** True when shared shader constant UBOs (UboVC / UboPC) are active (ORTHROS_GL_UBO_CONST=0 keeps plain uniform4fv). */
-  get useUboConst() { return this.useUbo && globalThis.ORTHROS_GL_UBO_CONST !== 0; }
+  /** True when shared shader constant UBOs (UboVC / UboPC) are active (opt-in ORTHROS_GL_UBO_CONST=1; default uses dirty-range uniform4fv). */
+  get useUboConst() { return this.useUbo && globalThis.ORTHROS_GL_UBO_CONST === 1; }
   /** Allocate a dedicated per-binding UBO bound via bindBufferBase; uploads orphan via gl.bufferData(STREAM_DRAW) to avoid whole-buffer copies/stalls. */
   createDedicatedUbo(binding, bytes) {
     const gl = this.gl, buf = gl.createBuffer();
@@ -1835,6 +1838,11 @@ export class WebGLDevice {
     const k = (r0 << 5) | K;
     const map = P.instProgs ?? (P.instProgs = new Map());
     if (map.has(k)) return map.get(k);
+    // Avoid compiling one-off cold instanced shader variants until a (P, r0, K) pair repeats
+    const hits = P.instPairHits ?? (P.instPairHits = new Map());
+    const n = (hits.get(k) ?? 0) + 1;
+    hits.set(k, n);
+    if (n < 4) return null;
     const vs = P.vsSrc && P.fsSrc ? buildInstVcSources(P.vsSrc, r0, K, this.instMaxVec4s) : null;
     const rec = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|inst:${r0}+${K}`, P.attrNames) : null;
     map.set(k, rec);
@@ -1847,10 +1855,10 @@ export class WebGLDevice {
     P.instFfProg = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|instff`, P.attrNames) : null;
     return P.instFfProg;
   }
-  /** Sync standalone u_vc/u_pc on a batching variant `P_alt` from `P_orig`'s Draw-0 constant snapshot. */
+  /** Sync standalone u_vc/u_pc on a batching variant `P_alt` from `P_orig`'s Draw-0 constant snapshot, sharing P_alt.cs. */
   syncAltConsts(P_alt, P_orig, skipR0, skipK) {
     const gl = this.gl;
-    const altCs = P_alt.altCs ?? (P_alt.altCs = [null, null]);
+    const altCs = P_alt.cs ?? (P_alt.cs = [null, null]);
     for (let slot = 0; slot < 2; slot++) {
       const origC = P_orig.cs?.[slot];
       if (!origC) continue;
@@ -1861,13 +1869,17 @@ export class WebGLDevice {
       if (lim <= 0) continue;
       const srcU = origC.seen;
       const srcF = origC.seenF32 ?? (origC.seenF32 = new Float32Array(srcU.buffer, srcU.byteOffset, srcU.length));
-      let seen = altCs[slot];
-      if (!seen || seen.length !== lim) {
-        seen = altCs[slot] = new Uint32Array(lim);
+      let c = altCs[slot];
+      if (!c || c.src !== origC.src || c.seen.length < lim) {
+        const fullN = Math.min(P_alt.constLim?.[slot] ?? origC.src.length, origC.src.length);
+        const seen = new Uint32Array(fullN);
+        c = altCs[slot] = { src: origC.src, srcU: origC.srcU, seen, log: null, seq: -1 };
         gl.uniform4fv(l0, srcF, 0, lim);
         seen.set(srcU.subarray(0, lim));
         continue;
       }
+      c.log = null; c.seq = -1; // next syncConsts compares against updated c.seen
+      const seen = c.seen;
       const sLo = slot === 0 && skipK > 0 ? skipR0 * 4 : -1;
       const sHi = slot === 0 && skipK > 0 ? (skipR0 + skipK) * 4 : -1;
       let lo = 0;
@@ -1886,6 +1898,54 @@ export class WebGLDevice {
       const r0 = lo >> 2, r1 = hi >> 2;
       for (let i = r0 * 4, e = r1 * 4 + 4; i < e; i++) seen[i] = srcU[i];
       const l = r0 ? P_alt.u(NAMES[r0]) : l0;
+      if (l) gl.uniform4fv(l, srcF, r0 * 4, (r1 - r0 + 1) * 4);
+    }
+  }
+  /** Sync standalone u_vc/u_pc on `P_tgt` from a deferred Draw-0 snapshot stored on `B`, sharing P_tgt.cs. */
+  syncSnapConsts(P_tgt, B, skipR0, skipK) {
+    const gl = this.gl;
+    const altCs = P_tgt.cs ?? (P_tgt.cs = [null, null]);
+    for (let slot = 0; slot < 2; slot++) {
+      if (P_tgt.uboMask & (slot === 0 ? 8 : 16)) continue;
+      const srcU = slot === 0 ? B.d0VcU32 : B.d0PcU32;
+      const srcF = slot === 0 ? B.d0VcF32 : B.d0PcF32;
+      const devSrc = slot === 0 ? B.d0VcSrc : B.d0PcSrc;
+      const snapLim = slot === 0 ? B.d0VcLim : B.d0PcLim;
+      if (!devSrc || snapLim <= 0) continue;
+      const NAMES = slot === 0 ? U_VC : U_PC;
+      const l0 = P_tgt.u(NAMES[0]);
+      if (!l0) continue;
+      const lim = Math.min(P_tgt.constLim?.[slot] ?? snapLim, snapLim);
+      if (lim <= 0) continue;
+      let c = altCs[slot];
+      if (!c || c.src !== devSrc || c.seen.length < lim) {
+        const fullN = Math.min(P_tgt.constLim?.[slot] ?? devSrc.length, devSrc.length);
+        const seen = new Uint32Array(fullN);
+        c = altCs[slot] = { src: devSrc, srcU: new Uint32Array(devSrc.buffer, devSrc.byteOffset, devSrc.length), seen, log: null, seq: -1 };
+        gl.uniform4fv(l0, srcF, 0, lim);
+        seen.set(srcU.subarray(0, lim));
+        continue;
+      }
+      c.log = null; c.seq = -1;
+      const seen = c.seen;
+      const sLo = slot === 0 && skipK > 0 ? skipR0 * 4 : -1;
+      const sHi = slot === 0 && skipK > 0 ? (skipR0 + skipK) * 4 : -1;
+      let lo = 0;
+      while (lo < lim) {
+        if (lo === sLo) { lo = sHi; continue; }
+        if (srcU[lo] !== seen[lo]) break;
+        lo++;
+      }
+      if (lo >= lim) continue;
+      let hi = lim - 1;
+      while (hi > lo) {
+        if (hi >= sLo && hi < sHi) { hi = sLo - 1; continue; }
+        if (srcU[hi] !== seen[hi]) break;
+        hi--;
+      }
+      const r0 = lo >> 2, r1 = hi >> 2;
+      for (let i = r0 * 4, e = r1 * 4 + 4; i < e; i++) seen[i] = srcU[i];
+      const l = r0 ? P_tgt.u(NAMES[r0]) : l0;
       if (l) gl.uniform4fv(l, srcF, r0 * 4, (r1 - r0 + 1) * 4);
     }
   }
@@ -2448,7 +2508,7 @@ export class WebGLDevice {
 
   // ---------------------------------------------------------------- state application
   /** the draw's state applied to GL; `type`, `count`, `ib`: what the frame's command signature takes of the draw (sigDraw) */
-  applyState(P, info, type = 0, count = 0, ib = -1, skipVcR0 = -1, skipVcK = 0, skipFfW0 = false) {
+  applyState(P, info, type = 0, count = 0, ib = -1, skipVcR0 = -1, skipVcK = 0, skipFfW0 = false, deferProg = false) {
     const gl = this.gl, dev = this.dev;
     const tgt = this.bindTarget(), { h, flip } = tgt;
     if (tgt.fl) { tgt.shadowFrame = this.frame; tgt.shadowRendered = 1; }
@@ -2468,7 +2528,7 @@ export class WebGLDevice {
       this.glEnable(gl.SCISSOR_TEST, true);
       if (gs.scx !== sx || gs.scy !== sy || gs.scw !== sw || gs.sch !== sh) { gl.scissor(sx, sy, sw, sh); gs.scx = sx; gs.scy = sy; gs.scw = sw; gs.sch = sh; }
     } else this.glEnable(gl.SCISSOR_TEST, false);
-    if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
+    if (!deferProg && gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
     // (dbg:ORTHROS_GL_NOCACHE=1, measurement and A/B: the program's uniform caches dropped — every uniform sent again at
     // every draw, whatever GL is believed to hold)
     if (this.noStateCache) { P.v = undefined; P.cs = null; P.ibU = undefined; }
@@ -2569,7 +2629,7 @@ export class WebGLDevice {
         if (prev[o] !== a || prev[o + 1] !== b || prev[o + 2] !== c || prev[o + 3] !== d) { prev[o] = a; prev[o + 1] = b; prev[o + 2] = c; prev[o + 3] = d; gl.uniform4f(l, asFloat(a), asFloat(b), asFloat(c), asFloat(d)); }
       }
     }
-    if (pv.c !== dev.constVersion) {
+    if (!deferProg && pv.c !== dev.constVersion) {
       pv.c = dev.constVersion;
       // only the stages whose constants changed since this program last received them (the devices' vertex / pixel
       // constant versions; a device without them — a render worker's mirror — every time): an effect changing a few
@@ -2660,7 +2720,7 @@ export class WebGLDevice {
       const nearest = nearestG || (!this.f32lin && FLOAT_FORMATS.get(tex.fmt)?.bits === 32);
       const wu = au === 2 ? 2 : (au >= 3 && au <= 5) ? 3 : 1;
       const wv = av === 2 ? 2 : (av >= 3 && av <= 5) ? 3 : 1;
-      const ww = aw === 2 ? 2 : (aw >= 3 && aw <= 5) ? 3 : 1;
+      const ww = st.volume ? (aw === 2 ? 2 : (aw >= 3 && aw <= 5) ? 3 : 1) : 1;
       const magLin = mag >= 2 && !nearest ? 1 : 0;
       const minMode = nearest ? (hasMip ? 4 : 0) : hasMip ? (min >= 2 ? (effMip >= 2 ? 3 : 2) : (effMip >= 2 ? 5 : 4)) : (min >= 2 ? 1 : 0);
       const effAn = nearest ? 1 : an;
@@ -3236,7 +3296,7 @@ export class WebGLDevice {
     }
     // Branch B: SM2 vsConst-only same-mesh auto-instancing (kind 1 [n=1] -> 4 or kind 4 -> 4)
     if (((B.kind === 1 && B.n === 1) || B.kind === 4) && globalThis.ORTHROS_GL_INST !== 0
-      && this.useUbo && dev.api9 && dev.vsObj && !P.hasIbOrBump && ((P.uboMask & 8) || P.cs?.[0])
+      && this.useUbo && dev.api9 && dev.vsObj && !P.hasIbOrBump && ((P.uboMask & 8) || P.cs?.[0] || B.progDeferred)
       && dev.stateVersion === B.sv && dev.transformVersion === B.tv && dev.psConstVersion === B.psCv) {
       if (this.tryExtendInstVc(B, dev, start, vc, baseVertex)) return true;
       if (B.kind === 4) return false;
@@ -3403,32 +3463,25 @@ export class WebGLDevice {
       || B.ib.dirty || (B.vb0 && B.vb0.dirty) || start * B.idxBytes !== B.offsets[0] || vc !== B.counts[0]) return false;
     if (!this.sameBatchTex(B, dev)) return false;
     const P = B.P, useUboVc = (P.uboMask & 8) !== 0;
-    if (B.kind === 4 && B.inst0Direct && (B.instProg.uboMask & 8) === 0 && !B.instProg.u('u_vc[0]')) {
-      if (B.instN >= B.instMax) return false;
-      const base = B.instR0 * 4, len = B.instK * 4;
-      B.instF32.set(dev.vsConst.subarray(base, base + len), B.instN * len);
-      B.instN++;
-      return true;
-    }
     let origU, curU, lim;
     if (useUboVc) {
       const u = this.glCtx.uboVC;
       if (!u || u.src !== dev.vsConst) return false;
       origU = u.gpuU32; curU = u.srcU;
       lim = Math.min(P.constLim?.[0] ?? u.floats, dev.vsConst.length, u.floats);
+    } else if (B.progDeferred) {
+      if (B.d0VcSrc !== dev.vsConst) return false;
+      origU = B.d0VcU32;
+      curU = dev.vsConstU32 ?? (dev.vsConstU32 = new Uint32Array(dev.vsConst.buffer, dev.vsConst.byteOffset, dev.vsConst.length));
+      lim = B.d0VcLim;
     } else {
-      const origC = (B.kind === 4 && B.inst0Direct ? B.instProg : P).cs?.[0];
+      const origC = P.cs?.[0];
       if (!origC || origC.src !== dev.vsConst) return false;
       origU = origC.seen; curU = origC.srcU; lim = origU.length;
     }
-    // For prefInst-started kind=4 batches, Instance 0's [instR0 .. instR0+instK) lives in B.instU32[0..len),
-    // while registers outside [instR0 .. instR0+instK) match origU.
-    const inst0InBuf = B.kind === 4 && B.inst0Direct;
-    const sLo = inst0InBuf ? B.instR0 * 4 : -1, sHi = inst0InBuf ? (B.instR0 + B.instK) * 4 : -1;
     let rMin = lim, rMax = -1;
     for (let i = 0; i < lim; i++) {
-      const oVal = (i >= sLo && i < sHi) ? B.instU32[i - sLo] : origU[i];
-      if (oVal !== curU[i]) {
+      if (origU[i] !== curU[i]) {
         const r = i >> 2;
         if (r < rMin) rMin = r;
         if (r > rMax) rMax = r;
@@ -3450,10 +3503,7 @@ export class WebGLDevice {
       const base = r0 * 4, len = K * 4;
       B.instU32.set(origU.subarray(base, base + len), 0);
       B.instU32.set(curU.subarray(base, base + len), len);
-      B.kind = 4; B.instN = 2; B.instR0 = r0; B.instK = K; B.instMax = (maxInstV / K) | 0; B.instProg = P_inst; B.inst0Direct = false;
-      if (!P.usedStaticPool && (P.instHits = (P.instHits ?? 0) + 1) >= 2 && ((P.uboMask & 8) || !P_inst.u('u_vc[0]') || P.constLim?.[0] > 0)) {
-        P.prefInst = { r0, K, prog: P_inst, max: B.instMax };
-      }
+      B.kind = 4; B.instN = 2; B.instR0 = r0; B.instK = K; B.instMax = (maxInstV / K) | 0; B.instProg = P_inst;
       return true;
     }
     // Existing kind 4 batch: check if diff falls in [instR0 .. instR0 + instK) or widen up to K <= 16
@@ -3474,7 +3524,6 @@ export class WebGLDevice {
         if (tail > 0) dst.set(origU.subarray((r0 + K) * 4, (nr0 + nK) * 4), dOff + lead + oldLen);
       }
       r0 = B.instR0 = nr0; K = B.instK = nK; B.instMax = nMax; B.instProg = P_inst;
-      if (P.prefInst) P.prefInst = { r0: nr0, K: nK, prog: P_inst, max: nMax };
     }
     if (B.instN >= B.instMax) return false;
     const base = r0 * 4, len = K * 4;
@@ -3513,13 +3562,14 @@ export class WebGLDevice {
     if (this.glCtx.batchDev && this.glCtx.batchDev !== this) this.glCtx.batchDev.flushBatch();
     const B = this.batch;
     if (!B || !B.kind) return;
-    const kind = B.kind, n = B.n;
-    B.kind = 0; B.n = 0;
+    const kind = B.kind, n = B.n, deferred = B.progDeferred;
+    B.kind = 0; B.n = 0; B.progDeferred = false;
     if (this.glCtx.batchDev === this) this.glCtx.batchDev = null;
     const gl = this.gl, gs = this.gs;
     if (this.probe?.hot) this.probe.draw();
     if (kind === 1) {
       if (B.P && gs.prog !== B.P.prog) { gl.useProgram(B.P.prog); gs.prog = B.P.prog; }
+      if (deferred && B.P) this.syncSnapConsts(B.P, B, -1, 0);
       if (n === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
       else if (n > 1) this.multiDraw.multiDrawElementsWEBGL(B.mode, B.counts, 0, B.idxType, B.offsets, 0, n);
     } else if (kind === 2 && B.upBytes > 0) {
@@ -3535,7 +3585,7 @@ export class WebGLDevice {
       if (varN > 0) {
         for (let i = 0; i < count; i++) this.staticPool.ensureLayers(this, items[i].entry, items[i].l0, items[i].l1);
         if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
-        if (!(P.uboMask & 24)) this.syncAltConsts(P, B.P, -1, 0);
+        if (!(P.uboMask & 24)) { if (deferred) this.syncSnapConsts(P, B, -1, 0); else this.syncAltConsts(P, B.P, -1, 0); }
         for (let k = 0; k < varN; k++) {
           const s = B.varStages[k], arrTex = B.varSlab[k].tex;
           if (gs.tex[s] !== arrTex) {
@@ -3544,8 +3594,9 @@ export class WebGLDevice {
             gs.tex[s] = arrTex;
           }
         }
-      } else if (gs.prog !== P.prog) {
-        gl.useProgram(P.prog); gs.prog = P.prog;
+      } else {
+        if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
+        if (deferred && !(P.uboMask & 24)) this.syncSnapConsts(P, B, -1, 0);
       }
       const poolVao = this.staticPool.getVao(this, slab, P, B.L, B.s0Attrs, varN > 0);
       if (gs.vao !== poolVao.vao) { gl.bindVertexArray(poolVao.vao); gs.vao = poolVao.vao; }
@@ -3554,12 +3605,15 @@ export class WebGLDevice {
       if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
       gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
     } else if ((kind === 4 || kind === 5) && B.instN > 0) {
-      const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg, inst0Direct = B.inst0Direct;
-      B.instN = 0; B.inst0Direct = false;
+      const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg;
+      B.instN = 0;
       if (gs.prog !== P_inst.prog) { gl.useProgram(P_inst.prog); gs.prog = P_inst.prog; }
       const uInstLoc = P_inst.u('u_inst[0]');
       if (uInstLoc) gl.uniform4fv(uInstLoc, B.instF32, 0, floats);
-      if (kind === 4 && !inst0Direct && !(P_inst.uboMask & 24)) this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
+      if (kind === 4 && !(P_inst.uboMask & 24)) {
+        if (deferred) this.syncSnapConsts(P_inst, B, B.instR0, B.instK);
+        else this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
+      }
       if (instN === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
       else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
     }
@@ -3658,13 +3712,18 @@ export class WebGLDevice {
     if ((P.failed || P.building) && !this.drawable(P)) return;
     const inst = dev.freqMask ? instanceCount(dev) : -1; // (hardware instancing, d3d9-shaders.js: the instances drawn; -1 no stream frequency set)
     const singleStream0 = !info.L.layout.streams || (info.L.layout.streams.size === 1 && info.L.layout.streams.has(0));
-    const batchableList = inst < 0 && this.canBatch() && (type === PT.TRIANGLELIST || type === PT.LINELIST) && singleStream0;
-    const piVc = batchableList && globalThis.ORTHROS_GL_INST !== 0 && this.useUbo && P.prefInst ? P.prefInst : null;
-    const drawP = piVc ? piVc.prog : P;
-    this.applyState(drawP, info, type, count, ib.id, piVc ? piVc.r0 : -1, piVc ? piVc.K : 0, false);
+    const s0Peek = singleStream0 ? dev.streams[0] : null;
+    const vb0Peek = s0Peek ? this.comImpl(s0Peek.vb) : null;
+    const deferProg = inst < 0 && singleStream0 && this.canBatch()
+      && (type === PT.TRIANGLELIST || type === PT.LINELIST)
+      && dev.api9 && dev.vsObj && this.useUbo && (P.uboMask & 1) !== 0 && (P.uboMask & 2) === 0
+      && !P.hasIbOrBump && !P.usedStaticPool && P.instProgs?.size > 0
+      && !(ib.usage & 0x200) && !(vb0Peek && (vb0Peek.usage & 0x200))
+      && !this.noStateCache && !this.uniformCheck && !this.glValidate && this.dprobe === null && !this.capturing;
+    this.applyState(P, info, type, count, ib.id, -1, 0, false, deferProg);
     const short = ib.fmt === FMT.INDEX16, idxBytes = short ? 2 : 4, vc = this.vertexCount(type, count);
     let vbSlice = null, ibSlice = null;
-    if (inst < 0 && singleStream0 && !piVc) {
+    if (inst < 0 && singleStream0) {
       const s0 = dev.streams[0], vb = s0 ? this.comImpl(s0.vb) : null;
       if (vb && (vb.usage & 0x200) && numV > 0 && minIdx >= 0) {
         const str = s0.stride || info.L.layout.stride || 0, off = s0.offset ?? 0, bv = baseVertex | 0;
@@ -3677,7 +3736,7 @@ export class WebGLDevice {
         ibSlice = this.tryDynSlice(ib, 'ib', sb, sb + vc * idxBytes, sb, idxBytes);
       }
     }
-    if (!this.bindAttributes(drawP, info.L, null, baseVertex | 0, inst >= 0, vbSlice)) return;
+    if (!this.bindAttributes(P, info.L, null, baseVertex | 0, inst >= 0, vbSlice)) return;
     this.bindIndices(ibSlice ? ibSlice.buf : this.glBuffer(ib, 'ib').buf);
     if (this.capturing) {
       const st = dev.streams[0], vb = this.comImpl(st.vb), stride = st.stride || info.L.layout.stride || 0, short = ib.fmt === FMT.INDEX16;
@@ -3696,27 +3755,25 @@ export class WebGLDevice {
     if (this.probe?.hot) this.probe.draw();
     const mode = this.glMode(type), idxType = short ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
     const drawIdxOff = start * idxBytes - (ibSlice ? ibSlice.byteBias : 0);
-    if (piVc) {
-      B.kind = 4; B.mode = mode; B.d3dType = type; B.idxType = idxType; B.idxBytes = idxBytes; B.n = 1;
-      B.counts[0] = vc; B.offsets[0] = drawIdxOff;
-      B.ib = ib; B.ibPtr = dev.indices.ib;
-      const s0 = dev.streams[0]; B.vb0Ptr = s0?.vb ?? 0; B.vb0 = s0?.vb ? this.comImpl(s0.vb) : null;
-      B.vb0Off = s0?.offset ?? 0; B.vb0Stride = s0?.stride ?? 0; B.base = baseVertex | 0;
-      const u = this.glCtx.uboVC;
-      const base = piVc.r0 * 4, len = piVc.K * 4;
-      if (u && u.src === dev.vsConst) B.instU32.set(u.srcU.subarray(base, base + len), 0);
-      else B.instF32.set(dev.vsConst.subarray(base, base + len), 0);
-      B.instN = 1; B.instR0 = piVc.r0; B.instK = piVc.K; B.instMax = piVc.max; B.instProg = piVc.prog; B.inst0Direct = true;
-      this.saveBatchState(B, dev, info, P);
-      this.stats.draws++; this.frameDraws++;
-      return;
-    }
     if (!vbSlice && !ibSlice && inst < 0 && this.canBatch() && (type === PT.TRIANGLELIST || type === PT.LINELIST || type === PT.POINTLIST) && singleStream0) {
       B.kind = 1; B.mode = mode; B.d3dType = type; B.idxType = idxType; B.idxBytes = idxBytes; B.n = 1;
       B.counts[0] = vc; B.offsets[0] = drawIdxOff;
       B.ib = ib; B.ibPtr = dev.indices.ib;
       const s0 = dev.streams[0]; B.vb0Ptr = s0?.vb ?? 0; B.vb0 = s0?.vb ? this.comImpl(s0.vb) : null;
       B.vb0Off = s0?.offset ?? 0; B.vb0Stride = s0?.stride ?? 0; B.base = baseVertex | 0;
+      if (deferProg) {
+        B.progDeferred = true;
+        if (!(P.uboMask & 8)) {
+          const lim0 = Math.min(P.constLim?.[0] ?? dev.vsConst.length, dev.vsConst.length, B.d0VcF32.length);
+          B.d0VcLim = lim0; B.d0VcSrc = dev.vsConst;
+          if (lim0 > 0) B.d0VcF32.set(dev.vsConst.subarray(0, lim0), 0);
+        } else { B.d0VcLim = 0; B.d0VcSrc = null; }
+        if (!(P.uboMask & 16)) {
+          const lim1 = Math.min(P.constLim?.[1] ?? dev.psConst.length, dev.psConst.length, B.d0PcF32.length);
+          B.d0PcLim = lim1; B.d0PcSrc = dev.psConst;
+          if (lim1 > 0) B.d0PcF32.set(dev.psConst.subarray(0, lim1), 0);
+        } else { B.d0PcLim = 0; B.d0PcSrc = null; }
+      } else B.progDeferred = false;
       this.saveBatchState(B, dev, info, P);
       this.stats.draws++; this.frameDraws++;
       return;
@@ -4126,7 +4183,7 @@ function prewarmPrograms(gl, pc, built) {
     if (!ff && e.v != null && e.v !== PROGRAM_GLSL_VERSION) { pc.stale = (pc.stale ?? 0) + 1; continue; }
     if (ff) {
       pc.regenerated = (pc.regenerated ?? 0) + 1;
-      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs, globalThis.ORTHROS_GL_UBO_CONST !== 0));
+      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs, globalThis.ORTHROS_GL_UBO_CONST === 1));
       if (((gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8) && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
         ({ vs, fs } = optimizeProgramSources(vs, fs, {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,

@@ -12,7 +12,7 @@ const MAX_MERGED_IBS = 256;
 const MAX_TEX_ARR_LAYERS = 256;
 const MAX_TEX_ARR_DIM = 512;
 export const UBO_INST_VEC4S = 1024; // 16 KiB (legacy UboInst size)
-export const INST_UNIFORM_VEC4S = 192; // default-block uniform vec4 u_inst[] (zero UBO bufferSubData stalls)
+export const INST_UNIFORM_VEC4S = 64; // compact default-block uniform vec4 u_inst[] (1 KiB, low ANGLE staging copy)
 export const UBO_INST_DECL = `layout(std140) uniform UboInst { vec4 u_inst[${UBO_INST_VEC4S}]; };`;
 
 const isDxt = (f) => f === FMT.DXT1 || f === FMT.DXT2 || f === FMT.DXT3 || f === FMT.DXT4 || f === FMT.DXT5;
@@ -433,12 +433,13 @@ export class TexArrayPool {
     let list = this.slabsBySpec.get(spec.key);
     if (!list) this.slabsBySpec.set(spec.key, (list = []));
     let slab = list.length ? list[list.length - 1] : null;
+    const slabCap = Math.min(64, this.maxLayers);
     if (!slab || slab.used >= slab.cap) {
       if (list.length >= 4) return null;
       const gl = dev.gl, arrTex = gl.createTexture();
       dev.bindForUpload(gl.TEXTURE_2D_ARRAY, arrTex);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, spec.levels - 1);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, spec.levels, spec.glf, spec.w, spec.h, this.maxLayers);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, spec.levels, spec.glf, spec.w, spec.h, slabCap);
       // Verify S3TC 2D-array storage on first compressed slab (fallback to decoded RGBA8 if driver rejects it)
       if (spec.dxt && !this.s3tcChecked) {
         this.s3tcChecked = true;
@@ -448,7 +449,7 @@ export class TexArrayPool {
           return this.ensureLayer(dev, tex, surfaceToRgba);
         }
       }
-      slab = { tex: arrTex, specKey: spec.key, w: spec.w, h: spec.h, levels: spec.levels, glf: spec.glf, dxt: spec.dxt, cap: this.maxLayers, used: 0 };
+      slab = { tex: arrTex, specKey: spec.key, w: spec.w, h: spec.h, levels: spec.levels, glf: spec.glf, dxt: spec.dxt, cap: slabCap, used: 0 };
       list.push(slab);
     }
     const layer = slab.used++;
