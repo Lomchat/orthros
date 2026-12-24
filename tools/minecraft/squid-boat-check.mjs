@@ -4,7 +4,8 @@
 // and broken the same way on both servers, each one's place, motion, rotation, ground and riders read after every tick and
 // compared with what a vanilla 1.21.4 server did (tools/minecraft/squid-boat-traces.json, recorded with --vanilla). Then what a
 // trace does not show: (extras) the packets' other side, a world left aboard and opened again, what a chest boat holds never
-// lost nor doubled, a second player aboard; (versions) the older ones.
+// lost nor doubled, a second player aboard; (client) a boat driven by the client's own physics into what floats in its way, and
+// teleported under its driver; (versions) the older ones.
 //   node tools/minecraft/squid-boat-check.mjs <client tree> [--squid <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-boat-check.mjs <client tree> --vanilla [--port 27101]   records the traces: a scratch vanilla
 //     1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick at a time —
@@ -25,7 +26,7 @@ const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && ['--squid', '--only', '--port', '--versions'].includes(args[i - 1]))) ?? '.');
 const TRACES = path.join(here, 'squid-boat-traces.json');
 const scratch = `/tmp/orthros-scratch/squid-boat-check/${process.pid}`;
-const h = loadSquid(tree, { squid: arg('--squid') });
+const h = loadSquid(tree, { squid: arg('--squid'), physics: true });
 const { Vec3 } = h.req('vec3');
 const drivers = vehicleDrivers(h, { scratch });
 
@@ -358,6 +359,43 @@ const SCENARIOS = {
     await d.ticks(4);
     await d.frozen();
   },
+  /** driven into another one: pushed on its way, its place refused */
+  async against(d) {
+    await tank(d, 0, 0, 20, 12, 2);
+    await d.stand([4.5, Y + 2, 6.5]);
+    await d.live();
+    await boat(d, 'b', 8.5, Y + 1.6, 4.9);
+    await boat(d, 'a', 4.5, Y + 1.6, 4.5, '{Rotation:[-90.0f,0.0f]}');
+    await d.ticks(20);
+    await d.mount('a', { stay: true });
+    await d.ticks(2);
+    for (let i = 1; i <= 12; i++) {
+      await d.drive(4.5 + Math.min(i * 0.25, 2.62), Y + 1.52, 4.5, -90);
+      await d.ticks(1);
+    }
+    await d.drive(7.4, Y + 1.52, 4.5, -90);
+    await d.ticks(4);
+    await d.frozen();
+  },
+  /** /tp of the boat a player drives: what its client is told at once, turned or not */
+  async teleported(d) {
+    await tank(d, 0, 0, 30, 12, 2);
+    await d.stand([4.5, Y + 2, 6.5]);
+    await d.live();
+    await d.packets();
+    await boat(d, 'a', 4.5, Y + 1.6, 4.5);
+    await d.ticks(4);
+    await d.mount('a', { stay: true });
+    await d.trackPlayer();
+    await d.ticks(4);
+    await d.cmd(`tp @e[tag=a] 24.5 ${Y + 1.6} 6.5`);
+    await d.ticks(5);
+    await d.cmd(`tp @e[tag=a] 6.5 ${Y + 1.6} 6.5 100 0`);
+    await d.ticks(4);
+    await d.sneak();
+    await d.ticks(2);
+    await d.frozen();
+  },
   /** where one gets off: beside the shore, on it, against walls, under a low roof, on a slab, over the water, on a cactus */
   async dismounts(d) {
     await tank(d, 0, 0, 12, 12, 1);
@@ -421,8 +459,8 @@ const steps = (serv) => async (n = 1) => { for (let i = 0; i < n; i++) { serv.ti
 const at = (x, y, z) => new Vec3(x, y, z);
 /** a world of superflat's with a pool of still water, 3 to 13 on each side, `y` its surface */
 const POOL = 60;
-const open = async (folder, options = {}, y = POOL) => {
-  const w = await h.start(folder, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 8, 'max-players': 2, savingInterval: undefined, ...options }, (serv) => serv.stopTickInterval());
+const open = async (folder, options = {}, y = POOL, joined = {}) => {
+  const w = await h.start(folder, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 8, 'max-players': 2, savingInterval: undefined, ...options }, (serv) => serv.stopTickInterval(), joined);
   const { serv, bot, player } = w, { mcData } = serv;
   if (mcData.version['>=']('1.21.2')) playerActions(bot, Vec3);
   const warned = [];
@@ -600,6 +638,54 @@ async function extras() {
   process.stderr.write('extras: two players aboard, the driver leaving, the world closed on both; the commands\n');
 }
 
+/** The boat its driver's client moves, by the client's own physics (mineflayer's, with src/mineflayer/entityCollisions.ts), a
+ * tick of the server after each of its: it stops at a moored one and pushes it, and a cow, its moves taken, and goes
+ * through what lies on the water; /tp'ed under its driver, it stays there */
+async function client() {
+  globalThis.customEvents ??= { on() {} };
+  const { watchEntityCollisions } = h.source('mineflayer/entityCollisions.ts');
+  for (const version of ['1.21.4', '1.16.5']) {
+    const w = await open(path.join(scratch, `client${version}`), { version }, POOL, { physics: true });
+    const { serv, bot, player, mcData } = w;
+    watchEntityCollisions(bot);
+    const type = mcData.version['>=']('1.21.2') ? 'oak_boat' : 'boat';
+    await useCommand(serv, player, `fill 0 ${POOL - 2} 0 45 ${POOL - 2} 20 stone`);
+    await useCommand(serv, player, `fill 1 ${POOL - 1} 1 44 ${POOL - 1} 19 water`);
+    await player.teleport(at(5.5, POOL + 1, 9.5));
+    await sleep(300);
+    bot.physics.physicsIntervalMs = 15;
+    bot.on('physicsTick', () => { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); });
+    const mine = serv.vehicles.spawn('oak_boat', player.world, at(5.5, POOL, 9.5), { yRot: -90 });
+    const moored = serv.vehicles.spawn('oak_boat', player.world, at(12.5, POOL, 9.7));
+    const cow = serv.spawnMob(mcData.entitiesByName.cow.id, player.world, at(24.5, POOL, 9.2));
+    await useCommand(serv, player, `summon item 8.5 ${POOL} 9.5 {Item:{id:"minecraft:stone",${type === 'boat' ? 'Count:1b' : 'count:1'}}}`);
+    await bot.waitForTicks(20);
+    await w.use(mine);
+    await until(`${version}: aboard`, () => bot.vehicle?.id === mine.id);
+    let refused = 0;
+    const count = () => { refused++; };
+    bot._client.on('vehicle_move', count);
+    bot.setControlState('forward', true);
+    await until(`${version}: past both (${mine.position}, the boat ${moored.position}, the cow ${cow.position})`, () => mine.position.x > 32, 12000);
+    bot.setControlState('forward', false);
+    await bot.waitForTicks(60);
+    assert.ok(moored.position.x > 13.5, `${version}: the moored boat pushed (${moored.position})`);
+    // (a cow that swims towards it may have one refused, as in the game; with the blocks alone in its way it is each one, 130)
+    assert.ok(refused <= 5, `${version}: ${refused} moves refused`);
+    bot._client.off('vehicle_move', count);
+    for (let i = 0; i < 10; i++) {
+      const x = i % 2 ? 40.5 : 5.5;
+      await sleep(i * 1.5);
+      await useCommand(serv, player, `tp @e[type=${type},limit=1,sort=nearest] ${x} ${POOL - 0.4} 5.5`);
+      await bot.waitForTicks(6);
+      assert.ok(mine.position.distanceTo(at(x, POOL - 0.4, 5.5)) < 0.3 && bot.vehicle.position.distanceTo(mine.position) < 0.3 && player.vehicle === mine, `${version}: teleported to ${x}, there on both sides (${mine.position}, ${bot.vehicle.position})`);
+    }
+    assert.deepEqual(w.warned.filter((m) => /xception|rror/.test(m)), [], `${version}: no exception`);
+    await w.stop();
+    process.stderr.write(`client: ${version}: a boat and a cow pushed, ${refused} moves refused; teleported ten times\n`);
+  }
+}
+
 /** The versions single player offers beside 1.21.4: a boat put down by hand, afloat, driven — before 1.9 by the keys —, hit,
  * saved and read again, told as the version's packets; one with a chest from 1.19; the falls that break it before 1.21.2 */
 async function versions() {
@@ -612,7 +698,7 @@ async function versions() {
     const deserializer = createDeserializer({ state: 'play', isServer: false, version, customPackets: {}, noErrorLogging: true });
     const bad = [], told = new Set(), ids = new Set(), data = [];
     w.serv.on('newEntity', (e) => { if (e.type === 'object') ids.add(e.id); });
-    for (const name of [...CART_PACKETS, 'entity_teleport', 'attach_entity'])
+    for (const name of [...CART_PACKETS, 'attach_entity'])
       w.bot._client.on(name, (params) => {
         if (![params.entityId, params.vehicleId, ...(params.entityIds ?? [])].some((id) => ids.has(id))) return;
         told.add(name);
@@ -747,6 +833,7 @@ async function main() {
     return;
   }
   if (!only || only.includes('extras')) await extras();
+  if (!only || only.includes('client')) await client();
   if (!only || only.includes('versions')) await versions();
   const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print') });
   assert.deepEqual(failures, [], `Space Squid's boats are not the game's:\n${failures.join('\n')}`);

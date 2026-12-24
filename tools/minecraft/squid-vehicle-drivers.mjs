@@ -13,7 +13,7 @@ export const VEHICLE = /(minecart|_boat|_raft)$/;
 
 /** the packets a player gets of the carts, as text (`name {…}`), the entity ids and the UUIDs left out, the two forms of a
  * motion (the packet's, the in-memory client's) one */
-export const CART_PACKETS = ['spawn_entity', 'rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position', 'entity_velocity', 'set_passengers', 'entity_metadata', 'entity_destroy', 'entity_status'];
+export const CART_PACKETS = ['spawn_entity', 'rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position', 'entity_teleport', 'entity_velocity', 'set_passengers', 'entity_metadata', 'entity_destroy', 'entity_status'];
 export const packetRecorder = (bot, isCart) => {
   const got = [];
   /** (each cart's together, as they first came: the server goes through its entities in no order of theirs; the windows last) */
@@ -35,6 +35,8 @@ export const packetRecorder = (bot, isCart) => {
       const { entityId, entityIds, objectUUID, entityUUID, playerUUID, uuid, velocityX, velocityY, velocityZ, ...rest } = p;
       // (the metadata's order is not the game's: by index)
       if (rest.metadata) rest.metadata = [...rest.metadata].sort((a, b) => a.key - b.key).map(({ key, type, value }) => [key, type, plain(value)]);
+      // (the flags as read from their bits too)
+      if (rest.flags) rest.flags = { ...rest.flags, _value: undefined };
       add(entityId ?? entityIds[0], `${name} ${JSON.stringify(rest, Object.keys(rest).length ? undefined : null)}`);
     });
   }

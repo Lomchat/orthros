@@ -6,6 +6,8 @@
 //                                                 the installed one — its own requires answered from the installed
 //                                                 package's place —, to check a change before it is committed
 //   const { serv, bot, player, stop, join } = await h.start(worldFolder, options, before)
+//   loadSquid(tree, { physics: true }), then h.start(folder, options, before, { physics: true }): the bot moves by itself,
+//                                                 with the client's own physics; h.source(file): a module of the client's src/
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -52,17 +54,27 @@ const redirect = (installed, copy) => {
   };
 };
 
-export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
+export function loadSquid(tree, { squid, anvil, windows, chunk, physics } = {}) {
   const req = createRequire(path.join(tree, 'package.json'));
+  /** a TypeScript module and what it imports of its own package, as the client bundles them */
+  const compile = (file) => {
+    const { outputFiles: [{ text }] } = req('esbuild').buildSync({ entryPoints: [file], bundle: true, packages: 'external', platform: 'node', format: 'cjs', write: false, logLevel: 'error' });
+    const module = Object.assign(new Module(file), { filename: file, paths: Module._nodeModulePaths(path.dirname(file)) });
+    module._compile(text, file);
+    return module.exports;
+  };
   if (squid) redirect(path.dirname(req.resolve('flying-squid/package.json')), squid);
   for (const [name, copy] of Object.entries({ 'prismarine-provider-anvil': anvil, 'prismarine-windows': windows, 'prismarine-chunk': chunk })) {
     if (copy) redirect(path.dirname(createRequire(req.resolve('flying-squid/package.json')).resolve(`${name}/package.json`)), copy);
   }
-  // (the bot's physics is off: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the client
-  // bundles from its TypeScript sources — a stub answers its require)
+  // (the bot's physics is off unless asked: mineflayer's physics plugin needs @nxg-org/mineflayer-physics-util, which the
+  // client bundles from its TypeScript sources — a stub answers its require)
+  const engines = physics && compile(path.join(fs.realpathSync(path.join(tree, 'node_modules/@nxg-org/mineflayer-physics-util')), 'src/index.ts'));
   const stub = new Proxy(function () {}, { get: (t, k) => (k === '__esModule' ? false : stub), apply: () => stub, construct: () => stub });
   const load = Module._load;
-  Module._load = function (request, ...rest) { return request === '@nxg-org/mineflayer-physics-util' ? stub : load.call(this, request, ...rest); };
+  Module._load = function (request, ...rest) { return request === '@nxg-org/mineflayer-physics-util' ? engines || stub : load.call(this, request, ...rest); };
+  /** the plugins of a bot that does not move by itself */
+  const STILL = { physics: false, ...(engines ? { entity_physics: false } : {}) };
   // (as in a page: no console prompt nor exit hook of the server's own)
   globalThis.__hot_reload = true;
   globalThis.window = globalThis;
@@ -107,8 +119,8 @@ export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
     close() { setTimeout(() => this.emit('close')); }
   }
 
-  /** The local server on `worldFolder` (superflat, survival; `options` over these — `version`, VERSION's by default —; `before`: what is done to it first), and the bot joined. */
-  async function start(worldFolder, options = {}, before = () => {}) {
+  /** The local server on `worldFolder` (superflat, survival; `options` over these — `version`, VERSION's by default —; `before`: what is done to it first), and the bot joined (`physics`: moving by itself, loadSquid's too). */
+  async function start(worldFolder, options = {}, before = () => {}, { physics: moves = false } = {}) {
     window.serverDataChannel = {};
     const version = options.version ?? VERSION;
     const serv = createMCServer({
@@ -126,13 +138,13 @@ export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
     before(serv);
     // (respawn: false — the client's Auto Respawn option, off by default: mineflayer's own respawn asks by name, which Space
     // Squid answers since a LAN guest's request does too)
-    const bot = mineflayer.createBot({ username: 'Testeur', version, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+    const bot = mineflayer.createBot({ username: 'Testeur', version, connect() {}, Client: Channel, keepAlive: false, maxCatchupTicks: moves ? 1 : 0, respawn: false, plugins: moves ? {} : STILL });
     // (the game event LEVEL_CHUNKS_LOAD_START, which the client's level loading screen waits for after the login and each
     // respawn — without it, "Chargement du terrain..." stays its 30 s)
     bot.levelChunksLoadStarts = 0;
     bot._client.on('game_state_change', (p) => { if ([13, 'level_chunks_load_start'].includes(p.reason)) bot.levelChunksLoadStarts++; });
     // (the physics plugin's, which activateBlock calls: nothing to turn here)
-    bot.lookAt = bot.look = async () => {};
+    if (!moves) bot.lookAt = bot.look = async () => {};
     const supportFeature = bot.supportFeature;
     bot.supportFeature = (f) => (f === 'transactionPacketExists' ? false : supportFeature(f));
     bot.emit('inject_allowed');
@@ -153,7 +165,7 @@ export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
       const bus = {};
       serv.customGetUsername = (packet) => packet.username;
       serv._server.emit('connection', new Channel(true, version, bus));
-      const guest = mineflayer.createBot({ username, version, connect() {}, Client: class extends Channel { constructor() { super(false, version, bus); } }, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: { physics: false } });
+      const guest = mineflayer.createBot({ username, version, connect() {}, Client: class extends Channel { constructor() { super(false, version, bus); } }, keepAlive: false, maxCatchupTicks: 0, respawn: false, plugins: STILL });
       guest.lookAt = guest.look = async () => {};
       guest.emit('inject_allowed');
       guest._client.emit('connect');
@@ -164,5 +176,5 @@ export function loadSquid(tree, { squid, anvil, windows, chunk } = {}) {
   }
   // (a file of the server's own: dist/lib/<file>)
   const squidLib = createRequire(squid ? path.join(fs.realpathSync(squid), 'package.json') : req.resolve('flying-squid/package.json'));
-  return { req, lib: (file) => squidLib(`./dist/lib/${file}`), states, mineflayer, createMCServer, start };
+  return { req, source: (file) => compile(path.join(fs.realpathSync(tree), 'src', file)), lib: (file) => squidLib(`./dist/lib/${file}`), states, mineflayer, createMCServer, start };
 }
