@@ -152,12 +152,18 @@ const attachBg = (v) => {
   const coldPort = globalThis.ORTHROS_BG_WORKERS !== 1 && globalThis.ORTHROS_BG_WORKERS !== '1' ? spawnBg() : null;
   v.jit.attachBackground({ postMessage: (m) => port.postMessage(m) }, null, coldPort ? { postMessage: (m) => coldPort.postMessage(m) } : null);
   v.jit.coldTier = args.includes('--cold');
-  let regionPos = 0, regionMods = -1, modMap = null;
+  let regionPos = 0, regionMods = -1, modMap = null, lastPhaseAt = 0, lastPhaseFrames = 0, lastPhaseDraws = 0;
   const ready = [];
   const sliceEnd = v.sliceEnd.bind(v);
   v.sliceEnd = (t, o) => {
-    for (let m; (m = receiveMessageOnPort(port)); ) ready.push(m.message);
-    if (coldPort) for (let m; (m = receiveMessageOnPort(coldPort)); ) ready.unshift(m.message); // urgent cold & consolidated first
+    for (let m; (m = receiveMessageOnPort(port)); ) {
+      if (m.message?.type === 'warm-stats') { if (v.jit?.bg) v.jit.bg.warm.main = m.message.warm; continue; }
+      ready.push(m.message);
+    }
+    if (coldPort) for (let m; (m = receiveMessageOnPort(coldPort)); ) {
+      if (m.message?.type === 'warm-stats') { if (v.jit?.bg) v.jit.bg.warm.cold = m.message.warm; continue; }
+      ready.unshift(m.message); // urgent cold & consolidated first
+    }
     if (ready.length) {
       const unlimited = globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0';
       const t0 = performance.now();
@@ -167,6 +173,17 @@ const attachBg = (v) => {
       }
     }
     if (v.jit.coldQueue.length) v.jit.flushCold();
+    const now = performance.now();
+    if (now - lastPhaseAt >= 500 && v.jit?.bg) {
+      lastPhaseAt = now;
+      const d = v.d3dDevice;
+      if (!d || d.frames === 0) v.jit.bgPhase(0);
+      else {
+        const df = d.frames - lastPhaseFrames, dd = d.draws - lastPhaseDraws;
+        lastPhaseFrames = d.frames; lastPhaseDraws = d.draws;
+        v.jit.bgPhase(df > 0 && dd / df >= 120 ? 2 : 1);
+      }
+    }
     if (learnedRegions && v.proc) {
       if (regionMods !== v.proc.moduleList.length) { regionMods = v.proc.moduleList.length; modMap = new Map(v.proc.moduleList.map((x) => [x.name.toLowerCase(), x])); regionPos = 0; }
       const coldBlocked = !coldPort && v.jit.bgColdPending() > 0;
@@ -280,7 +297,7 @@ const report = (why) => {
   for (const t of vm.proc?.threads ?? []) if (t.pollIdle) { const s = t.pollIdle; console.log(`[pollidle] t${t.id}: ${s.parks} waits (${s.longParks} long), polling ended ${s.ends} times (${s.cut} right after a wait), wait overshoot ${s.over.toFixed(2)} ms, interval min ${s.ivs.length ? Math.min(...s.ivs).toFixed(2) : '-'} of [${s.ivs.map((x) => x.toFixed(1)).join(' ')}] ms, spins near the expected end ${s.near}, ends after it ${s.late} (by ${(s.lateMs / Math.max(1, s.late)).toFixed(2)} ms), streaks broken by guest work ${s.loose}, no wait for a ready thread of its priority ${s.busy ?? 0}${s.hist ? `, guest instructions between calls (log2 histogram) ${s.hist.map((n, i) => n ? `2^${i}:${n}` : '').filter(Boolean).join(' ')}` : ''}`); }
   for (const l of vm.peekReport()) console.log(l);
   // (--bg: the background translator's work — the learned regions translated ahead, as the page's "regions:" line)
-  for (const v of vm.group?.vms ?? [vm]) if (v.jit?.bg) { const b = v.jit.bg; console.log(`[bg] ${v.proc?.exe?.name ?? '?'}: ${b.sent} sent, ${b.installed} installed, ${b.rejected} dropped, ${b.covered} skipped; ${Math.round(b.bgMs)} ms there (${Math.round(b.translateMs)} translating, ${Math.round(b.compileMs)} compiling); misses here ${v.jit.stats.misses}, ${v.jit.stats.regions} regions translated here in ${Math.round(v.jit.stats.translateMs)} ms`); }
+  for (const v of vm.group?.vms ?? [vm]) if (v.jit?.bg) { const b = v.jit.bg, wm = (b.warm?.main?.warmed ?? 0) + (b.warm?.cold?.warmed ?? 0), wc = (b.warm?.main?.consol ?? 0) + (b.warm?.cold?.consol ?? 0), wms = Math.round((b.warm?.main?.ms ?? 0) + (b.warm?.cold?.ms ?? 0)); console.log(`[bg] ${v.proc?.exe?.name ?? '?'}: ${b.sent} sent, ${b.installed} installed, ${b.rejected} dropped, ${b.covered} skipped; ${Math.round(b.bgMs)} ms there (${Math.round(b.translateMs)} translating, ${Math.round(b.compileMs)} compiling${wm ? `, ${wm} warmed (${wc} consol) in ${wms} ms` : ''}); misses here ${v.jit.stats.misses}, ${v.jit.stats.regions} regions translated here in ${Math.round(v.jit.stats.translateMs)} ms`); }
   console.log(`${why}: wall ${wall.toFixed(1)} s, CPU ${cpu.toFixed(1)} s, ~${minsns.toFixed(0)} M guest instructions (${(minsns / cpu).toFixed(0)} MIPS per CPU second), ${vm.jit?.stats.regions ?? 0} regions, translation ${(vm.jit?.stats.translateMs ?? 0).toFixed(0)} ms`);
 };
 // --stall <ms>:<n>[:<from>]: the process stops <ms> ms (Atomics.wait) at one budget slice end in <n> (xorshift, seed

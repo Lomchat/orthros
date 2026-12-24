@@ -659,9 +659,11 @@ export class Jit {
    * equal the ones translated.
    */
   attachBackground(port, cache = null, coldPort = null) {
-    this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
+    const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
+    const warm = rawWarm === undefined || rawWarm === '' ? true : !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
+    this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: { main: null, cold: null } };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
-    const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() };
+    const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };
     port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: bgOpts });
     if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, cache: null, opts: bgOpts });
     if (this.heat instanceof RangeHeat) {
@@ -669,6 +671,14 @@ export class Jit {
       port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
       if (coldPort) coldPort.postMessage({ type: 'heat', pairs });
     }
+  }
+  /** Notify background workers of the current session phase (0 boot, 1 menu/load, 2 busy 3D play) for pre-warm pacing. */
+  bgPhase(phase) {
+    const bg = this.bg;
+    if (!bg || bg.phase === phase) return;
+    bg.phase = phase;
+    try { bg.port?.postMessage({ type: 'phase', phase }); } catch {}
+    try { bg.coldPort?.postMessage({ type: 'phase', phase }); } catch {}
   }
   /** Mark a background worker port dead (worker error or adoptForeground); clear its inflight batches and re-queue consolidations. */
   detachBackgroundPort(port) {
@@ -727,7 +737,7 @@ export class Jit {
     if (urgent) { bg.urgentIds.add(id); bg.coldInflight++; }
     (bg.epochOf ??= new Map()).set(id, this.abEpoch ?? 0); // (translated under the options of now: see switchOpts)
     try {
-      target.postMessage({ type: 'batch', id, items, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
+      target.postMessage({ type: 'batch', id, items, urgent, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
     } catch {
       this.detachBackgroundPort(target);
       return 0;
@@ -744,7 +754,7 @@ export class Jit {
     if (!live.length) return;
     const epoch = this.abEpoch ?? 0;
     // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
-    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, code: r.code, hints: r.code.hints }));
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints }));
     const id = bg.nextId++;
     bg.consolInflight.set(id, { live, port: target, epoch });
     try {

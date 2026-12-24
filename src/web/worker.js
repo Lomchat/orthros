@@ -559,6 +559,7 @@ function startBackground(v) {
         }
       } else if (d?.type === 'cache-error') log('warn', `translated code cache unavailable: ${d.message}`);
       else if (d?.type === 'cache-stats' && jit.bg) jit.bg.cache = d.cache;
+      else if (d?.type === 'warm-stats' && jit.bg) jit.bg.warm[w === bgColdTranslator ? 'cold' : 'main'] = d.warm;
     };
     translator.onmessage = onMsg(translator);
     translator.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) bgTranslator = null; jit.detachBackgroundPort(translator); };
@@ -967,6 +968,14 @@ function pump() {
       const per = []; for (let i = 0; i < FAST_PROF_SLOTS; i++) { if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]); u32[base + i] = 0; }
       const sites = new Map(); for (let i = 0; i < 1024; i++) { const a = u32[ring + i]; if (a) sites.set(a, (sites.get(a) ?? 0) + 1); u32[ring + i] = 0; }
       if (per.length) log('jitprof', `fast API calls per s: ${per.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}=${Math.round(n / dt)}`).join(' ')}; return sites (of the last 1024): ${[...sites].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([a, n]) => { let call = '?'; for (const len of [6, 2, 3, 5, 7, 4]) { try { const i = decode(vm.mem, a - len); if (i.next === a && OP_NAMES[i.op] === 'CALL') { call = fmtInsn(i); break; } } catch {} } return `${vm.proc.symbolize(a)} x${n} [${call}]`; }).join(', ')}`);
+    }
+    const d3d = vm.d3dDevice;
+    if (vm.jit?.bg) {
+      const df = d3d ? d3d.frames - lastFrames : 0;
+      const dd = d3d ? (d3d.draws - (vm.jit._lastDraws ?? 0)) : 0;
+      if (d3d) vm.jit._lastDraws = d3d.draws;
+      const dpf = df > 0 ? dd / df : 0;
+      vm.jit.bgPhase(!d3d || d3d.frames === 0 ? 0 : dpf >= 120 ? 2 : 1);
     }
     pumpStats.runs = pumpStats.sleeps = pumpStats.idles = pumpStats.sleepMs = pumpStats.runMs = 0;
     lastApi = vm.apiCalls; lastSlices = vm.slices; lastFrames = host.framesPresented; host.audioPeak = 0; host.audioMs = 0; host.audioFrames = 0;

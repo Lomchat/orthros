@@ -1623,6 +1623,7 @@ class Emitter {
     for (const u of units) {
       c.end(); // u.label: the unit's code follows
       if (!u.loop) { this.emitBlock(blocks[u.first], u.first + 1 < blocks.length ? blocks[u.first + 1] : null); continue; }
+      this.stats.loops = (this.stats.loops ?? 0) + 1;
       u.loopL = c.loop();
       this.emitUnits(u.children, () => this.loopPrologue(u));
       c.end(); // loop
