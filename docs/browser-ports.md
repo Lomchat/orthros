@@ -33,7 +33,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/re3/` | `lock.json` (the engine's pinned sources — Orthros' fork —, image, Emscripten ports and digests), `build.sh` (the engine from source), `patches/` (a build's own patches), `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
-| `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
+| `src/server/ports/minecraft.js`, `minecraft-land.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2; the answers sent before the land on a slow link), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
 | `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-horse-check.mjs` (single player's horses and leads against a vanilla 1.21.4 server's traces, `squid-horse-traces.json`), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-light-check.mjs` (single player's light against what a vanilla 1.21.4 server saved, `squid-light-traces.json`; the older versions, a repaired world), `light-tables.mjs` with `DumpLightTables.java` (what light does in each block state), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
@@ -5322,14 +5322,77 @@ Limits:
 - The land beyond the first 49 chunks comes later (all 329 at 85 KB/s: 28 s, 22 before; at 4 MB/s 3.9 s, 3.4 before): that is the
   part of the link left to the answers, and of the page's thread left to the picture. On arrival some answers are still up to
   0.5 s late at 85 KB/s: the pace is looked for.
-- **FC2M2 (Paper) sends no batches**, whatever the client's version, nor do servers before 1.20.2: 75 chunks a second whatever the
-  link. At 85 KB/s its answers wait 17 s on arrival (median, before and after alike) and 0.7 s in flight; at 500 KB/s, none. The
-  gateway cannot hold them back: reading the server less far ahead (24 KB instead of 4 MB) only moves the queue to the server's
-  side of the socket (one pass at 85 KB/s: 720 → 1068 ms with the old client, no gain with the new one), so its limit is left as
-  it was. Left to do: ask such a server for a shorter view first and widen it as the land comes, or pass answers before the land
-  in the gateway, which must then read each version's packets.
+- A server that sends no batches (FC2M2) is asked for nothing: the next section.
 - Not measured: the real Cloudflare, and a browser (`tools/minecraft/check-worlds.mjs --net 85 --terrain --distance 8` tells the
   answers' time, `answers`, in its THIN line).
+
+### The answers before the land, on a server that sends no batches (FC2M2)
+
+Paper sends no chunk batches, whatever the client's version, nor does the game's own server before 1.20.2: FC2M2 sends 75 chunks a
+second (`player-max-chunk-send-rate`), 473 on an arrival (2.4 MB, 97 % of it land), whatever the link carries. At 85 KB/s an action
+was answered 17 s late on arrival and 0.7 s late in flight, and after two teleports 39 s late; a vanilla 1.16.5 server even dropped
+the player ("Timed out"): its keep-alive waited behind the land.
+
+`src/server/ports/minecraft-land.js` (r25, `landValve`; the client's side is `src-patches/0219-slow-link-any-server.patch`,
+`src/mineflayer/landReceipts.ts`): the gateway holds the chunks the page has not had yet, lets all the rest through at once, and
+sends a chunk, the nearest to the player first, whenever the link takes one.
+- **What is on its way is known from the page's receipts** (text messages `got:<bytes>:<ms>`, one every 15 ms at most): the land
+  may make an answer wait about 100 ms on a full link. Late by more than 150 ms, what is allowed on its way is set to what the link
+  carried in the last second and a half; in time, it grows. A chunk goes whole: its own passage (12 KB at 85 KB/s: 140 ms) is not
+  counted as waiting. At least 6 KB may always be on their way: this first fell below nothing with such chunks, and the land stopped
+  for good. A link always full is left to empty every 10 s, for its bare round trip.
+- **The order is the server's**, but for a chunk held and what is said after it of that chunk (its blocks, light, block entities,
+  block events), which follow it. A chunk the page already has is never held, so an acknowledgement never passes a change of a block
+  the player touched. A chunk taken back (`unload_chunk`) or left behind in another world before its turn is never sent; the
+  unload itself is always passed on (after a respawn in the same world the page still has the columns it had). The first
+  9 chunks of an arrival go as they come. An entity may come before its land: the renderer shows none beyond 10 blocks before its
+  chunk is drawn, and its physics wait for it.
+- **The packets are the client's to name**: before its first byte the page tells the numbers of its version's packets
+  (`land:{…}`, made from the version's own `minecraft-data`, each one's first fields checked). No table of versions in the gateway: a
+  version whose packets are not as known has its land as it comes, as has an older client, a server that sends batches (the first
+  `chunk_batch_start`: private worlds keep `landPace`), an encrypted connection. 26.4 starts its compression with a packet of its
+  own (`apply_options`).
+
+| link, FC2M2's copy, 26.3 | an answer on arrival (10 s), median / 95 % | standing | in flight at 11 blocks/s | chunks at 1 / 5 / 20 s | 9 / 49 / all 473 chunks |
+| --- | --- | --- | --- | --- | --- |
+| 85 KB/s | 16954 / 21356 → 235 / 316 ms | 114 / 128 → 124 / 131 ms | 686 / 1343 → 237 / 316 ms | 12 / 72 / 328 → 11 / 70 / 308 | 0.74 / 3.4 / 28.3 → 0.74 / 3.5 / 30.3 s |
+| 200 KB/s | 3350 / 5331 → 229 / 263 ms | 115 / 126 → 98 / 104 ms | 130 / 574 → 133 / 270 ms | 28 / 181 / all → 26 / 176 / all | 0.50 / 1.6 / 12.2 → 0.50 / 1.7 / 12.6 s |
+| 500 KB/s | 145 / 175 → 125 / 147 ms | 124 / 126 → 133 / 137 ms | 120 / 251 → 128 / 228 ms | 42 / 334 / all → 43 / 335 / all | 0.44 / 1.1 / 6.8 → 0.40 / 1.1 / 6.8 s |
+| 4 MB/s | 115 / 121 → 126 / 135 ms | 88 / 94 → 117 / 119 ms | 102 / 146 → 101 / 135 ms | 47 / 339 / all → 42 / 337 / all | 0.36 / 1.0 / 6.8 → 0.41 / 1.1 / 6.8 s |
+
+The bench is the one above (80 ms, TLS, a 256 KB relay, 3 passes alternated, medians, the machine loaded at 23 to 79; a pass's answers move by some 30 ms with the server's tick), 2 ms of the
+page's thread a chunk added. In flight the land goes as far ahead as before (11 chunks). In simulation the answers do not drift over
+ten minutes on a full link (275 / 390 ms); a link that changes between 500 and 85 KB/s is followed.
+Heavier land (a scripted server, 75 chunks a second), received in 60 s: 8 KB chunks at 85 KB/s 4844 → 4636 KB, 12 KB 4844 → 4755; at 200
+KB/s, 8 KB 11262 → 11192, 20 KB 11404 → 11246.
+Older and newer clients on that server, 85 KB/s, one pass each, on arrival, medians: 26.4 16308 → 262 ms, 1.16.5 9177 → 265, 1.12.2
+2715 → 224 (the only one timed by one completion at a time); 26.1, 1.21.4, 1.20.4 some 17000 → 215 (before heavy chunks were
+seen to). A vanilla 1.16.5 server at 85 KB/s: dropped 2 times of 2 → 282 / 366 ms, in flight 191 / 305; at 500 KB/s and 4 MB/s as
+before (82 ms; at 500 the 95 % of an arrival goes from 87 to 246). A private 26.4 world: as before. Four teleports in a row over a 85
+KB/s link, one to the Nether, blocks changed near and far meanwhile: 17 to 39 s, and land still missing 45 s later → 0.6 s, and the 473
+chunks left are the server's (against a run at 4 MB/s, but for the grass sheep ate from one run to the next).
+The gateway's work: 0.3 ms of CPU for a second of flight.
+
+**Asking for a shorter view was tried first and left**: Paper sends a whole ring, or a row, at 75 chunks a second whatever the view.
+At 85 KB/s, one pass each: a view of 6 chunks, 8.5 s on arrival and 0.4 / 1.05 s in flight; of 4, 3.7 s and 0.24 / 0.8 s; the view
+widened ring by ring as the answers allow, 1.6 / 3.5 s on arrival, and in flight a view that falls to 3 chunks for 0.45 / 1.5 s.
+
+What else fills the link there, the land come: a player standing among 60 animals receives 5.9 KB a second (their speeds 1.8, their
+moves 2.4, heads 0.7, sounds 0.8), walking beside them 6.7 and the land's 5.9. Nothing of it is ours to spare: it is what the game's
+own client gets.
+
+FC2M2's own rate can now be raised (`player-max-chunk-send-rate`, with `player-max-chunk-load-rate` a third above; measured on a
+copy, 3 passes, not changed on the live server): at 4 MB/s 49 chunks come in 1.06, 0.55, 0.51 s and all of them in 6.9, 3.4, 2.1 s
+at 75, 150, 300 a second, and the answers at 85 KB/s stay as they are at 75. But the page's thread is then taken for 15, 23, 44 ms
+of any 50 on arrival (95 %, at 2.7 ms a chunk): 150 is the most to give. In flight it is 38 ms at any of them, before and after
+alike: Paper sends a new row of chunks at once.
+
+Limits: at 85 KB/s the far land is whole 2 s later on arrival (7 %). A teleport to land the server must read first is still
+answered 3 to 6 s late, by the server itself (the same at 4 MB/s, before and after). Up to 8 MB of land is held for a player (FC2M2 has
+2.4 to send), then the server waits, and its answers with it, as before; not in the middle of a bundle, whose end must be read for
+the land to go on. Not measured: the real Cloudflare, a browser. Tests: `tests/minecraft-land.test.js` (the world a page is
+left with against the server's, whatever is held; a link in small, with chunks heavy for it; an open bundle), `landReceipts.test.ts` (each version's packets as the gateway
+reads them).
 
 ### What flies, and who walks, between the server's updates
 
