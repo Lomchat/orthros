@@ -133,11 +133,11 @@ export const LIB_KERNELS = Object.freeze([
     k: { ...getptdK(0x7c36ff6c), cookie: 0x7c38b118 - 0x7c36ff6c, ret: 0x7c37001f - 0x7c36ff6c, gret: 0x7c3496a2 - 0x7c36ff6c },
   },
   // The DXT block encoders of D3DX linked into a program: stdcall (block out, 16 RGBA float texels, dither), reached
-  // through the surface codec's function pointer. dxt-kernels.js says what they compute; their code runs ~7 000-20 000
+  // through the surface codec's function pointer. dxt-kernels.js says what they compute; their code runs ~7 300 (DXT1, a map load's mean) and more
   // instructions a block (`n`: charged, about that)
-  dxtKernel('dxt1', ['color', 'fit', 'to565', 'from565'], { fn: 'bc1', n: 9000, quick: 0x95c8f033, hash: [0x6b100fc, 0x9803fb59] }),
-  dxtKernel('dxt3', ['color', 'fit', 'to565', 'from565'], { fn: 'bc2', n: 9500, quick: 0x5c05ec2e, hash: [0xc00ab258, 0x440df726] }),
-  dxtKernel('dxt5', ['color', 'fit', 'to565', 'from565', 'fitAlpha'], { fn: 'bc3', n: 12000, quick: 0x548227d5, hash: [0x1808ad8b, 0xdb6aa21f] }),
+  dxtKernel('dxt1', ['color', 'fit', 'to565', 'from565'], { fn: 'bc1', n: 7300, quick: 0x95c8f033, hash: [0x6b100fc, 0x9803fb59] }),
+  dxtKernel('dxt3', ['color', 'fit', 'to565', 'from565'], { fn: 'bc2', n: 7800, quick: 0x5c05ec2e, hash: [0xc00ab258, 0x440df726] }),
+  dxtKernel('dxt5', ['color', 'fit', 'to565', 'from565', 'fitAlpha'], { fn: 'bc3', n: 10000, quick: 0x548227d5, hash: [0x1808ad8b, 0xdb6aa21f] }),
 ]);
 
 /**

@@ -10,6 +10,20 @@ profile they measure the machine, build caches, choose detail levels — and ski
 RotWK: ~70 s of computation before the first frame under Orthros). A player's browser starts with an empty emulated
 profile (`C:\Users\Player`), so every new player paid it.
 
+- **What that work was: a benchmark for a processor the game does not know (found 2026-12-24).** The SAGE games choose a
+  detail level at a start without one saved; they look the processor up in a table (vendor, family, model, clock) and, when
+  it is not there, time it with BYTEmark, linked into the executable (BFME1: 0xc73da0, called from 0xb17880 when the
+  processor type is unknown): ten tests — sorts, bit fields, software floats, Fourier, an assignment problem, IDEA, Huffman,
+  a neural net, LU — each repeated for a fixed *real* time, ~50 s on any machine. Orthros' CPUID said Core 2 (family 6,
+  model 15: 2006, after their tables); it now says Pentium 4 (family 15, `src/cpu/interp.js` `defaultCpuid`), what its
+  cache descriptors (leaf 2) and its 3 GHz already said, and the benchmark does not run. A start on an empty profile, Node,
+  real clock, both identities at the same time (`?dbg=ORTHROS_CPUID=core2`: the former), to the first Direct3D frame: BFME
+  1.08 146.9 → 12.2 s (330.6 → 11.2 G guest instructions), RotWK 2.02 147.2 → 14.8 s (273.0 → 14.5 G), Age of the Ring
+  233.7 → 101.4 s (363.0 → 89.8 G: its own data, read at every start); the same detail level written, `AudioLOD` High
+  where the benchmark, slowed by the machine's load, had said Low. The seed below still saves a new player the settings'
+  other defaults; it no longer stands between them and a minute of benchmark — nor does a version without a seed, a game
+  folder of the player's own, a mod with its own settings folder. (A Node run on a profile whose `Options.ini` is not where
+  the game looks — `startbench` does not apply `profileMoves` — measured that benchmark too.)
 - **Learning.** A session whose profile was empty at start watches it. At the first click that finds files in the
   profile (the game reached a screen the player acts on, its first-launch work written), or at the first character
   typed (whatever is there then), it takes a snapshot of the profile's small files: not under `Temp`, ≤ 64 KiB each,

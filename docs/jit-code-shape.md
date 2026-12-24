@@ -1359,6 +1359,30 @@ of a run that did not reach the menu.
   loop), `_CIpow` (7.1 % of BFME II's guest bytes: math, not a string function); loops other than a single block, the
   backward copies, `loop` / `jecxz` counters.
 
+### D3DX's DXT encoders, linked into the program (2026-12-24)
+
+Until 2004 D3DX was a static library: a game's executable holds its code. BFME 1.08 compresses its map's textures while a
+skirmish loads — 3.45 million DXT1 blocks, a few DXT5 — with the block encoder of that library, x87 code running mostly
+with results cut toward zero: a V8 profile of the load (Node, 38 s) puts 84 % of it in five functions of the encoder
+(`OptimizeRGB` 42 %: the "sums-of-products fitting loop" of "x87 regions: the stack cache by use" above). Three kernels
+(`d3dx!dxt1`, `dxt3`, `dxt5`; src/cpu/jit/dxt-kernels.js) stand for the encoders the surface codec calls through its
+function pointer.
+
+- **Recognised in the program's own image** (`linked` in libkernels.js: opts.libScope does not apply). Another program links
+  the same object code at another distance from its constants, so the fingerprint leaves the absolute addresses out and
+  holds what they point at (4 bytes each, a table's whole length); the functions the encoders share are at fixed
+  distances, as in the library's object file. `tools/gen/libkernel-linked-sigs.mjs <exe> d3dx --table …` prints the
+  relocations, tables and hashes (BFME1's executable is the reference build; no other game here links this library).
+- **The same method, other arithmetic.** The steps are the library's, its two slips in the alpha fit included; the
+  arithmetic is single precision to nearest, four texels at a time, where the x87 code truncates each result to 24 bits. On
+  random texture-like blocks 85-100 % come out the same bytes, and the squared error of all of them is the library's
+  within ±0.3 % (`tests/dxt-kernels.test.js`: the library's own code run beside the kernels; eax, esp, the saved registers and
+  the x87 state exact). Unlike the other kernels these are not exact: what they make is a texture's content (as with the
+  MP3 decoder, D122).
+- **Speed**: a block 17-30 µs translated (24-bit control word), 0.4-0.7 µs alone in a loop with the kernel. BFME 1.08's map
+  load (`fixes-bfme1-load.txt`, `--bg --cold`, both arms at once, the server at load 60-80): 49.3 → 19.1 s, the emulator
+  thread's CPU 45.8 → 16.2 s.
+
 ## The four 2026-11-12 branches combined, measured against main
 
 Merged together: the slot guard's pinning (Chrome against Node), exact SMC invalidation (on), the tier-2 prototype
