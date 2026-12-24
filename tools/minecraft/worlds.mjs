@@ -424,7 +424,7 @@ async function halt(w, why, { save = true, farewell = null } = {}) {
     try { keepDifficulty(w, await rcon.command('difficulty')); } catch { /* kept */ }
     // (open to LAN: the world's own default game mode back in its level.dat — the game's LAN mode is never the world's)
     if (w.lan && w.meta.settings.gameMode !== 'hardcore') await rcon.command(`defaultgamemode ${w.meta.settings.gameMode === 'creative' ? 'creative' : 'survival'}`).catch(() => {});
-    if (farewell && w.players) await rcon.command(`kick @a ${worldText(w.language, ...farewell)}`).catch(() => {});
+    if (farewell) await rcon.command(`kick @a ${worldText(w.language, ...farewell)}`).catch(() => {});
     // (its console lost: the signal at once)
     const told = await rcon.command('stop').then(() => true, () => false);
     if (told) await exited(child, 60000);
@@ -1194,7 +1194,8 @@ control.on('error', (e) => { console.error(`control: ${e.message}`); process.exi
  * the others' players told in the chat, their worlds saved and closed NOTICE s later.
  */
 async function stopWorlds() {
-  const played = running().filter((w) => w.state === 'running' && w.players && !w.held && !w.stopping), why = 'the manager stops';
+  // (whoever just came in too: the players' count is up to 5 s old)
+  const played = running().filter((w) => w.state === 'running' && (w.players || connected(w.port)) && !w.held && !w.stopping), why = 'the manager stops';
   for (const w of running()) if (!played.includes(w)) halt(w, why);
   if (played.length) { for (const w of played) tell(w, 'restart', NOTICE); await new Promise((r) => { setTimeout(r, NOTICE * 1000); }); }
   for (const w of played) halt(w, why, { farewell: ['restarted'] });
