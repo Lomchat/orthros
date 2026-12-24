@@ -97,6 +97,7 @@ export const FRAME_ARENA_END = FRAME_ARENA_BASE + FRAME_ARENA_SIZE;
 // Persistent Resource Heap starts at 33 MiB
 export const HEAP_BASE = FRAME_ARENA_END;
 export const WASM_PAGE = 65536;
+export const MIN_PAGES = HEAP_BASE / WASM_PAGE; // 528 pages (33 MiB fixed low + Frame Arena)
 export const INITIAL_PAGES = 1536; // 96 MiB virtual (demand-paged)
 export const MAX_PAGES = 16384;    // 1 GiB max (BFME/AotR decoded textures + targets)
 

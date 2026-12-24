@@ -287,11 +287,19 @@ export function uploadVolumeLinear(mem, fmt, l, dstU32, dstWordOff) {
  * Manages textures, render targets, depth/stencil surfaces, and vertex/index buffers inside SoftArena.
  */
 export class SoftResources {
-  /** @param {import('./arena.js').SoftArena} arena @param {any} mem @param {(m: string) => void} log */
-  constructor(arena, mem, log) {
+  /**
+   * @param {import('./arena.js').SoftArena} arena
+   * @param {any} mem
+   * @param {(m: string) => void} log
+   * @param {{ waitInFlight?: () => void, flushPass?: () => void, getProtectedTexIds?: () => Set<number>|null }} [hooks]
+   */
+  constructor(arena, mem, log, hooks = {}) {
     this.arena = arena;
     this.mem = mem;
     this.log = log;
+    this.waitInFlight = hooks.waitInFlight ?? null;
+    this.flushPass = hooks.flushPass ?? null;
+    this.getProtectedTexIds = hooks.getProtectedTexIds ?? null;
     /** texture id -> SoftTexRecord */
     this.textures = new Map();
     /** surface id -> SoftTargetRecord */
@@ -300,11 +308,65 @@ export class SoftResources {
     this.depths = new Map();
     /** buffer id -> SoftBufRecord */
     this.buffers = new Map();
-    this.stats = { uploads: 0, uploadBytes: 0, texConvMs: 0, bufBytes: 0, blits: 0, readbacks: 0 };
+    this.useTick = 0;
+    this.stats = { uploads: 0, uploadBytes: 0, texConvMs: 0, bufBytes: 0, blits: 0, readbacks: 0, evictions: 0 };
     // Null 1x1 black (0,0,0,255) textures for unbound stages (2D, Cube, Volume)
+    this.nullAllocs = [];
     this.null2dPtr = this.createNullTexture(0);
     this.nullCubePtr = this.createNullTexture(1);
     this.nullVolPtr = this.createNullTexture(2);
+  }
+
+  /**
+   * Allocate `bytes` from SoftArena persistent heap, evicting LRU guest-backed non-RT textures
+   * when the heap approaches its maximum size so long sessions never crash on OOM.
+   */
+  mallocOrEvict(bytes, protectIds = null) {
+    let ptr = this.arena.malloc(bytes);
+    if (ptr) return ptr;
+
+    const tryEvict = (extraProtect) => {
+      const cands = [];
+      for (const rec of this.textures.values()) {
+        if (protectIds?.has(rec.id) || extraProtect?.has(rec.id)) continue;
+        const r = rec.res;
+        if (!r || (r.usage & 1)) continue; // never evict render-target textures
+        const surfs = r.faces ? r.faces.flat() : (r.levels ?? []);
+        let canReload = surfs.length > 0;
+        for (let i = 0; i < surfs.length; i++) {
+          if (this.targets.has(surfs[i].id) || !surfs[i].mem) { canReload = false; break; }
+        }
+        if (canReload) cands.push(rec);
+      }
+      if (!cands.length) return 0;
+      cands.sort((a, b) => a.lastUsed - b.lastUsed);
+      this.waitInFlight?.();
+      for (let i = 0; i < cands.length; i++) {
+        const rec = cands[i];
+        const r = rec.res;
+        for (const la of rec.levels) this.arena.free(la.ptr, la.bytes);
+        this.arena.free(rec.descPtr, TEX_DESC_BYTES);
+        this.textures.delete(rec.id);
+        r.levelsClean = false;
+        const surfs = r.faces ? r.faces.flat() : (r.levels ?? []);
+        for (let j = 0; j < surfs.length; j++) { surfs[j].uploaded = false; surfs[j].dirty = true; }
+        this.stats.evictions++;
+        ptr = this.arena.malloc(bytes);
+        if (ptr) return ptr;
+      }
+      return 0;
+    };
+
+    ptr = tryEvict(this.getProtectedTexIds?.());
+    if (ptr) return ptr;
+    if (this.flushPass) {
+      this.flushPass();
+      ptr = this.arena.malloc(bytes);
+      if (ptr) return ptr;
+      ptr = tryEvict(null);
+      if (ptr) return ptr;
+    }
+    return 0;
   }
 
   createNullTexture(kind) {
@@ -312,6 +374,7 @@ export class SoftResources {
     const descPtr = A.malloc(TEX_DESC_BYTES);
     const dataBytes = kind === 1 ? 6 * 64 : 64;
     const dataPtr = A.malloc(dataBytes);
+    this.nullAllocs.push({ descPtr, dataPtr, dataBytes });
     A.views();
     A.u8.fill(0, descPtr, descPtr + TEX_DESC_BYTES);
     // (0, 0, 0, 255) black with opaque alpha (matches WebGLDevice.bindNullTexture)
@@ -334,16 +397,19 @@ export class SoftResources {
   }
 
   /** Ensure a mirror/D3D texture `t` is allocated and up to date in WASM memory. Returns SoftTexRecord. */
-  ensureTexture(t) {
+  ensureTexture(t, protectIds = null) {
     let rec = this.textures.get(t.id);
-    if (rec && t.levelsClean === true) return rec;
+    if (rec) {
+      rec.lastUsed = ++this.useTick;
+      if (t.levelsClean === true) return rec;
+    }
     const A = this.arena;
     const isCube = !!t.faces, isVol = !!t.depth;
     const tf = d3dToTexFmt(t.fmt, isVol);
     const levels = isCube ? t.faces[0] : t.levels;
     const nLevels = Math.min(TEX_DESC_MAX_LEVELS, levels.length);
     if (!rec) {
-      const descPtr = A.malloc(TEX_DESC_BYTES);
+      const descPtr = this.mallocOrEvict(TEX_DESC_BYTES, protectIds);
       if (!descPtr) throw new Error('SoftArena OOM allocating texture descriptor');
       const w0Raw = Math.max(1, levels[0].width), h0Raw = Math.max(1, levels[0].height);
       const po2 = (w0Raw & (w0Raw - 1)) === 0 && (h0Raw & (h0Raw - 1)) === 0 ? 1 : 0;
@@ -356,8 +422,12 @@ export class SoftResources {
         const padW = useWrapPad ? w + 1 : w, padH = useWrapPad ? h + 1 : h;
         const perFace = isVol ? w * h * d * 4 : useWrapPad ? padW * padH * 4 : tiledLevelBytes(w, h, tf);
         const total = isCube ? perFace * 6 : perFace;
-        const ptr = A.malloc(total);
-        if (!ptr) throw new Error(`SoftArena OOM allocating texture #${t.id} level ${i} (${total} B)`);
+        const ptr = this.mallocOrEvict(total, protectIds);
+        if (!ptr) {
+          for (let j = 0; j < levelAllocs.length; j++) A.free(levelAllocs[j].ptr, levelAllocs[j].bytes);
+          A.free(descPtr, TEX_DESC_BYTES);
+          throw new Error(`SoftArena OOM allocating texture #${t.id} level ${i} (${total} B)`);
+        }
         A.views();
         if (tf === TEX_FMT.RGBA8_T4 || tf === TEX_FMT.RGBA8_LIN_3D) {
           A.u8.fill(0, ptr, ptr + total);
@@ -391,7 +461,7 @@ export class SoftResources {
         f32[li + 4] = la.w * 256.0; f32[li + 5] = la.h * 256.0;
         i32[li + 6] = pShift; i32[li + 7] = meta;
       }
-      rec = { id: t.id, res: t, descPtr, tf, isCube, isVol, levels: levelAllocs, ch: texChannels(t.fmt) };
+      rec = { id: t.id, res: t, descPtr, tf, isCube, isVol, levels: levelAllocs, ch: texChannels(t.fmt), lastUsed: ++this.useTick };
       this.textures.set(t.id, rec);
     }
 
@@ -486,7 +556,7 @@ export class SoftResources {
         const tf = d3dToTexFmt(rt.fmt, false);
         fmt = texFmtToRtFmt(tf); stride = Math.max(1, (w + 3) >> 2); bytes = tiledLevelBytes(w, h, tf);
       }
-      const ptr = A.malloc(bytes);
+      const ptr = this.mallocOrEvict(bytes);
       if (!ptr) throw new Error(`SoftArena OOM allocating render target #${rt.id} (${w}x${h})`);
       A.views(); A.u8.fill(0, ptr, ptr + bytes);
       rec = { id: rt.id, surf: rt, w, h, back: !!isBack, ownedMem: true, tex: null, ptr, bytes, fmt, stride, ch: fl ? fl.ch : 4 };
@@ -504,8 +574,13 @@ export class SoftResources {
     const A = this.arena, w = Math.max(1, ds.width), h = Math.max(1, ds.height);
     const hasStencil = STENCIL_FORMATS.has(ds.fmt);
     const dBytes = w * h * 4, sBytes = hasStencil ? w * h : 0;
-    const dPtr = A.malloc(dBytes), sPtr = hasStencil ? A.malloc(sBytes) : 0;
-    if (!dPtr || (hasStencil && !sPtr)) throw new Error(`SoftArena OOM allocating depth #${ds.id} (${w}x${h})`);
+    const dPtr = this.mallocOrEvict(dBytes);
+    if (!dPtr) throw new Error(`SoftArena OOM allocating depth #${ds.id} (${w}x${h})`);
+    const sPtr = hasStencil ? this.mallocOrEvict(sBytes) : 0;
+    if (hasStencil && !sPtr) {
+      A.free(dPtr, dBytes);
+      throw new Error(`SoftArena OOM allocating stencil #${ds.id} (${w}x${h})`);
+    }
     A.views();
     A.f32.fill(1.0, dPtr >> 2, (dPtr + dBytes) >> 2);
     if (sPtr) A.u8.fill(0, sPtr, sPtr + sBytes);
@@ -519,9 +594,9 @@ export class SoftResources {
     let rec = this.buffers.get(b.id);
     const A = this.arena;
     if (!rec || rec.len < b.length) {
-      if (rec) A.free(rec.ptr, rec.len);
+      if (rec) { A.free(rec.ptr, rec.len); this.buffers.delete(b.id); }
       const len = Math.max(64, b.length);
-      const ptr = A.malloc(len);
+      const ptr = this.mallocOrEvict(len);
       if (!ptr) throw new Error(`SoftArena OOM allocating buffer #${b.id} (${len} B)`);
       rec = { id: b.id, ptr, len };
       this.buffers.set(b.id, rec);
@@ -586,6 +661,11 @@ export class SoftResources {
       this.arena.free(t.descPtr, TEX_DESC_BYTES);
     }
     this.textures.clear();
+    for (const n of this.nullAllocs) {
+      this.arena.free(n.dataPtr, n.dataBytes);
+      this.arena.free(n.descPtr, TEX_DESC_BYTES);
+    }
+    this.nullAllocs.length = 0;
   }
 
   /** Read one pixel (r,g,b,a in 0..255 or float) from a target record at (x, y). */

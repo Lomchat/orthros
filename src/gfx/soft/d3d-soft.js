@@ -5,7 +5,7 @@
 import { FMT, FLOAT_FORMATS, surfacePitch, texChannels } from '../../win32/d3d8.js';
 import { fvfLayout, declLayout, RS, TSS, TOP, TS_WORLD, TS_VIEW, TS_PROJECTION, TS_TEXTURE0, MAX_STAGES, MAX_LIGHTS } from '../d3d8-shaders.js';
 import { instanceCount, streamDivisor } from '../d3d9-shaders.js';
-import { SoftArena, PASS, RT_FMT, TILE_SHIFT, LUT_GAMMA } from './arena.js';
+import { SoftArena, PASS, RT_FMT, TILE_SHIFT, LUT_GAMMA, MIN_PAGES } from './arena.js';
 import { SoftResources, isDxt } from './textures.js';
 import { compileFFVertexShader, compileShaderVertexShader, OUT_VERT_BYTES, FFU, SHU } from './compiler-vs.js';
 import { buildGeometryModule, DRAW_PS, SP } from './geometry.js';
@@ -103,7 +103,20 @@ export class SoftDevice {
     this.canvas = opts.canvas ?? null;
     this.ctx2d = opts.ctx2d ?? null;
     this.log = opts.log ?? (() => {});
-    this.res = new SoftResources(arena, this.mem, this.log);
+    this.owner = opts.owner ?? { open: null, inFlight: null };
+    this.devices = opts.devices ?? null;
+    this.res = new SoftResources(arena, this.mem, this.log, {
+      waitInFlight: () => this.waitInFlight(),
+      flushPass: () => this.flushPass(false, true),
+      getProtectedTexIds: () => {
+        if (!this.pass.usedTextures.size && !this.inFlightTextures.size) return null;
+        if (!this.inFlightTextures.size) return this.pass.usedTextures;
+        if (!this.pass.usedTextures.size) return this.inFlightTextures;
+        const s = new Set(this.pass.usedTextures);
+        for (const id of this.inFlightTextures) s.add(id);
+        return s;
+      },
+    });
     this.stats = {
       draws: 0, tris: 0, passes: 0, programs: 0, vsCompiled: 0, psCompiled: 0,
       compileMs: 0, frontendMs: 0, rasterMs: 0, presentMs: 0,
@@ -173,6 +186,7 @@ export class SoftDevice {
     this.lastResolvedSig = '';
     this.lastResolvedInfo = null;
     this.inFlightTextures = new Set();
+    this._drawProtect = new Set();
     this.warned = new Set();
     this.objIds = new WeakMap();
     this.nextObjId = 1;
@@ -185,6 +199,8 @@ export class SoftDevice {
     const t0 = performance.now();
     this.pool.waitPass();
     this.inFlightTextures.clear();
+    if (this.owner.inFlight && this.owner.inFlight !== this) this.owner.inFlight.inFlightTextures.clear();
+    this.owner.inFlight = null;
     this.stats.rasterMs += performance.now() - t0;
   }
 
@@ -196,10 +212,10 @@ export class SoftDevice {
   }
 
   // ---- Replayer.attach() wraps prototype glTexture / glBuffer for shared fence acks!
-  glTexture(t) {
+  glTexture(t, protectIds = null) {
     if (t.texJob) t.settleJobs();
     if (this.pool.passInFlight && t.levelsClean !== true && this.inFlightTextures.has(t.id)) this.waitInFlight();
-    return this.res.ensureTexture(t);
+    return this.res.ensureTexture(t, protectIds);
   }
   glBuffer(b, kind) { void kind; return this.res.ensureBuffer(b); }
 
@@ -229,19 +245,26 @@ export class SoftDevice {
   }
 
   ensureScratch(holder, bytes) {
-    if (holder.len >= bytes) return holder.ptr;
-    if (holder.ptr) this.arena.free(holder.ptr, holder.len);
+    if (holder.len >= bytes && holder.ptr) return holder.ptr;
+    if (holder.ptr) {
+      this.arena.free(holder.ptr, holder.len);
+      holder.ptr = 0;
+      holder.len = 0;
+    }
     const sz = Math.max(4096, (bytes + 4095) & ~4095);
-    holder.ptr = this.arena.malloc(sz);
+    const ptr = this.res.mallocOrEvict(sz);
+    if (!ptr) throw new Error(`SoftArena OOM allocating scratch (${sz} B)`);
+    holder.ptr = ptr;
     holder.len = sz;
-    if (!holder.ptr) throw new Error(`SoftArena OOM allocating scratch (${sz} B)`);
-    return holder.ptr;
+    return ptr;
   }
 
   // ================================================================
   // Deferred Tile Render Pass Management
   // ================================================================
   beginPass(target, depth) {
+    if (this.owner.open && this.owner.open !== this) this.owner.open.flushPass(false, true);
+    if (this.owner.inFlight && this.owner.inFlight !== this) this.owner.inFlight.waitInFlight();
     const P = this.pass;
     if (P.open && P.target === target && P.depth === depth) return;
     if (P.open) this.flushPass();
@@ -259,6 +282,7 @@ export class SoftDevice {
     A.u8.fill(0, tileActivePtr, tileActivePtr + totalTiles);
 
     P.open = true;
+    this.owner.open = this;
     P.target = target;
     P.depth = depth;
     P.tileCols = tileCols;
@@ -283,6 +307,7 @@ export class SoftDevice {
     const P = this.pass;
     if (!P.open) { if (sync) this.waitInFlight(); return; }
     P.open = false;
+    if (this.owner.open === this) this.owner.open = null;
     if (!P.hasDraws && !P.clearFlags && !applyGamma) { if (sync) this.waitInFlight(); return; }
 
     // Wait for any previous in-flight pass BEFORE overwriting PASS.* header or reusing target/depth!
@@ -328,7 +353,9 @@ export class SoftDevice {
       const tmp = this.inFlightTextures;
       this.inFlightTextures = P.usedTextures;
       P.usedTextures = tmp;
+      this.owner.inFlight = this;
       this.pool.dispatchPassAsync();
+      if (!this.pool.passInFlight) { this.owner.inFlight = null; this.inFlightTextures.clear(); }
       this.arena.swapFrameSlot();
     } else {
       this.pool.dispatchPass();
@@ -683,7 +710,8 @@ export class SoftDevice {
       }, this.arena.shared, this.log);
       const pipeIdx = this.pool.registerPipeline(compiled.bytes);
       const vo = compiled.analysis.varOffs;
-      const varOffsPtr = vo.length ? this.arena.malloc(vo.length * 4) : 0;
+      const varOffsPtr = vo.length ? this.res.mallocOrEvict(vo.length * 4) : 0;
+      if (vo.length && !varOffsPtr) throw new Error('SoftArena OOM allocating pipeline varOffs');
       if (varOffsPtr) {
         this.arena.views();
         for (let i = 0; i < vo.length; i++) this.arena.i32[(varOffsPtr >> 2) + i] = vo[i];
@@ -787,6 +815,13 @@ export class SoftDevice {
     const usedMask = an.usedSamplers ?? 0xffff;
     const stageDescs = this._stageDescs;
     // Check ONLY actually-used sampler stages for texture hazards & uploads!
+    const prot = this._drawProtect;
+    prot.clear();
+    for (let m = usedMask; m; m &= m - 1) {
+      const i = 31 - Math.clz32(m & -m);
+      const st = i < info.stageCount ? info.stages[i] : null;
+      if (st?.bound && st.tex) prot.add(st.tex.id);
+    }
     for (let m = usedMask; m; m &= m - 1) {
       const i = 31 - Math.clz32(m & -m);
       const st = i < info.stageCount ? info.stages[i] : null;
@@ -797,7 +832,7 @@ export class SoftDevice {
       } else if (this.pass.open && tex.levelsClean !== true && this.pass.usedTextures.has(tex.id)) {
         this.flushPass();
       }
-      stageDescs[i] = this.glTexture(tex);
+      stageDescs[i] = this.glTexture(tex, prot);
     }
 
     // Re-open pass if texture hazard flushed it
@@ -1245,6 +1280,9 @@ export class SoftDevice {
 
   destroy() {
     this.flushPass(false, true, 3);
+    this.devices?.delete(this);
+    if (this.owner.open === this) this.owner.open = null;
+    if (this.owner.inFlight === this) this.owner.inFlight = null;
     this.res.destroyAll();
     this.arena.free(this.scratchStreamPtrs, 128);
     this.arena.free(this.scratchStreamStrides, 128);
@@ -1408,21 +1446,24 @@ export class SoftDevice {
 export async function createSoftBackend(canvas, log = () => {}, dump = null, opts = {}) {
   const ctx2d = canvas ? canvas.getContext('2d', { alpha: false }) : null;
   if (canvas && !ctx2d) { log('d3d-soft: 2D canvas context unavailable'); return null; }
-  const arena = new SoftArena({ shared: opts.shared });
+  const arena = new SoftArena({ shared: opts.shared, initialPages: opts.initialPages, maxPages: opts.maxPages });
   const threads = opts.threads ?? defaultSoftThreads();
-  const pool = new TilePool(arena, { threads, log });
+  const pool = new TilePool(arena, { threads, log, waitTimeoutMs: opts.waitTimeoutMs });
   await pool.start();
   const geomMod = new WebAssembly.Module(buildGeometryModule(arena.shared));
   const geomInst = new WebAssembly.Instance(geomMod, { env: { mem: arena.memory } });
   const rendererName = `Orthros Soft (WASM SIMD, ${pool.threads} thread${pool.threads > 1 ? 's' : ''})`;
   log(`d3d-soft: ready (${rendererName}, shared=${arena.shared})`);
   const vsCache = new Map(), psCache = new Map();
-  const programCache = { queue: [], ready: new Map(), learned: [], used: [], started: 0, pending: 0, hits: 0, parallel: false, devices: new Set() };
+  const devices = new Set();
+  const owner = { open: null, inFlight: null };
+  const programCache = { queue: [], ready: new Map(), learned: [], used: [], started: 0, pending: 0, hits: 0, parallel: false, devices };
   const backend = {
     isSoft: true,
     arena,
     pool,
     device: null,
+    devices,
     programCache,
     renderer: rendererName,
     gl: null,
@@ -1430,12 +1471,17 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
     afterSlice() {},
     beforeSlice() {},
     wake() {},
-    finish() { this.device?.flushPass(false, true); pool.waitPass(); },
+    finish() {
+      for (const d of devices) d.flushPass(false, true);
+      pool.waitPass();
+    },
     createDevice(dev) {
-      return (this.device = new SoftDevice(arena, pool, geomInst.exports, dev, { canvas, ctx2d, log, dump, vsCache, psCache }));
+      const d = new SoftDevice(arena, pool, geomInst.exports, dev, { canvas, ctx2d, log, dump, vsCache, psCache, owner, devices });
+      devices.add(d);
+      return (this.device = d);
     },
     destroy() {
-      this.device?.destroy();
+      for (const d of [...devices]) d.destroy();
       for (const r of psCache.values()) if (r.varOffsPtr) arena.free(r.varOffsPtr, r.varOffs.length * 4);
       vsCache.clear(); psCache.clear();
       pool.destroy();

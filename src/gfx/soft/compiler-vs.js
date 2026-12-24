@@ -4,7 +4,7 @@
 // and programmable SM 1.x / 2.x / 3.0 vertex shader bytecode into 4-vertex-wide SoA f32x4 WASM
 // batch functions.
 import { ModuleBuilder, SoftCode, T, addLog2Func, addExp2Func, addPowFunc, addSinFunc, addCosFunc } from './wasm-ext.js';
-import { INITIAL_PAGES, MAX_PAGES } from './arena.js';
+import { MIN_PAGES, MAX_PAGES } from './arena.js';
 import { semName } from '../d3d9-shaders.js';
 
 /** Output vertex struct size in bytes (12 vec4s: oPos, oD0, oD1, oFog/oPts, oT0..oT7). */
@@ -276,7 +276,7 @@ function emitNorm3(c, v, tmp) {
  */
 function buildVsBatchModule(shared, emitSetup) {
   const mod = new ModuleBuilder();
-  mod.importMemory('env', 'mem', INITIAL_PAGES, MAX_PAGES, shared);
+  mod.importMemory('env', 'mem', MIN_PAGES, MAX_PAGES, shared);
   const fnLog2 = addLog2Func(mod);
   const fnExp2 = addExp2Func(mod);
   const fnPow = addPowFunc(mod, fnLog2, fnExp2);

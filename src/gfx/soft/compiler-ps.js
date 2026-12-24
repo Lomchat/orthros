@@ -11,7 +11,7 @@
 //  - Fast i8x16/i16x8 SIMD hot blends (incl. ONE/INV_SRC_COLOR screen blend!) + full generic D3D8/9 blend
 import { ModuleBuilder, SoftCode, T, addLog2Func, addExp2Func, addPowFunc, addSinFunc, addCosFunc } from './wasm-ext.js';
 import {
-  INITIAL_PAGES, MAX_PAGES, RT_FMT, LUT_LIN_TO_SRGB,
+  MIN_PAGES, MAX_PAGES, RT_FMT, LUT_LIN_TO_SRGB,
   TILE_COLOR_OFF, TILE_DEPTH_OFF, TILE_STENCIL_OFF, TILE_HIZ_MAX_OFF, TILE_HIZ_MIN_OFF, TILE_ZMINMAX_OFF,
 } from './arena.js';
 import { TOP, TA, MAX_STAGES } from '../d3d8-shaders.js';
@@ -679,7 +679,7 @@ export function compilePsPipeline(desc, shared, log = null) {
   const { varOffs, varIndex, varUses, depthStencilOnly, intFF, intSM, usesPair, usesPcf4, writesODepth, usesTexKill, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath } = analysis;
 
   const mod = new ModuleBuilder();
-  mod.importMemory('env', 'mem', INITIAL_PAGES, MAX_PAGES, shared);
+  mod.importMemory('env', 'mem', MIN_PAGES, MAX_PAGES, shared);
 
   let fnLog2 = -1, fnExp2 = -1, fnPow = -1, fnSin = -1, fnCos = -1;
   if (usesMath) {

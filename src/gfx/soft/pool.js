@@ -39,6 +39,27 @@ export class TilePool {
     this.pending = [];    // { pipeIdx, mod, bytes } not yet synced to helpers
     this.started = false;
     this.passInFlight = false;
+    this.degraded = false;
+    this.destroyed = false;
+    this.waitTimeoutMs = opts.waitTimeoutMs ?? 5000;
+  }
+
+  /** Degrade gracefully to single-threaded mode if any helper worker dies or stalls. */
+  onHelperFailed(reason) {
+    if (this.degraded || this.destroyed) return;
+    this.degraded = true;
+    this.log(`d3d-soft: helper worker failed (${reason}), falling back to single-threaded`);
+    const old = this.helpers.splice(0);
+    this.pending.length = 0;
+    this.threads = 1;
+    const A = this.arena; A.views();
+    Atomics.store(A.i32, CTL.NUM_WORKERS, 1);
+    Atomics.store(A.i32, CTL.PHASE, 2);
+    Atomics.add(A.i32, CTL.JOB_SEQ, 1);
+    Atomics.notify(A.i32, CTL.JOB_SEQ);
+    for (const w of old) {
+      try { w.terminate?.(); } catch { /* ignore */ }
+    }
   }
 
   packModules(list) {
@@ -72,15 +93,30 @@ export class TilePool {
 
     if (IS_NODE) {
       const { Worker } = await import('node:worker_threads');
-      for (let i = 1; i <= nHelpers; i++) {
-        const w = new Worker(workerUrl);
-        this.helpers.push(w);
-        readyPromises.push(new Promise((resolve, reject) => {
-          const onMsg = (m) => { if (m?.type === 'ready') { w.off('message', onMsg); resolve(); } };
-          w.on('message', onMsg);
-          w.on('error', reject);
-        }));
-        this.postInit(w, i);
+      try {
+        for (let i = 1; i <= nHelpers; i++) {
+          const w = new Worker(workerUrl);
+          this.helpers.push(w);
+          readyPromises.push(new Promise((resolve, reject) => {
+            let settled = false;
+            const onMsg = (m) => {
+              if (m?.type === 'ready' && !settled) { settled = true; w.off('message', onMsg); resolve(); }
+            };
+            w.on('message', onMsg);
+            w.on('error', (err) => {
+              if (!settled) { settled = true; reject(err); }
+              else this.onHelperFailed(err?.message || 'worker error');
+            });
+            w.on('exit', (code) => {
+              if (!settled) { settled = true; reject(new Error(`helper exited during init (${code})`)); }
+              else if (!this.destroyed) this.onHelperFailed(`worker exited (${code})`);
+            });
+          }));
+          this.postInit(w, i);
+        }
+        await Promise.all(readyPromises);
+      } catch (err) {
+        this.onHelperFailed(err?.message || 'startup error');
       }
     } else if (typeof Worker !== 'undefined') {
       try {
@@ -88,25 +124,32 @@ export class TilePool {
           const w = new Worker(workerUrl, { type: 'module' });
           this.helpers.push(w);
           readyPromises.push(new Promise((resolve, reject) => {
-            const onMsg = (e) => { if (e.data?.type === 'ready') { w.removeEventListener('message', onMsg); resolve(); } };
+            let settled = false;
+            const onMsg = (e) => {
+              if (e.data?.type === 'ready' && !settled) { settled = true; w.removeEventListener('message', onMsg); resolve(); }
+            };
             w.addEventListener('message', onMsg);
-            w.addEventListener('error', reject);
+            w.addEventListener('error', (e) => {
+              const msg = e?.message || 'worker error';
+              if (!settled) { settled = true; reject(new Error(msg)); }
+              else this.onHelperFailed(msg);
+            });
+            w.addEventListener('messageerror', () => {
+              if (!settled) { settled = true; reject(new Error('worker messageerror')); }
+              else this.onHelperFailed('worker messageerror');
+            });
           }));
           this.postInit(w, i);
         }
+        await Promise.all(readyPromises);
       } catch (err) {
         this.log(`d3d-soft: helper workers unavailable (${err.message}), running single-threaded`);
-        for (const w of this.helpers) try { w.terminate(); } catch {}
-        this.helpers.length = 0;
-        readyPromises.length = 0;
-        this.threads = 1;
-        Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
+        this.onHelperFailed(err?.message || 'startup unavailable');
       }
     } else {
       this.threads = 1;
       Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
     }
-    await Promise.all(readyPromises);
     this.pending.length = 0;
   }
 
@@ -140,17 +183,31 @@ export class TilePool {
     for (let i = 0; i < this.helpers.length; i++) {
       try {
         this.helpers[i].postMessage({ type: 'modules', list: payload, seq });
-      } catch {
-        this.canCloneModule = false;
-        payload = this.packModules(raw);
-        this.helpers[i].postMessage({ type: 'modules', list: payload, seq });
+      } catch (err) {
+        if (this.canCloneModule) {
+          this.canCloneModule = false;
+          payload = this.packModules(raw);
+          try {
+            this.helpers[i].postMessage({ type: 'modules', list: payload, seq });
+            continue;
+          } catch (err2) {
+            this.onHelperFailed(err2?.message || 'postMessage failed');
+            return;
+          }
+        }
+        this.onHelperFailed(err?.message || 'postMessage failed');
+        return;
       }
     }
     Atomics.notify(ctl, CTL.JOB_SEQ);
-    // Sleep in Atomics.wait until every helper finishes installing the modules (ZERO busy-wait!)
+    // Sleep in Atomics.wait until every helper finishes installing the modules (ZERO busy-wait, bounded timeout!)
     const n = this.helpers.length;
+    const deadline = performance.now() + this.waitTimeoutMs;
     for (let v; (v = Atomics.load(ctl, CTL.SYNC_DONE)) < n;) {
-      Atomics.wait(ctl, CTL.SYNC_DONE, v, 50);
+      if (this.degraded || !this.helpers.length) return;
+      const rem = deadline - performance.now();
+      if (rem <= 0) { this.onHelperFailed('syncModules timeout'); return; }
+      Atomics.wait(ctl, CTL.SYNC_DONE, v, Math.min(50, Math.ceil(rem)));
     }
   }
 
@@ -159,6 +216,8 @@ export class TilePool {
    * Pass N+1 frontend (VS + binning into the other Frame Arena slot) with Pass N rasterization!
    */
   dispatchPassAsync() {
+    if (this.passInFlight) this.waitPass();
+    if (this.pending.length && this.helpers.length) this.syncModules();
     const A = this.arena; A.views();
     const ctl = A.i32;
     if (!this.helpers.length) {
@@ -166,8 +225,6 @@ export class TilePool {
       this.runTiles(0);
       return;
     }
-    if (this.passInFlight) this.waitPass();
-    if (this.pending.length) this.syncModules();
     Atomics.store(ctl, CTL.NEXT_TILE, 0);
     Atomics.store(ctl, CTL.DONE_WORKERS, 0);
     Atomics.store(ctl, CTL.PHASE, 1);
@@ -178,7 +235,7 @@ export class TilePool {
 
   /**
    * Finish any in-flight async render pass: Thread 0 steals any remaining tiles immediately as
-   * worker 0, then sleeps on Atomics.wait (ZERO busy-wait) until all helpers complete.
+   * worker 0, then sleeps on Atomics.wait (ZERO busy-wait, bounded timeout) until all helpers complete.
    */
   waitPass() {
     if (!this.passInFlight) return;
@@ -186,8 +243,16 @@ export class TilePool {
     const ctl = A.i32;
     this.runTiles(0);
     const n = this.helpers.length;
+    const deadline = performance.now() + this.waitTimeoutMs;
     for (let v; (v = Atomics.load(ctl, CTL.DONE_WORKERS)) < n;) {
-      Atomics.wait(ctl, CTL.DONE_WORKERS, v, 50);
+      if (this.degraded || !this.helpers.length) break;
+      const rem = deadline - performance.now();
+      if (rem <= 0) {
+        this.onHelperFailed('waitPass timeout');
+        this.runTiles(0);
+        break;
+      }
+      Atomics.wait(ctl, CTL.DONE_WORKERS, v, Math.min(50, Math.ceil(rem)));
     }
     this.passInFlight = false;
   }
@@ -210,6 +275,7 @@ export class TilePool {
   /** Shut down helper tile workers cleanly. */
   destroy() {
     if (this.passInFlight) this.waitPass();
+    this.destroyed = true;
     if (!this.helpers.length) return;
     const A = this.arena; A.views();
     Atomics.store(A.i32, CTL.PHASE, 2);

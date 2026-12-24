@@ -10,7 +10,7 @@
 //    4x4 micro-tiled RGBA8, or R32F/RG32F/RGBA32F float formats) and depth/stencil memory.
 import { ModuleBuilder, SoftCode, T } from './wasm-ext.js';
 import {
-  INITIAL_PAGES, MAX_PAGES, CTL, PASS, RT_FMT, TILE_SHIFT, TILE_SIZE,
+  MIN_PAGES, MAX_PAGES, CTL, PASS, RT_FMT, TILE_SHIFT, TILE_SIZE,
   WORKER_BASE, WORKER_STRIDE, TILE_COLOR_OFF, TILE_DEPTH_OFF, TILE_STENCIL_OFF,
   TILE_HIZ_MAX_OFF, TILE_HIZ_MIN_OFF, TILE_ZMINMAX_OFF,
 } from './arena.js';
@@ -34,7 +34,7 @@ class LocalAlloc {
  */
 export function buildTileEngineModule(shared) {
   const mod = new ModuleBuilder();
-  mod.importMemory('env', 'mem', INITIAL_PAGES, MAX_PAGES, shared);
+  mod.importMemory('env', 'mem', MIN_PAGES, MAX_PAGES, shared);
   mod.importTable('env', 'tbl', PIPE_TABLE_SIZE, PIPE_TABLE_SIZE);
   // Signature of every compiled rast_tri pipeline function in env.tbl:
   // (triPtr: i32, tileBufPtr: i32, tileX: i32, tileY: i32, fullCover: i32) -> ()

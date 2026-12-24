@@ -709,3 +709,118 @@ test('Review #3 & #4: Hi-Z updates on ZFUNC=ALWAYS/oDepth and alphaTest/texkill 
     backend.destroy();
   }
 });
+
+test('Review #5: OOM never corrupts CTL block, leaks zero bytes on failed texture, and evicts idle textures', async () => {
+  const mem = new GuestMemory({ shared: true });
+  // Tiny persistent heap (~2 MiB above 33 MiB HEAP_BASE): 560 pages = 35 MiB total
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1, initialPages: 560, maxPages: 560 });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = backend.createDevice(dev);
+    const A = soft.arena; A.views();
+    const ctlBefore = Uint8Array.from(A.u8.subarray(0, 512));
+
+    // 1) Scratch OOM must NOT record holder.len with ptr=0 (which would write into CTL at addr 0!)
+    assert.throws(() => soft.ensureScratch(soft.scratchUpVB, 16 * 1024 * 1024), /OOM/);
+    assert.equal(soft.scratchUpVB.ptr, 0, 'failed ensureScratch must keep ptr=0');
+    assert.equal(soft.scratchUpVB.len, 0, 'failed ensureScratch must keep len=0');
+    // Subsequent small drawPrimitiveUP must still allocate valid non-zero scratch and not touch CTL!
+    const q = makeRhwVerts([{ x: 0, y: 0, col: 0xffff0000 }, { x: 32, y: 0, col: 0xffff0000 }, { x: 32, y: 32, col: 0xffff0000 }]);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 1, q, 28);
+    assert.ok(soft.scratchUpVB.ptr >= 33 * 1024 * 1024, 'scratchUpVB must be in persistent heap, never at addr 0');
+    assert.deepEqual(A.u8.subarray(0, 256), ctlBefore.subarray(0, 256), 'CTL block must be untouched after OOM');
+
+    // 2) Failed huge texture allocation must leak 0 bytes
+    const allocBefore = A.allocBytes;
+    const hugeLevels = [{ w: 1024, h: 1024, rgba: null }]; // 4 MiB > 2 MiB heap
+    const hugeTex = makeTexture2D(mem, dev, hugeLevels);
+    assert.throws(() => soft.glTexture(hugeTex.tex), /OOM/);
+    assert.equal(A.allocBytes, allocBefore, 'failed texture allocation must free partial allocations (0 byte leak)');
+
+    // 3) Evict idle non-RT textures when heap fills up so new textures still succeed!
+    const rgba256 = new Uint8Array(256 * 256 * 4).fill(0x80);
+    const texList = [];
+    for (let i = 0; i < 10; i++) {
+      const t = makeTexture2D(mem, dev, [{ w: 256, h: 256, rgba: rgba256 }]);
+      soft.glTexture(t.tex); // each ~260 KiB -> 10 textures = 2.6 MiB > 2 MiB heap -> requires LRU eviction!
+      texList.push(t.tex);
+    }
+    // Re-binding the oldest evicted texture must transparently re-upload it!
+    const reup = soft.glTexture(texList[0]);
+    assert.ok(reup && reup.levels[0].ptr >= 33 * 1024 * 1024);
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review #6: dead helper worker never hangs syncModules or waitPass and falls back cleanly', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 2 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+    backend.pool.waitTimeoutMs = 500;
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1);
+    dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    const quad = makeRhwVerts([
+      { x: 0, y: 0, col: 0xff00ff00 }, { x: 64, y: 0, col: 0xff00ff00 }, { x: 64, y: 64, col: 0xff00ff00 },
+      { x: 0, y: 0, col: 0xff00ff00 }, { x: 64, y: 64, col: 0xff00ff00 }, { x: 0, y: 64, col: 0xff00ff00 },
+    ]);
+    // Kill the helper worker abruptly!
+    assert.equal(backend.pool.helpers.length, 1);
+    await backend.pool.helpers[0].terminate();
+    // Must complete promptly without hanging (syncModules + dispatchPass!) and render green!
+    const t0 = performance.now();
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quad, 28);
+    const { px } = soft.readBackBufferTopDown();
+    assert.ok(performance.now() - t0 < 2000, 'render must not hang when helper dies');
+    const o = (32 * 64 + 32) * 4;
+    assert.deepEqual([px[o], px[o + 1], px[o + 2]], [0, 255, 0], 'fallback render after helper death must produce exact image');
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review #7: two SoftDevices sharing one backend do not corrupt each other and finish() flushes both', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const devA = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const devB = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const softA = backend.createDevice(devA);
+    const softB = backend.createDevice(devB);
+    for (const d of [devA, devB]) {
+      d.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+      d.rs.set(RS.CULLMODE, 1); d.rs.set(RS.ZENABLE, 0);
+      d.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); d.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    }
+    const q = (col) => makeRhwVerts([
+      { x: 0, y: 0, col }, { x: 64, y: 0, col }, { x: 64, y: 64, col },
+      { x: 0, y: 0, col }, { x: 64, y: 64, col }, { x: 0, y: 64, col },
+    ]);
+    // Open pass on A (red), switch to B (blue) without flushing A, draw more on A (not overwriting), then backend.finish()
+    softA.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    softA.drawPrimitiveUP(4, 2, q(0xffff0000), 28);
+    softB.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    softB.drawPrimitiveUP(4, 2, q(0xff0000ff), 28);
+    // Re-open pass on A (draw tiny corner), leaving A open while backend.device is B, then call backend.finish()!
+    softA.drawPrimitiveUP(4, 1, makeRhwVerts([{ x: 0, y: 0, col: 0xff00ff00 }, { x: 8, y: 0, col: 0xff00ff00 }, { x: 0, y: 8, col: 0xff00ff00 }]), 28);
+    backend.finish();
+    assert.equal(softA.pass.open, false, 'backend.finish() must flush devA too');
+    assert.equal(softB.pass.open, false, 'backend.finish() must flush devB');
+    const pxA = softA.res.readTargetRgba8(softA.res.targets.get(devA.backBuffers[0].id));
+    const pxB = softB.res.readTargetRgba8(softB.res.targets.get(devB.backBuffers[0].id));
+    const o = (32 * 64 + 32) * 4;
+    assert.deepEqual([pxA[o], pxA[o + 1], pxA[o + 2]], [255, 0, 0], 'devA must stay red');
+    assert.deepEqual([pxA[0], pxA[1], pxA[2]], [0, 255, 0], 'devA corner draw must be flushed by backend.finish()');
+    assert.deepEqual([pxB[o], pxB[o + 1], pxB[o + 2]], [0, 0, 255], 'devB must stay blue');
+  } finally {
+    backend.destroy();
+  }
+});

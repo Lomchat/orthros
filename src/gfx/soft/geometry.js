@@ -5,7 +5,7 @@
 //    perspective-correct (and flat/rhw-const fast) varying plane setup, depth bias,
 //    point sprite & line expansion, and 32x32 tile chunk binning with FULL_COVER tagging.
 import { ModuleBuilder, SoftCode, T } from './wasm-ext.js';
-import { INITIAL_PAGES, MAX_PAGES, TILE_SHIFT, TILE_SIZE, FRAME_ARENA_END } from './arena.js';
+import { MIN_PAGES, MAX_PAGES, TILE_SHIFT, TILE_SIZE, FRAME_ARENA_END } from './arena.js';
 import { OUT_VERT_BYTES, OV } from './compiler-vs.js';
 
 // ---- TriData layout in Frame Arena (96-byte header + varCount * 12 bytes, 16-byte aligned)
@@ -117,7 +117,7 @@ class LocalAlloc {
  */
 export function buildGeometryModule(shared) {
   const mod = new ModuleBuilder();
-  mod.importMemory('env', 'mem', INITIAL_PAGES, MAX_PAGES, shared);
+  mod.importMemory('env', 'mem', MIN_PAGES, MAX_PAGES, shared);
 
   // ---- 1. scan_indices(idxPtr, is32, startIdx, count, outMinMaxPtr)
   const fnScan = (() => {
