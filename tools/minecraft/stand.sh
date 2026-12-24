@@ -4,7 +4,7 @@
 # optionally a copy of the shared server (FC2M2) restored from a backup. Several stands run side by side, each on its
 # own ports and in its own folder, /tmp/orthros-scratch/mcstand/<n>/.
 #   stand.sh start <n> [--engine <release>] [--engines <dir>] [--fc2m2 <restored server folder>] [--java-heap <MB>]
-#                      [--worlds '<JSON>']
+#                      [--worlds '<JSON>'] [--force]    (a stand another checkout started is left alone without --force)
 #   stand.sh restart <n> site|manager|fc2m2 [--engine <release>] [--engines <dir>]
 #   stand.sh rcon <n> <command>            FC2M2's copy's console
 #   stand.sh status <n>
@@ -21,7 +21,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd) live=/srv/orthros
 cmd=${1:?usage: stand.sh start|restart|rcon|status|stop <n> …}; n=${2:?a stand number, 1 to 9}; shift 2
 case $n in [1-9]) ;; *) echo "a stand is 1 to 9" >&2; exit 2 ;; esac
 D=/tmp/orthros-scratch/mcstand/$n site=$((8700 + 10 * n)) base=$((26000 + 200 * n))
-engine='' engines='' fc2m2='' heap=1536 rm=0 what='' worlds=''
+engine='' engines='' fc2m2='' heap=1536 rm=0 what='' worlds='' force=0
 if [ "$cmd" = rcon ]; then
   exec node --input-type=module -e '
     const [root, port, ...command] = process.argv.slice(1);
@@ -38,6 +38,7 @@ while [ $# -gt 0 ]; do
     --java-heap) heap=$2; shift 2 ;;
     --worlds) worlds=$2; shift 2 ;;
     --rm) rm=1; shift ;;
+    --force) force=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -45,7 +46,7 @@ java=/usr/lib/jvm/java-25-openjdk-amd64/bin/java
 
 run() { # <name> <command…>: detached, its log and PID kept
   local name=$1; shift
-  nohup "$@" > "$D/$name.log" 2>&1 < /dev/null & echo $! > "$D/$name.pid"
+  nohup nice -n 10 "$@" > "$D/$name.log" 2>&1 < /dev/null & echo $! > "$D/$name.pid"
 }
 running() { local p; p=$(cat "$D/$1.pid" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 halt() { # <name>: only a process this stand started (its command line or folder names the stand)
@@ -111,8 +112,12 @@ PY
 case $cmd in
   start)
     "$live/tools/mem-check.sh" -q 20 || { echo "not enough free memory for a stand (tools/mem-check.sh)" >&2; exit 1; }
+    # (several agents at once: the stand of one is not another's to stop)
+    if running site && [ "$(cat "$D/owner" 2>/dev/null)" != "$root" ] && [ "$force" = 0 ]; then
+      echo "stand $n is in use, started from $(cat "$D/owner" 2>/dev/null || echo another checkout): take another number, or --force" >&2; exit 1
+    fi
     for what in site manager fc2m2; do halt "$what"; done
-    command rm -rf "$D"; mkdir -p "$D/accounts" "$D/telemetry" "$D/state" "$D/packs"; remember
+    command rm -rf "$D"; mkdir -p "$D/accounts" "$D/telemetry" "$D/state" "$D/packs"; echo "$root" > "$D/owner"; remember
     [ -n "$fc2m2" ] && copy_fc2m2
     start_site; start_manager
     if [ -n "$fc2m2" ]; then start_fc2m2; fi
