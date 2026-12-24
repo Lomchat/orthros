@@ -154,8 +154,21 @@ export function libKernelDefs(v) {
   return on.size ? on : null;
 }
 
-/** the definitions by the first byte of their code (`first`: a probe before hashing) */
-const BY_FIRST = new Map();
+/**
+ * The definitions by the first byte of their code (`first`: a probe before hashing), then by which of the QUICK bytes are
+ * hashed (those of no absolute address: `skip`, most often none left out) and their hash: one hash of 12 bytes for all the
+ * definitions a common first byte (push ebp) has in common — looked at for every block a session registers.
+ */
+let BY_FIRST = null;
+function firstTable() {
+  BY_FIRST = new Array(256).fill(null);
+  for (const d of LIB_KERNELS) {
+    let skip = 0; for (let o = 0; o < QUICK; o++) if (d.relocs.some((r) => o >= r && o < r + 4)) skip |= 1 << o;
+    const l = (BY_FIRST[d.first] ??= []);
+    let g = l.find((x) => x.skip === skip); if (!g) l.push((g = { skip, byQuick: new Map() }));
+    const q = g.byQuick.get(d.quick); if (q) q.push(d); else g.byQuick.set(d.quick, [d]);
+  }
+}
 
 /**
  * Fingerprint of the bytes `def` depends on at `entry` in `u8` (guest memory): two 32-bit hashes (FNV-1a and a
@@ -211,13 +224,18 @@ export function libQuick(u8, entry, def) {
 const QUICK = 12;
 /** The kernel definition whose fingerprint the code at `eip` has, or null; `on`: the definitions looked for (null: all). */
 export function matchLibKernel(u8, eip, on = null) {
-  if (!BY_FIRST.size) for (const d of LIB_KERNELS) { let l = BY_FIRST.get(d.first); if (!l) BY_FIRST.set(d.first, (l = [])); l.push(d); }
-  const l = BY_FIRST.get(u8[eip]);
-  if (!l || eip > 0x7fffff00) return null;
-  for (const d of l) {
-    if ((on && !on.has(d)) || libQuick(u8, eip, d) !== d.quick) continue;
-    const h = libFingerprint(u8, eip, d);
-    if (h && h[0] === d.hash[0] && h[1] === d.hash[1]) return d;
+  if (BY_FIRST === null) firstTable();
+  const l = BY_FIRST[u8[eip]];
+  if (l === null || eip > 0x7fffff00) return null;
+  for (const g of l) {
+    let q = 0x811c9dc5 | 0;
+    for (let o = 0; o < QUICK; o++) if (!(g.skip & (1 << o))) q = Math.imul(q ^ u8[eip + o], 0x01000193);
+    const defs = g.byQuick.get(q >>> 0);
+    if (defs !== undefined) for (const d of defs) {
+      if (on && !on.has(d)) continue;
+      const h = libFingerprint(u8, eip, d);
+      if (h && h[0] === d.hash[0] && h[1] === d.hash[1]) return d;
+    }
   }
   return null;
 }
