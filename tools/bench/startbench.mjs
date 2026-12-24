@@ -140,9 +140,10 @@ if (process.env.ORTHROS_PERF_FIFO) {
 // worker as the page worker does (feedBackground), in their order of first use
 const learnedRegions = opt('regions') ? JSON.parse(fs.readFileSync(opt('regions'), 'utf8')).sort((x, y) => x[1] - y[1]).map(([k]) => { const [m, rva, fpc] = k.split(':'); return [m, Number(rva), fpc === '' ? null : Number(fpc)]; }) : null;
 const bgThreads = bgWanted ? await import('node:worker_threads') : null;
-// --hot-eips <from s>:<to s> (with --bg / --cold): where the time slices of those seconds end — each a fixed number of guest
+// --hot-eips <from s>:<to s>[:<lo>:<hi>] (with --bg / --cold; lo, hi: a code range in hexadecimal, for the slices ending in it the chain of return
+// addresses through EBP, inside the range << outside): where the time slices of those seconds end — each a fixed number of guest
 // instructions —, the 16 addresses met most with the code there: which loop a hot region (--cpu-prof) spends its time in
-const hotEips = opt('hot-eips') ? { from: Number(opt('hot-eips').split(':')[0]), to: Number(opt('hot-eips').split(':')[1] ?? 1e9), n: 0, at: new Map(), vm: null } : null;
+const hotEips = opt('hot-eips') ? { from: Number(opt('hot-eips').split(':')[0]), to: Number(opt('hot-eips').split(':')[1] ?? 1e9), n: 0, at: new Map(), vm: null, lo: parseInt(opt('hot-eips').split(':')[2] ?? '0', 16), hi: parseInt(opt('hot-eips').split(':')[3] ?? '0', 16), in: 0, from2: new Map() } : null;
 /** a background translator for VM `v` (the process at start, and with --child each child process: its own worker) */
 const attachBg = (v) => {
   const { Worker, MessageChannel, receiveMessageOnPort } = bgThreads;
@@ -161,7 +162,7 @@ const attachBg = (v) => {
   if (feed) v.jit.missed = [];
   const sliceEnd = v.sliceEnd.bind(v);
   v.sliceEnd = (t, o) => {
-    if (hotEips) { const s = (performance.now() - t0) / 1000; if (s >= hotEips.from && s < hotEips.to) { const a = t.cpu.eip >>> 0; hotEips.n++; hotEips.at.set(a, (hotEips.at.get(a) ?? 0) + 1); hotEips.vm = v; } }
+    if (hotEips) { const s = (performance.now() - t0) / 1000; if (s >= hotEips.from && s < hotEips.to) { const a = t.cpu.eip >>> 0; hotEips.n++; hotEips.at.set(a, (hotEips.at.get(a) ?? 0) + 1); hotEips.vm = v; if (a >= hotEips.lo && a < hotEips.hi) { const m = v.mem, l = []; for (let b = t.cpu.ebp >>> 0, i = 0; i < 24 && b > 0x10000 && b < 0x7f000000; i++) { l.push(m.read32(b + 4) >>> 0); const nb = m.read32(b) >>> 0; if (nb <= b) break; b = nb; } const k = l.filter((x) => x < hotEips.lo || x >= hotEips.hi).slice(0, 4).map((x) => x.toString(16)).join(' < '), q = l.filter((x) => x >= hotEips.lo && x < hotEips.hi).map((x) => x.toString(16)).join(' < '); hotEips.in++; hotEips.from2.set(`${q} << ${k}`, (hotEips.from2.get(`${q} << ${k}`) ?? 0) + 1); } } }
     if (feed && v.proc) {
       feed.setModules(v.proc.moduleList);
       if (!args.includes('--feed-in-order')) for (const eip of v.jit.missed) { const mod = v.proc.moduleByAddr(eip); if (mod) feed.miss(mod.name.toLowerCase(), eip - mod.base); }
@@ -321,6 +322,7 @@ const report = (why) => {
       console.log(`  ${(100 * n / hotEips.n).toFixed(1).padStart(5)} %  ${v.proc.symbolize(a)}: ${l.join(' ; ')}`);
     }
   }
+  if (hotEips?.in) for (const [k, n] of [...hotEips.from2].sort((x, y) => y[1] - x[1]).slice(0, 24)) console.log(`[hot-eips] ${(100 * n / hotEips.in).toFixed(1).padStart(5)} %  ${k}`);
   // --miss-report (with --regions): the entries met before their translation (translated here, or asked by the cold tier), by phase
   if (args.includes('--miss-report') && learnedRegions) {
     const known = new Set(learnedRegions.map(([m, rva]) => `${m}:${rva}`)), by = new Map();

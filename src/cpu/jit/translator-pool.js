@@ -4,8 +4,11 @@
 // ones at every session. Jit.bgPrewarm splits its requests; everything else (code heat, options) goes to them all.
 import { TRANSLATOR_CACHE_BYTES } from './code-cache.js';
 
-/** translators for a machine of `cores` threads (the game's own thread, the renderer's, audio and downloads keep theirs) */
-export const translatorsFor = (cores) => (cores >= 12 ? 3 : cores >= 6 ? 2 : 1);
+/**
+ * Translators for a machine of `cores` threads (the game's own thread, the renderer's, audio and downloads keep theirs) and
+ * `memGB` of memory (navigator.deviceMemory: 8 at most): each one is ~40 MB of JavaScript heap.
+ */
+export const translatorsFor = (cores, memGB = 8) => (memGB <= 4 ? 1 : cores >= 12 ? 3 : cores >= 6 ? 2 : 1);
 
 export class TranslatorPool {
   /** @param {Array<{ postMessage: Function }>} workers */

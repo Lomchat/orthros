@@ -541,7 +541,7 @@ function startBackground(v) {
   const m = { opts: bgOpts };
   try {
     // (one, two or three of them: ?dbg=ORTHROS_TRANSLATORS=n)
-    const n = Math.max(1, Math.min(4, globalThis.ORTHROS_TRANSLATORS ?? translatorsFor(navigator.hardwareConcurrency ?? 4)));
+    const n = Math.max(1, Math.min(4, globalThis.ORTHROS_TRANSLATORS ?? translatorsFor(navigator.hardwareConcurrency ?? 4, navigator.deviceMemory)));
     const workers = Array.from({ length: n }, () => new Worker(new URL('../cpu/jit/bg-translate.js', import.meta.url), { type: 'module' }));
     const translator = bgTranslator = new TranslatorPool(workers), jit = v.jit;
     workers.forEach((w, i) => {
