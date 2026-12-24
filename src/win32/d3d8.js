@@ -952,7 +952,7 @@ export function d3dCore(vm) {
     BeginScene() { if (this.sceneDepth) return D3DERR_INVALIDCALL; this.sceneDepth = 1; this.gfx?.beginScene?.(); return D3D_OK; }
     EndScene() { if (!this.sceneDepth) return D3DERR_INVALIDCALL; this.sceneDepth = 0; this.gfx?.endScene?.(); return D3D_OK; }
     Clear(c) { const n = c.arg(1), rects = c.arg(2), flags = c.arg(3), color = c.arg(4), z = c.argF32(5), stencil = c.arg(6); if (this.gfx) { if (!acct.drawTimed()) this.gfx.clear?.(n, rects, flags, color, z, stencil); else { const ap = acct.enter(ACCT.draw), d0 = acct.acc[ACCT.draw]; try { this.gfx.clear?.(n, rects, flags, color, z, stencil); } finally { acct.drawEnd(ap, d0); } } } if (!this.gfx) this.clears = (this.clears ?? 0) + 1; return D3D_OK; }
-    touchTransform(st) { this.transformSlotVersion.set(st, ++this.transformVersion); this.gfx?.transformTouched?.(st); }
+    touchTransform(st, mw) { const v = ++this.transformVersion; this.transformSlotVersion.set(st, v); this.gfx?.transformTouched?.(st, mw, v); }
     touchAllTransforms() { this.transformAllVersion = ++this.transformVersion; }
     SetTransform(c) {
       const st = c.arg(1), p = c.arg(2);
@@ -981,7 +981,6 @@ export function d3dCore(vm) {
           return D3D_OK;
         }
       }
-      this.touchTransform(st);
       let m = cur;
       if (!m) {
         m = new Float32Array(16); mw = new Uint32Array(m.buffer, m.byteOffset, 16);
@@ -989,6 +988,7 @@ export function d3dCore(vm) {
         if (xc) xc[slot] = { m, mw };
         diffAt = 0;
       }
+      this.touchTransform(st, mw);
       if (aligned) { for (let i = diffAt; i < 16; i++) mw[i] = u32[q + i]; }
       else { for (let i = diffAt; i < 16; i++) mw[i] = mem.read32(p + 4 * i); }
       if (this.shadow && slot >= 0) {
