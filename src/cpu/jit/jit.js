@@ -754,7 +754,7 @@ export class Jit {
     if (!live.length) return;
     const epoch = this.abEpoch ?? 0;
     // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
-    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints }));
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.stats?.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
     const id = bg.nextId++;
     bg.consolInflight.set(id, { live, port: target, epoch });
     try {

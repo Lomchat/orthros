@@ -372,7 +372,7 @@ function warmFunc(env, fn, len, fpc) {
 let warmOn = false, warmPhase = 0; // 0 = boot, 1 = menu/load (pre-warm next phase), 2 = active 3D play
 let warmUrgent = [], warmLearned = [], warmTimer = null;
 let warmStats = { warmed: 0, consol: 0, ms: 0, skipped: 0 }, warmReported = 0;
-const WARM_URGENT_MAX = 32, WARM_LEARNED_MAX = 96;
+const WARM_URGENT_MAX = 32, WARM_LEARNED_MAX = 256;
 
 function clearWarmQueues() {
   clearTimeout(warmTimer); warmTimer = null;
@@ -381,7 +381,8 @@ function clearWarmQueues() {
 }
 
 function scheduleWarm(delayMs) {
-  if (!warmOn || warmTimer || (!warmUrgent.length && !warmLearned.length)) return;
+  if (!warmOn || warmTimer) return;
+  if (!warmUrgent.length && (!warmLearned.length || warmPhase === 0)) return;
   warmTimer = setTimeout(warmStep, delayMs);
   warmTimer.unref?.();
 }
@@ -395,27 +396,30 @@ function reportWarm(force = false) {
 
 function enqueueWarm(module, inst, items, urgent) {
   if (!warmOn || !module || !items.length) return;
-  const entry = { module, inst, items, i: 0, urgent };
+  // Don't retain extra dummy instances while queued for later phases; warmStep instantiates lazily.
+  const entry = { module, inst: urgent || warmPhase >= 1 ? inst : null, items, i: 0, urgent };
   const q = urgent ? warmUrgent : warmLearned;
   const cap = urgent ? WARM_URGENT_MAX : WARM_LEARNED_MAX;
   q.push(entry);
   if (q.length > cap) q.shift(); // drop oldest so LIFO always serves the upcoming/current phase
-  scheduleWarm(urgent ? 5 : warmPhase === 1 ? 20 : 40);
+  if (urgent || warmPhase >= 1) scheduleWarm(urgent ? 5 : warmPhase === 1 ? 15 : 50);
 }
 
 function warmStep() {
   warmTimer = null;
   if (!warmOn || !mem) return;
   const hasUrgent = warmUrgent.length > 0;
-  if (!hasUrgent && !warmLearned.length) { reportWarm(true); return; }
-  // During boot or busy 3D play, yield learned warming briefly whenever a fresh translation batch just ran
-  if (!hasUrgent && warmPhase !== 1 && performance.now() - lastBatchAt < 25) { scheduleWarm(30); return; }
+  // Never warm learned batches during boot (warmPhase === 0): save TurboFan CPU for menu/load (warmPhase === 1),
+  // where the game thread sleeps ~24 ms/frame and LIFO hits upcoming load/play regions first.
+  if (!hasUrgent && (!warmLearned.length || warmPhase === 0)) { reportWarm(true); return; }
+  // Yield learned warming briefly whenever a fresh translation batch just ran
+  if (!hasUrgent && performance.now() - lastBatchAt < (warmPhase === 1 ? 20 : 35)) { scheduleWarm(30); return; }
   const env = getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer);
   // LIFO: warm urgent cold batches first, then the most recently translated (upcoming-phase) learned batches
   const q = hasUrgent ? warmUrgent : warmLearned;
-  const maxFns = hasUrgent ? 6 : warmPhase === 1 ? 8 : 3;
-  const maxBytes = hasUrgent ? 36000 : warmPhase === 1 ? 48000 : 20000;
-  const gapMs = hasUrgent ? 25 : warmPhase === 1 ? 25 : 55;
+  const maxFns = hasUrgent ? (warmPhase === 0 ? 3 : 6) : warmPhase === 1 ? 8 : 3;
+  const maxBytes = hasUrgent ? (warmPhase === 0 ? 20000 : 36000) : warmPhase === 1 ? 48000 : 20000;
+  const gapMs = hasUrgent ? (warmPhase === 0 ? 45 : 25) : warmPhase === 1 ? 20 : 60;
   const t0 = performance.now();
   let fns = 0, bytes = 0;
   while (q.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 5) {
@@ -434,7 +438,7 @@ function warmStep() {
   }
   warmStats.ms += performance.now() - t0;
   reportWarm(false);
-  if (warmUrgent.length || warmLearned.length) scheduleWarm(gapMs);
+  if (warmUrgent.length || (warmPhase >= 1 && warmLearned.length)) scheduleWarm(gapMs);
   else reportWarm(true);
 }
 
@@ -490,7 +494,11 @@ function consolidateBatch(m, reply) {
     codes.push(code);
     names.push('r_' + (it.entry >>> 0).toString(16));
     entries.push([it.fnIdx, it.entry]);
-    if (code.length >= 256) cands.push({ k: i, len: code.length, fpc: it.fpc ?? null });
+    if (code.length >= 256) {
+      const loops = it.loops ?? 0, blocks = it.blocks ?? 1, hasFpc = it.fpc !== null && it.fpc !== undefined;
+      const score = (loops ? 4 : 0) + (hasFpc ? 2 : 0) + Math.min(4, blocks >> 2) + Math.min(4, code.length / 2048);
+      cands.push({ k: i, len: code.length, fpc: it.fpc ?? null, score });
+    }
   }
   let module = null, inst = null;
   if (codes.length) {
@@ -504,7 +512,7 @@ function consolidateBatch(m, reply) {
     reply({ type: 'consolidated', id: m.id, epoch: m.epoch, module, entries, ms: t1 - t0 });
   };
   if (!warmOn || !module || !cands.length) { finish(); return; }
-  cands.sort((a, b) => b.len - a.len);
+  cands.sort((a, b) => b.score - a.score || b.len - a.len);
   const list = cands.slice(0, 128);
   const env = getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer);
   if (!inst) { try { inst = new WebAssembly.Instance(module, env.imports); } catch { finish(); return; } }
@@ -524,15 +532,17 @@ function consolidateBatch(m, reply) {
   let pos = 0;
   const step = () => {
     const ts0 = performance.now();
+    const limFns = warmPhase === 0 ? 4 : 8;
+    const limBytes = warmPhase === 0 ? 24000 : 48000;
     let fns = 0, bytes = 0;
-    while (pos < list.length && fns < 8 && bytes < 48000 && performance.now() - ts0 < 5) {
+    while (pos < list.length && fns < limFns && bytes < limBytes && performance.now() - ts0 < 5) {
       const it = list[pos++];
       const fn = inst.exports['r' + it.k];
       if (fn && warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; warmStats.consol++; fns++; bytes += it.len; }
       else warmStats.skipped++;
     }
     warmStats.ms += performance.now() - ts0;
-    if (pos < list.length) { const tm = setTimeout(step, 15); tm.unref?.(); }
+    if (pos < list.length) { const tm = setTimeout(step, warmPhase === 0 ? 25 : 15); tm.unref?.(); }
     else { const tm = setTimeout(finish, 35); tm.unref?.(); } // brief settle for V8 background TurboFan threads
   };
   step();
