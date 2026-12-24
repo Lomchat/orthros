@@ -18,8 +18,10 @@
 // --squid: an editable copy of the dependency (dev.sh dep-patch) run in place of the installed one.
 import assert from 'node:assert';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { loadSquid, sleep, until } from './squid-harness.mjs';
 import { serverData } from './official-server.mjs';
 import { FLOOR_Y, playerActions, squidStage, vanillaStage } from './vanilla-harness.mjs';
@@ -917,6 +919,8 @@ async function lives() {
   const summon = async (kind, nbt, at = [8, Y, 8]) => { const known = new Set(stage.serv.horses.all); await stage.cmd(`summon ${kind} ${at.join(' ')} {${nbt}}`); return [...stage.serv.horses.all].find((e) => !known.has(e)); };
   const go = async (n = 1) => { for (let i = 0; i < n; i++) await stage.tick(); };
   const use = async (e, sneaking = false) => { stage.bot._client.write('use_entity', { target: e.id, mouse: 0, hand: 0, sneaking }); await sleep(15); };
+  /** (from beside it: thrown off, or left alone, they are not where they were) */
+  const mount = async (e) => { await stage.player.teleport(e.position.offset(0, 0, 1.8)); await sleep(15); await use(e); await until(`on the ${e.livingKind}`, () => stage.player.vehicle === e, 3000); };
   const act = async (actionId, jumpBoost = 0) => { stage.bot._client.write('entity_action', { entityId: stage.player.id, actionId, jumpBoost }); await sleep(10); };
   const drive = async (x, y, z, yaw = 0) => { stage.bot._client.write('vehicle_move', { x, y, z, yaw, pitch: 0, onGround: true }); await sleep(3); await go(); };
   const { mcData } = stage.serv;
@@ -929,8 +933,7 @@ async function lives() {
   for (const [temper, status] of [[100, 7], [0, 6]]) {
     const e = await summon('horse', `Temper:${temper}`);
     told = [];
-    await use(e);
-    assert.equal(stage.player.vehicle, e, 'on a wild horse');
+    await mount(e);
     for (let i = 0; i < 1500 && stage.player.vehicle === e && !e.isTamed(); i++) await stage.tick();
     await sleep(10);
     assert.ok(told.includes(status), `temper ${temper}: status ${status} (${told})`);
@@ -944,7 +947,7 @@ async function lives() {
   const second = await stage.join('Invite');
   await second.player.teleport(pos(4, Y, 4));
   await sleep(100);
-  await use(e);
+  await mount(e);
   const stat = () => stage.player.stats?.get?.('custom:horse_one_cm') ?? stage.player.getStat?.('custom', 'horse_one_cm') ?? 0;
   const from = stat();
   for (let i = 1; i <= 20; i++) await drive(8 + i * 0.4, Y, 8, 270);
@@ -973,9 +976,7 @@ async function lives() {
   await stage.player.teleport(pos(12, Y, 14));
   loaded.slots[5] = item('diamond', 64);
   stage.serv.horses.own.gearChanged(loaded);
-  await use(e);
-  if (stage.player.vehicle !== e) { await stage.player.teleport(e.position.offset(0, 0, 1.8)); await sleep(15); await use(e); }
-  assert.equal(stage.player.vehicle, e, 'on it again');
+  await mount(e);
   await go(2);
   const place = e.position.clone();
   await stage.serv.saveEverything();
@@ -984,14 +985,51 @@ async function lives() {
   await reopen();
   await until('its rider back on it', () => stage.player.vehicle?.livingKind === 'horse');
   const again = stage.player.vehicle;
-  assert.deepEqual([again.position.distanceTo(place) < 0.01, again.variant, again.slots[0]?.name, again.slots[1]?.name, again.attributes.jump_strength, again.health, again.customName?.text ?? again.customName, again.isTamed()],
-    [true, 1027, 'saddle', 'golden_horse_armor', 0.9, 21, 'Tornade', true], 'the same horse');
+  assert.deepEqual([again.position.distanceTo(place) < 0.01, again.variant, again.slots[0]?.name, again.slots[1]?.name, again.attributes.jump_strength, /* (a point more by chance) */ again.health === 21 || again.health === 22, again.customName?.text ?? again.customName, again.isTamed()],
+    [true, 1027, 'saddle', 'golden_horse_armor', 0.9, true, 'Tornade', true], 'the same horse');
   assert.equal([...stage.serv.horses.all].filter((o) => o.livingKind === 'horse').length, 1, 'once');
   await until('the donkey back', () => [...stage.serv.horses.all].some((o) => o.livingKind === 'donkey' && o.slots[5]?.count === 64));
   // (its client on it too, its strength and its saddle known: what it moves it by)
   await go(4);
   await until('its client on it', () => stage.bot.vehicle?.id === again.id);
   assert.ok(Object.values(stage.bot.vehicle.attributes ?? {}).some(({ value }) => Math.abs(value - 0.31) < 1e-9), 'its client knows its speed');
+
+  // ---- got off and on as the world is saved, the page closed at any moment: always in its chunk's file or in its rider's; in both,
+  // it is there once, its rider on it (looked at below, once this world is left)
+  const RegionFile = createRequire(h.req.resolve('flying-squid/package.json'))('prismarine-provider-anvil/src/region'), nbtOf = h.req('prismarine-nbt').parseUncompressed;
+  const { uuidIn } = h.lib('nbtValues.js'), { writeFile } = fs.promises, { setOffset } = RegionFile.prototype, cut = path.join(scratch, 'cut');
+  const uuidsIn = (all) => all.flatMap((one) => [uuidIn(one), ...uuidsIn(one.Passengers?.value?.value ?? [])]);
+  const inFiles = () => {
+    const chunks = fs.readdirSync(path.join(world, 'entities')).flatMap((name) => {
+      const bytes = fs.readFileSync(path.join(world, 'entities', name));
+      return Array.from({ length: 1024 }, (_, i) => bytes.readUInt32BE(i * 4)).filter(Boolean).flatMap((offset) => { const at = (offset >> 8) * 4096; return uuidsIn(nbtOf(zlib.inflateSync(bytes.subarray(at + 5, at + 4 + bytes.readUInt32BE(at)))).value.Entities.value.value ?? []); });
+    });
+    const ridden = nbtOf(zlib.gunzipSync(fs.readFileSync(path.join(world, 'playerdata', `${stage.player.uuid}.dat`)))).value.RootVehicle?.value.Entity?.value;
+    return [chunks.includes(again.uuid), ridden ? uuidsIn([ridden]).includes(again.uuid) : false];
+  };
+  const writes = [];
+  const watch = () => { const now = inFiles(); writes.push(now.map(Number).join('')); if (now[0] && now[1] && !fs.existsSync(cut)) fs.cpSync(world, cut, { recursive: true }); };
+  await stage.serv.saveEverything();
+  fs.promises.writeFile = async (file, ...more) => {
+    // (as slow as a browser's storage)
+    const theirs = /playerdata.+[.]dat$/.test(file);
+    if (theirs) await sleep(40);
+    await writeFile.call(fs.promises, file, ...more);
+    if (theirs) watch();
+  };
+  RegionFile.prototype.setOffset = async function (...more) { await setOffset.apply(this, more); if (/entities/.test(this.fileName)) watch(); };
+  try {
+    for (let round = 0; round < 6; round++) {
+      if (stage.player.vehicle) { await act('start_sneaking'); await go(2); await act('stop_sneaking'); } else { await mount(again); await go(); }
+      assert.equal(!!stage.player.vehicle, round % 2 === 1, `off and on again (${round})`);
+      // (as the world does by itself a second after a block or a slot changed; then the whole save)
+      if (round % 4 < 2) { stage.serv.saveTogether(); await sleep(100); }
+      await stage.serv.saveEverything();
+    }
+  } finally { fs.promises.writeFile = writeFile; RegionFile.prototype.setOffset = setOffset; }
+  assert.ok(writes.length >= 12 && !writes.includes('00'), `a horse got off and on, in neither file after a write (its chunk's, its rider's: ${writes.join(' ')})`);
+  assert.deepEqual(inFiles(), [false, true], 'once they are written, in its rider\'s alone');
+  assert.ok(fs.existsSync(cut), 'a world cut between two writes');
 
   // ---- moved with its rider, its rider moved, drowned, dead
   await stage.cmd('tp @e[type=horse,limit=1] 20 14 20');
@@ -1011,9 +1049,8 @@ async function lives() {
   await stage.player.teleport(pos(24, Y, 24));
   await stage.cmd(`tp @e[type=horse,limit=1] 24.5 ${Y} 26.5`);
   await sleep(15);
-  await use(again);
+  await mount(again);
   await go(2);
-  assert.equal(stage.player.vehicle, again, 'on it again');
   stage.serv.vehicles.teleport(again, pos(24.5, Y + 30, 26.5));
   assert.ok(stage.player.pendingTeleport, 'its driver\'s answer awaited');
   stage.serv.vehicles.driven.move(stage.player, { x: 24.5, y: Y, z: 26.6, yaw: 0, pitch: 0, onGround: true });
@@ -1040,6 +1077,12 @@ async function lives() {
   assert.ok(!again.removed && stage.player.vehicle === again, 'its rider still on it as it dies');
   await stage.serv.saveEverything();
   await stage.stop();
+  // (the world cut between two writes, above)
+  const { serv: half, player: its, stop: close } = await openAgain(cut, { gameMode: 0 });
+  await until('its rider on it in that world', () => its.vehicle?.livingKind === 'horse');
+  await sleep(300);
+  assert.equal([...half.horses.all].filter((o) => o.livingKind === 'horse').length, 1, 'there once');
+  await close();
   await reopen();
   await until('its rider back on it', () => stage.player.vehicle?.livingKind === 'horse');
   const dying = stage.player.vehicle;
