@@ -7,9 +7,10 @@
 // it is, the animals are the same ones, so most chunks are compared to the letter and all of them by their numbers.
 // Then what a trace does not show: (saves) a world left and opened again, a chunk made that no player had, a page closed before
 // the land was written, a world of before: each animal once, none where there was one's land already; the rule and the flat worlds that
-// have none; a second player; (life) an animal's days: a stroll, a hurt, a floor dug under it, its young grown up; (versions)
+// have none; a second player; (life) an animal's days: a stroll, a pen that holds it, a hurt, a floor dug under it, its young grown up; (cut) animals
+// that go from chunk to chunk while the files, copied one by one as in a browser, may stop at any copy: never in none, once in the world opened from them; (versions)
 // what the clients of each version are told; (cost) a tick with 200 of them.
-//   node tools/minecraft/squid-creatures-check.mjs <client tree> [--squid <copy>] [--worldgen <copy>] [--only <part>,…] [--deep]
+//   node tools/minecraft/squid-creatures-check.mjs <client tree> [--squid <copy>] [--worldgen <copy>] [--anvil <copy>] [--only <part>,…] [--deep]
 //     --deep: the land of every recorded biome (some 4,000 chunks, minutes), not of the few of an ordinary run
 //   node tools/minecraft/squid-creatures-check.mjs <client tree> --vanilla [--port 27301]   records the traces: a scratch
 //     vanilla server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1, its game frozen, its animals read in what it
@@ -19,6 +20,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { javaFor, namedServer } from './official-server.mjs';
 import { loadSquid, sleep, until } from './squid-harness.mjs';
@@ -27,12 +29,12 @@ import { vanillaServer } from './vanilla-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
-const VALUED = ['--squid', '--worldgen', '--only', '--port'];
+const VALUED = ['--squid', '--worldgen', '--anvil', '--only', '--port'];
 const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const tree = path.resolve(args.find((a, i) => !a.startsWith('--') && !VALUED.includes(args[i - 1])) ?? '.');
 const TRACES = path.join(here, 'squid-creatures-traces.json');
 const scratch = `/tmp/orthros-scratch/squid-creatures-check/${process.pid}`;
-const h = loadSquid(tree, { squid: arg('--squid'), worldgen: arg('--worldgen') });
+const h = loadSquid(tree, { squid: arg('--squid'), worldgen: arg('--worldgen'), anvil: arg('--anvil') });
 const { Vec3 } = h.req('vec3');
 const squidReq = createRequire(h.req.resolve('flying-squid/package.json'));
 const nbt = h.req('prismarine-nbt');
@@ -131,6 +133,46 @@ const survival = (dir, options = {}, before) => h.start(path.join(scratch, dir),
   generation: { name: 'noise', options: { ...pack(), seed: SEED, structures: options.structures } }, 'view-distance': 2, 'max-view-distance': 2, 'simulation-distance': 4, 'max-players': 3, ...options
 }, before);
 const mobs = (serv) => Object.values(serv.entities).filter((e) => e.type === 'mob' && !e.dead);
+/**
+ * The files of entities as a browser stores them, after each copy it makes: every file by itself, whole, some time after what was
+ * written in it (src/worldFileCopies.ts), whoever asks for its `stat` waiting for that. `disk`: file and chunk => the UUIDs
+ * there; `onCopy`: called after each copy; `copyTo`: the files as they are stored, put in a world's folder.
+ */
+const watchEntityFiles = () => {
+  const RegionFile = squidReq('prismarine-provider-anvil/src/region');
+  const { uuidIn } = h.lib('nbtValues.js');
+  const disk = new Map(), files = new Map(), stored = new Map(), promises = fs.promises;
+  let then, seed = 11;
+  const { stat } = promises;
+  RegionFile.prototype.writeChunk = ((writeChunk) => async function (...args) { await writeChunk.apply(this, args); later(this.fileName); })(RegionFile.prototype.writeChunk);
+  RegionFile.prototype.setOffset = ((setOffset) => async function (...args) { await setOffset.apply(this, args); later(this.fileName); })(RegionFile.prototype.setOffset);
+  const later = (name) => {
+    if (path.basename(path.dirname(name)) !== 'entities') return;
+    const file = files.get(name) ?? files.set(name, { copy: undefined, next: undefined }).get(name);
+    const start = async () => {
+      const bytes = fs.readFileSync(name);
+      await sleep((seed = (seed * 48271) % 2147483647) % 12);
+      stored.set(name, bytes);
+      for (const key of [...disk.keys()]) if (key.startsWith(`${name} `)) disk.delete(key);
+      for (let i = 0; i < 1024; i++) {
+        const offset = bytes.readUInt32BE(i * 4), at = (offset >> 8) * 4096;
+        if (offset) disk.set(`${name} ${i}`, (nbt.parseUncompressed(zlib.inflateSync(bytes.subarray(at + 5, at + 4 + bytes.readUInt32BE(at)))).value.Entities.value.value ?? []).map((one) => uuidIn(one)));
+      }
+      file.copy = file.next;
+      file.next = undefined;
+      then?.();
+    };
+    if (file.copy) file.next ??= file.copy.then(start);
+    else file.copy = start();
+  };
+  const copied = (name) => { const file = files.get(name); return file?.next ?? file?.copy; };
+  promises.stat = async (name, ...more) => { await copied(name); return stat.call(promises, name, ...more); };
+  return {
+    disk, idsIn: (all) => [...all.values()].flat(), onCopy: (f) => { then = f; },
+    settle: async () => { for (const name of files.keys()) while (copied(name)) await copied(name); },
+    copyTo: (dir) => { fs.mkdirSync(path.join(dir, 'entities'), { recursive: true }); for (const [name, bytes] of stored) fs.writeFileSync(path.join(dir, 'entities', path.basename(name)), bytes); }
+  };
+};
 const step = async (serv, n = 1) => { for (let i = 0; i < n; i++) { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); } };
 
 const PARTS = {
@@ -285,6 +327,31 @@ const PARTS = {
     assert.ok(strolled >= 8 && moving / 12 / 1200 < 0.6 && wet === 0, `cows in a minute: ${strolled} of 12 strolled, ${Math.round(moving / 144)} % of the time, ${wet} ticks in the water`);
     assert.ok(herd.every((e) => Math.abs(e.position.y - on) < 0.01), 'all on the floor');
     assert.ok(sounds.includes('entity.cow.ambient') && sounds.includes('entity.cow.step'), `heard: ${[...new Set(sounds)]}`);
+    // ---- a fence holds them, a wall and a shut gate too: none jumps over, none grows into it and is put on top of it
+    const pen = [[-18, 18, -10, 18, 'east=true,west=true'], [-18, 10, -10, 10, 'east=true,west=true'], [-18, 10, -18, 18, 'north=true,south=true'], [-10, 10, -10, 18, 'north=true,south=true']];
+    for (const [x0, z0, x1, z1, sides] of pen) await cmd(`fill ${x0} ${on} ${z0} ${x1} ${on} ${z1} oak_fence[${sides}]`);
+    for (const [x, z, sides] of [[-18, 10, 'east=true,south=true'], [-10, 10, 'west=true,south=true'], [-18, 18, 'east=true,north=true'], [-10, 18, 'west=true,north=true']]) await cmd(`setblock ${x} ${on} ${z} oak_fence[${sides}]`);
+    await cmd(`fill -15 ${on} 18 -13 ${on} 18 cobblestone_wall[east=low,west=low,up=false]`);
+    await cmd(`setblock -10 ${on} 14 oak_fence_gate[facing=east]`);
+    const penned = [];
+    for (let i = 0; i < 20; i++) penned.push(await summon(`${['cow', 'sheep', 'pig', 'chicken', 'rabbit'][i % 5]} ${-16 + (i % 5)}.5 ${on} ${12 + (i >> 2)}.5`));
+    // (a calf against the fence: x -9.625 is its face)
+    const grown = await summon(`cow -9.86 ${on} 12.5 {Age:-3}`);
+    const where = (e) => `${e.name} ${e.position}`;
+    await step(serv, 4);
+    assert.ok(!(grown.age < 0) && Math.abs(grown.position.y - on) < 1e-3 && Math.abs(grown.position.x + 10.075) < 0.01, `a calf grown up beside the fence: ${where(grown)}`);
+    let highest = 0;
+    for (let i = 0; i < 2400; i++) { await step(serv); for (const e of penned) highest = Math.max(highest, e.position.y - on); }
+    const away = penned.filter(({ position: { x, z } }) => x < -17.4 || x > -9.6 || z < 10.6 || z > 18.4);
+    assert.deepEqual(away.map(where), [], `out of a closed pen in two minutes (they jumped ${highest.toFixed(2)} high)`);
+    // (what they do jump: a block)
+    await cmd(`fill -17 ${on} 14 -11 ${on} 17 grass_block`);
+    for (const e of [...penned, grown]) await e.teleport(new Vec3(-14, on + (e.position.z > 13 ? 1 : 0), e.position.z > 13 ? 15.5 : 12.5));
+    let up = 0;
+    const low = new Set(penned.filter((e) => e.position.y < on + 0.5));
+    for (let i = 0; i < 1200 && !up; i++) { await step(serv); up = [...low].filter((e) => e.onGround && Math.abs(e.position.y - on - 1) < 1e-3).length; }
+    assert.ok(!low.size || up, 'one goes up a block');
+    [...penned, grown].forEach((e) => e.destroy());
     // ---- hurt, it runs from who hurt it, with its own voice; killed, it leaves what a cow does
     const [cow, ...others] = herd;
     others.forEach((e) => e.destroy());
@@ -318,6 +385,14 @@ const PARTS = {
     lamb.kill();
     await step(serv);
     assert.equal(items().length, before, 'a young one leaves nothing');
+    // ---- a fox leaves what it holds, whole, a young one too, whoever killed it (Fox.dropAllDeathLoot)
+    for (const how of ['Age:0', 'Age:-6000']) {
+      const fox = await summon(`fox 8.5 ${on} -8.5 {${how},HandItems:[{id:"minecraft:emerald",count:2},{}]}`), had = items().length;
+      await cmd('kill @e[type=fox]');
+      await step(serv);
+      assert.ok(fox.dead && items().length === had + 1 && Object.values(serv.entities).some((e) => e.item?.name === 'emerald' && e.item.count === 2), `a fox (${how}) leaves its emeralds: ${items()}`);
+      Object.values(serv.entities).filter((e) => e.item?.name === 'emerald').forEach((e) => e.destroy());
+    }
     // ---- one from an egg or a bare /summon has a coat
     const flock = [];
     for (let i = 0; i < 60; i++) flock.push(await summon(`sheep 0.5 ${on} -10.5`));
@@ -329,7 +404,80 @@ const PARTS = {
     serv.hurt(wolf, 1, { source: player, from: player.position, cause: 'player_attack' });
     assert.ok(wolf.ai.state.angryAt === player.id, 'a wolf hit is angry');
     await stop();
-    return 'a stroll out of the water, a run from a blow, a fall, young ones that grow, coats, an angry wolf';
+    return 'a stroll out of the water, a pen that holds, a run from a blow, a fall, young ones that grow, coats, an angry wolf';
+  },
+
+  /** animals that go from chunk to chunk while the page closes at any moment: each always in the files, once in the world */
+  async cut() {
+    const { idsIn, disk, onCopy, settle, copyTo } = watchEntityFiles();
+    let world = await h.start(path.join(scratch, 'moves'), { gameMode: 1, 'view-distance': 2, 'max-view-distance': 2, 'simulation-distance': 2 }, (s) => s.stopTickInterval());
+    const land = () => until('the land', () => Object.keys(world.player.loadedChunks).length >= 25, 30000);
+    await land();
+    await sleep(300);
+    const herd = [];
+    const cow = mcData.entitiesByName.cow.id;
+    // (still ones, sent from chunk to chunk as they would walk: the same moves each time)
+    let seed = 7;
+    const draw = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const place = () => new Vec3(draw(32) - 16 + 0.5, 5, draw(32) - 16 + 0.5);
+    for (let i = 0; i < 24; i++) { herd.push(world.serv.spawnMob(cow, world.player.world, place())); herd[i].ai = undefined; }
+    await world.serv.saveEntities();
+    await settle();
+    const ids = herd.map((e) => e.uuid).sort();
+    assert.deepEqual(idsIn(disk).sort(), ids, 'the herd in the files');
+    const lost = [], half = path.join(scratch, 'half');
+    let copies = 0, twice = 0;
+    onCopy(() => {
+      const there = idsIn(disk);
+      copies++;
+      lost.push(...ids.filter((id) => !there.includes(id)));
+      if (there.length === new Set(there).size) return;
+      // (a world cut there: all of it but its entities as it is)
+      if (!twice++) { fs.cpSync(path.join(scratch, 'moves'), half, { recursive: true, filter: (from) => path.basename(from) !== 'entities' }); copyTo(half); }
+    });
+    for (let round = 0; round < 12; round++) {
+      for (const e of herd) await e.teleport(place());
+      await world.serv.saveEntities({ moved: round % 2 === 0 });
+      await settle();
+      assert.deepEqual(idsIn(disk).sort(), ids, 'each once in the files of a save that ended');
+    }
+    // (a player who goes far, his chunks let go as the animals had just changed theirs)
+    for (const e of herd) await e.teleport(place());
+    await world.player.teleport(new Vec3(1000.5, 5, 1000.5));
+    await until('the herd put away', () => !mobs(world.serv).length);
+    await land();
+    await world.serv.saveEntities();
+    await settle();
+    onCopy(undefined);
+    assert.deepEqual(lost, [], `of ${copies} copies of the files, some left an animal in no file`);
+    assert.deepEqual(idsIn(disk).sort(), ids, 'each once in the files once the player is far');
+    assert.ok(twice > 5, `a file cut between two writes: ${twice} times`);
+    await world.stop();
+    // ---- those files opened: each once, then in the files too; two sent where nobody is, a calf among them, are kept there
+    disk.clear();
+    world = await h.start(half, { gameMode: 1, 'view-distance': 2, 'max-view-distance': 2, 'simulation-distance': 2 }, (s) => s.stopTickInterval());
+    await land();
+    await until('the herd back', () => mobs(world.serv).length >= ids.length);
+    await sleep(300);
+    assert.deepEqual(mobs(world.serv).map((e) => e.savedUuid).sort(), ids, 'each once in a world cut while it was saved');
+    const [calf, other] = mobs(world.serv);
+    world.serv.applyEntityNbt(calf, h.lib('snbt.js').parse('{Age:-24000}').value);
+    await world.serv.saveEverything();
+    await world.stop();
+    world = await h.start(half, { gameMode: 1, 'view-distance': 2, 'max-view-distance': 2, 'simulation-distance': 2 }, (s) => s.stopTickInterval());
+    await land();
+    await until('the herd back', () => mobs(world.serv).length >= ids.length);
+    const sent = [calf.savedUuid, other.savedUuid];
+    for (const e of mobs(world.serv)) if (sent.includes(e.savedUuid)) await e.teleport(new Vec3(1000.5, 5, 1000.5));
+    await step(world.serv, 40);
+    assert.equal(mobs(world.serv).filter((e) => sent.includes(e.savedUuid)).length, 0, 'those sent far put away in two seconds');
+    await world.serv.saveEverything();
+    await world.player.teleport(new Vec3(1000.5, 5, 1000.5));
+    await until('those sent far', () => mobs(world.serv).some((e) => sent.includes(e.savedUuid)));
+    await sleep(300);
+    assert.deepEqual(mobs(world.serv).map((e) => e.savedUuid).sort(), sent.sort(), 'a calf and a cow found where they were sent');
+    await world.stop();
+    return `24 animals from chunk to chunk: in the files as a browser keeps them, ${copies} times copied, ${twice} times twice, once in the world; a calf sent far kept`;
   },
 
   /** what each version's clients are told, written and read again as a guest's are */
