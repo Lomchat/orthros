@@ -3870,7 +3870,10 @@ export class WebGLDevice {
     let vbSlice = null, ibSlice = null;
     if (inst < 0 && singleStream0) {
       const s0 = dev.streams[0], vb = s0 ? this.comImpl(s0.vb) : null;
-      if (vb && (vb.usage & 0x200) && vc > 0 && vc <= 12000 && !this.noStateCache && this.hasUbo && globalThis.ORTHROS_GL_DYN_SLICE !== 0) {
+      const vbG = vb && (vb.usage & 0x200) && vb.length >= 32768 ? this.buffers.get(vb.id) : null;
+      if (vbG && vbG.size === vb.length && (!this.ackRes || !!vb.shadow)
+        && (vb.dirty ? (vb.dirtyRange && (vb.dirtyHi - vb.dirtyLo) * 4 <= vb.length) : vbG.sliceValid)
+        && vc > 0 && vc <= 12000 && !this.noStateCache && this.hasUbo && globalThis.ORTHROS_GL_DYN_SLICE !== 0) {
         const str = s0.stride || info.L.layout.stride || 0, off = s0.offset ?? 0, bv = baseVertex | 0;
         if (str > 0) {
           // Scan actual indices read from `ib`: D3D8/9 callers may understate minIdx/numV.
@@ -4285,7 +4288,8 @@ function resolveProgram(gl, h, key, attrNames, vsSrc, fsSrc, log) {
     for (const m of vsBody.matchAll(/\bf_texmat\[(\d+)\]/g)) uboTexMask |= 1 << Number(m[1]);
   }
   const hasRelVc = /\bu_vc\[(?!\d+\])/.test(vsBody);
-  const hasIbOrBump = !!(u('u_vci[0]') || u('u_pci[0]') || U_VCB.some((n) => u(n)) || U_PCB.some((n) => u(n)) || U_BUMPENV.some((n) => u(n)));
+  const hasIbOrBump = /\bu_(?:vci|pci|vcb|pcb|bumpEnv)\b/.test(bothBody)
+    && !!(u('u_vci[0]') || u('u_pci[0]') || U_VCB.some((n) => u(n)) || U_PCB.some((n) => u(n)) || U_BUMPENV.some((n) => u(n)));
   const ffCanInst = (uboMask & 2) !== 0 && !uboMultiWorld && /\bf_world\[0\]/.test(vsBody);
   return { rec: { prog, u, attrNames, key, locs: loc, vsSrc, fsSrc, constLim, uboMask, uboGlobalBits, uboMultiWorld, uboTexMask, hasRelVc, hasIbOrBump, ffCanInst, failed: false, building: null }, ok };
 }

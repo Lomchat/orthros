@@ -71,7 +71,7 @@ for (const recorded of [false, true]) {
     const into = calls.slice(alloc + 1, drawn + 1), masks = into.filter((c) => c[0] === 'colorMask').map((c) => c.slice(1, 5).join());
     assert.deepEqual(new Set(masks), new Set(['true,false,false,false']), 'clears and draws write red only');
     assert.ok(into.some((c) => c[0] === 'clear') && !into.some((c) => c[0] === 'clearBufferfv'), 'cleared, no channel to set to 1');
-    assert.ok(sources.some((src) => src.includes('vec4((texture(u_tex0, v_tex0.xy)).r, 1.0, 1.0, 1.0)')), 'sampled as (r, 1, 1, 1)');
+    assert.ok(sources.some((src) => /vec4\(\(texture\(u_tex0, (?:_p_)?v_tex0\.xy\)\)\.r, 1\.0, 1\.0, 1\.0\)/.test(src)), 'sampled as (r, 1, 1, 1)');
   });
 }
 
