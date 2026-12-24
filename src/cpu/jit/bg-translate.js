@@ -290,38 +290,50 @@ function armIdle() {
 // leaves through its guard (to its next version through this worker's own empty table — a trap — or with
 // EXIT_FPUMODE written to JIT_WARM_STATE).
 let warmImports = null;
-function compileHere(module, n) {
+/** Compile the functions of batch `b`'s module from b.compiled on, up to `n` of them now; true once all are. */
+function compileHere(b, n = Infinity) {
   if (warmImports?.env.memory !== mem.memory) { // (built for this worker's guest memory: again after another 'init')
     const table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' }), memory = mem.memory, shared = memory.buffer instanceof SharedArrayBuffer;
     const rt = new WebAssembly.Instance(new WebAssembly.Module(buildRuntime({ shared, tailCalls: supportsReturnCall() })), { env: { memory, table, now: () => 0, mmTime: () => 0, tickCount: () => 0 } }).exports;
     warmImports = { env: { memory, table, flags: rt.flags, round24: rt.round24, chain: rt.chain, fastApi: rt.fastApi, fallback: () => 0 } };
     for (const [name] of MATH_KERNELS) warmImports.env[name] = rt[name];
   }
-  let inst;
-  try { inst = new WebAssembly.Instance(module, warmImports); } catch { return; }
-  for (let k = 0; k < n; k++) { try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (the trap after the prologue: compiled) */ } }
+  if (b.inst === null) { try { b.inst = new WebAssembly.Instance(b.module, warmImports); } catch { return true; } }
+  for (const end = Math.min(b.codes.length, b.compiled + n); b.compiled < end; b.compiled++) { try { b.inst.exports['r' + b.compiled](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (the trap after the prologue: compiled) */ } }
+  return b.compiled >= b.codes.length;
 }
 
-const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0 });
+const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0, made: false, module: null, inst: null, compiled: 0, compileMs: 0 });
+/** Batch `b` a step further: `n` regions translated, or their module made, or `n` of its functions compiled; true once all is done. */
+function workOn(b, n) {
+  do {
+    if (b.i < b.items.length) { translateSome(b, n); continue; }
+    const t0 = performance.now();
+    let done = false;
+    if (!b.made) {
+      b.made = true;
+      if (b.codes.length) {
+        try { b.module = new WebAssembly.Module(buildRegionModule(b.codes, b.names, mem.memory.buffer instanceof SharedArrayBuffer)); }
+        catch { for (const r of b.out) { if (r.k >= 0) for (const x of r.blocks) if (covered.get(x.eip) === r.eip) covered.delete(x.eip); r.k = -1; } }
+      }
+      done = b.module === null || !(opts.bgCompile ?? JIT_DEFAULTS.bgCompile);
+    } else done = compileHere(b, n);
+    b.compileMs += performance.now() - t0;
+    if (done) return true;
+  } while (n === Infinity);
+  return false;
+}
 /** A batch message answered: `b`: begun already (urgentFirst), else all of it here. */
 function batch(m, reply, b = newBatch(m)) {
   const t0 = lastBatchAt = performance.now();
-  translateSome(b);
-  const { codes, names, out, hits, emitMs } = b;
-  const t1 = performance.now();
-  let module = null;
-  if (codes.length) {
-    try { module = new WebAssembly.Module(buildRegionModule(codes, names, mem.memory.buffer instanceof SharedArrayBuffer)); }
-    catch { for (const r of out) { if (r.k >= 0) for (const b of r.blocks) if (covered.get(b.eip) === r.eip) covered.delete(b.eip); r.k = -1; } }
-    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) compileHere(module, codes.length);
-  }
-  const t2 = performance.now();
+  if (!b.finished) workOn(b, Infinity);
+  const { module, out, hits, emitMs, compileMs } = b, t2 = performance.now();
   // (written records reach the disk at the next flush — a costly sync: at most every 5 s; a session ended before
   // keeps what was flushed, a record cut short is dropped at the next load)
   if (cache && cache.stats.added && t2 - (cache.flushedAt ?? 0) > 5000) { cache.flush(); cache.flushedAt = performance.now(); }
   armIdle();
   const packed = packBatch(out);
-  reply({ type: 'batch', id: m.id, module, packed, ms: b.ms + t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null }, [packed.head.buffer, packed.words.buffer, packed.snap.buffer]);
+  reply({ type: 'batch', id: m.id, module, packed, ms: b.ms + t2 - t0, compileMs, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null }, [packed.head.buffer, packed.words.buffer, packed.snap.buffer]);
 }
 
 /** A message from the emulator's worker; the answer (if any) goes through `reply(message, transfer)` (tests call this directly). */
@@ -344,11 +356,11 @@ export function handleMessage(m, reply) {
   if (m.type !== 'batch' || !mem) return;
   if (cacheReady) cacheReady.then(() => batch(m, reply)); else batch(m, reply);
 }
-/** regions of a learned batch translated between two looks at what the game waits for */
-const PIECE = 4;
+/** regions of a learned batch translated between two looks at what the game waits for (1 to 2 ms each) */
+const PIECE = 1;
 /**
  * The translator's message loop: a batch the game waits for (`urgent`: the cold tier's entries, interpreted meanwhile)
- * goes before the learned ones queued before it, even one begun (translated PIECE regions at a time); every other
+ * goes before the learned ones queued before it, even one begun (a region at a time); every other
  * message at once. `later(f)`: f called once the messages already arrived were delivered.
  */
 export function urgentFirst(reply, later) {
@@ -363,9 +375,9 @@ export function urgentFirst(reply, later) {
     const held = begun !== null && urgent.length > 0 && urgent[0].items.some((it) => { const e = covered.get(it.eip); return e !== undefined && begun.out.some((r) => r.eip === e); });
     if (urgent.length && !held) batch(urgent.shift(), reply);
     else if (mem) {
-      const t0 = performance.now(), b = begun ??= newBatch(learned[0]), done = translateSome(b, held ? Infinity : PIECE);
+      const t0 = performance.now(), b = begun ??= newBatch(learned[0]), done = workOn(b, held ? Infinity : PIECE);
       b.ms += performance.now() - t0;
-      if (done) { begun = null; batch(learned.shift(), reply, b); }
+      if (done) { begun = null; b.finished = true; batch(learned.shift(), reply, b); }
     }
     arm();
   };

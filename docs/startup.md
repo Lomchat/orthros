@@ -260,7 +260,7 @@ entries met were 7 000 / 14 000 / 40 000 places (p10 / p50 / p90, RotWK) ahead o
   instructions (`COLD_LIMIT_ASKED`; 1 500 before a translation on the game thread, ~3 ms each on a restored machine),
   its slice ended every 1 500 so that the answer comes in; the VM returns to the event loop after 2 ms while answers are
   due (`Jit.coldDue`, as for file reads); a batch of the cold tier passes the learned ones, even one begun
-  (`urgentFirst` in bg-translate.js). Median answer: 37 → 16 ms.
+  (`urgentFirst` in bg-translate.js: a region translated, or one compiled, between two looks). Median answer: 37 → 15 ms.
 
 Game thread, translation + interpretation (startbench `--cold`, real clock, arms at once, server load 35-60):
 
