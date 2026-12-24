@@ -69,9 +69,10 @@ without a restart, and disappears if the file is removed.
 
 The owner is told on WhatsApp of every new account (`src/server/signup-notice.js`): name, how it was made, how many
 accounts there are. A guest account counts once it takes a name. One message at once, then at most one a minute with the
-names of the meantime. Settings, in `/etc/orthros.env` (root, 0600, read by `orthros.service`): `ORTHROS_SIGNUP_NOTICE_URL`
-(a bot answering `POST /api/send` `{ chatId, text }`), `ORTHROS_SIGNUP_NOTICE_KEY`, `ORTHROS_SIGNUP_NOTICE_CHAT`; without
-them nothing is sent.
+names of the meantime. An account made from this machine without going through the site (`http://127.0.0.1:8095`: the test
+tools) is marked `internal` in the database: no message, not in the total. Settings, in `/etc/orthros.env` (root, 0600,
+read by `orthros.service`): `ORTHROS_SIGNUP_NOTICE_URL` (a bot answering `POST /api/send` `{ chatId, text }`),
+`ORTHROS_SIGNUP_NOTICE_KEY`, `ORTHROS_SIGNUP_NOTICE_CHAT`; without them nothing is sent.
 
 ## Frozen builds
 

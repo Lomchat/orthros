@@ -46,6 +46,7 @@ import { PERF_MAX_BYTES, sanitizePerfRecord } from '../shared/perf-record.js';
 import { CAPTURE_POST_MAX_BYTES, sanitizeFlickerRecord } from '../shared/flicker-record.js';
 import { REPORT_POST_MAX_BYTES, REPORT_GAP_MS, sanitizeDisplayReport } from '../shared/display-report.js';
 import { DRAW_PROBE_POST_MAX_BYTES, sanitizeDrawProbe } from '../shared/draw-probe.js';
+import { fromThisMachine } from './request-origin.js';
 import { createAccountApi } from './accounts.js';
 import { accountBridge, playerScope } from '../ports/openmw/account-bridge.js';
 import { portProfileDb } from '../vfs/profile-share.js';
@@ -2000,7 +2001,7 @@ export function createServer(opts = {}) {
   // The server's own jobs — a request from this machine that did not come through the front proxy, which always says
   // X-Forwarded-For (the snapshot sessions, the test tools) — read every game.
   const access = !!accountApi && opts.access !== false;
-  const internal = (req) => !req.headers['x-forwarded-for'] && /^(127\.|::1$|::ffff:127\.)/.test(req.socket?.remoteAddress ?? '');
+  const internal = fromThisMachine;
   /** The catalog's games for the libraries: { id, title, versions: [{ name, version, runtime, hidden }] }. */
   function libraryCatalog() {
     const out = new Map();

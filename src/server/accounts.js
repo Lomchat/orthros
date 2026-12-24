@@ -7,7 +7,7 @@ import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { googleClient, suggestUsername, resultPage, choosePage, pageText } from './google-signin.js';
-import { forwardedOrigin, sameOrigin } from './request-origin.js';
+import { forwardedOrigin, fromThisMachine, sameOrigin } from './request-origin.js';
 import { mergeProfiles, sameData } from '../vfs/profile-merge.js';
 import { createLibrary } from './library.js';
 import { createSignupNotice } from './signup-notice.js';
@@ -97,7 +97,8 @@ const validBackup = (bytes, game) => readBackup(bytes)?.game === game;
  * `profileKeyOf(name)`: the profile key of version `name` (null: none), for the copies kept per version before
  * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star; `catalog()`:
  * the catalog's games for the players' libraries (library.js), `admins`: the usernames of the administration;
- * `notice`: the owner told of new accounts (signup-notice.js) — a guest account counts once it takes a name.
+ * `notice`: the owner told of new accounts (signup-notice.js) — a guest account counts once it takes a name, one made from
+ * this machine (the test tools) never does.
  */
 export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [], shareOrigin = null, notice = null } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -149,6 +150,8 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
   // (a guest account, D173: made for a visitor who gets a game without an account — no name ('~' and hex: no
   // username can be typed so), no password —, until it is named or signed in to another account)
   if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='guest'").get()) db.exec('ALTER TABLE users ADD COLUMN guest INTEGER NOT NULL DEFAULT 0');
+  // (an account made from this machine, not through the site: a test tool's — no player, for the owner's notice)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='internal'").get()) db.exec('ALTER TABLE users ADD COLUMN internal INTEGER NOT NULL DEFAULT 0');
   // (the games each player may play, hidden, the codes and groups: library.js)
   const library = createLibrary(db, { catalog, admins, shareOrigin });
   const favoritesOf = (userId) => db.prepare('SELECT game_id FROM favorites WHERE user_id=? ORDER BY created_at, game_id').all(userId).map((r) => r.game_id);
@@ -231,7 +234,12 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     return newSession(user, secure);
   }
   let onGone = () => {};
-  const signedUp = createSignupNotice({ ...notice, site: publicOrigin }, { count: () => db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest=0').get().n });
+  const tellOwner = createSignupNotice({ ...notice, site: publicOrigin }, { count: () => db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest=0 AND internal=0').get().n });
+  /** Account `user` has just been made, or a guest's named: the owner told, unless the request came from this machine (a test's). */
+  function signedUp(req, user, how) {
+    if (fromThisMachine(req)) db.prepare('UPDATE users SET internal=1 WHERE id=?').run(user.id);
+    else tellOwner(user.username, how);
+  }
   /** Account `fromId` deleted, its things now account `intoId`'s or nobody's (null): inside the caller's transaction. */
   function removeAccount(fromId, intoId = null) {
     db.prepare('INSERT INTO gone_accounts(from_id,into_id,at) VALUES(?,?,?)').run(fromId, intoId, Date.now());
@@ -382,7 +390,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       signups.delete(key);
-      if (created || renamed) signedUp(username, 'google');
+      if (created || renamed) signedUp(req, user, 'google');
       return reply(res, 200, { user: publicUser(user), title: S.title, message: S.signedIn(user.username) },
         { 'Set-Cookie': [...sessionCookies(user, secure, req, renamed ? null : pending.guest), flowCookie(SIGNUP_COOKIE, '', secure, 'Strict', 0)] });
     }
@@ -442,7 +450,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
         if (guest) db.prepare('UPDATE users SET username=?, password_hash=?, guest=0 WHERE id=?').run(username, hash, me.id);
         else db.prepare('INSERT INTO users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, username, hash, Date.now());
       } catch (e) { if (e.code === 'ERR_SQLITE_ERROR' || String(e).includes('UNIQUE')) return reply(res, 409, { error: 'Cet identifiant est déjà pris.' }); throw e; }
-      signedUp(username, 'password');
+      signedUp(req, user, 'password');
       return signIn(req, res, user, secure);
     }
     if (p === '/api/account/login' && req.method === 'POST') {

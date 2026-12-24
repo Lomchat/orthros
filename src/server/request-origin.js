@@ -23,6 +23,11 @@ export function forwardedOrigin(req, fallback) {
   return `${first(req.headers['x-forwarded-proto']) === 'http' ? 'http' : 'https'}://${host}`;
 }
 
+/** A request from this machine that did not come through the front proxy, which always says X-Forwarded-For: the server's own jobs, the test tools. */
+export function fromThisMachine(req) {
+  return !req.headers['x-forwarded-for'] && /^(127\.|::1$|::ffff:127\.)/.test(req.socket?.remoteAddress ?? '');
+}
+
 /** The request comes from a page of the origin it was addressed to (its Origin header's host is the addressed one). */
 export function sameOrigin(req) {
   let origin; try { origin = new URL(req.headers.origin); } catch { return false; }
