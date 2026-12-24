@@ -1,20 +1,7 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index cd4d0d9..fe23767 100644
+index cd4d0d9..7554ba7 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
-@@ -1,10 +1,10 @@
- diff --git a/node_modules/.vitest/results.json b/node_modules/.vitest/results.json
- new file mode 100644
--index 0000000000000000000000000000000000000000..387d6662f3cb9372024bcce85326e652b7bb10c1
-+index 0000000000000000000000000000000000000000..dfa1fb4adf303a446bdff035feb90345c50203d7
- --- /dev/null
- +++ b/node_modules/.vitest/results.json
- @@ -0,0 +1 @@
--+{"version":"0.34.6","results":[[":src/lighting/debug/clientLightTrace.test.ts",{"duration":58,"failed":false}],[":src/lighting/versioning/pendingSectionFlush.test.ts",{"duration":70,"failed":false}],[":src/lighting/debug/clientLightProbe.test.ts",{"duration":12,"failed":false}],[":src/lighting/versioning/clientLightVersions.test.ts",{"duration":50,"failed":false}],[":src/lighting/lightingDebugInfo.test.ts",{"duration":899,"failed":false}],[":src/lighting/owner/lightOwnerHost.test.ts",{"duration":1139,"failed":false}],[":src/lighting/cache/rendererLightCache.test.ts",{"duration":1471,"failed":false}],[":src/lighting/owner/updateLight1171OwnerPath.test.ts",{"duration":496,"failed":true}],[":src/lighting/entity/entityLightController.test.ts",{"duration":35,"failed":false}],[":src/lighting/tables/lightTablesRuntime.test.ts",{"duration":957,"failed":false}],[":src/lighting/owner/clientLightOwner.test.ts",{"duration":1336,"failed":false}],[":src/lighting/coordinator/clientLightCoordinator.test.ts",{"duration":58,"failed":false}]]}
-++{"version":"0.34.6","results":[[":src/lighting/debug/clientLightTrace.test.ts",{"duration":58,"failed":false}],[":src/lighting/versioning/pendingSectionFlush.test.ts",{"duration":70,"failed":false}],[":src/lighting/debug/clientLightProbe.test.ts",{"duration":12,"failed":false}],[":src/lighting/versioning/clientLightVersions.test.ts",{"duration":50,"failed":false}],[":src/lighting/lightingDebugInfo.test.ts",{"duration":899,"failed":false}],[":src/lighting/owner/lightOwnerHost.test.ts",{"duration":1139,"failed":false}],[":src/lighting/cache/rendererLightCache.test.ts",{"duration":1471,"failed":false}],[":src/lighting/owner/updateLight1171OwnerPath.test.ts",{"duration":496,"failed":true}],[":src/lighting/entity/entityLightController.test.ts",{"duration":35,"failed":false}],[":src/lighting/tables/lightTablesRuntime.test.ts",{"duration":957,"failed":false}],[":src/lighting/owner/clientLightOwner.test.ts",{"duration":1336,"failed":false}],[":src/lighting/coordinator/clientLightCoordinator.test.ts",{"duration":58,"failed":false}],[":src/three/adaptiveResolution.test.ts",{"duration":30,"failed":false}],[":src/three/adaptivePacing.test.ts",{"duration":2080,"failed":false}],[":src/graphicsBackend/gpuTier.test.ts",{"duration":13,"failed":false}],[":src/graphicsBackend/rendererDefaultOptions.test.ts",{"duration":73,"failed":false}],[":src/graphicsBackend/rendererOptionsSync.test.ts",{"duration":13,"failed":false}],[":src/three/blockAnimations.test.ts",{"duration":44,"failed":false}],[":src/three/tests/postProcessing.test.ts",{"duration":35,"failed":false}]]}
- \ No newline at end of file
- diff --git a/src/graphicsBackend/appViewer.ts b/src/graphicsBackend/appViewer.ts
- index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2504f671b 100644
 @@ -152,6 +152,89 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..471aeb05a752a33f1927756af20b522f
   
     // Player models
@@ -241,12 +228,12 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/index.ts b/src/index.ts
  index 4a632deccc6951ebc5c9f290c2762592b6aff92b..cfd6a629512df376e2199118ae09babdd5b4ffce 100644
  --- a/src/index.ts
-@@ -11244,6 +11372,594 @@ index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e
+@@ -11244,6 +11372,698 @@ index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e
  +  // (since 1.20.3 a name is a component: a string is kept as written)
  +  expect(componentPlainText('{"text":"Shop"}', PrismarineChat, false)).toBe('{"text":"Shop"}')
   })
 +diff --git a/src/three/adaptivePacing.test.ts b/src/three/adaptivePacing.test.ts
-+index 41333fb0650cbbfe0b89bec2c243b4b52fc91d10..caed18405c9a71ca5f7f80c632a6860728196d35 100644
++index 41333fb0650cbbfe0b89bec2c243b4b52fc91d10..2152599e2314fa4c6bd8475c40234c2e87efee96 100644
 +--- a/src/three/adaptivePacing.test.ts
 ++++ b/src/three/adaptivePacing.test.ts
 +@@ -1,6 +1,7 @@
@@ -257,7 +244,7 @@ index cd4d0d9..fe23767 100644
 + 
 + /**
 +  * Feeds `seconds` of frames: `fps` regular frames, plus a hitch (a frame of `hitchMs`) every `1 / hitchesPerMin` minutes.
-+@@ -134,4 +135,65 @@ describe('AdaptivePacing', () => {
++@@ -134,4 +135,80 @@ describe('AdaptivePacing', () => {
 +     expect(changes).toEqual([])
 +     expect(pacing.frameCap).toBeUndefined()
 +   })
@@ -302,6 +289,21 @@ index cd4d0d9..fe23767 100644
 ++      expect(edge.log.length).toBeLessThan(16)
 ++    })
 ++
+++    // (under 10 images a second they went on waiting for each other: each frame was a stall to the resolution)
+++    it('a very slow machine too, its frames even or not', () => {
+++      let seed = 7
+++      const noise = () => 0.75 + (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647 / 2
+++      for (const gpuMs of [
+++        (scale: number, distance: number) => 60 * scale ** 2 + 5 * distance,
+++        (scale: number, distance: number) => (50 * scale ** 2 + 4 * distance) * noise()
+++      ]) {
+++        const { log, state } = machine(240, gpuMs, () => 8)
+++        expect(log[0]).toBe('scale 0.85')
+++        expect(state.resolution.scale).toBeCloseTo(0.67, 2)
+++        expect(state.pacing.viewDistanceLimit).toBe(4)
+++      }
+++    })
+++
 ++    it('a slow main thread lowers the distance, never the pixels', () => {
 ++      const { log } = machine(120, () => 6, distance => 8 + 2.4 * distance)
 ++      expect(log.some(line => line.startsWith('scale'))).toBe(false)
@@ -324,7 +326,7 @@ index cd4d0d9..fe23767 100644
 ++  })
 + })
 +diff --git a/src/three/adaptivePacing.ts b/src/three/adaptivePacing.ts
-+index 4a5fbc47cbf4d0e3523c8c217d659c2a1192a9b6..04b93df732c3b1912462adc5a3dc0080098158b8 100644
++index 4a5fbc47cbf4d0e3523c8c217d659c2a1192a9b6..0120ae31d4a363e84a8a3374b464b96e936c41a6 100644
 +--- a/src/three/adaptivePacing.ts
 ++++ b/src/three/adaptivePacing.ts
 +@@ -8,8 +8,18 @@
@@ -347,7 +349,7 @@ index cd4d0d9..fe23767 100644
 +  */
 + 
 + export interface AdaptivePacingOptions {
-+@@ -37,11 +47,23 @@ export interface AdaptivePacingOptions {
++@@ -37,11 +47,25 @@ export interface AdaptivePacingOptions {
 +   ceilingHoldMs?: number
 +   /** never lower the render distance below this */
 +   minViewDistance?: number
@@ -373,10 +375,12 @@ index cd4d0d9..fe23767 100644
 ++  resolutionFull?: boolean
 ++  /** a computer's graphics card (gpuTier.ts isDiscreteGpu) */
 ++  discreteGpu?: boolean
+++  /** the player has a frame limit of his own: the automatic cap would be no cap */
+++  limited?: boolean
 + }
 + 
 + const DEFAULTS: Required<AdaptivePacingOptions> = {
-+@@ -57,9 +79,16 @@ const DEFAULTS: Required<AdaptivePacingOptions> = {
++@@ -57,9 +81,16 @@ const DEFAULTS: Required<AdaptivePacingOptions> = {
 +   failedRaiseMs: 45_000,
 +   ceilingHoldMs: 5 * 60_000,
 +   minViewDistance: 2,
@@ -394,7 +398,7 @@ index cd4d0d9..fe23767 100644
 + export interface AdaptivePacingChange {
 +   frameCap: number | undefined
 +   viewDistanceLimit: number | undefined
-+@@ -76,6 +105,7 @@ export class AdaptivePacing {
++@@ -76,6 +107,7 @@ export class AdaptivePacing {
 +   /** frame end times and gaps, oldest first (only the last `raiseSpanMs` are kept) */
 +   private times: number[] = []
 +   private gaps: number[] = []
@@ -402,7 +406,7 @@ index cd4d0d9..fe23767 100644
 +   private head = 0
 +   private quietUntil = 0
 +   private lastEvalAt = 0
-+@@ -85,8 +115,17 @@ export class AdaptivePacing {
++@@ -85,8 +117,17 @@ export class AdaptivePacing {
 +   private blockedDistance: number | undefined
 +   private blockedUntil = -Infinity
 +   private readonly medianScratch: number[] = []
@@ -420,7 +424,7 @@ index cd4d0d9..fe23767 100644
 + 
 +   constructor(options: AdaptivePacingOptions = {}) {
 +     this.opts = { ...DEFAULTS, ...options }
-+@@ -98,7 +137,7 @@ export class AdaptivePacing {
++@@ -98,7 +139,7 @@ export class AdaptivePacing {
 +     return {
 +       settling: now < this.quietUntil,
 +       hitchesPerMin: s.hitchesPerMin,
@@ -429,7 +433,7 @@ index cd4d0d9..fe23767 100644
 +       lowerFrom: this.ceilingDistance
 +     }
 +   }
-+@@ -123,6 +162,11 @@ export class AdaptivePacing {
++@@ -123,6 +164,11 @@ export class AdaptivePacing {
 +     this.lastRaiseAt = -Infinity
 +     this.capReleasedAt = -Infinity
 +     this.capHoldUntil = -Infinity
@@ -441,7 +445,7 @@ index cd4d0d9..fe23767 100644
 +     this.clearFrames()
 +     this.quietUntil = now + this.opts.graceMs
 +   }
-+@@ -131,11 +175,12 @@ export class AdaptivePacing {
++@@ -131,11 +177,12 @@ export class AdaptivePacing {
 +    * One rendered frame. `currentViewDistance`: the render distance the renderer shows now.
 +    * Returns the change when something changed.
 +    */
@@ -455,7 +459,7 @@ index cd4d0d9..fe23767 100644
 +     }
 +     // drop frames older than the longest span (compact now and then)
 +     const oldest = now - this.opts.raiseSpanMs
-+@@ -143,19 +188,20 @@ export class AdaptivePacing {
++@@ -143,19 +190,20 @@ export class AdaptivePacing {
 +     if (this.head > 512) {
 +       this.times = this.times.slice(this.head)
 +       this.gaps = this.gaps.slice(this.head)
@@ -475,11 +479,11 @@ index cd4d0d9..fe23767 100644
 +     const raise = this.stats(now, o.raiseSpanMs)
 + 
 +-    if (this.frameCap === undefined && lower.covered && lower.fps > o.capAboveFps && lower.hitchesPerMin >= o.capHitchesPerMin) {
-++    if (!frame.discreteGpu && this.frameCap === undefined && lower.covered && lower.fps > o.capAboveFps && lower.hitchesPerMin >= o.capHitchesPerMin) {
+++    if (!frame.discreteGpu && !frame.limited && this.frameCap === undefined && lower.covered && lower.fps > o.capAboveFps && lower.hitchesPerMin >= o.capHitchesPerMin) {
 +       this.frameCap = 60
 +       // capped again soon after a release: the release failed, keep the cap for a while
 +       if (now - this.capReleasedAt < o.failedRaiseMs) this.capHoldUntil = now + o.ceilingHoldMs
-+@@ -169,23 +215,26 @@ export class AdaptivePacing {
++@@ -169,23 +217,27 @@ export class AdaptivePacing {
 +       return this.changed(now, `${raise.hitchesPerMin.toFixed(1)} hitches/min: no cap`)
 +     }
 + 
@@ -495,7 +499,8 @@ index cd4d0d9..fe23767 100644
 +-        now,
 +-        `${lower.hitchesPerMin.toFixed(0)} hitches/min: render distance ${current} -> ${current - 1}${failedRaise ? ' (raise failed)' : ''}`
 +-      )
-++    const slow = lower.covered && lower.medianMs > o.slowMedianMs
+++    // (the mean too, as in adaptiveResolution.ts: a frame limit on a display it does not divide)
+++    const slow = lower.covered && lower.medianMs > o.slowMedianMs && lower.meanMs > o.slowMedianMs * 0.9
 ++    if (slow) {
 ++      const change = this.lowerForSlowFrames(now, current, lower, frame)
 ++      if (change) return change
@@ -519,7 +524,7 @@ index cd4d0d9..fe23767 100644
 +       this.lastRaiseAt = now
 +       this.viewDistanceLimit = this.ceilingDistance !== undefined && next >= this.ceilingDistance ? undefined : next
 +       if (this.viewDistanceLimit === undefined) this.ceilingDistance = undefined
-+@@ -194,6 +243,46 @@ export class AdaptivePacing {
++@@ -194,6 +246,46 @@ export class AdaptivePacing {
 +     return undefined
 +   }
 + 
@@ -544,8 +549,8 @@ index cd4d0d9..fe23767 100644
 ++    if (current <= min) return undefined
 ++    this.descent ??= { meanMs: lower.meanMs, steps: 0 }
 ++    this.descent.steps++
-++    // (from far a chunk less changes little: about a seventh at a time)
-++    const step = Math.max(1, Math.round(current / 7))
+++    // (from far a chunk less changes little: about a seventh at a time; twice that under 20 images a second)
+++    const step = Math.max(1, Math.round(current / 7)) * (lower.medianMs > this.opts.hitchMs ? 2 : 1)
 ++    const change = this.lower(now, current, Math.max(min, current - step), `${lower.medianMs.toFixed(0)} ms a frame (${mainThread ? 'main thread' : 'graphics'})`)
 ++    this.loweredForGpu = !mainThread
 ++    return change
@@ -566,7 +571,7 @@ index cd4d0d9..fe23767 100644
 +   private changed(now: number, reason: string): AdaptivePacingChange {
 +     // the next judgement starts from frames after the change settled
 +     this.clearFrames()
-+@@ -204,6 +293,7 @@ export class AdaptivePacing {
++@@ -204,6 +296,7 @@ export class AdaptivePacing {
 +   private clearFrames() {
 +     this.times = []
 +     this.gaps = []
@@ -574,7 +579,7 @@ index cd4d0d9..fe23767 100644
 +     this.head = 0
 +   }
 + 
-+@@ -212,19 +302,27 @@ export class AdaptivePacing {
++@@ -212,19 +305,27 @@ export class AdaptivePacing {
 +     let frames = 0
 +     let hitches = 0
 +     let first = Infinity
@@ -603,10 +608,18 @@ index cd4d0d9..fe23767 100644
 +       // the span is (almost) fully observed
 +       covered: seconds * 1000 >= spanMs * 0.9,
 +diff --git a/src/three/adaptiveResolution.test.ts b/src/three/adaptiveResolution.test.ts
-+index 883f176e80f4bd4264e2241d21c56da7e3084cea..ffc9f4a9a7a739cc4b7285749a9d5ce5d8d4bc53 100644
++index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336a9e3473e 100644
 +--- a/src/three/adaptiveResolution.test.ts
 ++++ b/src/three/adaptiveResolution.test.ts
-+@@ -77,4 +77,33 @@ describe('AdaptiveResolution', () => {
++@@ -1,6 +1,6 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
++-import { AdaptiveResolution, WEAK_GPU_START_SCALE } from './adaptiveResolution'
+++import { AdaptiveResolution, WEAK_GPU_START_SCALE, mainThreadMs } from './adaptiveResolution'
++ 
++ /** feeds `seconds` of frames at a fixed interval; returns the scale after each change */
++ const run = (ar: AdaptiveResolution, state: { now: number }, seconds: number, intervalMs: number, cpuMs: number, base = 3) => {
++@@ -77,4 +77,64 @@ describe('AdaptiveResolution', () => {
 +     onDensity1.setStartScale(WEAK_GPU_START_SCALE, 1)
 +     expect(onDensity1.scale).toBe(1)
 +   })
@@ -627,6 +640,37 @@ index cd4d0d9..fe23767 100644
 ++    }
 ++  })
 ++
+++  // (Orthros) every frame over 100 ms was a stall: nothing was judged, and the render distance waited for ever
+++  it('judges frames that are all long, and says it cannot while stalls keep it from judging', () => {
+++    const slow = new AdaptiveResolution()
+++    run(slow, { now: 0 }, 10, 140, 8, 2)
+++    expect(slow.scale).toBeLessThan(1)
+++
+++    const stalling = new AdaptiveResolution()
+++    let now = 0
+++    for (let i = 0; now < 40_000; i++) {
+++      const gap = i % 10 === 5 ? 400 : 33.3
+++      now += gap
+++      stalling.onFrame(now, gap, 4, 2)
+++      if (now < 10_000) expect(stalling.canLower(now, 2)).toBe(true)
+++    }
+++    expect(stalling.scale).toBe(1)
+++    expect(stalling.canLower(now, 2)).toBe(false)
+++  })
+++
+++  // (Orthros) 20 ms asked for by a 60 Limit on a 100 Hz display is no slow frame, nor a graphics card's delay the main thread's work
+++  it('tells a slow graphics card from a frame limit and from a busy thread', () => {
+++    const limited = new AdaptiveResolution()
+++    for (let i = 0, now = 0; i < 500; i++) {
+++      const gap = i % 3 ? 20.1 : 9.8
+++      now += gap
+++      limited.onFrame(now, gap, 4, 2)
+++    }
+++    expect(limited.scale).toBe(1)
+++    expect(mainThreadMs(6, 12)).toBe(6)
+++    expect(mainThreadMs(6, 25)).toBe(31)
+++  })
+++
 ++  it('goes back up when fewer pixels do not help (30 images a second whatever is drawn), and is left there', () => {
 ++    const ar = new AdaptiveResolution()
 ++    let now = 0
@@ -641,10 +685,10 @@ index cd4d0d9..fe23767 100644
 ++  })
 + })
 +diff --git a/src/three/adaptiveResolution.ts b/src/three/adaptiveResolution.ts
-+index 769ab257a94c3e8305004e63edc4566d79f97d0a..e33715e2b23607c85e40391ecdc0f8e22bf5ead0 100644
++index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc329a0805dc 100644
 +--- a/src/three/adaptiveResolution.ts
 ++++ b/src/three/adaptiveResolution.ts
-+@@ -7,19 +7,28 @@
++@@ -7,19 +7,29 @@
 +  *
 +  * Every frame gets the rAF interval and the frame's CPU time. Once per window (about a second) it looks at the window:
 +  * - struggling: median interval above 20 ms (under 50 FPS) while the CPU work is under half of it, so the GPU is the limit;
@@ -654,7 +698,8 @@ index cd4d0d9..fe23767 100644
 +  * - healthy: 90% of the frames inside the 60 Hz budget
 +- * - windows with a long stall (chunk meshing, GC, a tab switch) are skipped: they say nothing about the GPU
 ++ * - windows with long stalls (chunk meshing, GC, a tab switch) are skipped: they say nothing about the GPU (Orthros: a
-++ *   single one is only left out: exploring, each window had its own, and nothing was ever judged)
+++ *   single one is only left out: exploring, each window had its own, and nothing was ever judged. And a stall is long beside
+++ *   its neighbours: a graphics card that takes 110 ms for every frame has none, that is its pace)
 +  * Steps down after one struggling window, steps up after several healthy ones. A step up that struggles at once is undone and
 +- * that scale becomes the ceiling for a while, so it does not bounce between two sizes. Changes are spaced out: each one
 +- * reallocates the framebuffers.
@@ -678,7 +723,7 @@ index cd4d0d9..fe23767 100644
 +   /** scale factor per step (applies to the pixel ratio, the pixel count changes by its square) */
 +   step?: number
 +   /** frames per decision window */
-+@@ -28,7 +37,7 @@ export interface AdaptiveResolutionOptions {
++@@ -28,7 +38,7 @@ export interface AdaptiveResolutionOptions {
 +   healthyWindowsToRaise?: number
 +   /** ms between two changes */
 +   minChangeIntervalMs?: number
@@ -687,7 +732,7 @@ index cd4d0d9..fe23767 100644
 +   ceilingHoldMs?: number
 + }
 + 
-+@@ -42,6 +51,7 @@ export const WEAK_GPU_START_SCALE = 0.6
++@@ -42,6 +52,7 @@ export const WEAK_GPU_START_SCALE = 0.6
 + const DEFAULTS: Required<AdaptiveResolutionOptions> = {
 +   minScale: 0.4,
 +   minPixelRatio: 1,
@@ -695,7 +740,23 @@ index cd4d0d9..fe23767 100644
 +   step: 0.85,
 +   windowFrames: 45,
 +   healthyWindowsToRaise: 4,
-+@@ -58,6 +68,12 @@ const HEALTHY_FRAME_MS = 18
++@@ -51,6 +62,15 @@ const DEFAULTS: Required<AdaptiveResolutionOptions> = {
++ 
++ /** a frame interval this long is a stall (loading, GC, background tab), not GPU load */
++ const STALL_MS = 100
+++/** (Orthros) … and this many times the window's median */
+++const STALL_RATIO = 2.5
+++/** (Orthros) a hidden page or a paused game: the frames before it are forgotten */
+++const GAP_MS = 3000
+++/** (Orthros) a window ends after this too, once it has this many frames: 45 of a slow machine's are 10 seconds or more */
+++const WINDOW_MS = 3000
+++const WINDOW_MIN_FRAMES = 10
+++/** (Orthros) without a window judged for this long (stalls in each), the render distance waits no more */
+++const JUDGED_WITHIN_MS = 15_000
++ /** under 50 FPS */
++ const STRUGGLING_MEDIAN_MS = 20
++ /** frame budget of 60 Hz plus jitter */
++@@ -58,6 +78,22 @@ const HEALTHY_FRAME_MS = 18
 + /** a step up that struggles within this time is undone */
 + const FAILED_RAISE_MS = 4000
 + 
@@ -705,15 +766,26 @@ index cd4d0d9..fe23767 100644
 ++/** (Orthros) how often what a failed step up, or steps down of no help, are remembered for doubles */
 ++const MAX_BACKOFF = 4
 ++
+++/** (Orthros) a display's frame at 60 Hz */
+++const DISPLAY_FRAME_MS = 1000 / 60
+++
+++/**
+++ * (Orthros) The main thread's part of a frame: its own work, and what made it start late after the display asked for it (a
+++ * column decoded, events), counted only when longer than a display's frame. A graphics card that is behind makes the browser
+++ * hand out its frames late as well, by less than that: taken for the main thread's, the distance went down before the pixels.
+++ */
+++export const mainThreadMs = (workMs: number, lateMs: number) => workMs + (lateMs > DISPLAY_FRAME_MS ? lateMs : 0)
+++
 + const percentile = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
 + 
 + export class AdaptiveResolution {
-+@@ -72,6 +88,15 @@ export class AdaptiveResolution {
++@@ -72,6 +108,16 @@ export class AdaptiveResolution {
 +   private scaleBeforeRaise = 1
 +   private ceiling = 1
 +   private ceilingUntil = -Infinity
-++  /** (Orthros) long frames in this window */
-++  private stalls = 0
+++  /** (Orthros) the time of this window's frames, and when one was last judged (at first: the first frame) */
+++  private spanMs = 0
+++  private judgedAt: number | undefined
 ++  /** (Orthros) steps up that failed in a row, times the steps down were of no help */
 ++  private failedRaises = 0
 ++  private futileTimes = 0
@@ -724,23 +796,27 @@ index cd4d0d9..fe23767 100644
 + 
 +   constructor(options: AdaptiveResolutionOptions = {}) {
 +     this.opts = { ...DEFAULTS, ...options }
-+@@ -82,6 +107,11 @@ export class AdaptiveResolution {
++@@ -82,47 +128,77 @@ export class AdaptiveResolution {
 +     this.scale = Math.min(1, Math.max(this.floorFor(basePixelRatio), scale))
 +   }
 + 
-++  /** (Orthros) whether fewer pixels may still be drawn: the render distance waits for that (adaptivePacing.ts) */
+++  /** (Orthros) whether fewer pixels may still be drawn, by one who judges: the render distance waits for that (adaptivePacing.ts) */
 ++  canLower(now: number, basePixelRatio: number, cssPixels?: number) {
+++    if (this.judgedAt !== undefined && now - this.judgedAt > JUDGED_WITHIN_MS) return false
 ++    return now >= this.futileUntil && this.scale > this.floorFor(basePixelRatio, cssPixels)
 ++  }
 ++
 +   reset() {
 +     this.scale = 1
-+     this.intervals = []
-+@@ -91,21 +121,36 @@ export class AdaptiveResolution {
++-    this.intervals = []
++-    this.cpu = []
+++    this.clearWindow()
+++    this.judgedAt = undefined
++     this.healthyWindows = 0
++     this.lastChangeAt = -Infinity
 +     this.lastRaiseAt = -Infinity
 +     this.ceiling = 1
 +     this.ceilingUntil = -Infinity
-++    this.stalls = 0
 ++    this.failedRaises = 0
 ++    this.futileTimes = 0
 ++    this.futileUntil = -Infinity
@@ -750,6 +826,12 @@ index cd4d0d9..fe23767 100644
 +-  /** lowest scale for this base pixel ratio */
 +-  private floorFor(basePixelRatio: number) {
 +-    return Math.min(1, Math.max(this.opts.minScale, this.opts.minPixelRatio / basePixelRatio))
+++  private clearWindow() {
+++    this.intervals = []
+++    this.cpu = []
+++    this.spanMs = 0
+++  }
+++
 ++  /** lowest scale for this base pixel ratio (Orthros: and this many CSS pixels) */
 ++  private floorFor(basePixelRatio: number, cssPixels = 0) {
 ++    const pixelRatio = cssPixels > this.opts.minPixels ? Math.min(this.opts.minPixelRatio, Math.sqrt(this.opts.minPixels / cssPixels)) : this.opts.minPixelRatio
@@ -760,35 +842,45 @@ index cd4d0d9..fe23767 100644
 +    * @param now performance.now()
 +    * @param intervalMs time since the previous frame started
 +-   * @param cpuMs JS time of this frame (render call included)
-++   * @param cpuMs JS time of this frame (render call included), and what the thread did in its place before it
+++   * @param cpuMs JS time of this frame (render call included), and what the thread did in its place before it (mainThreadMs)
 +    * @param basePixelRatio pixel ratio at full scale (device ratio after the cap)
 ++   * @param cssPixels (Orthros) the window's CSS pixels
 +    * @returns true when `scale` changed
 +    */
 +-  onFrame(now: number, intervalMs: number, cpuMs: number, basePixelRatio: number): boolean {
 ++  onFrame(now: number, intervalMs: number, cpuMs: number, basePixelRatio: number, cssPixels?: number): boolean {
-++    if (intervalMs > STALL_MS) {
-++      if (++this.stalls > Math.floor(this.opts.windowFrames / 45)) {
-++        this.intervals = []
-++        this.cpu = []
-++        this.stalls = 0
-++      }
+++    if (intervalMs >= GAP_MS) {
+++      this.clearWindow()
+++      this.judgedAt = now
 ++      return false
 ++    }
+++    this.judgedAt ??= now
 +     this.intervals.push(intervalMs)
 +     this.cpu.push(cpuMs)
-+     if (this.intervals.length < this.opts.windowFrames) return false
-+@@ -114,7 +159,7 @@ export class AdaptiveResolution {
-+     const cpu = this.cpu.sort((a, b) => a - b)
-+     this.intervals = []
-+     this.cpu = []
-+-    if (intervals.at(-1)! > STALL_MS) return false
-++    this.stalls = 0
++-    if (this.intervals.length < this.opts.windowFrames) return false
+++    this.spanMs += intervalMs
+++    const frames = this.intervals.length
+++    if (frames < this.opts.windowFrames && (frames < WINDOW_MIN_FRAMES || this.spanMs < WINDOW_MS)) return false
 + 
++-    const intervals = this.intervals.sort((a, b) => a - b)
+++    const all = this.intervals.sort((a, b) => a - b)
++     const cpu = this.cpu.sort((a, b) => a - b)
++-    this.intervals = []
++-    this.cpu = []
++-    if (intervals.at(-1)! > STALL_MS) return false
+++    this.clearWindow()
+++    const stallMs = Math.max(STALL_MS, percentile(all, 0.5) * STALL_RATIO)
+++    const intervals = all.filter(interval => interval <= stallMs)
+++    if (all.length - intervals.length > Math.floor(this.opts.windowFrames / 45)) return false
+++    this.judgedAt = now
++ 
+++    const meanMs = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length
 +     const medianInterval = percentile(intervals, 0.5)
 +     const medianCpu = percentile(cpu, 0.5)
-+@@ -122,7 +167,7 @@ export class AdaptiveResolution {
-+     const struggling = medianInterval > STRUGGLING_MEDIAN_MS && gpuBound
++     const gpuBound = medianCpu < medianInterval * 0.5
++-    const struggling = medianInterval > STRUGGLING_MEDIAN_MS && gpuBound
+++    // (the mean too: a frame limit of 60 on a display of 100 Hz makes two frames of 20 ms for one of 10)
+++    const struggling = medianInterval > STRUGGLING_MEDIAN_MS && meanMs > HEALTHY_FRAME_MS && gpuBound
 +     const healthy = percentile(intervals, 0.9) <= HEALTHY_FRAME_MS
 + 
 +-    const floor = this.floorFor(basePixelRatio)
@@ -796,7 +888,7 @@ index cd4d0d9..fe23767 100644
 +     if (now > this.ceilingUntil) this.ceiling = 1
 + 
 +     if (struggling) {
-+@@ -130,13 +175,25 @@ export class AdaptiveResolution {
++@@ -130,13 +206,24 @@ export class AdaptiveResolution {
 +       // a raise that could not hold: go back and keep that size as the ceiling for a while
 +       if (now - this.lastRaiseAt < FAILED_RAISE_MS && this.scaleBeforeRaise < this.scale) {
 +         this.ceiling = this.scaleBeforeRaise
@@ -806,7 +898,6 @@ index cd4d0d9..fe23767 100644
 +       }
 +-      if (now - this.lastChangeAt < this.opts.minChangeIntervalMs || this.scale <= floor) return false
 ++      if (now - this.lastChangeAt < this.opts.minChangeIntervalMs || now < this.futileUntil) return false
-++      const meanMs = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length
 ++      if (this.descent && this.descent.steps >= (this.scale <= floor ? 1 : FUTILE_STEPS) && meanMs > this.descent.meanMs * USEFUL_GAIN) {
 ++        const { scale } = this.descent
 ++        this.descent = undefined
@@ -824,7 +915,7 @@ index cd4d0d9..fe23767 100644
 +     if (!healthy) {
 +       this.healthyWindows = 0
 +       return false
-+@@ -145,6 +202,8 @@ export class AdaptiveResolution {
++@@ -145,6 +232,8 @@ export class AdaptiveResolution {
 +     if (this.healthyWindows < this.opts.healthyWindowsToRaise || this.scale >= this.ceiling) return false
 +     if (now - this.lastChangeAt < this.opts.minChangeIntervalMs) return false
 +     this.healthyWindows = 0
@@ -836,16 +927,16 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/three/appShared.ts b/src/three/appShared.ts
  index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b6b72e783 100644
  --- a/src/three/appShared.ts
-@@ -11327,6 +12043,258 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
+@@ -11327,6 +12147,273 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
         }
       }
   
 +diff --git a/src/three/atlasFrames.ts b/src/three/atlasFrames.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..8be647ccb5d57b1d5760e02df8d2f1612d4f22ba
++index 0000000000000000000000000000000000000000..6d1651aa0e4ccf4be84551e21f9ab80a89582814
 +--- /dev/null
 ++++ b/src/three/atlasFrames.ts
-+@@ -0,0 +1,246 @@
++@@ -0,0 +1,261 @@
 ++//@ts-nocheck
 ++// (Orthros) Animated sprites drawn into the blocks atlases by the graphics card, as the game does (26.3
 ++// SpriteContents.AnimationState.drawToAtlas: each frame of an animation is kept in a texture, and drawn over the
@@ -898,6 +989,8 @@ index cd4d0d9..fe23767 100644
 ++  private readonly frames: THREE.DataTexture
 ++  private readonly shelves = new Map<string, Shelf>()
 ++  private readonly slots = new Map<string, { x: number; y: number }>()
+++  /** the GL texture the pictures were sent to: three makes another, empty, after a lost context */
+++  private glTexture: unknown
 ++  private readonly geometry = new THREE.InstancedBufferGeometry()
 ++  private readonly material: THREE.RawShaderMaterial
 ++  private readonly mesh: THREE.Mesh
@@ -979,6 +1072,18 @@ index cd4d0d9..fe23767 100644
 ++    this.scene.add(this.mesh)
 ++  }
 ++
+++  /** Whether the graphics card has lost the pictures (its context was): they are sent again, and must all be drawn again. */
+++  lost(renderer: THREE.WebGLRenderer): boolean {
+++    if (this.slots.size === 0 || this.glTextureOf(renderer, this.frames) === this.glTexture) return false
+++    this.slots.clear()
+++    for (const shelf of this.shelves.values()) shelf.used = 0
+++    return true
+++  }
+++
+++  private glTextureOf(renderer: THREE.WebGLRenderer, texture: THREE.Texture) {
+++    return (renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture
+++  }
+++
 ++  /** The picture `key` of a sprite, kept in the frames' texture: `make` gives its levels the first time. */
 ++  picture(renderer: THREE.WebGLRenderer, key: string, width: number, height: number, make: () => FrameLevels) {
 ++    let slot = this.slots.get(key)
@@ -993,6 +1098,7 @@ index cd4d0d9..fe23767 100644
 ++      this.at.set(slot.x >> level, slot.y >> level)
 ++      renderer.copyTextureToTexture(scratch, this.frames, null, this.at, 0, level)
 ++    }
+++    this.glTexture = this.glTextureOf(renderer, this.frames)
 ++    return slot
 ++  }
 ++
@@ -1040,7 +1146,7 @@ index cd4d0d9..fe23767 100644
 ++  private attach(renderer: THREE.WebGLRenderer, atlas: THREE.Texture) {
 ++    // (uploaded first if it is new or changed: the pictures go over it)
 ++    renderer.initTexture(atlas)
-++    const glTexture = (renderer.properties.get(atlas) as { __webglTexture?: WebGLTexture }).__webglTexture
+++    const glTexture = this.glTextureOf(renderer, atlas)
 ++    if (!glTexture) return undefined
 ++    let attached = this.attached.get(atlas)
 ++    if (attached?.glTexture === glTexture) return attached
@@ -1095,12 +1201,12 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/three/bannerItems.ts b/src/three/bannerItems.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3b645901839a41462e19d4311d6ddb4e2689ac52
-@@ -12151,37 +13119,130 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..bf548e0c21769fd90f2b4268017398a5
+@@ -12151,37 +13238,138 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..bf548e0c21769fd90f2b4268017398a5
  +  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
     return group
   }
 +diff --git a/src/three/blockAnimations.test.ts b/src/three/blockAnimations.test.ts
-+index 44c6fecf27d96636fbde1def0ceaf1ff3ba7961a..8e9acf26dfd652508b8334718624af1b7d428e2d 100644
++index 44c6fecf27d96636fbde1def0ceaf1ff3ba7961a..e360124aa08863453e4e2af9ce330a9c2b24290e 100644
 +--- a/src/three/blockAnimations.test.ts
 ++++ b/src/three/blockAnimations.test.ts
 +@@ -132,7 +132,6 @@ describe('AnimatedBlockTextures.update', () => {
@@ -1111,7 +1217,7 @@ index cd4d0d9..fe23767 100644
 +     expect(fast.firstPixel).toBe(20)
 +     expect(fast.src).toBeInstanceOf(THREE.Texture)
 +   })
-+@@ -177,4 +176,60 @@ describe('AnimatedBlockTextures.update', () => {
++@@ -177,4 +176,68 @@ describe('AnimatedBlockTextures.update', () => {
 +     animated.update(renderer, tickMs(103), 'basic')
 +     expect(copiedDst(calls)).toEqual([0, 16, 32])
 +   })
@@ -1170,11 +1276,19 @@ index cd4d0d9..fe23767 100644
 ++    for (let tick = 32; tick < 64; tick++) animated.update(renderer, tickMs(tick), 'smooth')
 ++    expect(sent).toEqual([])
 ++    expect(drawn).toHaveLength(32 * 4)
+++
+++    // the context lost and given back: every texture made again, the pictures' empty. All were drawn transparent from it
+++    drawn = []
+++    properties.clear()
+++    animated.update(renderer, tickMs(63), 'smooth')
+++    expect(sent).toHaveLength(9)
+++    expect(drawn).toHaveLength(4)
+++    expect(drawn[0]!.sprites).toHaveLength(3)
 ++  })
 + })
  diff --git a/src/three/blockAnimations.ts b/src/three/blockAnimations.ts
 -index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f1ef04d4b 100644
-+index c48f23c6367b11b5f82fd40030eeae400b373df4..0a41d2d6830c4f2486cd13eb94e5f5bab2314417 100644
++index c48f23c6367b11b5f82fd40030eeae400b373df4..971fda570c98b5c05deaf99597a5c5b2bbd186a4 100644
  --- a/src/three/blockAnimations.ts
  +++ b/src/three/blockAnimations.ts
 -@@ -2,6 +2,7 @@
@@ -1236,16 +1350,26 @@ index cd4d0d9..fe23767 100644
   
     constructor(
       private readonly atlasTexture: THREE.Texture,
-@@ -12192,7 +13253,7 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+@@ -12192,51 +13380,102 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
     ) {}
   
     get animatedCount() {
 -@@ -124,10 +131,11 @@ export class AnimatedBlockTextures {
-+@@ -124,36 +144,84 @@ export class AnimatedBlockTextures {
++@@ -124,36 +144,88 @@ export class AnimatedBlockTextures {
         return
       }
       const tick = Math.floor(nowMs / TICK_MS)
-@@ -12206,37 +13267,84 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+ -    const atlasChanged = this.atlasTexture.version !== this.syncedAtlasVersion
+ +    const version = this.atlasTexture.version + (this.terrainAtlas?.version ?? 0)
+++    // (Orthros: a context lost and given back makes the atlas from its image again, and the pictures' texture empty)
+++    if (this.pictures?.lost(renderer)) this.syncedAtlasVersion = NaN
+ +    const atlasChanged = version !== this.syncedAtlasVersion
+      if (tick === this.lastTick && !atlasChanged) return
+++    // (Orthros: nothing can be sent nor asked of the graphics card meanwhile)
+++    if (renderer.getContext?.()?.isContextLost?.()) return
+      this.lastTick = tick
+ -    this.syncedAtlasVersion = this.atlasTexture.version
+ +    this.syncedAtlasVersion = version
       this.applied = true
   
       const smooth = mode === 'smooth'
@@ -1354,12 +1478,12 @@ index cd4d0d9..fe23767 100644
  +    }
  +  }
  +
-@@ -12247,7 +13355,16 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+@@ -12247,7 +13486,16 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
       this.applied = false
       this.syncedAtlasVersion = NaN
       for (const entry of this.entries) entry.lastKey = 0
 -@@ -198,8 +229,10 @@ export const createAnimatedBlockTextures = (options: {
-+@@ -170,6 +238,8 @@ export class AnimatedBlockTextures {
++@@ -170,6 +242,8 @@ export class AnimatedBlockTextures {
 +   }
 + 
 +   dispose() {
@@ -1368,24 +1492,26 @@ index cd4d0d9..fe23767 100644
 +     for (const entry of this.entries) entry.frames.dispose()
 +     for (const texture of this.scratch.values()) texture.dispose()
 +     this.scratch.clear()
-+@@ -198,8 +268,10 @@ export const createAnimatedBlockTextures = (options: {
++@@ -198,8 +272,10 @@ export const createAnimatedBlockTextures = (options: {
     /** `blocksAnimationsAtlas.png` */
     framesImage: ImageBitmap
     skip?: (name: string) => boolean
-@@ -16353,10 +17470,51 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
+@@ -16353,10 +17601,53 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
  +  return { positions: positions.slice(0, quads * 12), shades: shades.slice(0, quads * 4), indices }
   }
  diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
 -index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213dec08e04d 100644
-+index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..254339de71d0f4e0cabf98aeb64df87aab37ca08 100644
++index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d98f6da48e 100644
  --- a/src/three/documentRenderer.ts
  +++ b/src/three/documentRenderer.ts
 -@@ -353,8 +353,16 @@ export class DocumentRenderer {
-+@@ -21,7 +21,7 @@ import { releaseWebGLRenderer } from '../lib/webglLifecycle'
++@@ -20,8 +20,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
++ import { releaseWebGLRenderer } from '../lib/webglLifecycle'
 + import { FrameLimiter } from './frameLimiter'
 + import { AdaptivePacing, type AdaptivePacingChange } from './adaptivePacing'
-+ import { AdaptiveResolution, WEAK_GPU_START_SCALE } from './adaptiveResolution'
++-import { AdaptiveResolution, WEAK_GPU_START_SCALE } from './adaptiveResolution'
 +-import { isWeakMobileGpu, readGpuRenderer } from '../graphicsBackend/gpuTier'
+++import { AdaptiveResolution, WEAK_GPU_START_SCALE, mainThreadMs } from './adaptiveResolution'
 ++import { isDiscreteGpu, isWeakMobileGpu, readGpuRenderer } from '../graphicsBackend/gpuTier'
 + 
 + // ============================================================================
@@ -1426,19 +1552,18 @@ index cd4d0d9..fe23767 100644
       }
   
       window.addEventListener('resize', handleResize, { passive: true })
-@@ -16373,7 +17531,48 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+@@ -16373,7 +17664,51 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
     /** pixel ratio at full resolution: the device ratio after the `maxPixelRatio` cap */
     basePixelRatio(): number {
       // WebGL1 has issues with high pixel ratio
 -@@ -586,6 +594,7 @@ export class DocumentRenderer {
-+@@ -528,8 +541,13 @@ export class DocumentRenderer {
++@@ -528,16 +541,27 @@ export class DocumentRenderer {
 +       // a cap below ~55 paces the frames on purpose (they say nothing about the GPU); a 60 cap (weak GPU default, auto cap) does not
 +       const fpsLimit = this.effectiveFpsLimit()
 +       const pacedOnPurpose = fpsLimit !== undefined && fpsLimit < 55
-++      // (Orthros) the main thread's part of the frame: its own work, and what made it start after the display asked for it
-++      // (columns decoded, events: the graphics card waits meanwhile)
+++      // (Orthros) the main thread's part of the frame (columns decoded, events before it too: the graphics card waits meanwhile)
 ++      const lateMs = rafTime === undefined || this.config.timeoutRendering ? 0 : Math.min(frameInterval, Math.max(0, frameStart - rafTime))
-++      const mainMs = performance.now() - frameStart + lateMs
+++      const mainMs = mainThreadMs(performance.now() - frameStart, lateMs)
 ++      const cssPixels = this.currentWidth * this.currentHeight
 +       if (this.config.adaptiveResolution && frameInterval > 0 && !pacedOnPurpose && !this.config.timeoutRendering && !pageHidden) {
 +-        if (this.adaptiveResolution.onFrame(frameStart, frameInterval, performance.now() - frameStart, this.basePixelRatio())) {
@@ -1446,8 +1571,11 @@ index cd4d0d9..fe23767 100644
 +           this.updatePixelRatio()
 +         }
 +       }
-+@@ -537,7 +555,12 @@ export class DocumentRenderer {
-+         // paced on purpose (background rendering of an unfocused window, the player's limit) or hidden: nothing to judge
++-      if (this.config.adaptivePacing && (this.config.fpsLimit || this.config.timeoutRendering || pageHidden)) {
++-        // paced on purpose (background rendering of an unfocused window, the player's limit) or hidden: nothing to judge
+++      if (this.config.adaptivePacing && (pacedOnPurpose || this.config.timeoutRendering || pageHidden)) {
+++        // paced on purpose (background rendering of an unfocused window, a limit under 55) or hidden: nothing to judge
+++        // (Orthros: a Max Framerate of 60 or more is not, as for the resolution: the distance never went down with one)
 +         this.pacing.hold(frameStart)
 +       } else if (this.config.adaptivePacing && this.pacingViewDistance && frameInterval > 0) {
 +-        const change = this.pacing.onFrame(frameStart, frameInterval, this.pacingViewDistance())
@@ -1455,12 +1583,13 @@ index cd4d0d9..fe23767 100644
 ++          mainMs,
 ++          resolutionCanLower: this.config.adaptiveResolution === true && this.adaptiveResolution.canLower(frameStart, this.basePixelRatio(), cssPixels),
 ++          resolutionFull: !this.config.adaptiveResolution || this.adaptiveResolution.scale === 1,
-++          discreteGpu: this.discreteGpu
+++          discreteGpu: this.discreteGpu,
+++          limited: !!this.config.fpsLimit
 ++        })
 +         if (change) this.onPacingChange?.(change)
 +       }
 + 
-+@@ -572,6 +595,11 @@ export class DocumentRenderer {
++@@ -572,6 +596,11 @@ export class DocumentRenderer {
 +     this.postRender()
 +   }
 + 
@@ -1472,11 +1601,11 @@ index cd4d0d9..fe23767 100644
 +   setPaused(paused: boolean): void {
 +     this.paused = paused
 +   }
-+@@ -586,6 +614,7 @@ export class DocumentRenderer {
++@@ -586,6 +615,7 @@ export class DocumentRenderer {
         clearTimeout(this.timeoutId)
       }
       clearInterval(this.fpsInterval)
-@@ -34667,7 +35866,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
+@@ -34667,7 +36002,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
       if (isClientLightTraceEnabled()) {
         recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
  diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
@@ -1485,7 +1614,7 @@ index cd4d0d9..fe23767 100644
  --- a/src/three/graphicsBackendBase.ts
  +++ b/src/three/graphicsBackendBase.ts
  @@ -13,8 +13,10 @@ import type { GraphicsBackend, GraphicsInitOptions, DisplayWorldOptions, UpdateC
-@@ -34960,7 +36159,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
+@@ -34960,7 +36295,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
       }
     }
   
@@ -1494,7 +1623,7 @@ index cd4d0d9..fe23767 100644
       startWorld,
       disconnect,
       setRendering(rendering) {
-@@ -34975,7 +36174,10 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
+@@ -34975,7 +36310,10 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
  +      documentRenderer!.setPaused(!rendering && !loadingBackground)
         if (worldRenderer) worldRenderer.renderingActive = rendering
       },
@@ -1505,7 +1634,7 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/three/hand.ts b/src/three/hand.ts
  index 793da3ce09445335532d499a9dd30fdbd72b2553..1629b10531c56ccea2b7db3cec89d8c17f90d311 100644
  --- a/src/three/hand.ts
-@@ -42999,7 +44201,7 @@ index 0000000000000000000000000000000000000000..25e9e65a0fa7359b44337b8341770efc
+@@ -42999,7 +44337,7 @@ index 0000000000000000000000000000000000000000..25e9e65a0fa7359b44337b8341770efc
  +  }
  +}
  diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
@@ -1514,7 +1643,7 @@ index cd4d0d9..fe23767 100644
  --- a/src/three/postProcessing.ts
  +++ b/src/three/postProcessing.ts
  @@ -2,7 +2,10 @@
-@@ -43014,7 +44216,15 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43014,7 +44352,15 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
   import {
     BLOOM_PREFILTER_FRAGMENT,
     BLUR_FRAGMENT,
@@ -1531,7 +1660,7 @@ index cd4d0d9..fe23767 100644
     godRays: boolean
     vignette: boolean
     motionBlur: boolean
-@@ -43027,7 +44237,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43027,7 +44373,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
   }
   
   export const POST_EFFECTS_OFF: PostEffectSettings = {
@@ -1540,7 +1669,7 @@ index cd4d0d9..fe23767 100644
     sunStrength: number
     /** Vanilla's max(block light, sky light - night darkening) at the eyes, 0..15, undefined when not known (see vignetteMath.ts). */
     eyeLight?: number
-@@ -43040,12 +44250,23 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43040,12 +44386,23 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
   }
   
  -export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur
@@ -1567,7 +1696,7 @@ index cd4d0d9..fe23767 100644
     private bloomHalf?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
     private bloomQuarter?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
     private rays?: THREE.WebGLRenderTarget
-@@ -43054,16 +44275,50 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43054,16 +44411,50 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
     private readonly materials = new Map<string, PassMaterial>()
     private quad?: FullScreenQuad
     private settings: PostEffectSettings = POST_EFFECTS_OFF
@@ -1622,7 +1751,7 @@ index cd4d0d9..fe23767 100644
       this.active = false
       const s = this.settings
       const source = this.worldComposited ? this.world! : this.scene!
-@@ -43077,18 +44332,33 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43077,18 +44468,33 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
       const aa = s.antialiasing === 'fxaa'
       let input = source
       if (usesFinalPass(s) || !aa) {
@@ -1660,7 +1789,7 @@ index cd4d0d9..fe23767 100644
   
     private vignetteLevel: number | undefined
     private vignetteAt = 0
-@@ -43108,10 +44378,18 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43108,10 +44514,18 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
       this.vignetteAt = now
  +    this.vignetteBorder = borderWarning
  +    this.vignetteHidden = hidden
@@ -1680,7 +1809,7 @@ index cd4d0d9..fe23767 100644
       const final = this.material('final', FINAL_FRAGMENT, {
         tSource: { value: null },
         aspect: { value: 1 },
-@@ -43120,21 +44398,51 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -43120,21 +44534,51 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
  +      vignetteColor: { value: new THREE.Vector3() }
       })
  -    final.uniforms.vignette!.value = VIGNETTE_MAX_STRENGTH * (this.vignetteLevel ?? 0)
@@ -1744,7 +1873,7 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
  index f0ada5d58d5c914715acc583b224f6144dcee14d..39b42d3e12f71e34eb284069cd930c073d983705 100644
  --- a/src/three/shaders/cubeBlockShader.ts
-@@ -43710,10 +45018,10 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..c0ec2bf4373aaecf11a186ab1fd92df4
+@@ -43710,10 +45154,10 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..c0ec2bf4373aaecf11a186ab1fd92df4
  -  }
  -}
  diff --git a/src/three/shaders/postEffectsGlsl.ts b/src/three/shaders/postEffectsGlsl.ts
@@ -1757,7 +1886,7 @@ index cd4d0d9..fe23767 100644
   out vec4 outColor;
   
   #ifdef VIGNETTE
-@@ -43733,6 +45041,23 @@ index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3
+@@ -43733,6 +45177,23 @@ index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3
   #endif
       outColor = vec4(color, 1.0);
   }
@@ -1781,7 +1910,7 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/three/shaders/sectionFadeGlsl.ts b/src/three/shaders/sectionFadeGlsl.ts
  index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa305d9b254 100644
  --- a/src/three/shaders/sectionFadeGlsl.ts
-@@ -43826,10 +45151,10 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
+@@ -43826,10 +45287,10 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
       // behind it (sky, terrain), no colour of its own (fading from the fog colour like vanilla read as white chunks flashing)
  diff --git a/src/three/shaders/terrainSamplingGlsl.ts b/src/three/shaders/terrainSamplingGlsl.ts
  new file mode 100644
@@ -1794,7 +1923,7 @@ index cd4d0d9..fe23767 100644
  +//@ts-nocheck
  +/**
  + * (Orthros) The game's terrain texture sampling (26.3 shaders/include/texture_sampling.glsl, terrain.fsh), for the
-@@ -43887,11 +45212,15 @@ index 0000000000000000000000000000000000000000..52080cd83a613ad211f26b79a5d453e6
+@@ -43887,11 +45348,15 @@ index 0000000000000000000000000000000000000000..52080cd83a613ad211f26b79a5d453e6
  +    const vec2 offsets[4] = vec2[](vec2(0.125, 0.375), vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125));
  +    vec4 low = vec4(0.0);
  +    vec4 high = vec4(0.0);
@@ -1814,7 +1943,7 @@ index cd4d0d9..fe23767 100644
  +}
  +`
  diff --git a/src/three/shaders/tintPalette.ts b/src/three/shaders/tintPalette.ts
-@@ -46158,6 +47487,53 @@ index 84efa6ec91de3ff4c908e61e83285dea470b9d63..a04c11b0c01f88e0eb2d34e15f10e919
+@@ -46158,6 +47623,53 @@ index 84efa6ec91de3ff4c908e61e83285dea470b9d63..a04c11b0c01f88e0eb2d34e15f10e919
     endFrame()
     expect(depthPass.geometry).not.toBe(geometry)
   })
@@ -1868,7 +1997,7 @@ index cd4d0d9..fe23767 100644
  diff --git a/src/three/tests/sectionFade.test.ts b/src/three/tests/sectionFade.test.ts
  index 09bcf1338a32512cf0f77b2c83019f78b9a0be66..5418556a240fb9e5f5436848caa45965627f9dca 100644
  --- a/src/three/tests/sectionFade.test.ts
-@@ -47345,7 +48721,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+@@ -47345,7 +48857,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
   }
   
  diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
@@ -1877,7 +2006,7 @@ index cd4d0d9..fe23767 100644
  --- a/src/three/worldRendererThree.ts
  +++ b/src/three/worldRendererThree.ts
  @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
-@@ -48335,7 +49711,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48335,7 +49847,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
         globalLegacyBlendBuffer.uploadDirtyIndexRange()
       }
@@ -1886,7 +2015,7 @@ index cd4d0d9..fe23767 100644
       const postEffects = this.syncPostEffectSettings()
       this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
       this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
-@@ -48343,6 +49719,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48343,6 +49855,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
  +    this.blockEffects.setImprovedFog(this.worldRendererConfig.improvedFog && versionToNumber(this.version) >= IMPROVED_FOG_SINCE)
       this.syncSectionFade(start)
       this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
@@ -1899,7 +2028,7 @@ index cd4d0d9..fe23767 100644
  +    // the Nether portal's and Nausea's warp, of the world's projection only (vanilla: not the hand's)
  +    const distorted =
  +      !this.renderer.xr.isPresenting &&
-@@ -48353,12 +49735,10 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48353,12 +49871,10 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
  +        this.worldRendererConfig.screenEffectScale ?? 1,
  +        deltaTime
  +      )
@@ -1916,7 +2045,7 @@ index cd4d0d9..fe23767 100644
  +    // (the glowing entities' outline with the world's projection: warped with it)
  +    this.entityOutline.render(this.renderer, this.scene, cam, this.entities.glowingEntities())
  +    if (distorted) this.screenDistortion.restore(this.camera)
-@@ -48380,7 +49760,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48380,7 +49896,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
         this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
       }
@@ -1925,7 +2054,7 @@ index cd4d0d9..fe23767 100644
       }
   
       this.waypoints.render()
-@@ -48389,7 +49769,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48389,7 +49905,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.postProcessing.end(this.renderer)
   
       for (const onRender of this.onRender) {
@@ -1934,7 +2063,7 @@ index cd4d0d9..fe23767 100644
       s.godRays = cfg.godRays
       s.vignette = cfg.vignette
       s.motionBlur = cfg.motionBlur
-@@ -48413,7 +49793,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48413,7 +49929,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
       const cfg = this.worldRendererConfig
       const info = (this.postFrameInfo ??= {
@@ -1943,7 +2072,7 @@ index cd4d0d9..fe23767 100644
       info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
       info.inWater = this.playerStateReactive.inWater
       sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
-@@ -48432,7 +49812,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48432,7 +49948,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       }
       return info
     }
@@ -1952,7 +2081,7 @@ index cd4d0d9..fe23767 100644
       this.blockEffects.updateSectionFade(nowMs)
     }
   
-@@ -48476,7 +49856,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48476,7 +49992,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     lightUpdate(chunkX: number, chunkZ: number) {
       const sectionHeight = this.getSectionHeight()
       for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
@@ -1961,7 +2090,7 @@ index cd4d0d9..fe23767 100644
       this.chunkMeshManager.updateAllBoxHelpers(value)
     }
   
-@@ -48547,7 +49927,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48547,7 +50063,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
   
       // Clean up debug objects
@@ -1970,7 +2099,7 @@ index cd4d0d9..fe23767 100644
   
     removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
       super.removeColumn(x, z, opts)
-@@ -48555,7 +49935,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48555,7 +50071,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.clearPendingSectionUpdatesForChunk(x, z)
       this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
@@ -1979,7 +2108,7 @@ index cd4d0d9..fe23767 100644
     }
   
     worldStop() {
-@@ -48596,7 +49976,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48596,7 +50112,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     shouldObjectVisible(object: THREE.Object3D) {
@@ -1989,7 +2118,7 @@ index cd4d0d9..fe23767 100644
   
     handleUserClick(button: 'left' | 'right') {
 diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
-index 36b6945..4f604b5 100644
+index 36b6945..ca90c77 100644
 --- a/src/defaultOptions.ts
 +++ b/src/defaultOptions.ts
 @@ -2,13 +2,9 @@ import {
@@ -2023,16 +2152,23 @@ index 36b6945..4f604b5 100644
  /** phones and tablets (a touch screen as the main pointer) */
  const touchDevice = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches
  
-@@ -25,7 +30,7 @@ const touchDevice = typeof window !== 'undefined' && !!window.matchMedia?.('(poi
+@@ -25,10 +30,13 @@ const touchDevice = typeof window !== 'undefined' && !!window.matchMedia?.('(poi
   * asked): 473 columns (2.0 MiB) for 10, 401 (1.75 MiB) for 8, 117 (0.5 MiB) for 3; the near ones come first whatever the distance.
   * Phones keep the client's own measured defaults.
   */
 -const defaultRenderDistance = lowEndDevice ? 2 : touchDevice ? 3 : 10
 +const defaultRenderDistance = lowEndDevice ? 2 : touchDevice ? 3 : integratedGpu ? 8 : 10
++
++/** (Orthros) neither a phone nor a tablet: what had 10 chunks by default (graphicsPresets.ts keepChosenGraphics) */
++export const computer = !lowEndDevice && !touchDevice
  
  /** (Orthros) the terrain's textures plain, as before r18, where mip levels and RGSS were never measured: a weak GPU, a phone */
- const plainTextures = lowEndDevice || touchDevice
-@@ -69,6 +74,8 @@ export const defaultOptions = {
+-const plainTextures = lowEndDevice || touchDevice
++const plainTextures = !computer
+ 
+ export const defaultOptions = {
+   renderDistance: defaultRenderDistance,
+@@ -69,6 +77,8 @@ export const defaultOptions = {
    // New profiles explicitly start at movement (optionsStorage); returning profiles never get the new tutorial again.
    tutorialStep: 'none' as TutorialStep,
    joinedFirstServer: false,
@@ -2041,7 +2177,7 @@ index 36b6945..4f604b5 100644
    // (Orthros) the game's Chat Settings (src/chatDisplay.ts): Chat (Shown, Commands Only, Hidden: sent to the server),
    // Colors (the § codes of chat lines), Web Links and Prompt on Links, Chat Text Opacity (chatOpacity: 10-100 % of the
    // text), Text Background Opacity, Chat Text Size (chatScale), Line Spacing (%), Chat Delay (seconds), Width, Focused
-@@ -113,15 +120,15 @@ export const defaultOptions = {
+@@ -113,15 +123,15 @@ export const defaultOptions = {
    /** Entity Distance (entityDistanceScaling, 0.5-5) */
    entityDistanceScaling: 1,
    /** Cloud Distance (cloudRange, 2-128 chunks) */
@@ -2061,7 +2197,7 @@ index 36b6945..4f604b5 100644
    /** Anisotropic Filtering (maxAnisotropyBit, 1-3: 2x, 4x, 8x) */
    maxAnisotropyBit: 1,
    /** Reduce FPS When (inactivityFpsLimit): the window minimized only, or also AFK */
-@@ -200,8 +207,6 @@ export const defaultOptions = {
+@@ -200,8 +210,6 @@ export const defaultOptions = {
    /** vanilla keeps its frame rate when the window loses focus (here: a click on Orthros' header, outside the client's frame); the
     * player's Max Framerate still applies (the renderer's applyFpsLimit, patched) */
    backgroundRendering: 'full' as typeof RENDERER_DEFAULT_OPTIONS.backgroundRendering,
@@ -2072,38 +2208,43 @@ index 36b6945..4f604b5 100644
    resourcePacks: [] as string[],
 diff --git a/src/graphicsPresets.test.ts b/src/graphicsPresets.test.ts
 new file mode 100644
-index 0000000..193f9e4
+index 0000000..3593cca
 --- /dev/null
 +++ b/src/graphicsPresets.test.ts
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,27 @@
 +import { expect, test } from 'vitest'
 +import { keepChosenGraphics } from './graphicsPresets'
 +
 +// (a default that changes — an integrated chip's — reaches who chose nothing, and nobody else)
 +test('the saved settings keep what the player chose when a default changes', () => {
 +  const nothing: Record<string, any> = { renderDistance: 10 }
-+  keepChosenGraphics(nothing)
++  keepChosenGraphics(nothing, true)
 +  expect(nothing).toEqual({ defaultsRevision: 1 })
 +
 +  const tenSince: Record<string, any> = { ...nothing, renderDistance: 10 }
-+  keepChosenGraphics(tenSince)
++  keepChosenGraphics(tenSince, true)
 +  expect(tenSince.renderDistance).toBe(10)
 +
++  // a tablet's own default is 3
++  const tablet: Record<string, any> = { renderDistance: 10 }
++  keepChosenGraphics(tablet, false)
++  expect(tablet.renderDistance).toBe(10)
++
 +  const six: Record<string, any> = { renderDistance: 6, textureFiltering: 'rgss' }
-+  keepChosenGraphics(six)
++  keepChosenGraphics(six, true)
 +  expect(six).toEqual({ renderDistance: 6, textureFiltering: 'rgss', defaultsRevision: 1 })
 +
 +  // Fancy chosen where RGSS was the default: only the rows that differed were saved
 +  const fancy: Record<string, any> = { graphicsPreset: 'fancy', renderDistance: 16 }
-+  keepChosenGraphics(fancy)
++  keepChosenGraphics(fancy, true)
 +  expect(fancy).toMatchObject({ renderDistance: 16, textureFiltering: 'rgss', cloudRange: 64, improvedFog: true })
 +})
 diff --git a/src/graphicsPresets.ts b/src/graphicsPresets.ts
 new file mode 100644
-index 0000000..839b928
+index 0000000..1da100e
 --- /dev/null
 +++ b/src/graphicsPresets.ts
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,44 @@
 +// (Orthros) The rows of the game's graphics presets (videoSettings.ts applies one), and what is kept of the player's own
 +// choices when the settings are read (optionsStorage.ts)
 +import type { defaultOptions } from './defaultOptions'
@@ -2135,15 +2276,16 @@ index 0000000..839b928
 +/**
 + * What the saved settings say of the player's choices, as the defaults change (an integrated chip's, defaultOptions.ts):
 + * - a preset he chose keeps its rows: those that were the defaults then were not saved;
-+ * - the default render distance was saved for every player, 10 on a computer: dropped once, a 10 saved after that is his.
++ * - the default render distance was saved for every player, 10 on a computer: dropped once there, a 10 saved after that is
++ *   his. On a phone or a tablet (their default: 2 or 3) a 10 was always his.
 + */
-+export const keepChosenGraphics = (saved: Record<string, any>) => {
++export const keepChosenGraphics = (saved: Record<string, any>, computer: boolean) => {
 +  const preset = PRESET_VALUES[saved.graphicsPreset as keyof typeof PRESET_VALUES]
 +  if (preset) {
 +    for (const [row, value] of Object.entries(preset)) if (!(row in saved)) saved[row] = value
 +  }
 +  if (!saved.defaultsRevision) {
-+    if (saved.renderDistance === 10) delete saved.renderDistance
++    if (saved.renderDistance === 10 && computer) delete saved.renderDistance
 +    saved.defaultsRevision = 1
 +  }
 +}
@@ -2165,12 +2307,15 @@ index 4a43143..557ac54 100644
    },
    {
 diff --git a/src/optionsStorage.ts b/src/optionsStorage.ts
-index 179510d..c85ecae 100644
+index 179510d..5a41a54 100644
 --- a/src/optionsStorage.ts
 +++ b/src/optionsStorage.ts
-@@ -9,6 +9,7 @@ import { initialTutorialStep } from './tutorialLogic'
+@@ -7,8 +7,9 @@ import type { AppConfig } from './appConfig'
+ import { appStorage, hadStoredClientProfile } from './react/appStorageProvider'
+ import { initialTutorialStep } from './tutorialLogic'
  import { miscUiState } from './globalState'
- import { defaultOptions } from './defaultOptions'
+-import { defaultOptions } from './defaultOptions'
++import { computer, defaultOptions } from './defaultOptions'
  import { migrateMouseSensitivity } from './vanillaInput'
 +import { keepChosenGraphics } from './graphicsPresets'
  
@@ -2180,7 +2325,7 @@ index 179510d..c85ecae 100644
  const migrateOptions = (options: Partial<AppOptions & Record<string, any>>) => {
    options.tutorialStep = initialTutorialStep(options.tutorialStep, hadStoredClientProfile)
    options.joinedFirstServer ??= hadStoredClientProfile
-+  keepChosenGraphics(options)
++  keepChosenGraphics(options, computer)
    // `options` are the saved changes: this used to copy the default layout into them for every player, which froze it (a new default never
    // reached anyone). A saved layout that is just a default (empty, or the previous default) is dropped, so the current default applies.
    if (Object.keys(options.touchControlsPositions ?? {}).length === 0 || isDeepEqual(options.touchControlsPositions, PREVIOUS_DEFAULT_TOUCH_POSITIONS)) {
@@ -2201,6 +2346,36 @@ index 179510d..c85ecae 100644
    }
  
    // (Orthros) the Cloud Distance once had an Auto, saved as 0 (a short one): the game's default now
+@@ -97,14 +99,17 @@ export type AppOptions = typeof defaultOptions
+ 
+ export const getChangedSettings = () => {
+   return Object.fromEntries(
+-    Object.entries(appStorage.changedSettings).filter(([key, value]) => !isDeepEqual(defaultOptions[key], value))
++    Object.entries(appStorage.changedSettings).filter(([key, value]) => key !== 'defaultsRevision' && !isDeepEqual(defaultOptions[key], value))
+   )
+ }
+ 
++// (Orthros: what was made of the saved settings, graphicsPresets.ts, is no setting: it stays with them)
++const { defaultsRevision, ...savedOptions } = migrateOptions(appStorage.changedSettings)
++
+ export const options: AppOptions = proxy({
+   ...defaultOptions,
+   ...initialAppConfig.defaultSettings,
+-  ...migrateOptions(appStorage.changedSettings),
++  ...savedOptions,
+   ...qsOptions
+ })
+ 
+@@ -115,7 +120,8 @@ export const optionsAtPageLoad: Readonly<AppOptions> = JSON.parse(JSON.stringify
+ 
+ export const resetOptions = () => {
+   Object.assign(options, defaultOptions)
+-  appStorage.changedSettings = {}
++  // (Orthros: a render distance of 10 chosen after this is the player's)
++  appStorage.changedSettings = { defaultsRevision }
+ }
+ 
+ export const resetSelectedOptions = (keys: Iterable<string>) => {
 diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
 index e39a55a..dd4c23b 100644
 --- a/src/react/OptionsScreens.tsx

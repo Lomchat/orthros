@@ -5277,20 +5277,29 @@ frame cost whatever it showed, and the automatic settings, `src-patches/0215-gra
 - **Animated textures are drawn into the atlas by the graphics card** (`atlasFrames.ts`), as the game does (26.3
   `SpriteContents.AnimationState.drawToAtlas`): a picture — a frame, or one of the steps between two — is sent once, with its mip
   levels, the first time it shows, into a texture of 1.75 MB, and copied from it to the atlas after that, a call a level. Nothing is left to send,
-  seen or not, so what is on screen is not tracked. Where a texture cannot be drawn to, the old way, its blended steps now kept.
+  seen or not, so what is on screen is not tracked. Where a texture cannot be drawn to, the old way, its blended steps now kept. A lost
+  WebGL context empties that texture: seen by its GL object being another one, every picture is sent and drawn again.
 - **RGSS reads a mip level less** where it weighs nothing (the footprint exactly on a level: the ground from about 9 to 15 blocks
   away): the same colour.
 - **An integrated chip is a class of its own** (`gpuTier.ts` `isIntegratedGpu`: Intel's but Arc, as the game's
   `GlHeuristics.guessDeviceType`, and AMD's small ones), between the weak phones and a graphics card. Its defaults are four rows of the
   game's Fast preset: Render Distance 8, Texture Filtering None (mip levels kept), Cloud Distance 32, Improved Fog off (it blends every pixel
   of the terrain over the sky). What the player set stays, a chosen preset with all its rows (`graphicsPresets.ts`
-  `keepChosenGraphics`); a render distance of 10, which was saved for everyone, is let go of once.
+  `keepChosenGraphics`); a render distance of 10, which was saved for everyone on a computer, is let go of once there (on a phone or a
+  tablet it was a choice: kept).
 - **The automatic settings work together.** The resolution could not go under a CSS pixel (nothing to lower at 100 %, a fifth at 125 %)
   and the distance did not move while the graphics card was the limit: each waited for the other. Now slow frames (median over
   20 ms) that are the graphics card's lower the resolution first, to 1280x720 pixels at least (the interface is the page's, always
   sharp), then the distance, to 4 chunks at least; the main thread's — the frame's own work and what delayed it — lower the distance
   at once, never the pixels. Up again, the resolution first, the distance once it is whole. A step up that fails is tried again after
-  1, 2, 4… minutes; steps down that change nothing (a display or an energy saver at 30 images a second) are undone.
+  1, 2, 4… minutes; steps down that change nothing (a display or an energy saver at 30 images a second) are undone. Under 10 images a
+  second too: a frame is a stall beside its neighbours (2.5 times their median, and over 100 ms), not by its length alone, and the
+  distance waits no more for a resolution that could judge nothing for 15 s.
+- **Whose fault a slow frame is**: the main thread's when its work is half of the frame. What made a frame start late counts only over a
+  display's frame (17 ms, `mainThreadMs`): a graphics card that is behind has the browser hand its frames out late as well. A shorter
+  delay that was the thread's costs a few seconds at fewer pixels, undone since they change nothing. A choice by reasoning: Chrome was not measured.
+- **With a Max Framerate** of 60 or more both work as without (the distance never moved with one), and the uneven frames of a limit the display is no
+  multiple of (60 on 90 or 100 Hz) are no slow frames. Under 55 the frames are paced on purpose: neither moves, even if the limit is not reached.
 - **A graphics card keeps everything**: no cap at 60 images a second any more after a few hitches (a faster display was held there), no
   distance lowered for hitches. Only frames slow one after the other lower its resolution, or its distance if the main thread is at fault.
 - `powerPreference: high-performance` is asked for. Chrome on Windows does not listen: Windows' own graphics settings say which card it uses.
@@ -5311,7 +5320,7 @@ vignette is now rounded by the blend. At 1920x1080:
 | … at night | 103 ms (154) | 82 (158), 58 (83) |
 
 (RGSS reads 8 to 10 texels only where the texture is minified, 17 % of that view's terrain; the others read one.) On modelled machines, ten minutes
-each: a frame of 50 ms goes from 23 to 48 images a second (720 lines, 4 chunks), one of 30 ms on a 1080p screen at 100 % from 33 to 54
+each: a frame of 50 ms goes from 23 to 48 images a second (720 lines, 4 chunks), one of 110 ms from 9 to 21, one of 30 ms on a 1080p screen at 100 % from 33 to 54
 (780 lines, 10 chunks), a slow main thread from 31 to 47 (5 to 6 chunks), and a graphics card at 144 Hz with 8 hitches a minute from 60
 to 143, nothing lowered. Models, not machines: what an Iris Xe gains is to be read in the sessions' records (`gpu`, below, "What the server
 learns of a session").
