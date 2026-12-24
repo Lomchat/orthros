@@ -6158,7 +6158,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.4", "clientVersion": "26.4", "control": 25580, "ports": [25581, 25588],
-    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8,
+    "maxRunning": 6, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8,
     "browserWorlds": false }
 }
 ```
@@ -11900,7 +11900,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **The manager** (`tools/minecraft/worlds.mjs`, unit `tools/minecraft/orthros-minecraft@.service`, instance = the
     manifest; its lifecycle shared with GoldSrc's rooms: `src/server/ports/supervisor.js`): a world's server starts when
     its owner plays it — at most `maxRunning` at once, none while the machine's free memory would fall under 16 GB
-    (`heapMB` × 1.5 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
+    (`heapMB` × 1.6 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
     the room asked again once it is gone) — on the first free port of `ports`, its console (RCON) on that port + 100
     with a new password at each start, both on 127.0.0.1 only. It pauses by itself once nobody is in it
     (`pause-when-empty-seconds=60`) and stops, saved (the console's `stop`), `idleSeconds` without a player, or a minute
@@ -11924,7 +11924,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     one being played is saved and closed, the reason on the player's screen. It opens again all the same — closed then
     once it has grown by another 5 % of the quota —, so an account always gets back into its world; only past 3 × is it
     refused (409 `quota`: a world to delete first). The unit's `MemoryMax` must hold
-    `maxRunning` × `heapMB` × 1.5 + 512 MB (12G for 6 × 1280 MB): the manager reads its cgroup's limit and starts no more
+    `maxRunning` × `heapMB` × 1.6 + 512 MB (13G for 6 × 1280 MB: one of them held 1.98 GB under ZGC after a quarter of an hour over new land): the manager reads its cgroup's limit and starts no more
     JVMs than it holds (`runningFit`; it says so at its start) — over it, the kernel would kill a JVM and its player's
     last minutes. Its control port has no authentication (the unit runs under DynamicUser, its state private; any local
     process could reach it). Measured 2026-12-10 (this machine under a load of 20-30, Java 25; a starting world probed
@@ -11956,7 +11956,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     Over 50 ms the game runs slow, and a server under 14 ticks a second refuses blocks dug in time. Now: `CPUQuota=1200%`
     (raising the quota alone brought more land and slower ticks: 27 ms), two threads at most for new land
     (`-Dmax.bg.threads=2`), ZGC in a heap whole from the start (G1 stopped the game for up to 0.22 s, ZGC 0.13 ms; 1.8 GB a world
-    instead of 1.1), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=12G`). Left as they are, measured: the synchronous
+    instead of 1.1, near 2 after a quarter of an hour), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=13G`). Left as they are, measured: the synchronous
     chunk writes (off, they gain nothing: 64 against 58 ms), the view distance (8). Pinned to four cores of its own the server was slower.
     FC2M2 (Paper 26.3, its own repository) got the same the same day: ZGC, 3 GB, 800 %, three threads for new land — two
     players over new land received 2 to 25 chunks a second each, by the machine's load, and now 26 to 34; the collector's
@@ -12070,6 +12070,11 @@ no account of the game's publisher — single player (an Orthros account's priva
       just then leaves it so, and whoever opens that file waits for ever: it is removed when the manager starts, when the world
       stops and before it starts. The releases before r25 do not know of it: **when going back to one**, the manager stopped,
       `find /var/lib/private/orthros-minecraft -name whitelist.json -type p -delete` before it is started.
+    - **Deploying** a release that changes this service and the site: the manager first (`systemctl restart
+      orthros-minecraft@minecraft-survie`), then the site. The site of the release before works with the new manager; the
+      other way round, the site falls back on the old manager's answers (`lookup`), without its pauses and places. Each
+      restart cuts the players of the private worlds, saved. A page left open on r24 keeps its own pause: it gives up after
+      45 s of a held server ("Timed out", nothing lost) until it is reloaded.
     - Open to LAN: never held, from the request that opens it on, even for a pause that crosses it; opening it ends the pause. What the pause menu's options change (Simulation Distance) is
       set when it goes on.
   - **Another name** (`src/server/ports/minecraft-world-player.js`; since r25). The server in offline mode knows a player by

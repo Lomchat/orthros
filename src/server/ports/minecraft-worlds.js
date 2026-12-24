@@ -30,7 +30,7 @@ export const WORLD_PLAYER = /^[A-Za-z0-9_]{3,16}$/;
 export const WORLD_TYPES = { normal: 'minecraft:normal', flat: 'minecraft:flat', large_biomes: 'minecraft:large_biomes', amplified: 'minecraft:amplified', single_biome_surface: 'minecraft:single_biome_surface' };
 export const GAME_MODES = ['survival', 'hardcore', 'creative'];
 export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'];
-/** The most worlds running at once a manifest may ask for (one JVM each: ~1.5 GB of the shared machine). */
+/** The most worlds running at once a manifest may ask for (one JVM each: ~2 GB of the shared machine). */
 export const MAX_RUNNING = 6;
 
 /**
@@ -283,8 +283,9 @@ export function serverProperties(world, { port, rconPort, rconPassword, viewDist
   });
 }
 
-/** A JVM's resident memory counted for a heap of `heapMB`: its heap and 50 % more (1.0 GB measured with 1280 MB just started, 1.2-1.4 GB played). */
-const jvmMB = (heapMB) => heapMB * 1.5;
+/** A JVM's resident memory counted for a heap of `heapMB`: its heap and 60 % more (ZGC, all of the heap from the start: 1.98 GB measured with 1280 MB after 15 minutes over new land). */
+export const JVM_SHARE = 1.6;
+const jvmMB = (heapMB) => heapMB * JVM_SHARE;
 
 /** Whether one more world may start: null, or why not — 'full' (`maxRunning` running), 'memory' (the machine's floor). */
 export function admission({ running, maxRunning, availableMB, heapMB, floorMB = 16384 }) {
@@ -560,7 +561,11 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     if (!w || !owner || !WORLD_ID.test(id)) return null;
     try {
       const [status, out] = await request(w.control, 'POST', { owner }, `/worlds/${id}/join`);
-      return status === 200 && Number.isInteger(out?.port) ? { port: out.port, player: out.player ?? null } : null;
+      if (status === 200) return Number.isInteger(out?.port) ? { port: out.port, player: out.player ?? null } : null;
+      // (a manager still of a release before r25, which has no such question — this server restarted first, or it alone gone
+      // back —: its world as it tells it)
+      const known = status === 404 ? await world(version, id, owner) : null;
+      return known?.state === 'running' && Number.isInteger(known.port) ? { port: known.port, player: known.player ?? null } : null;
     } catch { return null; }
   };
   const control = (version) => getManifest(version)?.minecraft?.worlds?.control;

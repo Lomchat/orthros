@@ -510,7 +510,10 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     if (req.method !== 'POST' || !sameOrigin(req)) { send(403, { code: 403, error: 'You are not allowed to connect to this server' }); return true; }
     let body = '';
     req.on('data', (d) => { body += d; if (body.length > 2048) req.destroy(); });
-    req.on('end', async () => {
+    // (what fails here — a manifest being written, read half way — is this request's: unhandled, it ended the server for every game)
+    const failed = (e) => { log(`connect: ${e.message}`); if (!res.headersSent) send(503, { code: 503, error: sayTo(req).busy }); };
+    req.on('end', () => { connect().catch(failed); });
+    const connect = async () => {
       let host; try { host = JSON.parse(body)?.host; } catch { send(400, { code: 400, error: 'No host and port specified' }); return; }
       let at = serverAt(getManifest, host), owner = null, no = 'elsewhere';
       if (!at) {
@@ -532,7 +535,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       const token = crypto.randomBytes(16).toString('hex');
       tokens.set(token, { host, at: t, ...(owner ? { world: at, owner } : {}), ...(at.server.id.startsWith('lan-') ? { lan: at.server.id.slice(4) } : {}) });
       send(200, { token, remote: { address: '127.0.0.1', family: 'IPv4', port: at.server.port } });
-    });
+    };
     return true;
   };
 

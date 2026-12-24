@@ -217,7 +217,7 @@ async function ctrlHint(e, doc) {
 // The passive record every game keeps (perf-page.js: frame times, the machine, its graphics card), and what the client
 // counts of its play (src-patches: its playStats.ts — the network's and the server's pace, blocks that came back, the
 // page's stalls), every 2 minutes and at the end. No name, place nor text.
-const telemetry = portEvents({ port: 'minecraft', state: () => session.state, storage, max: 80 });
+const telemetry = portEvents({ port: 'minecraft', state: () => session.state, storage, max: 160 });
 let perfRecord = null, playTimer = 0;
 const played = () => { try { return frame.contentWindow?.orthrosPlayStats ?? null; } catch { return null; } };
 function reportPlay() {

@@ -81,7 +81,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadGameCatalog, DEFAULT_GAMES_DIR } from '../../src/server/game-catalog.js';
 import { DEFAULT_ENGINES_DIR, engineFile } from '../../src/server/ports/goldsrc.js';
-import { admission, backupFileName, levelDatVersion, offlineUuid, rconClient, runningFit, serverLogProgress, serverProperties, worldRequest, worldsSettings, WORLD_ID, WORLD_PLAYER } from '../../src/server/ports/minecraft-worlds.js';
+import { admission, backupFileName, JVM_SHARE, levelDatVersion, offlineUuid, rconClient, runningFit, serverLogProgress, serverProperties, worldRequest, worldsSettings, WORLD_ID, WORLD_PLAYER } from '../../src/server/ports/minecraft-worlds.js';
 import { readWorldUpload, WORLD_IMPORT_MS } from '../../src/server/ports/minecraft-world-upload.js';
 import { dropBiomePack, EXPERIMENTS, isWorldIcon, managementCall, managementPort, readWorldOptions, simulationDistance, writeBiomePack } from '../../src/server/ports/minecraft-world-options.js';
 import { LAN_GAME_MODES } from '../../src/server/ports/minecraft-lan.js';
@@ -138,7 +138,7 @@ const cgroupLimitMB = () => {
 // (as many JVMs as the unit's MemoryMax holds — a JVM the kernel kills for memory loses its player's last minutes)
 const LIMIT_MB = cgroupLimitMB();
 const MAX_RUNNING = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: LIMIT_MB });
-if (MAX_RUNNING < W.maxRunning) console.error(`${id}: ${MAX_RUNNING} worlds at most, not ${W.maxRunning}: the memory limit (${Math.round(LIMIT_MB)} MB) holds no more of ${W.heapMB} MB heaps (× 1.5, + 512 MB)`);
+if (MAX_RUNNING < W.maxRunning) console.error(`${id}: ${MAX_RUNNING} worlds at most, not ${W.maxRunning}: the memory limit (${Math.round(LIMIT_MB)} MB) holds no more of ${W.heapMB} MB heaps (× ${JVM_SHARE}, + 512 MB)`);
 // The converter's JVM, validation process and the upload buffers share the unit with running worlds.
 const IMPORT_MB = 3072;
 const MAX_DURING_IMPORT = runningFit({ maxRunning: W.maxRunning, heapMB: W.heapMB, limitMB: LIMIT_MB - IMPORT_MB });
@@ -1183,8 +1183,10 @@ const control = controlServer(W.control, async (req, url, res) => {
     }
     return [200, { port: w.port }];
   }
-  // (save: its chunks written now; quit — the game's "Save and Quit to Title" —: stopped soon after, unless joined again)
-  await w.rcon.command('save-all');
+  // (save: its chunks written now — not while a backup or an export reads its files, `save-all` writes even after `save-off`:
+  // that one had it all saved first, and its saves go on once it is done —; quit — the game's "Save and Quit to Title" —:
+  // stopped soon after, unless joined again)
+  if (!w.quiet) await w.rcon.command('save-all');
   // (open to LAN: its guests leave with their host, the world stopped now — the server's "Server closed" to them)
   if (body.quit === true && w.lan) { halt(w, 'its player saved and quit, its LAN guests with it'); return [200, { saved: true }]; }
   if (body.quit === true) w.quitAt = Date.now();
