@@ -4,7 +4,7 @@
 import { CTL } from './arena.js';
 import { PIPE_TABLE_SIZE } from './tile-engine.js';
 
-const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node && typeof self === 'undefined';
+const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
 
 let ctl = null, memory = null, table = null, runTiles = null, workerId = 0;
 let lastSeq = 0, handledSyncSeq = 0;

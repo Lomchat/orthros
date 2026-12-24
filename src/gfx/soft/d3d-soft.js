@@ -173,6 +173,7 @@ export class SoftDevice {
     this.lastResolvedSig = '';
     this.lastResolvedInfo = null;
     this.inFlightTextures = new Set();
+    this.warned = new Set();
     this.objIds = new WeakMap();
     this.nextObjId = 1;
     this.reset(dev);
@@ -187,8 +188,16 @@ export class SoftDevice {
     this.stats.rasterMs += performance.now() - t0;
   }
 
+  /** Log an unsupported or unimplemented D3D feature once per device so nothing is silently ignored. */
+  warnOnce(key, msg) {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    this.log(`d3d-soft: unsupported feature: ${msg}`);
+  }
+
   // ---- Replayer.attach() wraps prototype glTexture / glBuffer for shared fence acks!
   glTexture(t) {
+    if (t.texJob) t.settleJobs();
     if (this.pool.passInFlight && t.levelsClean !== true && this.inFlightTextures.has(t.id)) this.waitInFlight();
     return this.res.ensureTexture(t);
   }
@@ -468,6 +477,11 @@ export class SoftDevice {
     const flat = this.rs(RS.SHADEMODE, 2) === 1;
     const alphaTest = this.rs(RS.ALPHATESTENABLE, 0) ? this.rs(RS.ALPHAFUNC, 8) : 0;
     const specular = this.rs(RS.SPECULARENABLE, 0) !== 0;
+    const fillMode = this.rs(RS.FILLMODE, 3);
+    if (fillMode === 1 || fillMode === 2) this.warnOnce(`fill:${fillMode}`, `D3DRS_FILLMODE=${fillMode} (rendered solid)`);
+    const clipPlanes = this.rs(RS.CLIPPLANEENABLE, 0);
+    if (clipPlanes !== 0) this.warnOnce('clipplane', `D3DRS_CLIPPLANEENABLE=0x${clipPlanes.toString(16)}`);
+    if (this.rs(RS.INDEXEDVERTEXBLENDENABLE, 0) !== 0) this.warnOnce('idxvblend', 'D3DRS_INDEXEDVERTEXBLENDENABLE');
 
     // Active texture stages (reuses preallocated 16-slot scratch; skips 88 unused tss() lookups on PS draws!)
     const stages = this._stages;
@@ -1306,6 +1320,44 @@ export class SoftDevice {
     return this.res.stretchRect(src, sr, dst, dr, filter, this.dev.backBuffers.includes(dst));
   }
 
+  colorFill(dst, rect, color) {
+    this.flushPass(false, true);
+    const tgt = this.res.ensureTarget(dst, this.dev.backBuffers.includes(dst));
+    const A = this.arena; A.views();
+    const l = !rect ? 0 : typeof rect === 'number' ? this.mem.readS32(rect) : rect[0];
+    const t = !rect ? 0 : typeof rect === 'number' ? this.mem.readS32(rect + 4) : rect[1];
+    const r = !rect ? tgt.w : typeof rect === 'number' ? this.mem.readS32(rect + 8) : rect[2];
+    const b = !rect ? tgt.h : typeof rect === 'number' ? this.mem.readS32(rect + 12) : rect[3];
+    const x0 = Math.max(0, l | 0), y0 = Math.max(0, t | 0), x1 = Math.min(tgt.w, r | 0), y1 = Math.min(tgt.h, b | 0);
+    if (x0 >= x1 || y0 >= y1) return 0;
+    const rgba = argbToRgbaU32(color);
+    const rF = ((color >> 16) & 0xff) / 255, gF = ((color >> 8) & 0xff) / 255, bF = (color & 0xff) / 255, aF = ((color >>> 24) & 0xff) / 255;
+    if (tgt.fmt === RT_FMT.RGBA8_LIN) {
+      const u32 = A.u32, base = tgt.ptr >> 2;
+      for (let y = y0; y < y1; y++) u32.fill(rgba, base + y * tgt.w + x0, base + y * tgt.w + x1);
+    } else if (tgt.fmt === RT_FMT.RGBA8_T4) {
+      const u32 = A.u32, base = tgt.ptr >> 2, bw = tgt.stride;
+      for (let y = y0; y < y1; y++) {
+        const ty = (y >> 2) * bw, ry = (y & 3) << 2;
+        for (let x = x0; x < x1; x++) u32[base + ((ty + (x >> 2)) << 4) + ry + (x & 3)] = rgba;
+      }
+    } else if (tgt.fmt === RT_FMT.R32F_LIN) {
+      const f32 = A.f32, base = tgt.ptr >> 2;
+      for (let y = y0; y < y1; y++) f32.fill(rF, base + y * tgt.w + x0, base + y * tgt.w + x1);
+    } else {
+      const ch = tgt.fmt === RT_FMT.R32F_T4 ? 1 : tgt.fmt === RT_FMT.RG32F_T4 ? 2 : 4;
+      const f32 = A.f32, base = tgt.ptr >> 2, bw = tgt.stride;
+      for (let y = y0; y < y1; y++) {
+        const ty = (y >> 2) * bw, ry = (y & 3) << 2;
+        for (let x = x0; x < x1; x++) {
+          const o = base + (((ty + (x >> 2)) << 4) + ry + (x & 3)) * ch;
+          f32[o] = rF; if (ch >= 2) f32[o + 1] = gF; if (ch === 4) { f32[o + 2] = bF; f32[o + 3] = aF; }
+        }
+      }
+    }
+    return 0;
+  }
+
   copyRects(src, dst, rects, n, points) {
     if ((src.usage & 1) && !src.mem) this.readbackSurface(src);
     const sb = src.ensureMem(this.dev.proc), db = dst.ensureMem(this.dev.proc);
@@ -1331,7 +1383,7 @@ export class SoftDevice {
   endScene() {}
   createTexture() {} createBuffer() {} createSurface() {}
   surfaceUpdated() {} volumeUpdated() {}
-  setRenderTarget() {} setTransform() {} setViewport() {} setMaterial() {} setLight() {} lightEnable() {}
+  setRenderTarget(idx) { if (idx > 0) this.warnOnce(`mrt:${idx}`, `SetRenderTarget(index=${idx}) MRT`); } setTransform() {} setViewport() {} setMaterial() {} setLight() {} lightEnable() {}
   setClipPlane() {} setRenderState() {} setTexture() {} setTextureStageState() {} setSamplerState() {}
   createVertexShader() {} setVertexShader() {} setVertexShaderConstant() {} setStreamSource() {} setIndices() {}
   createPixelShader() {} setPixelShader() {} setPixelShaderConstant() {} setCursor() {}

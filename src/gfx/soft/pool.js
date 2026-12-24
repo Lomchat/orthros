@@ -5,7 +5,7 @@
 import { CTL, MAX_WORKERS } from './arena.js';
 import { buildTileEngineModule, PIPE_TABLE_SIZE } from './tile-engine.js';
 
-const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node && typeof self === 'undefined';
+const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
 
 /** Default thread count for software rendering: leave 1 core free for the emulator on 4-core CPUs. */
 export function defaultSoftThreads() {
@@ -82,17 +82,29 @@ export class TilePool {
         }));
         this.postInit(w, i);
       }
-    } else {
-      for (let i = 1; i <= nHelpers; i++) {
-        const w = new Worker(workerUrl, { type: 'module' });
-        this.helpers.push(w);
-        readyPromises.push(new Promise((resolve, reject) => {
-          const onMsg = (e) => { if (e.data?.type === 'ready') { w.removeEventListener('message', onMsg); resolve(); } };
-          w.addEventListener('message', onMsg);
-          w.addEventListener('error', reject);
-        }));
-        this.postInit(w, i);
+    } else if (typeof Worker !== 'undefined') {
+      try {
+        for (let i = 1; i <= nHelpers; i++) {
+          const w = new Worker(workerUrl, { type: 'module' });
+          this.helpers.push(w);
+          readyPromises.push(new Promise((resolve, reject) => {
+            const onMsg = (e) => { if (e.data?.type === 'ready') { w.removeEventListener('message', onMsg); resolve(); } };
+            w.addEventListener('message', onMsg);
+            w.addEventListener('error', reject);
+          }));
+          this.postInit(w, i);
+        }
+      } catch (err) {
+        this.log(`d3d-soft: helper workers unavailable (${err.message}), running single-threaded`);
+        for (const w of this.helpers) try { w.terminate(); } catch {}
+        this.helpers.length = 0;
+        readyPromises.length = 0;
+        this.threads = 1;
+        Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
       }
+    } else {
+      this.threads = 1;
+      Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
     }
     await Promise.all(readyPromises);
     this.pending.length = 0;

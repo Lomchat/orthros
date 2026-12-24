@@ -108,7 +108,7 @@ function emitLoadAttr4(c, L, attr, streamIdx, vi, streamPtrsPtr, streamStridesPt
     c.get(tmpPtr).get(vi[lane]).get(strideL).mul().add();
   };
 
-  const comps = attr.comps;
+  const comps = Math.min(4, attr.comps);
   const kind = attr.type;
 
   // Defaults for unwritten components
@@ -399,7 +399,7 @@ export function compileFFVertexShader(k, shared) {
         const bwEntry = attrMap.get('blendweight');
         const aBw = L.vec4();
         emitLoadAttr4(c, L, bwEntry.attr, bwEntry.stream, vi, streamPtrs, streamStrides, aBw, tmpPtr, tmpAddr, tmpVal);
-        const nw = bwEntry.attr.comps, n = Math.min(4, k.blend);
+        const nw = Math.min(4, bwEntry.attr.comps), n = Math.min(4, k.blend);
         const wp = L.vec4(), wn = aNorm ? [L.v128(), L.v128(), L.v128()] : null;
         const wTmp = L.vec4(), wnTmp = aNorm ? [L.v128(), L.v128(), L.v128()] : null, wLast = L.v128();
         for (let m = 0; m < 4; m++) c.f32x4const(0).set(wp[m]);

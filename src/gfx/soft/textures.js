@@ -227,6 +227,8 @@ export function uploadRgbaTiled(mem, fmt, addr, w, h, pitch, dstU32, dstWordOff,
           px = fmt === FMT.A2B10G10R10 ? (r | (g << 8) | (b << 16) | (a << 24)) >>> 0 : (b | (g << 8) | (r << 16) | (a << 24)) >>> 0; break;
         }
         default: {
+          if (!uploadRgbaTiled._warned) uploadRgbaTiled._warned = new Set();
+          if (!uploadRgbaTiled._warned.has(fmt)) { uploadRgbaTiled._warned.add(fmt); console.warn?.(`d3d-soft: unsupported texture format ${fmt}, treating as X8R8G8B8`); }
           const s = row + x * 4;
           px = (u8[s + 2] | (u8[s + 1] << 8) | (u8[s] << 16) | 0xff000000) >>> 0; break;
         }

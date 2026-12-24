@@ -477,3 +477,79 @@ test('Anisotropic + trilinear sampling & Q15 ps_1_1 intSM (co-issue + sunk cnd t
     backend.destroy();
   }
 });
+
+test('render-worker backend selection: ORTHROS_SOFT_RENDER=1, no WebGL2, software GPU, and WebGL2 fallback', async () => {
+  const { Worker, MessageChannel } = await import('node:worker_threads');
+  const { CTL, CTL_WORDS, ACK_SLOTS } = await import('../src/gfx/cmd-ring.js');
+  const workerUrl = new URL('../src/gfx/render-worker.js', import.meta.url).href;
+  const fakeGlUrl = new URL('./fake-gl.js', import.meta.url).href;
+
+  const probe = (scenario, globals = {}) => new Promise((resolve, reject) => {
+    const code = `
+      import { parentPort, workerData } from 'node:worker_threads';
+      import { fakeGl } from ${JSON.stringify(fakeGlUrl)};
+      let webglTries = 0, ctx2dTries = 0;
+      globalThis.ImageData = class { constructor(data, w, h) { this.data = data; this.width = w; this.height = h; } };
+      globalThis.OffscreenCanvas = class {
+        constructor(w, h) { this.width = w; this.height = h; }
+        getContext(kind) {
+          if (kind === '2d') { ctx2dTries++; return { putImageData() {} }; }
+          if (kind === 'webgl2') {
+            webglTries++;
+            if (workerData.scenario === 'no-webgl') return null;
+            const G = fakeGl(this.width, this.height);
+            if (workerData.scenario === 'swiftshader') {
+              const orig = G.gl.getParameter.bind(G.gl);
+              G.gl.getParameter = (p) => (p === G.gl.RENDERER || p === 0x9246) ? 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))' : orig(p);
+            }
+            return G.gl;
+          }
+          return null;
+        }
+        transferToImageBitmap() { return new ArrayBuffer(8); }
+        addEventListener() {}
+      };
+      globalThis.self = { postMessage: (m) => { if (m?.type === 'ready' || m?.type === 'failed') parentPort.postMessage({ ...m, webglTries, ctx2dTries }); } };
+      parentPort.on('message', (m) => self.onmessage?.({ data: m }));
+      await import(${JSON.stringify(workerUrl)});
+      parentPort.postMessage({ type: 'loaded' });
+    `;
+    const w = new Worker(code, { eval: true, workerData: { scenario } });
+    const ch = new MessageChannel();
+    const ctl = new SharedArrayBuffer(CTL_WORDS * 4);
+    const ring = new SharedArrayBuffer(4096);
+    const ack = new SharedArrayBuffer(ACK_SLOTS * 4);
+    const mem = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+    w.on('error', reject);
+    w.on('message', (m) => {
+      if (m.type === 'loaded') {
+        w.postMessage({ type: 'init', memory: mem, ring, ctl, ack, port: ch.port2, opts: { width: 64, height: 64, globals: { ORTHROS_SOFT_THREADS: 1, ...globals } } }, [ch.port2]);
+      } else if (m.type === 'ready' || m.type === 'failed') {
+        Atomics.store(new Int32Array(ctl), CTL.READY, -1);
+        w.terminate().then(() => { ch.port1.close(); resolve(m); });
+      }
+    });
+  });
+
+  // 1. Forced soft (ORTHROS_SOFT_RENDER=1): zero WebGL2 attempts!
+  const forced = await probe('swiftshader', { ORTHROS_SOFT_RENDER: 1 });
+  assert.equal(forced.type, 'ready');
+  assert.match(forced.renderer, /^Orthros Soft/);
+  assert.equal(forced.webglTries, 0, 'forced soft must not touch WebGL2');
+
+  // 2. Absent WebGL2: auto-selects software backend!
+  const noGl = await probe('no-webgl');
+  assert.equal(noGl.type, 'ready');
+  assert.match(noGl.renderer, /^Orthros Soft/);
+
+  // 3. Software GPU (SwiftShader): auto-selects software backend!
+  const sw = await probe('swiftshader');
+  assert.equal(sw.type, 'ready');
+  assert.match(sw.renderer, /^Orthros Soft/);
+
+  // 4. Explicit WebGL2 fallback (ORTHROS_SOFT_RENDER=0 on SwiftShader): stays on WebGL2!
+  const fb = await probe('swiftshader', { ORTHROS_SOFT_RENDER: 0 });
+  assert.equal(fb.type, 'ready');
+  assert.match(fb.renderer, /SwiftShader/);
+  assert.equal(fb.ctx2dTries, 0, 'WebGL fallback must not create 2D soft backend');
+});
