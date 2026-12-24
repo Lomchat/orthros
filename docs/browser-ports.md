@@ -4935,15 +4935,25 @@ each version's indexes). A sheep leaves its colour's wool, a shorn one none, a y
 the game's reach 1.25, and the top half of a fence did not exist for who was over its block (`entityPhysics.js` `collisionBoxes` looks a block lower). And a stroll stops before a column
 higher than a jump, 1.125 (`life.js` `isShut`; the game's paths do not enter one), as before two blocks: 26 animals of 13 kinds were all out of a pen within 200 seconds, none is after 600, at ticks
 of 30 to 100 ms, struck or not, in 1.8.8, 1.12.2 and 1.21.4. Before 1.13 a state does not say what a fence, a wall or a
-pane is joined to, and what is thin went between two posts: they are joined for the mobs as the game's are (`joinedBlock`). A young one grown up against a fence is moved off it (`Entity.fudgePositionAfterSizeChange`), not lifted onto it. On hilly land their strolls go a third
+pane is joined to, and what is thin went between two posts: they are joined for the mobs as the game's are (`joinedBlock`). A young one grown up against a fence is moved off it (`Entity.fudgePositionAfterSizeChange`), not lifted onto it,
+in the middle of a step too (the move of its small body is dropped), and a quarter of a block further than the game looks when it must: between two posts of a wall. Where it has no room at all it stays young until it has some (the game leaves it in
+the blocks; here what is in a block is lifted out through it). 800 young ones grown up in small pens of fence and of wall: none out. On hilly land their strolls go a third
 farther than before, up as often as down.
+
+**Beside land that is not there** nothing moves: an animal, a stack, an orb that stands over the border of a chunk nobody has keeps still until that chunk is there (`entityPhysics.js` `stepBody`; the game
+does not tick an entity beside one either). What is not there was full blocks up to the sky, and the rule that lifts a body out of the block it is in lifted it through them, six blocks a tick: with the client's own
+distances (simulation 12, render 10) an animal in seventy of a three-minute walk went up to y 1,378, and died of it or was saved up there. r23 did the same to the few animals it had, and **those it saved in the sky
+still fall when their chunk is read**: nothing tells them from one that a player put there. Now none: 272 cows over the borders in 1.21.4, 72 in 1.8.8, a walk away and back, the world closed and opened again; nor of 229 wild ones over two such walks.
+
+**Out of a pond** level with its bank they climb, the monsters too: one that swims against what stops it, free and out of the water 0.6 higher, rises by 0.3 a tick (`life.js` `climbOut`; `LivingEntity.travelInFluid`, `Entity.isFree`). None did: sixteen of sixteen
+do within three minutes. Out of one a block lower than its bank none does, as in the game: a ditch of water still holds them.
 
 **What they cost.** Further than 32 blocks from every player an animal is asleep, as in the game (`Mob.checkDespawn`'s `noActionTime`); one that stands
 still is not moved, only the blocks that hold it are looked at: the floor dug under it, it falls at the next tick. A move no longer looks at every entity of the world to find
 the players, nor builds a block object for each block it meets. In Node, 250 cows cost a tick 10.1 ms in r23, 0.35 now. A survival world in a savanna: 62 animals
 with a render distance of 8 chunks (289), 0.3 ms a tick for them all; 102 with 12 (625), 0.45. In the page (SwiftShader, 2 to 4 frames a second, so all of it cold):
 a tick of 1.5 ms with 150 to 250 of them about the player (0.2 without), and 250 in sight cost a frame 10 ms of script (5 to 8 without, 16 with), 60 of them the same within what
-such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 9.6 KB more in brotli (277.3), the title screen and a join as in r23 (648.5 and 1,780.0 KB).
+such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 10 KB more in brotli (277.7), the title screen and a join as in r23 (648.4 and 1,780.0 KB).
 
 `max-entities` (100, given by the client) stops nothing here: only Space Squid's own `/summonMany` and `/pile` read it.
 
@@ -4961,13 +4971,13 @@ monster lists and their costs in the tables, each monster's own rule (`Monster.i
 walks straight into a wall is no danger —, burning by day, and the spawners' light rules; the despawn is there. Peaceful, the default difficulty and
 the night's bed already know monsters.
 
-Checked by `tools/minecraft/squid-creatures-check.mjs` (70 s, three processes) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
+Checked by `tools/minecraft/squid-creatures-check.mjs` (75 s, three processes) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
 made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's: a try refused by a leaf, and the next draws are others): 52 animals in 293 chunks, the
-game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves, and the files as a browser keeps them after each copy it makes; an animal's days, two minutes of twenty in a pen; the packets of ten versions; the cost.
+game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves, and the files as a browser keeps them after each copy it makes; an animal's days, two minutes of twenty in a pen; cows over the borders of chunks let go and back; the packets of ten versions; the cost.
 The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd).
 In a browser (SwiftShader, one page, fr-FR), a new world of the seed 12345: pigs among sunflowers, eight armadillos of a savanna, cows and pale wolves in a taiga, brown ones in a
 forest; 70 blocks gone by the keyboard, the client's animals the server's all along; the world left and opened again with the same ones, none twice; sixteen animals of eight kinds in a pen over the corner of four region files, all in it after
-150 seconds of the server's ticks, the page thrown away nine times in the middle of its saves and opened again with the same sixteen each time; no page error, no request
+150 seconds of the server's ticks, the page thrown away nine times in the middle of its saves and opened again with the same sixteen each time; six animals out of a pond beside it, 224 blocks gone and come back, the twenty-two of them the same ones, none higher than it had jumped; no page error, no request
 outside the site. Not seen: a real GPU, a second browser.
 
 ### Minecraft client r22

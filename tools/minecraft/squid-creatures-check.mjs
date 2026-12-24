@@ -7,7 +7,8 @@
 // it is, the animals are the same ones, so most chunks are compared to the letter and all of them by their numbers.
 // Then what a trace does not show: (saves) a world left and opened again, a chunk made that no player had, a page closed before
 // the land was written, a world of before: each animal once, none where there was one's land already; the rule and the flat worlds that
-// have none; a second player; (life) an animal's days: a stroll, a pen that holds it, a hurt, a floor dug under it, its young grown up; (cut) animals
+// have none; a second player; (life) an animal's days: a stroll, a pen that holds it, a pond it gets out of, a hurt, a floor dug under it, its young grown up; (edges) animals
+// over the border of a chunk that is let go; (cut) animals
 // that go from chunk to chunk while the files, copied one by one as in a browser, may stop at any copy: never in none, once in the world opened from them; (versions)
 // what the clients of each version are told; (cost) a tick with 200 of them.
 //   node tools/minecraft/squid-creatures-check.mjs <client tree> [--squid <copy>] [--worldgen <copy>] [--anvil <copy>] [--only <part>,…] [--deep]
@@ -352,6 +353,35 @@ const PARTS = {
     for (let i = 0; i < 1200 && !up; i++) { await step(serv); up = [...low].filter((e) => e.onGround && Math.abs(e.position.y - on - 1) < 1e-3).length; }
     assert.ok(!low.size || up, 'one goes up a block');
     [...penned, grown].forEach((e) => e.destroy());
+    // ---- one grown up in the middle of a step towards the fence, one between two posts of a wall, wider than its sides: neither is put in them
+    await cmd(`fill -17 ${on} 14 -11 ${on} 17 air`);
+    await cmd(`fill -14 ${on} 18 -13 ${on} 18 cobblestone_wall[east=low,west=low,up=true]`);
+    for (const [x, z, vx, vz] of [[-10.05, 12.5, 3, 0], [-9.88, 16.5, 3, 0], [-13.001, 18.02, 0, 3], [-13.001, 18.08, 0, 0]]) {
+      const calf = await summon(`cow ${x} ${on} ${z} {Age:-2}`), tops = [];
+      // (`cell`: the fence's column already looked at)
+      const cell = Math.floor(x + Math.sign(vx) * 0.525) * 67108864 + Math.floor(z + Math.sign(vz) * 0.525);
+      if (vx || vz) calf.life = { idle: 0, quiet: -1000, to: { x: x + vx, z: z + vz }, pace: 3, until: Infinity, stuck: -1000, cell };
+      for (let i = 0; i < 6; i++) { await step(serv); tops.push(calf.position.y); }
+      assert.ok(!(calf.age < 0) && Math.max(...tops) < on + 0.01, `a calf grown up on its way into a fence, from ${x} ${z}: ${where(calf)}, ${tops.map((y) => y.toFixed(2))}`);
+      calf.destroy();
+    }
+    // ---- out of a pond level with its bank, not of one a block lower (LivingEntity.travelInFluid)
+    await cmd(`fill 10 ${floor} 10 15 ${floor + 3} 15 grass_block`);
+    await cmd(`fill 11 ${floor} 11 14 ${floor + 3} 14 water`);
+    const swims = async (n) => {
+      const all = [];
+      for (let i = 0; i < n; i++) all.push(await summon(`${['cow', 'pig', 'sheep', 'fox'][i % 4]} ${12 + (i & 1)}.5 ${on + 2} ${12 + (i >> 1 & 1)}.5`));
+      const isOut = ({ position: { x, z } }) => x < 11 || x > 15 || z < 11 || z > 15;
+      let i = 0;
+      while (i++ < 2400 && !all.every(isOut)) await step(serv);
+      const out = all.filter(isOut).length;
+      all.forEach((e) => e.destroy());
+      return out;
+    };
+    assert.equal(await swims(8), 8, 'out of a pond level with its bank in two minutes');
+    await cmd(`fill 10 ${on + 3} 10 15 ${on + 3} 15 grass_block outline`);
+    await cmd(`fill 11 ${on + 3} 11 14 ${on + 3} 14 air`);
+    assert.equal(await swims(4), 0, 'out of a pond a block lower than its bank');
     // ---- hurt, it runs from who hurt it, with its own voice; killed, it leaves what a cow does
     const [cow, ...others] = herd;
     others.forEach((e) => e.destroy());
@@ -404,7 +434,49 @@ const PARTS = {
     serv.hurt(wolf, 1, { source: player, from: player.position, cause: 'player_attack' });
     assert.ok(wolf.ai.state.angryAt === player.id, 'a wolf hit is angry');
     await stop();
-    return 'a stroll out of the water, a pen that holds, a run from a blow, a fall, young ones that grow, coats, an angry wolf';
+    return 'a stroll out of the water, a pen that holds, a pond left, a run from a blow, a fall, young ones that grow, coats, an angry wolf';
+  },
+
+  /** animals that stand over the borders of chunks, those beside them let go and back: none lifted into the sky */
+  async edges() {
+    const said = [];
+    for (const version of ['1.21.4', '1.8.8']) {
+      const options = { version, gameMode: 1, 'view-distance': 2, 'max-view-distance': 2, 'simulation-distance': 6 };
+      let world = await h.start(path.join(scratch, `edges${version}`), options, (s) => s.stopTickInterval());
+      const land = () => until('the land', () => Object.keys(world.player.loadedChunks).length >= 25, 30000);
+      const highest = async (n) => { let y = 0; for (let i = 0; i < n; i++) { await step(world.serv); for (const e of mobs(world.serv)) y = Math.max(y, e.position.y); } return y; };
+      await land();
+      // (about the chunk the player was born in: not always the same)
+      const [x0, z0] = [world.player.position.x, world.player.position.z].map((v) => Math.floor(v / 16) * 16);
+      const cow = world.serv.mcData.entitiesArray.find((e) => e.name.toLowerCase() === 'cow').id;
+      for (let x = -1; x < 2; x++) for (let z = -1; z < 2; z++) world.serv.spawnMob(cow, world.player.world, new Vec3(x0 + x * 16 + 0.1, 5, z0 + z * 16 + (z & 1 ? 8.5 : 0.1)));
+      const ids = mobs(world.serv).map((e) => e.uuid).sort();
+      const tops = [await highest(40)];
+      await world.serv.saveEverything();
+      await world.stop();
+      // (opened again: the animals are there before the chunks beside theirs)
+      world = await h.start(path.join(scratch, `edges${version}`), options, (s) => s.stopTickInterval());
+      tops.push(await highest(60));
+      await land();
+      for (const to of [x0 + 40, x0 + 8]) {
+        while (Math.abs(world.player.position.x - to) > 1) {
+          await world.player.sendPosition(world.player.position.offset(Math.sign(to - world.player.position.x), 0, 0), true, true);
+          tops.push(await highest(3));
+        }
+        await sleep(300);
+        tops.push(await highest(40));
+      }
+      assert.ok(Math.max(...tops) < 5.01, `${version}: cows beside chunks that are not there, up to y ${Math.max(...tops)}`);
+      await world.serv.saveEverything();
+      await world.stop();
+      world = await h.start(path.join(scratch, `edges${version}`), options, (s) => s.stopTickInterval());
+      await land();
+      await until(`${version}: the herd back`, () => mobs(world.serv).length >= ids.length);
+      assert.deepEqual(mobs(world.serv).map((e) => e.savedUuid).sort(), ids, `${version}: the same herd`);
+      await world.stop();
+      said.push(`${version}: ${ids.length}`);
+    }
+    return `cows over the borders of chunks, none lifted (${said.join(', ')})`;
   },
 
   /** animals that go from chunk to chunk while the page closes at any moment: each always in the files, once in the world */
