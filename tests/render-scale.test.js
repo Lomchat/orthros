@@ -3,7 +3,8 @@
 // does not oscillate.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { glRect, glEdgeX, glEdgeY, ScaleController, scaleMode } from '../src/gfx/render-scale.js';
+import { glRect, glEdgeX, glEdgeY, ScaleController, scaleMode, pickCappedMode } from '../src/gfx/render-scale.js';
+import { displayModes } from '../src/win32/display-modes.js';
 import { WebGLDevice } from '../src/gfx/d3d8-webgl.js';
 import { fakeGl } from './fake-gl.js';
 
@@ -61,4 +62,22 @@ test('controller: steps down when render-bound, not back up while the next step 
   const d = new ScaleController(); let u = 1, changes = 0;
   for (t = 0; t < 20000; t += 80) { d.add(t, u, 80, 78); const n = d.decide(t, u, B); if (n !== u) { d.changed(t); u = n; changes++; } }
   assert.equal(u, 1); assert.equal(changes, 2);
+});
+
+test('first-launch resolution cap prefers screen aspect ratio of comparable area on software/integrated GPUs', () => {
+  const pick = (sw, sh, gpuKind) => pickCappedMode(displayModes({ width: 1024, height: 768, nominal: [1024, 768], screenSize: [sw, sh] }), [sw, sh], gpuKind);
+  // Software GPU (~1024x768 budget): picks 16:9 1280x720 on 16:9 screens, 16:10 1280x800 on 16:10, 1024x768 on 4:3 / 5:4
+  assert.deepEqual(pick(3840, 2160, 'software'), [1280, 720]);
+  assert.deepEqual(pick(1920, 1080, 'software'), [1280, 720]);
+  assert.deepEqual(pick(2560, 1600, 'software'), [1280, 800]);
+  assert.deepEqual(pick(1600, 1200, 'software'), [1024, 768]);
+  assert.deepEqual(pick(1280, 1024, 'software'), [1024, 768]);
+  // Integrated GPU (~1920x1080 budget): 1920x1080 on 4K/1440p 16:9, 1920x1200 on 16:10, native 1600x1200 on 4:3
+  assert.deepEqual(pick(3840, 2160, 'integrated'), [1920, 1080]);
+  assert.deepEqual(pick(2560, 1440, 'integrated'), [1920, 1080]);
+  assert.deepEqual(pick(2560, 1600, 'integrated'), [1920, 1200]);
+  assert.deepEqual(pick(1600, 1200, 'integrated'), [1600, 1200]);
+  // Discrete GPU: uncapped
+  assert.deepEqual(pick(3840, 2160, 'discrete'), [3840, 2160]);
+  assert.deepEqual(pick(2560, 1440, 'discrete'), [2560, 1440]);
 });

@@ -89,6 +89,53 @@ export function scaleMode(v, gpu) {
   return { mode: 'off', s: 1 };
 }
 
+/**
+ * Pick the automatic first-launch display mode from `modes` for `screenPx` and `gpuKind`:
+ * - discrete / unknown: uncapped (largest mode)
+ * - integrated: ~1920x1080 pixel budget
+ * - software: ~1024x768 pixel budget
+ * When capping, prefers a mode matching the player's screen aspect ratio (within 4%) of comparable area
+ * (e.g. 1280x720 on a 16:9 screen without a GPU, 1920x1200 on a 16:10 integrated laptop).
+ */
+export function pickCappedMode(modes, screenPx, gpuKind) {
+  const largest = (list) => {
+    let best = null;
+    for (const m of list) if (!best || m[0] * m[1] > best[0] * best[1] || (m[0] * m[1] === best[0] * best[1] && m[0] > best[0])) best = m;
+    return best;
+  };
+  if (!modes?.length) return null;
+  const capPx = gpuKind === 'software' ? 1024 * 768 : gpuKind === 'integrated' ? 1920 * 1080 : Infinity;
+  const [sw, sh] = screenPx ?? [1920, 1080];
+  if (!Number.isFinite(capPx) || sw * sh <= capPx) return largest(modes);
+  const scrAspect = sw / sh;
+  const aspectMaxPx = Math.round(capPx * (gpuKind === 'software' ? 1.35 : 1.2));
+  const aspectMinPx = Math.round(capPx * 0.65);
+  let bestAspect = null, bestAspectDist = Infinity;
+  for (const m of modes) {
+    const area = m[0] * m[1];
+    if (area < aspectMinPx || area > aspectMaxPx) continue;
+    if (Math.abs((m[0] / m[1]) / scrAspect - 1) > 0.04) continue;
+    const dist = Math.abs(area - capPx);
+    if (!bestAspect || dist < bestAspectDist || (dist === bestAspectDist && area < bestAspect[0] * bestAspect[1])) {
+      bestAspect = m; bestAspectDist = dist;
+    }
+  }
+  if (bestAspect) return bestAspect;
+  const under = modes.filter((m) => m[0] * m[1] <= capPx);
+  if (under.length) {
+    let best = null;
+    for (const m of under) {
+      if (!best) { best = m; continue; }
+      const da = m[0] * m[1] - best[0] * best[1];
+      if (da > 0 || (da === 0 && Math.abs((m[0] / m[1]) / scrAspect - 1) < Math.abs((best[0] / best[1]) / scrAspect - 1))) best = m;
+    }
+    return best;
+  }
+  let smallest = modes[0];
+  for (const m of modes) if (m[0] * m[1] < smallest[0] * smallest[1]) smallest = m;
+  return smallest;
+}
+
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
 
 /**
