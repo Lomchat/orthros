@@ -770,9 +770,12 @@ export function d3dCore(vm) {
       if (!this.shadow) return;
       const slot = xformSlot(st); if (slot < 0) return;
       const m = this.transforms.get(st), u32 = mem.u32, base = (this.shadow + 16 + 8 * (SHADOW_XFORM + XFORM_WORDS * slot)) >>> 2;
+      if (!m) { for (let i = 0; i < XFORM_WORDS; i++) u32[base + 2 * i] = 0; return; }
+      let mw = this.transformU32?.get(st);
+      if (!mw || mw.buffer !== m.buffer) { mw = new Uint32Array(m.buffer, m.byteOffset, XFORM_WORDS); (this.transformU32 ??= new Map()).set(st, mw); }
       for (let i = 0; i < XFORM_WORDS; i++) {
-        const v = m ? f32bits(m[i]) >>> 0 : undefined;
-        if (v !== undefined && ((v & 0x7fffffff) >>> 0) <= 0x7f800000) { u32[base + 2 * i] = 1; u32[base + 2 * i + 1] = v; } else u32[base + 2 * i] = 0;
+        const v = mw[i];
+        if (((v & 0x7fffffff) >>> 0) <= 0x7f800000) { u32[base + 2 * i] = 1; u32[base + 2 * i + 1] = v; } else u32[base + 2 * i] = 0;
       }
     }
     shadowTransforms() { if (this.shadow) for (const st of [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 256, 257, 258, 259]) this.shadowTransform(st); }
@@ -911,11 +914,21 @@ export function d3dCore(vm) {
       if (this.recording) { const m = new Float32Array(16); for (let i = 0; i < 16; i++) m[i] = mem.readF32(p + 4 * i); SB.rec.transform(this.recording, st, m); return D3D_OK; }
       // games re-send the same view/projection before every object: an identical matrix changes nothing
       const cur = this.transforms.get(st);
-      if (cur) { let same = true; for (let i = 0; i < 16; i++) if ((mem.read32(p + 4 * i) >>> 0) !== f32bits(cur[i])) { same = false; break; } if (same) { this.shadowTransform(st); return D3D_OK; } }
+      const aligned = (p & 3) === 0 && (p >>> 0) + 64 <= mem.u8.length, u32 = mem.u32, q = p >>> 2;
+      let mw = cur ? this.transformU32?.get(st) : undefined;
+      if (cur && (!mw || mw.buffer !== cur.buffer)) { mw = new Uint32Array(cur.buffer, cur.byteOffset, 16); (this.transformU32 ??= new Map()).set(st, mw); }
+      if (cur) {
+        let same = true;
+        if (aligned) { for (let i = 0; i < 16; i++) if (u32[q + i] !== mw[i]) { same = false; break; } }
+        else { for (let i = 0; i < 16; i++) if ((mem.read32(p + 4 * i) >>> 0) !== mw[i]) { same = false; break; } }
+        if (same) { this.shadowTransform(st); return D3D_OK; }
+      }
       this.touchTransform(st);
       // (updated in place: the device owns its matrices — state blocks keep copies — so no array per call)
-      const m = cur ?? new Float32Array(16); for (let i = 0; i < 16; i++) m[i] = mem.readF32(p + 4 * i);
-      if (!cur) this.transforms.set(st, m);
+      let m = cur;
+      if (!m) { m = new Float32Array(16); mw = new Uint32Array(m.buffer, m.byteOffset, 16); this.transforms.set(st, m); (this.transformU32 ??= new Map()).set(st, mw); }
+      if (aligned) { for (let i = 0; i < 16; i++) mw[i] = u32[q + i]; }
+      else { for (let i = 0; i < 16; i++) mw[i] = mem.read32(p + 4 * i); }
       this.shadowTransform(st);
       this.gfx?.setTransform?.(st, m); return D3D_OK;
     }
@@ -1034,7 +1047,7 @@ export function d3dCore(vm) {
   // (snapshots, core/vm-snapshot.js: a device's backend — WebGL, or the recorder of a render worker — is the host's; a
   // restored device asks the restored machine's host for a new one, which recreates its GL objects as after a lost context)
   // snapshot: constant
-  const deviceSnap = { skip: ['gfx'], init: (d) => { d.gfx ??= vm.host?.gfx?.createDevice?.(d) ?? null; } };
+  const deviceSnap = { skip: ['gfx', 'transformU32'], init: (d) => { d.gfx ??= vm.host?.gfx?.createDevice?.(d) ?? null; } };
   // (the fields a backend keeps on resources — the WebGL backend's GL texture record, the recorder's mirror record — are
   // its own: a restored resource is one no backend has seen, which they create and upload whole at its first use)
   // snapshot: constant

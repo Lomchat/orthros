@@ -5,7 +5,7 @@
 import { snapClass, cacheKey } from '../core/snapshot.js';
 import { parseEffect, describeEffect, PT, PC, STATES, isSamplerType, isTextureType } from './d3dx9-fxparse.js';
 import { shaderInfo, expressionInfo, compilePreshader, RSET } from './d3dx9-preshader.js';
-import { DEFER_HANDLE_BYTES, COMMIT_LIST, COMMIT_LIST_WORDS, SHADOW_RS, SHADOW_TSS, SHADOW_SAMP, SHADOW_TEX, PARAM_DESC_SLOTS, PARAM_DESC_ENTRY, FX_SLOTS, FX_SLOT_BYTES, FX_OWNER } from '../cpu/jit/runtime.js';
+import { DEFER_HANDLE_BYTES, COMMIT_LIST, COMMIT_LIST_WORDS, SHADOW_RS, SHADOW_TSS, SHADOW_SAMP, SHADOW_TEX, PARAM_DESC_SLOTS, PARAM_DESC_ENTRY, FX_SLOTS, FX_SLOT_BYTES, FX_OWNER, FX_SHADOW_PTR, FX_SHADOW_HANDLES, FX_SHADOW_BYTES } from '../cpu/jit/runtime.js';
 import { apiOpt } from '../core/api-opt.js';
 
 // Caches compiled from an effect's data, kept on its nodes (passes, sampler parameters, shaders, expressions): rebuilt
@@ -88,7 +88,7 @@ export function defineEffects(X, vm, h) {
   const gstr = (fx, s) => { let a = fx.strAddrs.get(s); if (a === undefined) { a = fx.proc.processHeap.alloc(s.length + 1); mem.writeCString(a, s); fx.strAddrs.set(s, a); } return a; };
   /** an effect's guest object; +12 holds its handle block (runtime.js DEFER_HANDLE: setters given a handle are queued by the JIT) */
   // (the object's +12: its handle block, which names the object back — runtime.js FX_OWNER — for the JIT's fast paths)
-  const createEffect = (c, fx) => { const p = com.create(c.proc, 'ID3DXEffect', fx); mem.write32(p + 12, fx.handleBlock); mem.write32(fx.handleBlock + FX_OWNER, p); return p; };
+  const createEffect = (c, fx) => { const p = com.create(c.proc, 'ID3DXEffect', fx); mem.write32(p + 12, fx.handleBlock); mem.write32(fx.handleBlock + FX_OWNER, p); if (fx.fxShadow) { mem.write32(fx.fxShadow, p); mem.write32(fx.handleBlock + FX_SHADOW_PTR, fx.fxShadow); } return p; };
 
   class Effect {
     constructor(c, dev, parsed, flags) {
@@ -102,6 +102,30 @@ export function defineEffects(X, vm, h) {
       mem.fill(this.handleBlock, FX_SLOTS + FX_SLOT_BYTES, 0);
       this.nextHandle = 0;
       this.params = parsed.params.map((p, i) => this.buildParam(p.type, p.value, p.annotations, `${i}`, null, p.flags));
+      // Issued-value & texture shadow for WASM filtering and REFS_SET tracking (runtime.js FX_SHADOW_PTR; ORTHROS_FX_SHADOW=0 disables).
+      this.fxShadow = 0; this.valShadow = 0;
+      if (globalThis.ORTHROS_FX_SHADOW !== 0 && globalThis.ORTHROS_FX_SHADOW !== '0') {
+        let totalWords = 0;
+        for (const p of this.params) if (p.words) totalWords += p.words.length;
+        this.fxShadow = c.proc.processHeap.alloc(FX_SHADOW_BYTES);
+        mem.fill(this.fxShadow, FX_SHADOW_BYTES, 0);
+        if (totalWords > 0) {
+          this.valShadow = c.proc.processHeap.alloc(4 * totalWords);
+          const u32m = mem.u32; let off = 0;
+          const assignOff = (n, base) => {
+            n.shadowOff = base;
+            if (n.elements.length) { const step = n.type.bytes; for (let e = 0; e < n.elements.length; e++) assignOff(n.elements[e], base + e * step); }
+            else if (n.members.length) { let o = base; for (const m of n.members) { assignOff(m, o); o += m.type.bytes * Math.max(1, m.type.elements); } }
+          };
+          for (const p of this.params) {
+            if (!p.words) continue;
+            assignOff(p, off);
+            const dst = (this.valShadow + off) >>> 2;
+            for (let i = 0; i < p.words.length; i++) u32m[dst + i] = p.words[i];
+            off += 4 * p.words.length;
+          }
+        }
+      }
       this.byName = new Map(this.params.map((p) => [p.name, p]));
       // (techniques and passes, as parameter nodes, with every field they get later: see buildParam)
       this.techniques = parsed.techniques.map((t, ti) => ({ kind: 'technique', name: t.name, handle: 0, touched: null, restoreList: 0, restoreShadow: 0, restoreVals: null, annotations: t.annotations.map((a, k) => this.buildParam(a.type, a.value, [], `t${ti}a${k}`)),
@@ -121,6 +145,18 @@ export function defineEffects(X, vm, h) {
         node.handle = this.handleBlock + 4 * k; this.handles.set(node.handle, node); this.handleNodes[k] = node;
         mem.write32(node.handle, node.kind === 'technique' ? node.passes.length : 0); // (runtime.js DEFER_TECH: a technique's pass count)
         const e = this.descEntry(node.handle); if (mem.read32(e) === node.handle) mem.write32(e, 0); // (a handle given again: its old description gone)
+        if (this.fxShadow && k < FX_SHADOW_HANDLES) {
+          const se = this.fxShadow + 16 + 8 * k;
+          if (node.kind === 'param' && node.obj && isTextureType(node.type.type) && !node.elements.length) {
+            mem.write32(se, ((node.obj.ptr >>> 0) | 1) >>> 0); mem.write32(se + 4, 0);
+          } else if (node.kind === 'param' && node.words !== null && node.shadowOff >= 0 && this.valShadow && node.words.length <= 0xfff) {
+            const el = node.elements[0] ?? node;
+            const okMat = el.type.rows <= 4 && el.type.cols <= 4 && Math.max(1, el.type.rows) * Math.max(1, el.type.cols) <= el.words.length;
+            const rows = okMat ? Math.max(1, el.type.rows) : 0, cols = okMat ? Math.max(1, el.type.cols) : 0;
+            mem.write32(se, (this.valShadow + node.shadowOff) >>> 0);
+            mem.write32(se + 4, (node.words.length | ((node.leaf & 0xf) << 12) | (rows << 16) | (cols << 20)) >>> 0);
+          } else { mem.write32(se, 0); mem.write32(se + 4, 0); }
+        }
       }
       return node.handle;
     }
@@ -132,7 +168,7 @@ export function defineEffects(X, vm, h) {
      * and the bindings read nodes of every parameter at the same sites, which stay monomorphic with one shape for all.
      */
     buildParam(type, value, annotations, path, parent = null, flags = 0, words = null) {
-      const node = { kind: 'param', name: type.name, semantic: type.semantic, type, leaf: leafTypeOf(type), flags, parent, handle: 0, version: 0, annotations: [], elements: [], members: [], words: null, obj: null, samplerStates: null,
+      const node = { kind: 'param', name: type.name, semantic: type.semantic, type, leaf: leafTypeOf(type), flags, parent, handle: 0, version: 0, shadowOff: -1, annotations: [], elements: [], members: [], words: null, obj: null, samplerStates: null,
         samplerOps: null, samplerConst: false, samplerTexOps: null, samplerSeen: null };
       const count = Math.max(1, type.elements);
       if (type.cls === PC.OBJECT) {
@@ -210,13 +246,19 @@ export function defineEffects(X, vm, h) {
     GetAnnotationByName(c) { const name = c.arg(2) ? mem.readCString(c.arg(2), 256) : ''; const a = this.annotationsOf(c.arg(1)).find((x) => x.name === name); return a ? this.handleOf(a) : 0; }
 
     // ---- values
-    touched(n) { if (this.recording) this.recording.add(n); for (let p = n; p !== null; p = p.parent) p.version++; }
+    rearmShadow() { if (this.fxShadow && !this.recording && this.comObject) mem.write32(this.fxShadow, this.comObject.ptr); }
+    syncValShadow(n) {
+      if (!this.valShadow || n.words === null || n.shadowOff < 0) return;
+      const w = n.words, base = (this.valShadow + n.shadowOff) >>> 2, u32m = mem.u32;
+      for (let i = 0; i < w.length; i++) u32m[base + i] = w[i];
+    }
+    touched(n) { if (this.recording) this.recording.add(n); if (n.words !== null) this.syncValShadow(n); for (let p = n; p !== null; p = p.parent) p.version++; }
     /**
      * A numeric parameter written (`ch`: a word changed): its version moves only on a real change — games set most
      * parameters again with the values they hold (three writes in four in BFME2 play), and an unmoved version spares
      * the shader bindings and the preshaders reading it (dbg:ORTHROS_API_OPT_OFF=1: moved at every write, as before).
      */
-    wrote(n, ch) { if (ch || apiOpt.fxRef) this.touched(n); else if (this.recording) this.recording.add(n); }
+    wrote(n, ch) { this.rearmShadow(); if (ch || apiOpt.fxRef) this.touched(n); else if (this.recording) this.recording.add(n); }
     /** set `count` scalars of a numeric parameter from numbers */
     setNums(n, nums) { if (!n?.words) return D3DERR_INVALIDCALL; const t = this.leafType(n), cnt = Math.min(nums.length, n.words.length); let ch = false; for (let i = 0; i < cnt; i++) { const w = numToWord(t, nums[i]); if (n.words[i] !== w) { n.words[i] = w; ch = true; } } this.wrote(n, ch); return D3D_OK; }
     /** setNums of one number (SetBool / SetInt / SetFloat: no array per call) */
@@ -303,6 +345,14 @@ export function defineEffects(X, vm, h) {
         const oo = old ? com.objectAt(old) : null;
         if (oo) com.release(oo);
       }
+      if (this.fxShadow && n.handle) {
+        const k = (n.handle - this.handleBlock) >>> 2;
+        if (k < FX_SHADOW_HANDLES) {
+          const valid = ptr === 0 || ((ptr & 3) === 0 && com.objectAt(ptr) !== null);
+          mem.write32(this.fxShadow + 16 + 8 * k, valid ? (((ptr >>> 0) | 1) >>> 0) : 0);
+        }
+      }
+      this.rearmShadow();
       this.touched(n);
       return D3D_OK;
     }
@@ -332,7 +382,7 @@ export function defineEffects(X, vm, h) {
     // (with a state manager, the calls the JIT would queue go to JavaScript at once: +12 cleared, see runtime.js DEFER_OBJ)
     SetStateManager(c) { const m = c.arg(1); if (m && com.objectAt(m)) com.addRef(com.objectAt(m)); this.stateManager = m; mem.write32(c.arg(0) + 12, m ? 0 : this.handleBlock); if (m) vm.log('gfx', `d3dx effect: state manager set (guest object 0x${m.toString(16)})`); }
     GetStateManager(c) { if (c.arg(1)) mem.write32(c.arg(1), this.stateManager); }
-    BeginParameterBlock() { this.recording = new Set(); }
+    BeginParameterBlock() { this.recording = new Set(); if (this.handleBlock) mem.write32(this.handleBlock + FX_SHADOW_PTR, 0); }
     /**
      * A parameter block: per parameter recorded, its words (numbers) or object, and (ver) the version of its top-level
      * parameter when its words last equalled the block's — recorded, or applied since: any write changing a word of the
@@ -340,6 +390,7 @@ export function defineEffects(X, vm, h) {
      */
     EndParameterBlock() {
       if (!this.recording) return 0;
+      if (this.handleBlock && this.fxShadow) mem.write32(this.handleBlock + FX_SHADOW_PTR, this.fxShadow);
       // (the handle: the address of an allocation of the block's own, as D3DX's — no two live blocks share one, and
       // DeleteParameterBlock gives it back. Handles drawn from a ring of 90 gave a long-lived block's handle to a
       // later block: an application recording some blocks again every frame — BFME2 does for the materials whose
@@ -391,10 +442,10 @@ export function defineEffects(X, vm, h) {
       mem.write32(this.handleBlock + FX_SLOTS + 4, this.restoreList(c, t, this.saved !== null)); // (for a queued End: runtime.js DEFER_END)
       return D3D_OK;
     }
-    BeginPass(c) { const ps = this.technique?.passes[c.arg(1)]; if (!ps) return D3DERR_INVALIDCALL; this.pass = ps; this.apply(c, ps, false); this.publishCommit(c, ps); if (globalThis.ORTHROS_FX_BURST && (vm.fxPasses = (vm.fxPasses ?? 0) + 1) === globalThis.ORTHROS_FX_BURST) vm.startApiBurst(c.thread, 3000); }
-    CommitChanges(c) { if (this.pass) this.apply(c, this.pass, true); }
+    BeginPass(c) { const ps = this.technique?.passes[c.arg(1)]; if (!ps) return D3DERR_INVALIDCALL; this.rearmShadow(); this.pass = ps; this.apply(c, ps, false); this.publishCommit(c, ps); if (globalThis.ORTHROS_FX_BURST && (vm.fxPasses = (vm.fxPasses ?? 0) + 1) === globalThis.ORTHROS_FX_BURST) vm.startApiBurst(c.thread, 3000); }
+    CommitChanges(c) { this.rearmShadow(); if (this.pass) this.apply(c, this.pass, true); }
     EndPass() { this.pass = null; }
-    End(c) { if (this.saved) this.restore(c, this.saved); this.saved = null; this.pass = null; mem.write32(this.handleBlock + FX_SLOTS + 4, 0); }
+    End(c) { this.rearmShadow(); if (this.saved) this.restore(c, this.saved); this.saved = null; this.pass = null; mem.write32(this.handleBlock + FX_SLOTS + 4, 0); }
     destroy() {
       for (const p of this.allParams()) if (p.obj?.ptr && isTextureType(p.type.type) && com.objectAt(p.obj.ptr)) com.release(com.objectAt(p.obj.ptr));
       for (const sh of this.shaders.values()) if (sh.ptr && com.objectAt(sh.ptr)) com.release(com.objectAt(sh.ptr));
@@ -403,7 +454,9 @@ export function defineEffects(X, vm, h) {
       // object's words pointing at them are cleared by Com.dispose, and the handle block no longer names it — FX_OWNER —
       // so a pointer kept after the Release, even with those words left in place, never reaches them on the fast path)
       const heap = this.proc.processHeap;
-      if (this.handleBlock) mem.write32(this.handleBlock + FX_OWNER, 0);
+      if (this.handleBlock) { mem.write32(this.handleBlock + FX_OWNER, 0); mem.write32(this.handleBlock + FX_SHADOW_PTR, 0); }
+      if (this.fxShadow) { mem.write32(this.fxShadow, 0); heap.free_(this.fxShadow); this.fxShadow = 0; }
+      if (this.valShadow) { heap.free_(this.valShadow); this.valShadow = 0; }
       for (const t of this.techniques) if (t.restoreList) { heap.free_(t.restoreList); t.restoreList = 0; t.restoreShadow = 0; }
       if (this.commitBlock) { heap.free_(this.commitBlock); this.commitBlock = 0; }
       if (this.noRestore) { heap.free_(this.noRestore); this.noRestore = 0; }
