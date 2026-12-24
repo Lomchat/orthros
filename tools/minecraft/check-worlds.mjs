@@ -19,7 +19,8 @@
 // --net <KB/s>: the page's link slowed to that rate (and 100 ms) — a first visit on a slow connection: the bytes the page
 // took over HTTP before the new world was drawn (BYTES), then the link watched 30 s in the world (THIN, part of RESULT):
 // the game's own server times a player out 15 s after a keep-alive left unanswered (Paper: 30 s) and sends its chunks in
-// batches the client paces (chunk_batch_received) — the keep-alives and batches that came, and the player still there.
+// batches the client paces (chunk_batch_received) — the keep-alives and batches that came, how long the server's answers
+// took behind them (`answers`, ms), and the player still there.
 // --distance <n>: the player's render distance set before the world is created — this headless browser is a weak GPU
 // to the client (its default then 2, a computer's 10): what a slow link carries depends on it. --terrain: the default
 // world type instead of superflat — real terrain, whose chunks weigh several times a flat one's (a superflat area at
@@ -132,9 +133,12 @@ try {
       c.on('map_chunk', () => { r.columns++; });
       window.bot.on('end', (reason) => { r.end = String(reason); });
       window.bot.on('kicked', (reason) => { r.kicked = typeof reason === 'string' ? reason : JSON.stringify(reason); });
+      // (how long the server's answers take behind the land, one asked at a time: landPace, mineflayer's blocks.js)
+      const waits = []; r.answers = () => { const l = waits.sort((a, b) => a - b), at = (q) => Math.round(l[Math.min(l.length - 1, Math.floor(l.length * q))]); return l.length ? { n: l.length, p50: at(0.5), p95: at(0.95), max: at(1) } : null; };
+      (async () => { while (!r.end && waits.length < 1000) { const t = performance.now(); if (await window.bot.pingServer() < 0) return; waits.push(performance.now() - t); await new Promise((next) => { setTimeout(next, 150); }); } })();
     });
     await page.waitForTimeout(30000);
-    thin = await frame.evaluate(() => ({ ...window.__linkCheck, inWorld: !!window.bot?.entity?.position, drawn: Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length }));
+    thin = await frame.evaluate(() => ({ ...window.__linkCheck, answers: window.__linkCheck.answers(), inWorld: !!window.bot?.entity?.position, drawn: Object.keys(window.appViewer?.rendererState?.world?.chunksLoaded ?? {}).length }));
     thin.wsKB = Math.round((ws.bytes - ws0) / 1024);
     log(`THIN ${thin.inWorld && !thin.end && !thin.kicked ? 'ok' : 'FAIL'} 30 s in the world: ${JSON.stringify(thin)}`);
   }
