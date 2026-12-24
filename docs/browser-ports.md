@@ -5296,7 +5296,9 @@ copied; and what was cut in slices was cut in slices of 6 ms (columns) and 30 ms
   finds a block without making two strings and three positions (`mesher-shared/world.ts`).
 - **An entity out of sight** — too far, behind walls, now out of the camera's view too (a sphere well around it: its name, its shadow) —
   is neither posed nor lit nor walked through: its body's turn and its walk alone go on, as in the game. Displays, crystals, paintings and
-  the like are always drawn, and everything is while the sun's shadows are on or Nausea bends the view.
+  the like are always drawn, and everything is while the sun's shadows are on or Nausea bends the view. So are the ender dragon and a
+  guardian whose beam crosses the picture (`three/entity/entityFrustum.ts`, the rules of `EnderDragonRenderer` and `GuardianRenderer`):
+  their beams are drawn with them. A guardian charging behind you charges on: its beam has its colour when you turn.
 
 Measured in Node on recorded chunks of the shared server's copy (26.3, 26.1, 1.21.4, 1.20.4, 1.16.5, 1.12.2) and of a 26.4 world,
 three alternated passes, the machine at a load of 23 to 77, CPU time of the thread, medians:
@@ -5305,7 +5307,7 @@ three alternated passes, the machine at a load of 23 to 77, CPU time of the thre
 |---|---|---|
 | a chunk alone, 26.4 (p95) | 7.9 ms (10.2) | 1.5 ms (2.5) |
 | the same, 26.3 / 26.1 / 1.21.4 / 1.20.4 | 7.9 / 7.9 / 7.0 / 7.9 ms | 1.7 / 1.7 / 1.4 / 1.5 ms |
-| the same, 1.16.5 / 1.12.2 | 3.4 / 3.7 ms | 0.6 / 1.6 ms |
+| the same, 1.16.5 / 1.12.2 (seven passes: 2.6 to 4.9, then 1.2 to 1.6) | 3.4 / 3.8 ms | 0.6 / 1.4 ms |
 | 45 at once, the view moving: longest task, 26.4 | 35.7 ms (55 the first time) | 4.0 ms (7.2) |
 | the same, the six others | 10 to 14 ms | 3.7 to 4.0 ms |
 | what 45 chunks allocate, 26.4 | 146 MB | 32 MB |
@@ -5314,7 +5316,7 @@ three alternated passes, the machine at a load of 23 to 77, CPU time of the thre
 | a mesher's time, a chunk | 261 ms | 213 ms |
 | a join: the camera's section / 81 columns drawn | 0.49 / 11.7 s | 0.42 / 9.1 s |
 | 21 columns unloaded, 324 loaded (p95) | 8.0 ms (16) | 2.3 ms (3) |
-| a frame's entities, 100 mobs, 80 out of sight (p95) | 1.8 ms (3.9) | 0.5 ms (1.1) |
+| a frame's entities, 100 mobs, 80 out of sight (p95) | 1.0 ms (1.7) | 0.4 ms (0.7) |
 
 The same world, bit for bit: the light, collisions and engine events of 60 to 90 columns of each version (the Nether of 26.3, 1.16.5 and
 1.12.2 too) and every block, light and biome of the meshers' columns, before and after 700 changes in each; then the meshes themselves made by the
@@ -5323,8 +5325,9 @@ one run to the next, before as after: the edge of 1.12.2's land, and any version
 turns to them.
 
 In Chromium (SwiftShader, French, the shared server's copy, one run each against r24): 8 chunks of view all drawn 54 s after the page opened,
-where 217 of 234 columns were at 118 s; a sprint over new sea 352 pictures in 26 s against 86 and 52, a frame's own JavaScript 10.6 ms against 26 and 28;
-among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
+where 217 of 234 columns were at 118 s. Over new sea the player fell into it and ended elsewhere each time, so those runs' pictures do not
+compare (nor their long tasks: 158, 11.7 s in all, against 42 and 11, 8.6 and 3.3 s); their profiles tell what the thread did: the edits'
+neighbourhoods, 13 % of it in the r24 run here, are gone from the new one's. Among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
 ends both versions' connection). No error in the page.
 
 Limits: nothing was measured on a real graphics card nor over the owner's link. The packets themselves are still read in the page's thread (0.4 ms a chunk), several in one task when they come in one
