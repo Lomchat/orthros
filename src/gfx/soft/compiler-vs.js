@@ -7,14 +7,16 @@ import { ModuleBuilder, SoftCode, T, addLog2Func, addExp2Func, addPowFunc, addSi
 import { MIN_PAGES, MAX_PAGES } from './arena.js';
 import { semName } from '../d3d9-shaders.js';
 
-/** Output vertex struct size in bytes (12 vec4s: oPos, oD0, oD1, oFog/oPts, oT0..oT7). */
-export const OUT_VERT_BYTES = 192;
+/** Output vertex struct size in bytes (13 vec4s: oPos, oD0, oD1, oFog/oPts/clipCode, oT0..oT7, pre-projected scr). */
+export const OUT_VERT_BYTES = 208;
 export const OV = Object.freeze({
   POS: 0,
   D0: 16,
   D1: 32,
   FOG_PTS: 48,
-  TEX0: 64, // oT[k] at 64 + k * 16
+  CLIP: 56,  // i32 precomputed 11-bit frustum/guard-band clip code
+  TEX0: 64,  // oT[k] at 64 + k * 16
+  SCR: 192,  // [x_4 (i32), y_4 (i32), sz (f32), rhw (f32)] pre-projected in 4-wide SIMD
 });
 
 // Fixed-function uniform block byte offsets (packed once per draw by SoftDevice)
@@ -91,71 +93,108 @@ class LocalAlloc {
 }
 
 /**
- * Emit loading 4 vertices' attribute `attr` (for lane indices v0..v3 in i32 locals `vi[0..3]`,
- * stream base ptr in `streamPtrsPtr`, stream stride in `streamStridesPtr`) into 4 SoA v128 locals `dst[0..3]`.
- * Unsupplied components default to (0, 0, 0, 1).
+ * Precompute base vertex byte addresses for the 4 active lanes of each referenced stream ONCE per batch.
+ * Eliminates redundant `base + vi[lane] * stride` multiplies across all attributes & components.
  */
-function emitLoadAttr4(c, L, attr, streamIdx, vi, streamPtrsPtr, streamStridesPtr, dst, tmpPtr, tmpAddr, tmpVal) {
-  // Compute byte addresses for the 4 vertices of this stream:
-  // base = i32.load(streamPtrsPtr + streamIdx * 4) + attr.offset
-  // stride = i32.load(streamStridesPtr + streamIdx * 4)
-  // addr[lane] = base + vi[lane] * stride
-  const strideL = tmpVal;
-  c.get(streamPtrsPtr).i32load(streamIdx * 4).tee(tmpPtr);
-  c.eqz().if_();
-    for (let k = 0; k < 4; k++) c.f32x4const(k === 3 ? 1.0 : 0.0).set(dst[k]);
-  c.else_();
-  c.get(tmpPtr).i32(attr.offset).add().set(tmpPtr);
-  c.get(streamStridesPtr).i32load(streamIdx * 4).set(strideL);
+function prepareStreamAddrs(c, L, streamSet, vi, streamPtrsPtr, streamStridesPtr, tmpBase, tmpStride) {
+  const sAddrs = new Map();
+  for (const sn of streamSet) {
+    const valid = L.i32();
+    const a = [L.i32(), L.i32(), L.i32(), L.i32()];
+    c.get(streamPtrsPtr).i32load(sn * 4).tee(tmpBase).i32(0).ne().tee(valid).if_();
+      c.get(streamStridesPtr).i32load(sn * 4).set(tmpStride);
+      for (let lane = 0; lane < 4; lane++) {
+        c.get(tmpBase).get(vi[lane]).get(tmpStride).mul().add().set(a[lane]);
+      }
+    c.end();
+    sAddrs.set(sn, { valid, a });
+  }
+  return sAddrs;
+}
 
-  const addrOf = (lane) => {
-    c.get(tmpPtr).get(vi[lane]).get(strideL).mul().add();
-  };
-
+/**
+ * Emit loading 4 vertices' attribute `attr` using precomputed stream addresses `sAddr` into 4 SoA v128 locals `dst[0..3]`.
+ * Uses 64-bit/128-bit vector loads + SIMD transpose for float2/float3/float4 (2x-4x fewer loads!).
+ */
+function emitLoadAttr4(c, L, attr, sAddr, dst, tmpVal, t0, t1, t2, t3) {
   const comps = Math.min(4, attr.comps);
   const kind = attr.type;
+  const off = attr.offset;
+  const { valid, a } = sAddr;
 
-  // Defaults for unwritten components
   const initDefaults = (fromComp) => {
     for (let k = fromComp; k < 4; k++) {
       c.f32x4const(k === 3 ? 1.0 : 0.0).set(dst[k]);
     }
   };
 
+  c.get(valid).eqz().if_();
+    initDefaults(0);
+  c.else_();
   if (kind === 'float') {
-    for (let k = 0; k < comps; k++) {
-      c.f32x4const(0).set(dst[k]);
-      for (let lane = 0; lane < 4; lane++) {
-        addrOf(lane);
-        c.get(dst[k]).v128load32lane(k * 4, lane).set(dst[k]);
-      }
+    if (comps === 4) {
+      // 4 x v128load + 4x4 transpose (4 loads instead of 16!)
+      c.get(a[0]).v128load(off).set(t0);
+      c.get(a[1]).v128load(off).set(t1);
+      c.get(a[2]).v128load(off).set(t2);
+      c.get(a[3]).v128load(off).set(t3);
+      c.get(t0).get(t1).i32x4shuffle(0, 4, 1, 5).set(dst[0]); // x0,x1,y0,y1
+      c.get(t2).get(t3).i32x4shuffle(0, 4, 1, 5).set(dst[1]); // x2,x3,y2,y3
+      c.get(t0).get(t1).i32x4shuffle(2, 6, 3, 7).set(dst[2]); // z0,z1,w0,w1
+      c.get(t2).get(t3).i32x4shuffle(2, 6, 3, 7).set(dst[3]); // z2,z3,w2,w3
+      c.get(dst[0]).get(dst[1]).i32x4shuffle(0, 1, 4, 5).set(t0);
+      c.get(dst[0]).get(dst[1]).i32x4shuffle(2, 3, 6, 7).set(t1);
+      c.get(dst[2]).get(dst[3]).i32x4shuffle(0, 1, 4, 5).set(t2);
+      c.get(dst[2]).get(dst[3]).i32x4shuffle(2, 3, 6, 7).set(t3);
+      c.get(t0).set(dst[0]); c.get(t1).set(dst[1]); c.get(t2).set(dst[2]); c.get(t3).set(dst[3]);
+    } else if (comps === 3) {
+      // Exact 12-byte safe load: 4 x load64 (xy) + 4 x load32 (z) (8 loads instead of 12!)
+      c.get(a[0]).v128load64zero(off).set(t0);
+      c.get(a[1]).get(t0).v128load64lane(off, 1).set(t0); // [x0,y0,x1,y1]
+      c.get(a[2]).v128load64zero(off).set(t1);
+      c.get(a[3]).get(t1).v128load64lane(off, 1).set(t1); // [x2,y2,x3,y3]
+      c.get(t0).get(t1).i32x4shuffle(0, 2, 4, 6).set(dst[0]);
+      c.get(t0).get(t1).i32x4shuffle(1, 3, 5, 7).set(dst[1]);
+      c.get(a[0]).v128load32zero(off + 8).set(dst[2]);
+      c.get(a[1]).get(dst[2]).v128load32lane(off + 8, 1).set(dst[2]);
+      c.get(a[2]).get(dst[2]).v128load32lane(off + 8, 2).set(dst[2]);
+      c.get(a[3]).get(dst[2]).v128load32lane(off + 8, 3).set(dst[2]);
+      c.f32x4const(1.0).set(dst[3]);
+    } else if (comps === 2) {
+      // 4 x load64 + 2 shuffles (4 loads instead of 8!)
+      c.get(a[0]).v128load64zero(off).set(t0);
+      c.get(a[1]).get(t0).v128load64lane(off, 1).set(t0);
+      c.get(a[2]).v128load64zero(off).set(t1);
+      c.get(a[3]).get(t1).v128load64lane(off, 1).set(t1);
+      c.get(t0).get(t1).i32x4shuffle(0, 2, 4, 6).set(dst[0]);
+      c.get(t0).get(t1).i32x4shuffle(1, 3, 5, 7).set(dst[1]);
+      c.f32x4const(0.0).set(dst[2]);
+      c.f32x4const(1.0).set(dst[3]);
+    } else {
+      c.get(a[0]).v128load32zero(off).set(dst[0]);
+      c.get(a[1]).get(dst[0]).v128load32lane(off, 1).set(dst[0]);
+      c.get(a[2]).get(dst[0]).v128load32lane(off, 2).set(dst[0]);
+      c.get(a[3]).get(dst[0]).v128load32lane(off, 3).set(dst[0]);
+      initDefaults(1);
     }
-    initDefaults(comps);
   } else if (kind === 'color') {
-    // D3DCOLOR: B, G, R, A bytes -> (R/255, G/255, B/255, A/255)
-    // Load 4 packed u32 pixels into a single v128, then extract B, G, R, A across all 4 lanes in SIMD!
-    const raw = L.v128();
-    c.i32x4const(0).set(raw);
-    for (let lane = 0; lane < 4; lane++) {
-      addrOf(lane);
-      c.get(raw).v128load32lane(0, lane).set(raw);
-    }
+    c.get(a[0]).v128load32zero(off).set(t0);
+    c.get(a[1]).get(t0).v128load32lane(off, 1).set(t0);
+    c.get(a[2]).get(t0).v128load32lane(off, 2).set(t0);
+    c.get(a[3]).get(t0).v128load32lane(off, 3).set(t0);
     const inv255 = 1 / 255;
-    // B = raw & 0xff -> dst[2], G = (raw >> 8) & 0xff -> dst[1], R = (raw >> 16) & 0xff -> dst[0], A = raw >>> 24 -> dst[3]
-    c.get(raw).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[0]);
-    c.get(raw).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[1]);
-    c.get(raw).i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[2]);
-    c.get(raw).i32(24).i32x4shr_u().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[3]);
+    c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[0]);
+    c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[1]);
+    c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[2]);
+    c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dst[3]);
   } else if (kind === 'ubyte4' || kind === 'ubyte4n') {
-    const raw = L.v128();
-    c.i32x4const(0).set(raw);
-    for (let lane = 0; lane < 4; lane++) {
-      addrOf(lane);
-      c.get(raw).v128load32lane(0, lane).set(raw);
-    }
+    c.get(a[0]).v128load32zero(off).set(t0);
+    c.get(a[1]).get(t0).v128load32lane(off, 1).set(t0);
+    c.get(a[2]).get(t0).v128load32lane(off, 2).set(t0);
+    c.get(a[3]).get(t0).v128load32lane(off, 3).set(t0);
     const scale = kind === 'ubyte4n' ? (1 / 255) : 1.0;
     for (let k = 0; k < 4; k++) {
-      c.get(raw);
+      c.get(t0);
       if (k > 0) c.i32(k * 8).i32x4shr_u();
       if (k < 3) c.i32x4const(0xff).v128and();
       c.f32x4convert_i32x4_u();
@@ -167,32 +206,25 @@ function emitLoadAttr4(c, L, attr, streamIdx, vi, streamPtrsPtr, streamStridesPt
     for (let k = 0; k < comps; k++) {
       c.f32x4const(0).set(dst[k]);
       for (let lane = 0; lane < 4; lane++) {
-        c.get(dst[k]);
-        addrOf(lane);
-        if (kind === 'ushortn') c.i32load16u(k * 2).f32convert_i32_u();
-        else c.i32load16s(k * 2).f32convert_i32_s();
+        c.get(dst[k]).get(a[lane]);
+        if (kind === 'ushortn') c.i32load16u(off + k * 2).f32convert_i32_u();
+        else c.i32load16s(off + k * 2).f32convert_i32_s();
         if (scale !== 1.0) c.f32c(scale).f32mul();
         c.f32x4replacelane(lane).set(dst[k]);
       }
     }
     initDefaults(comps);
   } else if (kind === 'half') {
-    // IEEE 754 float16 -> float32
-    const hVal = tmpAddr;
     for (let k = 0; k < comps; k++) {
       c.f32x4const(0).set(dst[k]);
       for (let lane = 0; lane < 4; lane++) {
-        c.get(dst[k]);
-        addrOf(lane);
-        c.i32load16u(k * 2).set(hVal);
-        // sign = (h & 0x8000) << 16; exp = (h >> 10) & 31; mant = h & 1023
-        // normal: sign | ((exp + 112) << 23) | (mant << 13); exp==0 -> 0 (or subnormal)
-        c.get(hVal).i32(0x7c00).and().eqz().if_(T.f32);
+        c.get(dst[k]).get(a[lane]).i32load16u(off + k * 2).set(tmpVal);
+        c.get(tmpVal).i32(0x7c00).and().eqz().if_(T.f32);
         c.f32c(0.0);
         c.else_();
-        c.get(hVal).i32(0x8000).and().i32(16).shl()
-          .get(hVal).i32(10).shr_u().i32(31).and().i32(112).add().i32(23).shl().or()
-          .get(hVal).i32(1023).and().i32(13).shl().or()
+        c.get(tmpVal).i32(0x8000).and().i32(16).shl()
+          .get(tmpVal).i32(10).shr_u().i32(31).and().i32(112).add().i32(23).shl().or()
+          .get(tmpVal).i32(1023).and().i32(13).shl().or()
           .f32reinterpret_i32();
         c.end();
         c.f32x4replacelane(lane).set(dst[k]);
@@ -203,6 +235,57 @@ function emitLoadAttr4(c, L, attr, streamIdx, vi, streamPtrsPtr, streamStridesPt
     initDefaults(0);
   }
   c.end();
+}
+
+/**
+ * Compute 11-bit frustum/guard-band clip code & pre-projected screen coords (x_4, y_4, sz, rhw)
+ * in 4-wide SIMD while oPos is still hot in XMM registers!
+ * Stores clipCode in OV.CLIP (via OV.FOG_PTS) and [x_4, y_4, sz, rhw] in OV.SCR.
+ */
+function emitClipAndPreProject(c, oPos, oFog, oPts, isRhw, uPtr, vpOff, outPtr, t0, t1, t2, t3, p0, p1, p2, p3) {
+  if (isRhw) {
+    c.i32x4const(0).set(p0); // clipCode = 0
+    emitStoreVec4Transposed(c, [oFog, oPts, p0, p0], outPtr, OV.FOG_PTS, t0, t1, t2, t3);
+    c.get(oPos[0]).f32x4const(16.0).f32x4mul().f32x4nearest().i32x4trunc_sat_f32x4_s().set(p0);
+    c.get(oPos[1]).f32x4const(16.0).f32x4mul().f32x4nearest().i32x4trunc_sat_f32x4_s().set(p1);
+    emitStoreVec4Transposed(c, [p0, p1, oPos[2], oPos[3]], outPtr, OV.SCR, t0, t1, t2, t3);
+    return;
+  }
+  const cx = oPos[0], cy = oPos[1], cz = oPos[2], cw = oPos[3];
+  // 11-bit clipCode across 4 vertices simultaneously (zero scalar branches!)
+  c.get(cw).f32x4const(4.0).f32x4mul().set(t0); // 4*w
+  c.get(cw).f32x4neg().set(t1);                 // -w
+  c.get(t0).f32x4neg().set(t2);                 // -4*w
+  c.get(cz).f32x4const(0.0).f32x4lt().i32x4const(1).v128and()
+    .get(cz).get(cw).f32x4gt().i32x4const(2).v128and().v128or()
+    .get(cx).get(t1).f32x4lt().i32x4const(4).v128and().v128or()
+    .get(cx).get(cw).f32x4gt().i32x4const(8).v128and().v128or()
+    .get(cy).get(t1).f32x4lt().i32x4const(16).v128and().v128or()
+    .get(cy).get(cw).f32x4gt().i32x4const(32).v128and().v128or()
+    .get(cx).get(t2).f32x4lt().i32x4const(64).v128and().v128or()
+    .get(cx).get(t0).f32x4gt().i32x4const(128).v128and().v128or()
+    .get(cy).get(t2).f32x4lt().i32x4const(256).v128and().v128or()
+    .get(cy).get(t0).f32x4gt().i32x4const(512).v128and().v128or()
+    .get(cw).f32x4const(1e-7).f32x4le().i32x4const(1024).v128and().v128or()
+    .set(p0);
+  c.i32x4const(0).set(p1);
+  emitStoreVec4Transposed(c, [oFog, oPts, p0, p1], outPtr, OV.FOG_PTS, t0, t1, t2, t3);
+
+  // Bit-exact IEEE-754 viewport transform & 28.4 fixed-point snapping (matches geometry.js projectVert!)
+  c.f32x4const(1.0).get(cw).f32x4div().set(p3); // rhw
+  c.get(uPtr).v128load32splat(vpOff)
+    .get(cx).get(p3).f32x4mul().f32x4const(0.5).f32x4mul().f32x4const(0.5).f32x4add()
+    .get(uPtr).v128load32splat(vpOff + 8).f32x4mul().f32x4add()
+    .f32x4const(16.0).f32x4mul().f32x4nearest().i32x4trunc_sat_f32x4_s().set(p0); // x_4
+  c.get(uPtr).v128load32splat(vpOff + 4)
+    .f32x4const(0.5).get(cy).get(p3).f32x4mul().f32x4const(0.5).f32x4mul().f32x4sub()
+    .get(uPtr).v128load32splat(vpOff + 12).f32x4mul().f32x4add()
+    .f32x4const(16.0).f32x4mul().f32x4nearest().i32x4trunc_sat_f32x4_s().set(p1); // y_4
+  c.get(uPtr).v128load32splat(vpOff + 16)
+    .get(cz).get(p3).f32x4mul()
+    .get(uPtr).v128load32splat(vpOff + 20).get(uPtr).v128load32splat(vpOff + 16).f32x4sub().f32x4mul().f32x4add()
+    .set(p2); // sz
+  emitStoreVec4Transposed(c, [p0, p1, p2, p3], outPtr, OV.SCR, t0, t1, t2, t3);
 }
 
 /**
@@ -362,23 +445,26 @@ export function compileFFVertexShader(k, shared) {
     const oPos = L.vec4(), oD0 = L.vec4(), oD1 = L.vec4();
     const oFog = L.v128(), oPts = L.v128();
 
+    const needTexGen = (k.stages ?? []).some((st) => st && (st.tci & 0xffff0000) !== 0);
+    const needViewPos = !k.rhw && (k.lighting || k.fogVertex !== 0 || needTexGen || k.blend > 0);
+    const needNormal = !k.rhw && (k.lighting || needTexGen);
+    const usedStreams = new Set();
+    for (const e of attrMap.values()) usedStreams.add(e.stream);
+    const sAddrs = prepareStreamAddrs(c, L, usedStreams, vi, streamPtrs, streamStrides, tmpPtr, tmpVal);
+
     // Load position
     const aPos = L.vec4();
     if (has('pos')) {
       const e = attrMap.get('pos');
-      emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, aPos, tmpPtr, tmpAddr, tmpVal);
+      emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), aPos, tmpAddr, t0, t1, t2, t3);
     } else {
       for (let m = 0; m < 4; m++) c.f32x4const(m === 3 ? 1 : 0).set(aPos[m]);
     }
     // Load diffuse / specular if present
     const aDif = has('diffuse') ? L.vec4() : null;
-    if (aDif) { const e = attrMap.get('diffuse'); emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, aDif, tmpPtr, tmpAddr, tmpVal); }
+    if (aDif) { const e = attrMap.get('diffuse'); emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), aDif, tmpAddr, t0, t1, t2, t3); }
     const aSpec = has('specular') ? L.vec4() : null;
-    if (aSpec) { const e = attrMap.get('specular'); emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, aSpec, tmpPtr, tmpAddr, tmpVal); }
-
-    const needTexGen = (k.stages ?? []).some((st) => st && (st.tci & 0xffff0000) !== 0);
-    const needViewPos = !k.rhw && (k.lighting || k.fogVertex !== 0 || needTexGen || k.blend > 0);
-    const needNormal = !k.rhw && (k.lighting || needTexGen);
+    if (aSpec) { const e = attrMap.get('specular'); emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), aSpec, tmpAddr, t0, t1, t2, t3); }
 
     const posView = needViewPos ? L.vec4() : null;
     const nView = needNormal ? [L.v128(), L.v128(), L.v128()] : null;
@@ -398,12 +484,12 @@ export function compileFFVertexShader(k, shared) {
     } else {
       // 3D transform
       const aNorm = needNormal && has('normal') ? L.vec4() : null;
-      if (aNorm) { const e = attrMap.get('normal'); emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, aNorm, tmpPtr, tmpAddr, tmpVal); }
+      if (aNorm) { const e = attrMap.get('normal'); emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), aNorm, tmpAddr, t0, t1, t2, t3); }
 
       if (k.blend > 0 && has('blendweight')) {
         const bwEntry = attrMap.get('blendweight');
         const aBw = L.vec4();
-        emitLoadAttr4(c, L, bwEntry.attr, bwEntry.stream, vi, streamPtrs, streamStrides, aBw, tmpPtr, tmpAddr, tmpVal);
+        emitLoadAttr4(c, L, bwEntry.attr, sAddrs.get(bwEntry.stream), aBw, tmpAddr, t0, t1, t2, t3);
         const nw = Math.min(4, bwEntry.attr.comps), n = Math.min(4, k.blend);
         const wp = L.vec4(), wn = aNorm ? [L.v128(), L.v128(), L.v128()] : null;
         const wTmp = L.vec4(), wnTmp = aNorm ? [L.v128(), L.v128(), L.v128()] : null, wLast = L.v128();
@@ -577,18 +663,18 @@ export function compileFFVertexShader(k, shared) {
     // Point size
     if (has('psize')) {
       const psVec = L.vec4(), e = attrMap.get('psize');
-      emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, psVec, tmpPtr, tmpAddr, tmpVal);
+      emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), psVec, tmpAddr, t0, t1, t2, t3);
       c.get(psVec[0]).set(oPts);
     } else {
       c.get(uPtr).v128load32splat(FFU.VIEWPORT + 24).set(oPts);
     }
 
-    // Store oPos, oD0, oD1, [oFog, oPts, 0, 0]
+    // Store oPos, oD0, oD1, [oFog, oPts, clipCode, 0], and pre-projected [x_4, y_4, sz, rhw]
+    const p0 = L.v128(), p1 = L.v128(), p2 = L.v128(), p3 = L.v128();
     emitStoreVec4Transposed(c, oPos, outPtr, OV.POS, t0, t1, t2, t3);
     emitStoreVec4Transposed(c, oD0, outPtr, OV.D0, t0, t1, t2, t3);
     emitStoreVec4Transposed(c, oD1, outPtr, OV.D1, t0, t1, t2, t3);
-    const z4 = L.v128(); c.f32x4const(0).set(z4);
-    emitStoreVec4Transposed(c, [oFog, oPts, z4, z4], outPtr, OV.FOG_PTS, t0, t1, t2, t3);
+    emitClipAndPreProject(c, oPos, oFog, oPts, !!k.rhw, uPtr, FFU.VIEWPORT, outPtr, t0, t1, t2, t3, p0, p1, p2, p3);
 
     // Texture coordinates per active stage (cache loaded input texcoord channels)
     const loadedTex = new Map();
@@ -597,7 +683,7 @@ export function compileFFVertexShader(k, shared) {
       if (!v) {
         v = L.vec4();
         const e = attrMap.get('tex' + idx);
-        if (e) emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, v, tmpPtr, tmpAddr, tmpVal);
+        if (e) emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), v, tmpAddr, t0, t1, t2, t3);
         else { c.f32x4const(0).set(v[0]); c.f32x4const(0).set(v[1]); c.f32x4const(0).set(v[2]); c.f32x4const(1).set(v[3]); }
         loadedTex.set(idx, v);
       }
@@ -693,24 +779,37 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
     for (const [r, e] of byReg) { dclRegs.add(r); inputAttr.set(r, e); }
   }
 
-  // Scan used temp registers r# and written output oT#
-  const usedR = new Set(), writtenT = new Set();
+  // Scan used temp registers r#, written outputs, constant bounds, and actually-read input registers
+  const usedR = new Set(), usedV = new Set(), writtenT = new Set();
   const defsF = new Map(), defsI = new Map(), defsB = new Map();
-  let usesA0 = false, usesAL = false;
+  let usesA0 = false, usesAL = false, wroteD0 = false, wroteD1 = false;
+  let maxVsConst = 0, usesConstIB = false;
   for (const ins of insns) {
     if (ins.op === 81) { const n = ins.args[0] & 0x7ff; defsF.set(n, [asFloat(ins.args[1]), asFloat(ins.args[2]), asFloat(ins.args[3]), asFloat(ins.args[4])]); continue; }
     if (ins.op === 48) { const n = ins.args[0] & 15; defsI.set(n, [ins.args[1] | 0, ins.args[2] | 0, ins.args[3] | 0, ins.args[4] | 0]); continue; }
     if (ins.op === 47) { defsB.set(ins.args[0] & 15, ins.args[1] ? 1 : 0); continue; }
     if (ins.op === 31 || ins.op === 0) continue;
     if (ins.op === 46) usesA0 = true;
-    if (ins.op === 27) usesAL = true;
+    if (ins.op === 27 || ins.op === 38) { usesAL = usesAL || ins.op === 27; usesConstIB = true; }
+    if (ins.op === 40) usesConstIB = true;
     for (let k = 0; k < ins.args.length; k++) {
       const tok = ins.args[k], rt = regType(tok), n = tok & 0x7ff;
       if (rt === 0) usedR.add(n & 31);
+      if (rt === 1) usedV.add(n);
       if (rt === 3) usesA0 = true;
+      if (rt === 5 && k === 0 && !NO_DST_OPS.has(ins.op)) { if (n & 1) wroteD1 = true; else wroteD0 = true; }
       if (rt === 6 && k === 0 && !NO_DST_OPS.has(ins.op)) writtenT.add(n & 7);
+      if (rt === 7 || rt === 14) usesConstIB = true;
       if (rt === 15) usesAL = true;
-      if (rt === 2 && (tok & 0x2000)) { usesA0 = true; if (major >= 2) k++; }
+      if (rt === 2) {
+        if (tok & 0x2000) {
+          usesA0 = true; maxVsConst = 256;
+          if (major >= 2) k++;
+        } else {
+          const extra = (ins.op >= 20 && ins.op <= 24 && k >= 2) ? 4 : 1;
+          maxVsConst = Math.max(maxVsConst, Math.min(256, n + extra));
+        }
+      }
     }
   }
 
@@ -720,13 +819,18 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
     const t0 = L.v128(), t1 = L.v128(), t2 = L.v128(), t3 = L.v128();
     const S0 = L.vec4(), S1 = L.vec4(), S2 = L.vec4(), RES = L.vec4();
 
-    // Allocate locals for used inputs, temps, outputs, address registers
+    // Precompute stream base addresses ONCE for only the streams actually read by this VS!
+    const usedStreams = new Set();
+    for (const r of usedV) { const e = inputAttr.get(r); if (e) usedStreams.add(e.stream); }
+    const sAddrs = prepareStreamAddrs(c, L, usedStreams, vi, streamPtrs, streamStrides, tmpPtr, tmpVal);
+
+    // Allocate locals for actually-used inputs, temps, outputs, address registers
     const vReg = new Map();
-    for (const r of dclRegs) {
+    for (const r of usedV) {
       const dst = L.vec4();
       vReg.set(r, dst);
       const e = inputAttr.get(r);
-      if (e) emitLoadAttr4(c, L, e.attr, e.stream, vi, streamPtrs, streamStrides, dst, tmpPtr, tmpAddr, tmpVal);
+      if (e) emitLoadAttr4(c, L, e.attr, sAddrs.get(e.stream), dst, tmpAddr, t0, t1, t2, t3);
       else for (let m = 0; m < 4; m++) c.f32x4const(m === 3 ? 1 : 0).set(dst[m]);
     }
     const rReg = new Map();
@@ -735,7 +839,11 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
       for (let m = 0; m < 4; m++) c.f32x4const(0).set(v[m]);
     }
     const oPos = L.vec4(), oD0 = L.vec4(), oD1 = L.vec4(), oFog = L.v128(), oPts = L.v128();
-    for (let m = 0; m < 4; m++) { c.f32x4const(0).set(oPos[m]); c.f32x4const(1).set(oD0[m]); c.f32x4const(0).set(oD1[m]); }
+    for (let m = 0; m < 4; m++) {
+      c.f32x4const(0).set(oPos[m]);
+      if (wroteD0) c.f32x4const(1).set(oD0[m]);
+      if (wroteD1) c.f32x4const(0).set(oD1[m]);
+    }
     c.f32x4const(1).set(oFog); c.f32x4const(1).set(oPts);
     const oT = new Map();
     for (const t of writtenT) {
@@ -747,91 +855,119 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
     const aL = usesAL ? L.i32() : -1;
     if (aL >= 0) c.i32(0).set(aL);
 
-    // Emit reading source operand `args[k]` into `dst[0..3]` (with swizzle + source modifiers)
-    const emitReadSrc = (args, k, dst) => {
+    const applyMod = (mod) => {
+      switch (mod) {
+        case 1: c.f32x4neg(); break;
+        case 2: c.f32x4const(0.5).f32x4sub(); break;
+        case 3: c.f32x4neg().f32x4const(0.5).f32x4add(); break;
+        case 4: c.f32x4const(2.0).f32x4mul().f32x4const(1.0).f32x4sub(); break;
+        case 5: c.f32x4const(-2.0).f32x4mul().f32x4const(1.0).f32x4add(); break;
+        case 6: case 13: c.f32x4neg().f32x4const(1.0).f32x4add(); break;
+        case 7: c.f32x4const(2.0).f32x4mul(); break;
+        case 8: c.f32x4const(-2.0).f32x4mul(); break;
+        case 11: c.f32x4abs(); break;
+        case 12: c.f32x4abs().f32x4neg(); break;
+      }
+    };
+
+    // Emit reading ONLY `compMask` components of source operand `args[k]` directly into `dst[m]` (zero intermediate copies!)
+    // Uses SIMD uniform-bone fast path + 4x v128load transpose for divergent skinned bone matrices!
+    const emitReadSrc = (args, k, dst, compMask = 0xf) => {
       const tok = args[k], rt = regType(tok), n = tok & 0x7ff, rel = (tok & 0x2000) !== 0;
       const swz = [(tok >> 16) & 3, (tok >> 18) & 3, (tok >> 20) & 3, (tok >> 22) & 3];
       const mod = (tok >> 24) & 0xf;
-      const raw = [t0, t1, t2, t3];
 
-      const loadConstReg = (regBase, addrTok) => {
-        if (!rel) {
-          if (defsF.has(regBase)) {
-            const vals = defsF.get(regBase);
-            for (let m = 0; m < 4; m++) c.f32x4const(vals[m]).set(raw[m]);
-          } else {
-            const off = SHU.VC + (regBase & 255) * 16;
-            for (let m = 0; m < 4; m++) c.get(uPtr).v128load32splat(off + m * 4).set(raw[m]);
-          }
-          return;
+      // Direct-read fast paths (zero copies through t0..t3!)
+      let directVec = null;
+      if (rt === 0) directVec = rReg.get(n & 31);
+      else if (rt === 1) directVec = vReg.get(n);
+      else if (rt === 4 && n === 0) directVec = oPos;
+      else if (rt === 5) directVec = (n & 1) ? oD1 : oD0;
+      else if (rt === 6) directVec = oT.get(n & 7);
+
+      if (directVec) {
+        for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(directVec[swz[m]]); applyMod(mod); c.set(dst[m]); }
+        return 1;
+      }
+      if (rt === 2 && !rel) {
+        if (defsF.has(n)) {
+          const vals = defsF.get(n);
+          for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.f32x4const(vals[swz[m]]); applyMod(mod); c.set(dst[m]); }
+        } else {
+          const off = SHU.VC + (n & 255) * 16;
+          for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(uPtr).v128load32splat(off + swz[m] * 4); applyMod(mod); c.set(dst[m]); }
         }
-        // Relative constant lookup: c[regBase + a0.comp] or c[regBase + aL]
+        return 1;
+      }
+      if (rt === 2 && rel) {
+        const addrTok = major >= 2 ? args[k + 1] : 0;
         const isAL = major >= 2 && regType(addrTok) === 15;
         if (isAL) {
-          c.get(aL).i32(regBase).add().tee(tmpAddr);
-          // clamp 0..255
+          c.get(aL).i32(n).add().tee(tmpAddr);
           c.i32(0).lt_s().if_(); c.i32(0).set(tmpAddr).end();
           c.get(tmpAddr).i32(255).gt_s().if_(); c.i32(255).set(tmpAddr).end();
           c.get(uPtr).get(tmpAddr).i32(4).shl().add().set(tmpPtr);
-          for (let m = 0; m < 4; m++) c.get(tmpPtr).v128load32splat(SHU.VC + m * 4).set(raw[m]);
+          for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(tmpPtr).v128load32splat(SHU.VC + swz[m] * 4); applyMod(mod); c.set(dst[m]); }
         } else {
-          // Per-vertex dynamic index from a0[comp] (4 lanes may index different bone matrices!)
+          // Skinned bone matrix row lookup c[n + a0.ac]:
+          // Fast uniform-bone check (all 4 verts share 1 bone ~75% of time -> 4 load32splat, 0 transpose!)
+          // Divergent fallback: branchless SIMD clamp + 4 x v128load + 4x4 transpose (4 loads instead of 16 + 8 branches!)
           const ac = major < 2 ? 0 : ((addrTok >> 16) & 3);
-          for (let m = 0; m < 4; m++) c.f32x4const(0).set(raw[m]);
-          for (let lane = 0; lane < 4; lane++) {
-            c.get(a0[ac]).i32x4extractlane(lane).i32(regBase).add().tee(tmpAddr);
+          c.get(a0[ac]).get(a0[ac]).i32x4shuffle(0, 0, 0, 0).get(a0[ac]).i32x4eq().i32x4alltrue().if_();
+            c.get(a0[ac]).i32x4extractlane(0).i32(n).add().tee(tmpAddr);
             c.i32(0).lt_s().if_(); c.i32(0).set(tmpAddr).end();
             c.get(tmpAddr).i32(255).gt_s().if_(); c.i32(255).set(tmpAddr).end();
             c.get(uPtr).get(tmpAddr).i32(4).shl().add().set(tmpPtr);
-            for (let m = 0; m < 4; m++) c.get(tmpPtr).get(raw[m]).v128load32lane(SHU.VC + m * 4, lane).set(raw[m]);
-          }
+            for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(tmpPtr).v128load32splat(SHU.VC + swz[m] * 4); applyMod(mod); c.set(dst[m]); }
+          c.else_();
+            c.get(a0[ac]).i32(n).i32x4splat().i32x4add()
+              .i32x4const(0).i32x4max_s().i32x4const(255).i32x4min_s()
+              .i32(4).i32x4shl().get(uPtr).i32(SHU.VC).add().i32x4splat().i32x4add().set(t0);
+            c.get(t0).i32x4extractlane(0).v128load(0).set(dst[0]);
+            c.get(t0).i32x4extractlane(1).v128load(0).set(dst[1]);
+            c.get(t0).i32x4extractlane(2).v128load(0).set(dst[2]);
+            c.get(t0).i32x4extractlane(3).v128load(0).set(dst[3]);
+            // Transpose 4 vertex vec4s into raw [t0, t1, t2, t3]
+            c.get(dst[0]).get(dst[1]).i32x4shuffle(0, 4, 1, 5).set(t0);
+            c.get(dst[2]).get(dst[3]).i32x4shuffle(0, 4, 1, 5).set(t1);
+            c.get(dst[0]).get(dst[1]).i32x4shuffle(2, 6, 3, 7).set(t2);
+            c.get(dst[2]).get(dst[3]).i32x4shuffle(2, 6, 3, 7).set(t3);
+            c.get(t0).get(t1).i32x4shuffle(0, 1, 4, 5).set(dst[0]); // raw X
+            c.get(t0).get(t1).i32x4shuffle(2, 3, 6, 7).set(dst[1]); // raw Y
+            c.get(t2).get(t3).i32x4shuffle(0, 1, 4, 5).set(dst[2]); // raw Z
+            c.get(t2).get(t3).i32x4shuffle(2, 3, 6, 7).set(dst[3]); // raw W
+            const needSwz = (swz[0] !== 0 || swz[1] !== 1 || swz[2] !== 2 || swz[3] !== 3);
+            if (needSwz) {
+              c.get(dst[0]).set(t0); c.get(dst[1]).set(t1); c.get(dst[2]).set(t2); c.get(dst[3]).set(t3);
+              const raw = [t0, t1, t2, t3];
+              for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(raw[swz[m]]); applyMod(mod); c.set(dst[m]); }
+            } else if (mod !== 0) {
+              for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(dst[m]); applyMod(mod); c.set(dst[m]); }
+            }
+          c.end();
         }
-      };
-
-      const loadRegRaw = (rType, rNum) => {
-        if (rType === 0) { const v = rReg.get(rNum & 31); for (let m = 0; m < 4; m++) c.get(v[m]).set(raw[m]); }
-        else if (rType === 1) { const v = vReg.get(rNum); if (v) for (let m = 0; m < 4; m++) c.get(v[m]).set(raw[m]); else for (let m = 0; m < 4; m++) c.f32x4const(0).set(raw[m]); }
-        else if (rType === 2) loadConstReg(rNum, rel && major >= 2 ? args[k + 1] : 0);
-        else if (rType === 3 && a0) { for (let m = 0; m < 4; m++) c.get(a0[m]).f32x4convert_i32x4_s().set(raw[m]); }
-        else if (rType === 4) {
-          if (rNum === 0) for (let m = 0; m < 4; m++) c.get(oPos[m]).set(raw[m]);
-          else if (rNum === 1) for (let m = 0; m < 4; m++) c.get(oFog).set(raw[m]);
-          else for (let m = 0; m < 4; m++) c.get(oPts).set(raw[m]);
-        }
-        else if (rType === 5) { const v = (rNum & 1) ? oD1 : oD0; for (let m = 0; m < 4; m++) c.get(v[m]).set(raw[m]); }
-        else if (rType === 6) { const v = oT.get(rNum & 7); if (v) for (let m = 0; m < 4; m++) c.get(v[m]).set(raw[m]); else for (let m = 0; m < 4; m++) c.f32x4const(0).set(raw[m]); }
-        else if (rType === 7) {
-          const ci = rNum & 15;
-          if (defsI.has(ci)) { const iv = defsI.get(ci); for (let m = 0; m < 4; m++) c.f32x4const(iv[m]).set(raw[m]); }
-          else { for (let m = 0; m < 4; m++) c.get(uPtr).v128load32splat(SHU.VCI + ci * 16 + m * 4).f32x4convert_i32x4_s().set(raw[m]); }
-        }
-        else if (rType === 14) {
-          const cb = rNum & 15;
-          if (defsB.has(cb)) { for (let m = 0; m < 4; m++) c.f32x4const(defsB.get(cb) ? 1 : 0).set(raw[m]); }
-          else { c.get(uPtr).i32load(SHU.VCB + cb * 4).eqz().if_(T.f32); c.f32c(0).else_().f32c(1).end().f32x4splat().set(raw[0]); for (let m = 1; m < 4; m++) c.get(raw[0]).set(raw[m]); }
-        }
-        else if (rType === 15 && aL >= 0) { c.get(aL).f32convert_i32_s().f32x4splat().set(raw[0]); for (let m = 1; m < 4; m++) c.get(raw[0]).set(raw[m]); }
-        else { for (let m = 0; m < 4; m++) c.f32x4const(0).set(raw[m]); }
-      };
-
-      loadRegRaw(rt, n);
-      for (let m = 0; m < 4; m++) {
-        c.get(raw[swz[m]]);
-        switch (mod) {
-          case 1: c.f32x4neg(); break;
-          case 2: c.f32x4const(0.5).f32x4sub(); break;
-          case 3: c.f32x4neg().f32x4const(0.5).f32x4add(); break;
-          case 4: c.f32x4const(2.0).f32x4mul().f32x4const(1.0).f32x4sub(); break;
-          case 5: c.f32x4const(-2.0).f32x4mul().f32x4const(1.0).f32x4add(); break;
-          case 6: case 13: c.f32x4neg().f32x4const(1.0).f32x4add(); break;
-          case 7: c.f32x4const(2.0).f32x4mul(); break;
-          case 8: c.f32x4const(-2.0).f32x4mul(); break;
-          case 11: c.f32x4abs(); break;
-          case 12: c.f32x4abs().f32x4neg(); break;
-        }
-        c.set(dst[m]);
+        return major >= 2 ? 2 : 1;
       }
-      return rel && major >= 2 ? 2 : 1;
+
+      // Rare register types: a0, oFog/oPts, i#, b#, aL, or undeclared v#/oT#
+      const raw = [t0, t1, t2, t3];
+      if (rt === 3 && a0) { for (let m = 0; m < 4; m++) c.get(a0[m]).f32x4convert_i32x4_s().set(raw[m]); }
+      else if (rt === 4) { const src = n === 1 ? oFog : oPts; for (let m = 0; m < 4; m++) c.get(src).set(raw[m]); }
+      else if (rt === 7) {
+        const ci = n & 15;
+        if (defsI.has(ci)) { const iv = defsI.get(ci); for (let m = 0; m < 4; m++) c.f32x4const(iv[m]).set(raw[m]); }
+        else { for (let m = 0; m < 4; m++) c.get(uPtr).v128load32splat(SHU.VCI + ci * 16 + m * 4).f32x4convert_i32x4_s().set(raw[m]); }
+      } else if (rt === 14) {
+        const cb = n & 15;
+        if (defsB.has(cb)) { for (let m = 0; m < 4; m++) c.f32x4const(defsB.get(cb) ? 1 : 0).set(raw[m]); }
+        else { c.get(uPtr).i32load(SHU.VCB + cb * 4).eqz().if_(T.f32); c.f32c(0).else_().f32c(1).end().f32x4splat().set(raw[0]); for (let m = 1; m < 4; m++) c.get(raw[0]).set(raw[m]); }
+      } else if (rt === 15 && aL >= 0) {
+        c.get(aL).f32convert_i32_s().f32x4splat().set(raw[0]); for (let m = 1; m < 4; m++) c.get(raw[0]).set(raw[m]);
+      } else {
+        for (let m = 0; m < 4; m++) c.f32x4const(0).set(raw[m]);
+      }
+      for (let m = 0; m < 4; m++) if (compMask & (1 << m)) { c.get(raw[swz[m]]); applyMod(mod); c.set(dst[m]); }
+      return 1;
     };
 
     const emitWriteDst = (tok, srcVec) => {
@@ -944,78 +1080,80 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
         continue;
       }
 
-      // Standard dst + src ops
+      // Standard dst + src ops (masked to ONLY compute/read actually-written components!)
       const dstTok = args[0];
+      const dm = ((dstTok >> 16) & 0xf) || 0xf;
       let argIdx = 1;
-      const readNext = (dst) => { argIdx += emitReadSrc(args, argIdx, dst); };
+      const readNext = (dst, mask = 0xf) => { argIdx += emitReadSrc(args, argIdx, dst, mask); };
 
       switch (op) {
-        case 1: readNext(RES); emitWriteDst(dstTok, RES); break; // mov
-        case 2: readNext(S0); readNext(S1); for (let m = 0; m < 4; m++) c.get(S0[m]).get(S1[m]).f32x4add().set(RES[m]); emitWriteDst(dstTok, RES); break; // add
-        case 3: readNext(S0); readNext(S1); for (let m = 0; m < 4; m++) c.get(S0[m]).get(S1[m]).f32x4sub().set(RES[m]); emitWriteDst(dstTok, RES); break; // sub
-        case 4: readNext(S0); readNext(S1); readNext(S2); for (let m = 0; m < 4; m++) c.fma(() => c.get(S0[m]), () => c.get(S1[m]), () => c.get(S2[m])).set(RES[m]); emitWriteDst(dstTok, RES); break; // mad
-        case 5: readNext(S0); readNext(S1); for (let m = 0; m < 4; m++) c.get(S0[m]).get(S1[m]).f32x4mul().set(RES[m]); emitWriteDst(dstTok, RES); break; // mul
-        case 6: { // rcp (scalar in .x for vs2+, .w for vs1.x; wait: swizzle already puts requested scalar into all 4 lanes in D3D!)
-          readNext(S0);
+        case 1: readNext(RES, dm); emitWriteDst(dstTok, RES); break; // mov
+        case 2: readNext(S0, dm); readNext(S1, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4add().set(RES[m]); emitWriteDst(dstTok, RES); break; // add
+        case 3: readNext(S0, dm); readNext(S1, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4sub().set(RES[m]); emitWriteDst(dstTok, RES); break; // sub
+        case 4: readNext(S0, dm); readNext(S1, dm); readNext(S2, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.fma(() => c.get(S0[m]), () => c.get(S1[m]), () => c.get(S2[m])).set(RES[m]); emitWriteDst(dstTok, RES); break; // mad
+        case 5: readNext(S0, dm); readNext(S1, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4mul().set(RES[m]); emitWriteDst(dstTok, RES); break; // mul
+        case 6: { // rcp
           const lane = dx9 ? 0 : 3;
+          readNext(S0, 1 << lane);
           c.f32x4const(1.0).get(S0[lane]).f32x4div().set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         }
         case 7: { // rsq
-          readNext(S0);
           const lane = dx9 ? 0 : 3;
+          readNext(S0, 1 << lane);
           c.f32x4const(1.0).get(S0[lane]).f32x4abs().f32x4const(1e-30).f32x4fmax().f32x4sqrt().f32x4div().set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         }
         case 8: // dp3
-          readNext(S0); readNext(S1);
+          readNext(S0, 7); readNext(S1, 7);
           emitDot3(c, S0, S1, t0); c.set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         case 9: // dp4
-          readNext(S0); readNext(S1);
+          readNext(S0, 15); readNext(S1, 15);
           c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
           c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
           c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(t0);
           c.fma(() => c.get(S0[3]), () => c.get(S1[3]), () => c.get(t0)).set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
-        case 10: readNext(S0); readNext(S1); for (let m = 0; m < 4; m++) c.get(S0[m]).get(S1[m]).f32x4fmin().set(RES[m]); emitWriteDst(dstTok, RES); break; // min
-        case 11: readNext(S0); readNext(S1); for (let m = 0; m < 4; m++) c.get(S0[m]).get(S1[m]).f32x4fmax().set(RES[m]); emitWriteDst(dstTok, RES); break; // max
+        case 10: readNext(S0, dm); readNext(S1, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4fmin().set(RES[m]); emitWriteDst(dstTok, RES); break; // min
+        case 11: readNext(S0, dm); readNext(S1, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4fmax().set(RES[m]); emitWriteDst(dstTok, RES); break; // max
         case 12: // slt: S0 < S1 ? 1.0 : 0.0
-          readNext(S0); readNext(S1);
-          for (let m = 0; m < 4; m++) c.f32x4const(1.0).get(S0[m]).get(S1[m]).f32x4lt().v128and().set(RES[m]);
+          readNext(S0, dm); readNext(S1, dm);
+          for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.f32x4const(1.0).get(S0[m]).get(S1[m]).f32x4lt().v128and().set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         case 13: // sge: S0 >= S1 ? 1.0 : 0.0
-          readNext(S0); readNext(S1);
-          for (let m = 0; m < 4; m++) c.f32x4const(1.0).get(S0[m]).get(S1[m]).f32x4ge().v128and().set(RES[m]);
+          readNext(S0, dm); readNext(S1, dm);
+          for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.f32x4const(1.0).get(S0[m]).get(S1[m]).f32x4ge().v128and().set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         case 14: case 78: { // exp / expp
-          readNext(S0);
-          const x = S0[dx9 ? 0 : 3];
+          const lane = dx9 ? 0 : 3;
+          readNext(S0, 1 << lane);
+          const x = S0[lane];
           if (op === 78 && major < 2) {
-            // expp vs_1_1: (2^floor(x), frac(x), 2^x, 1)
             c.get(x).f32x4floor().tee(t0).call(math.fnExp2).set(RES[0]);
             c.get(x).get(t0).f32x4sub().set(RES[1]);
             c.get(x).call(math.fnExp2).set(RES[2]);
             c.f32x4const(1.0).set(RES[3]);
           } else {
             c.get(x).call(math.fnExp2).set(RES[0]);
-            for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+            for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           }
           emitWriteDst(dstTok, RES); break;
         }
         case 15: case 79: { // log / logp
-          readNext(S0);
-          const x = S0[dx9 ? 0 : 3];
+          const lane = dx9 ? 0 : 3;
+          readNext(S0, 1 << lane);
+          const x = S0[lane];
           c.get(x).call(math.fnLog2).set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         }
-        case 16: // lit: (1, max(x,0), x>0 ? pow(max(y,0), clamp(w,-128,128)) : 0, 1)
-          readNext(S0);
+        case 16: // lit
+          readNext(S0, 11);
           c.f32x4const(1.0).set(RES[0]);
           c.get(S0[0]).f32x4const(0).f32x4fmax().set(RES[1]);
           c.get(S0[1]).f32x4const(0).f32x4fmax().get(S0[3]).f32x4clamp(-128, 128).call(math.fnPow)
@@ -1023,82 +1161,83 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
           c.f32x4const(1.0).set(RES[3]);
           emitWriteDst(dstTok, RES); break;
         case 17: // dst: (1, S0.y*S1.y, S0.z, S1.w)
-          readNext(S0); readNext(S1);
+          readNext(S0, 6); readNext(S1, 10);
           c.f32x4const(1.0).set(RES[0]);
           c.get(S0[1]).get(S1[1]).f32x4mul().set(RES[1]);
           c.get(S0[2]).set(RES[2]);
           c.get(S1[3]).set(RES[3]);
           emitWriteDst(dstTok, RES); break;
         case 18: // lrp: S0 * (S1 - S2) + S2
-          readNext(S0); readNext(S1); readNext(S2);
-          for (let m = 0; m < 4; m++) c.fma(() => c.get(S0[m]), () => c.get(S1[m]).get(S2[m]).f32x4sub(), () => c.get(S2[m])).set(RES[m]);
+          readNext(S0, dm); readNext(S1, dm); readNext(S2, dm);
+          for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.fma(() => c.get(S0[m]), () => c.get(S1[m]).get(S2[m]).f32x4sub(), () => c.get(S2[m])).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         case 19: // frc: x - floor(x)
-          readNext(S0);
-          for (let m = 0; m < 4; m++) c.get(S0[m]).get(S0[m]).f32x4floor().f32x4sub().set(RES[m]);
+          readNext(S0, dm);
+          for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S0[m]).f32x4floor().f32x4sub().set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         case 20: case 21: case 22: case 23: case 24: { // m4x4, m4x3, m3x4, m3x3, m3x2
-          readNext(S0);
           const rows = { 20: 4, 21: 3, 22: 4, 23: 3, 24: 2 }[op];
           const full = op === 20 || op === 21;
+          readNext(S0, full ? 15 : 7);
           const mTok = args[argIdx];
           const base = mTok & 0x7ff, ct = regType(mTok);
           for (let r = 0; r < rows; r++) {
+            if (!(dm & (1 << r))) continue;
             const rowTok = (mTok & ~0x7ff) | ((base + r) & 0x7ff);
-            emitReadSrc([rowTok, args[argIdx + 1] ?? 0], 0, S1);
+            emitReadSrc([rowTok, args[argIdx + 1] ?? 0], 0, S1, full ? 15 : 7);
             c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
             c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
             c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(t0);
             if (full) c.fma(() => c.get(S0[3]), () => c.get(S1[3]), () => c.get(t0)).set(t0);
             c.get(t0).set(RES[r]);
           }
-          for (let r = rows; r < 4; r++) c.f32x4const(r === 3 ? 1 : 0).set(RES[r]);
+          for (let r = rows; r < 4; r++) if (dm & (1 << r)) c.f32x4const(r === 3 ? 1 : 0).set(RES[r]);
           emitWriteDst(dstTok, RES); void ct; break;
         }
         case 32: // pow
-          readNext(S0); readNext(S1);
+          readNext(S0, 1); readNext(S1, 1);
           c.get(S0[0]).get(S1[0]).call(math.fnPow).set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         case 33: // crs
-          readNext(S0); readNext(S1);
-          c.get(S0[1]).get(S1[2]).f32x4mul().get(S0[2]).get(S1[1]).f32x4mul().f32x4sub().set(RES[0]);
-          c.get(S0[2]).get(S1[0]).f32x4mul().get(S0[0]).get(S1[2]).f32x4mul().f32x4sub().set(RES[1]);
-          c.get(S0[0]).get(S1[1]).f32x4mul().get(S0[1]).get(S1[0]).f32x4mul().f32x4sub().set(RES[2]);
-          c.f32x4const(1.0).set(RES[3]);
+          readNext(S0, 7); readNext(S1, 7);
+          if (dm & 1) c.get(S0[1]).get(S1[2]).f32x4mul().get(S0[2]).get(S1[1]).f32x4mul().f32x4sub().set(RES[0]);
+          if (dm & 2) c.get(S0[2]).get(S1[0]).f32x4mul().get(S0[0]).get(S1[2]).f32x4mul().f32x4sub().set(RES[1]);
+          if (dm & 4) c.get(S0[0]).get(S1[1]).f32x4mul().get(S0[1]).get(S1[0]).f32x4mul().f32x4sub().set(RES[2]);
+          if (dm & 8) c.f32x4const(1.0).set(RES[3]);
           emitWriteDst(dstTok, RES); break;
         case 34: // sgn
-          readNext(S0);
-          for (let m = 0; m < 4; m++) {
+          readNext(S0, dm);
+          for (let m = 0; m < 4; m++) if (dm & (1 << m)) {
             c.f32x4const(1.0).get(S0[m]).f32x4const(0).f32x4gt().v128and()
               .f32x4const(1.0).get(S0[m]).f32x4const(0).f32x4lt().v128and().f32x4sub().set(RES[m]);
           }
           emitWriteDst(dstTok, RES); break;
-        case 35: readNext(S0); for (let m = 0; m < 4; m++) c.get(S0[m]).f32x4abs().set(RES[m]); emitWriteDst(dstTok, RES); break; // abs
+        case 35: readNext(S0, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).f32x4abs().set(RES[m]); emitWriteDst(dstTok, RES); break; // abs
         case 36: // nrm
-          readNext(S0);
+          readNext(S0, 7);
           for (let m = 0; m < 3; m++) c.get(S0[m]).set(RES[m]);
           emitNorm3(c, RES, t0);
-          c.f32x4const(1.0).set(RES[3]);
+          if (dm & 8) c.f32x4const(1.0).set(RES[3]);
           emitWriteDst(dstTok, RES); break;
-        case 37: // sincos: (cos(x), sin(x), 0, 0)
-          readNext(S0);
-          c.get(S0[0]).call(math.fnCos).set(RES[0]);
-          c.get(S0[0]).call(math.fnSin).set(RES[1]);
-          c.f32x4const(0).set(RES[2]); c.f32x4const(0).set(RES[3]);
+        case 37: // sincos
+          readNext(S0, 1);
+          if (dm & 1) c.get(S0[0]).call(math.fnCos).set(RES[0]);
+          if (dm & 2) c.get(S0[0]).call(math.fnSin).set(RES[1]);
+          if (dm & 4) c.f32x4const(0).set(RES[2]);
+          if (dm & 8) c.f32x4const(0).set(RES[3]);
           emitWriteDst(dstTok, RES); break;
-        case 46: // mova: round-to-nearest integer into a0
-          readNext(S0);
+        case 46: // mova
+          readNext(S0, dm);
           if (a0) {
-            let mask = (dstTok >> 16) & 0xf; if (!mask) mask = 0xf;
-            for (let m = 0; m < 4; m++) if (mask & (1 << m)) c.get(S0[m]).f32x4const(0.5).f32x4add().f32x4floor().i32x4ftrunc_s().set(a0[m]);
+            for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).f32x4const(0.5).f32x4add().f32x4floor().i32x4ftrunc_s().set(a0[m]);
           }
           break;
         case 90: // dp2add
-          readNext(S0); readNext(S1); readNext(S2);
+          readNext(S0, 3); readNext(S1, 3); readNext(S2, 1);
           c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
           c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).get(S2[0]).f32x4add().set(RES[0]);
-          for (let m = 1; m < 4; m++) c.get(RES[0]).set(RES[m]);
+          for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
           emitWriteDst(dstTok, RES); break;
         default:
           unsupported.add(op);
@@ -1107,14 +1246,25 @@ export function compileShaderVertexShader(code, layout, dx9, shared, log = null)
     }
     if (unsupported.size && log) log(`d3d-soft: unsupported VS opcodes: ${[...unsupported].join(',')}`);
 
-    // Store outputs
+    // Store outputs + precomputed clipCode + pre-projected screen coords (x_4, y_4, sz, rhw)
     emitStoreVec4Transposed(c, oPos, outPtr, OV.POS, t0, t1, t2, t3);
-    emitStoreVec4Transposed(c, oD0, outPtr, OV.D0, t0, t1, t2, t3);
-    emitStoreVec4Transposed(c, oD1, outPtr, OV.D1, t0, t1, t2, t3);
-    const z4 = L.v128(); c.f32x4const(0).set(z4);
-    emitStoreVec4Transposed(c, [oFog, oPts, z4, z4], outPtr, OV.FOG_PTS, t0, t1, t2, t3);
+    if (wroteD0) {
+      emitStoreVec4Transposed(c, oD0, outPtr, OV.D0, t0, t1, t2, t3);
+    } else {
+      c.f32x4const(1.0).set(t0);
+      for (let lane = 0; lane < 4; lane++) c.get(outPtr).get(t0).v128store(OUT_VERT_BYTES * lane + OV.D0);
+    }
+    if (wroteD1) {
+      emitStoreVec4Transposed(c, oD1, outPtr, OV.D1, t0, t1, t2, t3);
+    } else {
+      c.f32x4const(0.0).set(t0);
+      for (let lane = 0; lane < 4; lane++) c.get(outPtr).get(t0).v128store(OUT_VERT_BYTES * lane + OV.D1);
+    }
+    emitClipAndPreProject(c, oPos, oFog, oPts, false, uPtr, SHU.VIEWPORT, outPtr, t0, t1, t2, t3, RES[0], RES[1], RES[2], RES[3]);
     for (const [ti, tv] of oT) emitStoreVec4Transposed(c, tv, outPtr, OV.TEX0 + ti * 16, t0, t1, t2, t3);
   });
 
+  wasmBytes._maxVsConst = maxVsConst;
+  wasmBytes._usesConstIB = usesConstIB;
   return wasmBytes;
 }

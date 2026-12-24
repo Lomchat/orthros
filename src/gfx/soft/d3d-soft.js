@@ -528,7 +528,8 @@ export class SoftDevice {
       const usedMask = getPsUsedSamplers(ps.code);
       const needTci = !L.code; // Fixed-function VS still needs TEXCOORDINDEX & TEXTURETRANSFORMFLAGS even with PS!
       const sm1Proj = !dev.api9 || ((ps.code[0] & 0xff00) < 0x0200);
-      stageCount = dev.api9 ? 16 : MAX_STAGES;
+      const maxUsed = usedMask ? (32 - Math.clz32(usedMask)) : 0;
+      stageCount = (needTci || sm1Proj) ? Math.max(MAX_STAGES, maxUsed) : maxUsed;
       for (let i = 0; i < stageCount; i++) {
         const s = stages[i];
         const ttff = ((needTci || sm1Proj) && i < MAX_STAGES) ? this.tss(i, TSS.TEXTURETRANSFORMFLAGS, 0) : 0;
@@ -622,7 +623,12 @@ export class SoftDevice {
       }
       const mod = new WebAssembly.Module(bytes);
       const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
-      vsRec = { fn: inst.exports.vs_batch, shaders: new Set(L.shader ? [L.shader] : []) };
+      vsRec = {
+        fn: inst.exports.vs_batch,
+        maxVsConst: bytes._maxVsConst ?? 256,
+        usesConstIB: bytes._usesConstIB ?? true,
+        shaders: new Set(L.shader ? [L.shader] : []),
+      };
       this.vsCache.set(vsKey, vsRec);
       this.stats.vsCompiled++; this.stats.programs++;
       this.stats.compileMs += performance.now() - tc;
@@ -737,15 +743,15 @@ export class SoftDevice {
   // ================================================================
   // Uniform Packing (VS scratch + PS Frame Arena)
   // ================================================================
-  packVSUniforms(info) {
+  packVSUniforms(info, vp) {
     const dev = this.dev, A = this.arena; A.views();
     const f32 = A.f32, i32 = A.i32, uPtr = this.scratchUniformVS, fo = uPtr >> 2;
-    const vp = dev.viewport ?? { x: 0, y: 0, w: dev.pp.width || 800, h: dev.pp.height || 600, minZ: 0, maxZ: 1 };
     const psize = asFloat(this.rs(RS.POINTSIZE, 0)) || 1.0;
 
     if (info.L.code) {
-      if (dev.vsConst) f32.set(dev.vsConst.subarray(0, Math.min(1024, dev.vsConst.length)), fo + (SHU.VC >> 2));
-      if (dev.api9) {
+      const maxC = info.vsRec.maxVsConst ?? 256;
+      if (dev.vsConst && maxC > 0) f32.set(dev.vsConst.subarray(0, Math.min(maxC * 4, dev.vsConst.length)), fo + (SHU.VC >> 2));
+      if (dev.api9 && info.vsRec.usesConstIB) {
         if (dev.vsConstI) i32.set(dev.vsConstI.subarray(0, Math.min(64, dev.vsConstI.length)), fo + (SHU.VCI >> 2));
         if (dev.vsConstB) for (let i = 0; i < Math.min(16, dev.vsConstB.length); i++) i32[fo + (SHU.VCB >> 2) + i] = dev.vsConstB[i] ? 1 : 0;
       }
@@ -930,24 +936,52 @@ export class SoftDevice {
       }
       const texRec = stageDescs[i];
       this.pass.usedTextures.add(texRec.id);
-      const au = this.samp(i, SAMP.ADDRESSU, 1) & 7;
-      const av = this.samp(i, SAMP.ADDRESSV, 1) & 7;
-      const aw = this.samp(i, SAMP.ADDRESSW, 1) & 7;
-      const minF = this.samp(i, SAMP.MINFILTER, 1) & 3;
-      const magF = this.samp(i, SAMP.MAGFILTER, 1) & 3;
-      const mipF = this.samp(i, SAMP.MIPFILTER, 0) & 3;
-      const maxAniso = (minF === 3 || magF === 3) ? Math.max(1, Math.min(16, this.samp(i, SAMP.MAXANISOTROPY, 1))) : 1;
-      const minLod = Math.min(15, Math.max(this.samp(i, SAMP.MAXMIPLEVEL, 0) >>> 0, st.tex.lod ?? 0));
-      const srgb = dev.api9 && this.samp(i, SAMP.SRGBTEXTURE, 0) ? 1 : 0;
+      let au = 1, av = 1, aw = 1, minF = 1, magF = 1, mipF = 0, maxAniso = 1, minLod = st.tex.lod ?? 0, srgb = 0, lodBias = 0, border = 0;
+      if (dev.api9) {
+        const sm = dev.samplers?.[i];
+        if (sm && sm.size) {
+          au = (sm.get(1) ?? 1) & 7;
+          av = (sm.get(2) ?? 1) & 7;
+          aw = (sm.get(3) ?? 1) & 7;
+          border = sm.get(4) ?? 0;
+          magF = (sm.get(5) ?? 1) & 3;
+          minF = (sm.get(6) ?? 1) & 3;
+          mipF = (sm.get(7) ?? 0) & 3;
+          const lb = sm.get(8);
+          if (lb) lodBias = asFloat(lb);
+          const ml = sm.get(9);
+          if (ml && (ml >>> 0) > minLod) minLod = ml >>> 0;
+          if (minF === 3 || magF === 3) maxAniso = Math.max(1, Math.min(16, sm.get(10) ?? 1));
+          srgb = sm.get(11) ? 1 : 0;
+        }
+      } else {
+        const tm = dev.tss?.[i];
+        if (tm && tm.size) {
+          au = (tm.get(TSS.ADDRESSU) ?? 1) & 7;
+          av = (tm.get(TSS.ADDRESSV) ?? 1) & 7;
+          aw = (tm.get(TSS.ADDRESSW) ?? 1) & 7;
+          border = tm.get(TSS.BORDERCOLOR) ?? 0;
+          magF = (tm.get(TSS.MAGFILTER) ?? 1) & 3;
+          minF = (tm.get(TSS.MINFILTER) ?? 1) & 3;
+          mipF = (tm.get(TSS.MIPFILTER) ?? 0) & 3;
+          const lb = tm.get(TSS.MIPMAPLODBIAS);
+          if (lb) lodBias = asFloat(lb);
+          const ml = tm.get(TSS.MAXMIPLEVEL);
+          if (ml && (ml >>> 0) > minLod) minLod = ml >>> 0;
+          if (minF === 3 || magF === 3) maxAniso = Math.max(1, Math.min(16, tm.get(TSS.MAXANISOTROPY) ?? 1));
+        }
+      }
+      if (minLod > 15) minLod = 15;
+      const lvl0 = texRec.levels[0];
       const singleMipFast = ((texRec.levels.length <= 1 || mipF === 0) && minLod === 0 && maxAniso <= 1 && (minF >= 2) === (magF >= 2)) ? 1 : 0;
       const isoLinearTriFast = (!singleMipFast && maxAniso <= 1 && minF >= 2 && magF >= 2 && mipF === 2 && minLod === 0 && texRec.levels.length > 1) ? 1 : 0;
-      const po2 = ((texRec.levels[0].w & (texRec.levels[0].w - 1)) === 0 && (texRec.levels[0].h & (texRec.levels[0].h - 1)) === 0) ? 1 : 0;
+      const po2 = ((lvl0.w & (lvl0.w - 1)) === 0 && (lvl0.h & (lvl0.h - 1)) === 0) ? 1 : 0;
       const sflags = au | (av << 3) | (aw << 6) | (minF << 9) | (magF << 11) | (mipF << 13) | (maxAniso << 15) | (minLod << 20)
         | (srgb << 24) | (singleMipFast << 25) | (po2 << 26) | ((minF >= 2 ? 1 : 0) << 27) | (isoLinearTriFast << 28);
       i32[so] = texRec.descPtr;
       i32[so + 1] = sflags;
-      f32[so + 2] = asFloat(this.samp(i, SAMP.MIPMAPLODBIAS, 0));
-      i32[so + 3] = argbToRgbaU32(this.samp(i, SAMP.BORDERCOLOR, 0)) | 0;
+      f32[so + 2] = lodBias;
+      i32[so + 3] = border ? (argbToRgbaU32(border) | 0) : 0;
     }
     return ptr;
   }
@@ -965,12 +999,22 @@ export class SoftDevice {
     const tgt = this.res.ensureTarget(rtSurf, isBack);
     const ds = dev.depthTarget ? this.res.ensureDepth(dev.depthTarget) : null;
 
+    // Compute viewport & clip rect BEFORE VS so vs_batch pre-projects with exact identical viewport!
+    const vp = dev.viewport ?? { x: 0, y: 0, w: tgt.w, h: tgt.h, minZ: 0, maxZ: 1 };
+    let clipL = Math.max(0, vp.x | 0), clipT = Math.max(0, vp.y | 0);
+    let clipR = Math.min(tgt.w, (vp.x + vp.w) | 0), clipB = Math.min(tgt.h, (vp.y + vp.h) | 0);
+    if (dev.api9 && this.rs(RS9.SCISSORTESTENABLE, 0) && dev.scissor) {
+      clipL = Math.max(clipL, dev.scissor.l | 0); clipT = Math.max(clipT, dev.scissor.t | 0);
+      clipR = Math.min(clipR, dev.scissor.r | 0); clipB = Math.min(clipB, dev.scissor.b | 0);
+    }
+    if (clipL >= clipR || clipT >= clipB) return;
+
     this.beginPass(tgt, ds);
     const info = this.resolveDrawPipelines(tgt, ds);
     const psRec = info.psRec;
 
     // Upload streams & pack VS uniforms once
-    const uVsPtr = this.packVSUniforms(info);
+    const uVsPtr = this.packVSUniforms(info, vp);
     const A = this.arena; A.views();
     for (let s = 0; s < 16; s++) {
       A.i32[(this.scratchStreamPtrs >> 2) + s] = streamPtrs[s] ?? 0;
@@ -1025,16 +1069,6 @@ export class SoftDevice {
         useIdxStart = 0;
       }
     }
-
-    // Clipping rectangle: viewport ∩ scissor ∩ target
-    const vp = dev.viewport ?? { x: 0, y: 0, w: tgt.w, h: tgt.h, minZ: 0, maxZ: 1 };
-    let clipL = Math.max(0, vp.x | 0), clipT = Math.max(0, vp.y | 0);
-    let clipR = Math.min(tgt.w, (vp.x + vp.w) | 0), clipB = Math.min(tgt.h, (vp.y + vp.h) | 0);
-    if (dev.api9 && this.rs(RS9.SCISSORTESTENABLE, 0) && dev.scissor) {
-      clipL = Math.max(clipL, dev.scissor.l | 0); clipT = Math.max(clipT, dev.scissor.t | 0);
-      clipR = Math.min(clipR, dev.scissor.r | 0); clipB = Math.min(clipB, dev.scissor.b | 0);
-    }
-    if (clipL >= clipR || clipT >= clipB) return;
 
     const cull = globalThis.ORTHROS_NO_CULL ? 1 : this.rs(RS.CULLMODE, 3);
     const depthBias = dev.api9 ? this.rsF(RS9.DEPTHBIAS) : -this.rs(RS.ZBIAS, 0) / 16777216;

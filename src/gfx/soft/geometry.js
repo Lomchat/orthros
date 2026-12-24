@@ -149,13 +149,14 @@ export function buildGeometryModule(shared) {
   mod.exportFunc('scan_indices', fnScan);
 
   // ---- 2. Helper: clip_plane(inPtr, inCount, outPtr, planeId) -> outCount
-  // Clips a convex polygon of 192-byte vertices in clip space against one plane:
+  // Clips a convex polygon of 192-byte clip-space vertices (CLIP_STRIDE = OV.SCR) against one plane:
   //   plane 0: z >= 0          (d = z)
   //   plane 1: z <= w          (d = w - z)
   //   plane 2: x >= -4*w       (d = x + 4*w)
   //   plane 3: x <=  4*w       (d = 4*w - x)
   //   plane 4: y >= -4*w       (d = y + 4*w)
   //   plane 5: y <=  4*w       (d = 4*w - y)
+  const CLIP_STRIDE = OV.SCR; // 192 bytes (excludes pre-projected OV.SCR which is recomputed for clipped fans)
   const fnClipPlane = (() => {
     const c = new SoftCode(2048);
     // Params: 0:inPtr, 1:inCount, 2:outPtr, 3:planeId
@@ -187,8 +188,8 @@ export function buildGeometryModule(shared) {
 
     c.get(1).i32(3).lt_s().if_(); c.i32(0).return_(); c.end();
     c.i32(0).set(outN);
-    // prev = inPtr + (inCount - 1) * OUT_VERT_BYTES
-    c.get(0).get(1).i32(1).sub().i32(OUT_VERT_BYTES).mul().add().set(prevPtr);
+    // prev = inPtr + (inCount - 1) * CLIP_STRIDE
+    c.get(0).get(1).i32(1).sub().i32(CLIP_STRIDE).mul().add().set(prevPtr);
     evalDist(prevPtr); c.set(dPrev);
     c.get(0).set(curPtr);
     c.get(2).set(dstPtr);
@@ -200,7 +201,7 @@ export function buildGeometryModule(shared) {
     c.get(dPrev).f32c(0).f32ge().get(dCur).f32c(0).f32ge().ne().if_();
     // t = dPrev / (dPrev - dCur)
     c.get(dPrev).get(dPrev).get(dCur).f32sub().f32div().set(t);
-    // Interpolate all 48 floats (12 v128s) of OUT_VERT_BYTES using f32x4 SIMD!
+    // Interpolate all 48 floats (12 v128s) of CLIP_STRIDE using f32x4 SIMD!
     c.i32(0).set(k);
     const ilp = c.loop();
     c.get(dstPtr).get(k).add();
@@ -209,22 +210,22 @@ export function buildGeometryModule(shared) {
     c.get(prevPtr).get(k).add().v128load(0).f32x4sub();
     c.get(t).f32x4splat().f32x4mul().f32x4add();
     c.v128store(0);
-    c.get(k).i32(16).add().tee(k).i32(OUT_VERT_BYTES).lt_s().br_if(ilp);
+    c.get(k).i32(16).add().tee(k).i32(CLIP_STRIDE).lt_s().br_if(ilp);
     c.end();
-    c.get(dstPtr).i32(OUT_VERT_BYTES).add().set(dstPtr);
+    c.get(dstPtr).i32(CLIP_STRIDE).add().set(dstPtr);
     c.get(outN).i32(1).add().set(outN);
     c.end();
 
     // If dCur >= 0: copy cur vertex
     c.get(dCur).f32c(0).f32ge().if_();
-    c.get(dstPtr).get(curPtr).i32(OUT_VERT_BYTES).memcopy();
-    c.get(dstPtr).i32(OUT_VERT_BYTES).add().set(dstPtr);
+    c.get(dstPtr).get(curPtr).i32(CLIP_STRIDE).memcopy();
+    c.get(dstPtr).i32(CLIP_STRIDE).add().set(dstPtr);
     c.get(outN).i32(1).add().set(outN);
     c.end();
 
     c.get(curPtr).set(prevPtr);
     c.get(dCur).set(dPrev);
-    c.get(curPtr).i32(OUT_VERT_BYTES).add().set(curPtr);
+    c.get(curPtr).i32(CLIP_STRIDE).add().set(curPtr);
     c.get(i).i32(1).add().tee(i).get(1).lt_s().br_if(lp);
     c.end();
 
@@ -232,11 +233,14 @@ export function buildGeometryModule(shared) {
     return mod.func([T.i32, T.i32, T.i32, T.i32], [T.i32], L.types, c, 'clip_plane');
   })();
 
-  // ---- 3. Helper: emit_tri(pPtr, v0Ptr, v1Ptr, v2Ptr, provPtr) -> i32 (1=ok, 0=culled, -1=arena full)
+  // ---- 3. Helper: emit_tri(pPtr, v0Ptr, v1Ptr, v2Ptr, provPtr, preProj) -> i32 (1=ok, 0=culled, -1=arena full)
+  // When preProj==1 (99%+ unclipped triangles): reads pre-projected x_4/y_4 from OV.SCR, performs
+  // backface + bbox + 1x1 culling BEFORE loading sz/rhw, then uses single-tile direct append or
+  // incremental i64 edge stepping (ZERO i64.mul inside tile loop!).
   const fnEmitTri = (() => {
     const c = new SoftCode(4096);
-    // Params: 0:pPtr, 1:v0Ptr, 2:v1Ptr, 3:v2Ptr, 4:provPtr
-    const L = new LocalAlloc(5);
+    // Params: 0:pPtr, 1:v0Ptr, 2:v1Ptr, 3:v2Ptr, 4:provPtr, 5:preProj
+    const L = new LocalAlloc(6);
     const sx0 = L.f32(), sy0 = L.f32(), sz0 = L.f32(), rhw0 = L.f32();
     const sx1 = L.f32(), sy1 = L.f32(), sz1 = L.f32(), rhw1 = L.f32();
     const sx2 = L.f32(), sy2 = L.f32(), sz2 = L.f32(), rhw2 = L.f32();
@@ -257,47 +261,49 @@ export function buildGeometryModule(shared) {
     // Binning locals
     const tx0 = L.i32(), ty0 = L.i32(), tx1 = L.i32(), ty1 = L.i32(), tx = L.i32(), ty = L.i32();
     const tileCols = L.i32(), tileIdx = L.i32(), multiTile = L.i32(), fullCover = L.i32();
+    const inTx0 = L.i32(), inTx1 = L.i32(), inTy0 = L.i32(), inTy1 = L.i32(), rowInClip = L.i32();
     const a0 = L.i64(), b0 = L.i64(), a1 = L.i64(), b1 = L.i64(), a2 = L.i64(), b2 = L.i64();
+    const stepX0 = L.i64(), stepY0 = L.i64(), stepX1 = L.i64(), stepY1 = L.i64(), stepX2 = L.i64(), stepY2 = L.i64();
+    const e0Row = L.i64(), e1Row = L.i64(), e2Row = L.i64();
     const dMax0 = L.i64(), dMin0 = L.i64(), dMax1 = L.i64(), dMin1 = L.i64(), dMax2 = L.i64(), dMin2 = L.i64();
     const e0 = L.i64(), e1 = L.i64(), e2 = L.i64(), dMax = L.i64(), dMin = L.i64();
     const tailPtr = L.i32(), cnt = L.i32(), newChunk = L.i32(), tmpF = L.f32();
     const arenaEnd = L.i32(), needChunks = L.i32();
 
-    // Project vertex vPtr into (sx, sy, sz, rhw)
     const projectVert = (vPtr, sx, sy, sz, rhw) => {
       c.get(0).i32load(SP.RHW).if_();
-      // RHW vertex: already screen space (sx, sy, sz, rhw)
       c.get(vPtr).f32load(0).set(sx);
       c.get(vPtr).f32load(4).set(sy);
       c.get(vPtr).f32load(8).set(sz);
       c.get(vPtr).f32load(12).set(rhw);
       c.else_();
-      // 3D clip space -> D3D screen space (pixel centers at integer (i, j)!)
       c.f32c(1.0).get(vPtr).f32load(12).f32div().set(rhw);
-      // sx = vpX + (cx * rhw * 0.5 + 0.5) * vpW
       c.get(0).f32load(SP.VP_X)
         .get(vPtr).f32load(0).get(rhw).f32mul().f32c(0.5).f32mul().f32c(0.5).f32add()
         .get(0).f32load(SP.VP_W).f32mul().f32add().set(sx);
-      // sy = vpY + (0.5 - cy * rhw * 0.5) * vpH
       c.get(0).f32load(SP.VP_Y)
         .f32c(0.5).get(vPtr).f32load(4).get(rhw).f32mul().f32c(0.5).f32mul().f32sub()
         .get(0).f32load(SP.VP_H).f32mul().f32add().set(sy);
-      // sz = minZ + cz * rhw * (maxZ - minZ)
       c.get(0).f32load(SP.VP_MINZ)
         .get(vPtr).f32load(8).get(rhw).f32mul()
         .get(0).f32load(SP.VP_MAXZ).get(0).f32load(SP.VP_MINZ).f32sub().f32mul().f32add().set(sz);
       c.end();
     };
-
-    projectVert(1, sx0, sy0, sz0, rhw0);
-    projectVert(2, sx1, sy1, sz1, rhw1);
-    projectVert(3, sx2, sy2, sz2, rhw2);
-
-    // 28.4 fixed-point snapping: round(s * 16)
     const snap = (s, o) => { c.get(s).f32c(16.0).f32mul().f32nearest().i32trunc_sat_f32_s().set(o); };
-    snap(sx0, x0_4); snap(sy0, y0_4);
-    snap(sx1, x1_4); snap(sy1, y1_4);
-    snap(sx2, x2_4); snap(sy2, y2_4);
+
+    c.get(5).if_();
+      // Fast pre-projected path: load ONLY 6 integers before backface/bbox/1x1 culling!
+      c.get(1).i32load(OV.SCR).set(x0_4); c.get(1).i32load(OV.SCR + 4).set(y0_4);
+      c.get(2).i32load(OV.SCR).set(x1_4); c.get(2).i32load(OV.SCR + 4).set(y1_4);
+      c.get(3).i32load(OV.SCR).set(x2_4); c.get(3).i32load(OV.SCR + 4).set(y2_4);
+    c.else_();
+      projectVert(1, sx0, sy0, sz0, rhw0);
+      projectVert(2, sx1, sy1, sz1, rhw1);
+      projectVert(3, sx2, sy2, sz2, rhw2);
+      snap(sx0, x0_4); snap(sy0, y0_4);
+      snap(sx1, x1_4); snap(sy1, y1_4);
+      snap(sx2, x2_4); snap(sy2, y2_4);
+    c.end();
 
     // Signed area in 28.4 (i64): > 0 is D3D CW front face in Y-down screen space
     c.get(x1_4).get(x0_4).sub().extend_s().get(y2_4).get(y0_4).sub().extend_s().i64mul()
@@ -315,17 +321,16 @@ export function buildGeometryModule(shared) {
     c.get(2).set(tmpI); c.get(3).set(2); c.get(tmpI).set(3);
     c.get(x1_4).set(tmpI); c.get(x2_4).set(x1_4); c.get(tmpI).set(x2_4);
     c.get(y1_4).set(tmpI); c.get(y2_4).set(y1_4); c.get(tmpI).set(y2_4);
-    c.get(sx1).set(tmpF); c.get(sx2).set(sx1); c.get(tmpF).set(sx2);
-    c.get(sy1).set(tmpF); c.get(sy2).set(sy1); c.get(tmpF).set(sy2);
-    c.get(sz1).set(tmpF); c.get(sz2).set(sz1); c.get(tmpF).set(sz2);
-    c.get(rhw1).set(tmpF); c.get(rhw2).set(rhw1); c.get(tmpF).set(rhw2);
+    c.get(5).eqz().if_();
+      c.get(sz1).set(tmpF); c.get(sz2).set(sz1); c.get(tmpF).set(sz2);
+      c.get(rhw1).set(tmpF); c.get(rhw2).set(rhw1); c.get(tmpF).set(rhw2);
+    c.end();
     c.else_();
     // Front face (CW): cull if CULL == 2 (D3DCULL_CW)
     c.get(0).i32load(SP.CULL).i32(2).eq().if_(); c.i32(0).return_(); c.end();
     c.end();
 
     // Compute pixel bbox clamped to clip rect [CLIP_L..CLIP_R-1] x [CLIP_T..CLIP_B-1]
-    // minX = max(CLIP_L, (min(x0,x1,x2) + 15) >> 4)
     c.get(x0_4).set(minX);
     c.get(x1_4).get(minX).lt_s().if_(); c.get(x1_4).set(minX); c.end();
     c.get(x2_4).get(minX).lt_s().if_(); c.get(x2_4).set(minX); c.end();
@@ -352,8 +357,7 @@ export function buildGeometryModule(shared) {
     c.get(0).i32load(SP.CLIP_B).i32(1).sub().tee(tmpI).get(maxY).lt_s().if_(); c.get(tmpI).set(maxY); c.end();
     c.get(minY).get(maxY).gt_s().if_(); c.i32(0).return_(); c.end();
 
-    // Top-left fill biases (in Y-down CW winding: top-left iff yB < yA || (yB == yA && xB > xA))
-    // Computed BEFORE allocating TriData so empty 1x1 sub-pixel triangles can be rejected early!
+    // Top-left fill biases (computed BEFORE allocating TriData so empty 1x1 sub-pixel triangles reject early!)
     const setBias = (xa, ya, xb, yb, bit) => {
       c.get(yb).get(ya).lt_s().get(yb).get(ya).eq().get(xb).get(xa).gt_s().and().or().eqz().if_();
       c.get(flags).i32(bit).or().set(flags);
@@ -364,7 +368,7 @@ export function buildGeometryModule(shared) {
     setBias(x2_4, y2_4, x0_4, y0_4, TRI_FLAG.BIAS2);
     c.get(0).i32load(SP.FLAT).if_(); c.get(flags).i32(TRI_FLAG.FLAT).or().set(flags); c.end();
 
-    // Early 1x1 sub-pixel triangle reject (skips TriData alloc & 24 varying planes for uncovered tiny tris!)
+    // Early 1x1 sub-pixel triangle reject
     c.get(minX).get(maxX).eq().get(minY).get(maxY).eq().and().if_();
       const test1px = (xa, ya, xb, yb, bit) => {
         c.get(xb).get(xa).sub().extend_s().get(minY).i32(4).shl().get(ya).sub().extend_s().i64mul()
@@ -375,6 +379,13 @@ export function buildGeometryModule(shared) {
       test1px(x0_4, y0_4, x1_4, y1_4, TRI_FLAG.BIAS0);
       test1px(x1_4, y1_4, x2_4, y2_4, TRI_FLAG.BIAS1);
       test1px(x2_4, y2_4, x0_4, y0_4, TRI_FLAG.BIAS2);
+    c.end();
+
+    // Surviving triangle! Now load pre-projected sz & rhw (using post-swap v1/v2 pointers!)
+    c.get(5).if_();
+      c.get(1).f32load(OV.SCR + 8).set(sz0); c.get(1).f32load(OV.SCR + 12).set(rhw0);
+      c.get(2).f32load(OV.SCR + 8).set(sz1); c.get(2).f32load(OV.SCR + 12).set(rhw1);
+      c.get(3).f32load(OV.SCR + 8).set(sz2); c.get(3).f32load(OV.SCR + 12).set(rhw2);
     c.end();
 
     // Allocate TriData + pre-reserve ALL required tile bin chunks atomically BEFORE touching any tile bin!
@@ -556,88 +567,118 @@ export function buildGeometryModule(shared) {
       c.end();
     c.end();
 
-    // Bin triangle into 32x32 tiles [tx0..tx1] x [ty0..ty1] (tx0..ty1 & tileCols already computed above!)
-    // multiTile = (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 2
-    c.get(tx1).get(tx0).sub().i32(1).add().get(ty1).get(ty0).sub().i32(1).add().mul().i32(2).gt_s().set(multiTile);
+    // Helper: append `(triPtr | fullCover)` to tile `tileIdx`
+    const emitAppendTile = () => {
+      c.get(0).i32load(SP.BIN_TAILS).get(tileIdx).i32(2).shl().add().i32load(0).set(tailPtr);
+      c.get(tailPtr).eqz().if_(T.i32); c.i32(1);
+      c.else_(); c.get(tailPtr).i32load(4).i32(BIN_CHUNK_CAP).ge_s();
+      c.end().if_();
+      c.get(arenaPtr).set(newChunk);
+      c.get(arenaPtr).i32(BIN_CHUNK_BYTES).add().set(arenaPtr);
+      c.get(arenaPtr).get(arenaEnd).gt_u().if_(); c.i32(-1).return_(); c.end();
+      c.get(newChunk).i32(0).i32store(0); // next = 0
+      c.get(newChunk).i32(0).i32store(4); // count = 0
+      c.get(tailPtr).eqz().if_();
+      c.get(0).i32load(SP.BIN_HEADS).get(tileIdx).i32(2).shl().add().get(newChunk).i32store(0);
+      c.else_();
+      c.get(tailPtr).get(newChunk).i32store(0);
+      c.end();
+      c.get(0).i32load(SP.BIN_TAILS).get(tileIdx).i32(2).shl().add().get(newChunk).i32store(0);
+      c.get(newChunk).set(tailPtr);
+      c.end();
 
-    // Precompute edge steps + hoisted tile corner deltas (dMax/dMin) ONCE per triangle when multiTile!
-    c.get(multiTile).if_();
-      const prepEdge = (xa, ya, xb, yb, ea, eb, oMax, oMin) => {
-        c.get(ya).get(yb).sub().extend_s().set(ea);
-        c.get(xb).get(xa).sub().extend_s().set(eb);
-        c.get(ea).i64(496).i64mul().tee(dMax).i64(0).i64lt_s().if_(); c.i64(0).set(dMax); c.end();
-        c.get(eb).i64(496).i64mul().tee(dMin).i64(0).i64gt_s().if_(); c.get(dMax).get(dMin).i64add().set(dMax); c.end();
-        c.get(dMax).set(oMax);
-        c.get(ea).i64(496).i64mul().tee(dMin).i64(0).i64gt_s().if_(); c.i64(0).set(dMin); c.end();
-        c.get(eb).i64(496).i64mul().tee(dMax).i64(0).i64lt_s().if_(); c.get(dMin).get(dMax).i64add().set(dMin); c.end();
-        c.get(dMin).set(oMin);
-      };
-      prepEdge(x0_4, y0_4, x1_4, y1_4, a0, b0, dMax0, dMin0);
-      prepEdge(x1_4, y1_4, x2_4, y2_4, a1, b1, dMax1, dMin1);
-      prepEdge(x2_4, y2_4, x0_4, y0_4, a2, b2, dMax2, dMin2);
-    c.end();
-
-    c.get(ty0).set(ty);
-    const tly = c.loop();
-    c.get(tx0).set(tx);
-    const tlx = c.loop();
-    c.i32(0).set(fullCover);
-
-    const skipTile = c.block();
-    c.get(multiTile).if_();
-    const testEdge = (ea, eb, vx, vy, biasBit, oMax, oMin, outE) => {
-      c.get(eb).get(ty).i32(TILE_SHIFT + 4).shl().get(vy).sub().extend_s().i64mul()
-        .get(ea).get(tx).i32(TILE_SHIFT + 4).shl().get(vx).sub().extend_s().i64mul().i64add();
-      c.get(flags).i32(biasBit).and().if_(T.i64); c.i64(-1); c.else_(); c.i64(0); c.end().i64add().set(outE);
-      c.get(outE).get(oMax).i64add().i64(0).i64lt_s().br_if(skipTile);
-      c.get(outE).get(oMin).i64add().i64(0).i64lt_s().if_(); c.i32(0).set(fullCover); c.end();
+      c.get(tailPtr).i32load(4).set(cnt);
+      c.get(tailPtr).i32(8).add().get(cnt).i32(2).shl().add().get(triPtr).get(fullCover).or().i32store(0);
+      c.get(tailPtr).get(cnt).i32(1).add().i32store(4);
+      c.get(0).i32load(SP.TILE_ACTIVE).get(tileIdx).add().i32(1).i32store8(0);
     };
-    c.get(tx).i32(TILE_SHIFT).shl().get(0).i32load(SP.CLIP_L).ge_s()
-      .get(tx).i32(1).add().i32(TILE_SHIFT).shl().get(0).i32load(SP.CLIP_R).le_s().and()
-      .get(ty).i32(TILE_SHIFT).shl().get(0).i32load(SP.CLIP_T).ge_s().and()
-      .get(ty).i32(1).add().i32(TILE_SHIFT).shl().get(0).i32load(SP.CLIP_B).le_s().and().set(fullCover);
-    testEdge(a0, b0, x0_4, y0_4, TRI_FLAG.BIAS0, dMax0, dMin0, e0);
-    testEdge(a1, b1, x1_4, y1_4, TRI_FLAG.BIAS1, dMax1, dMin1, e1);
-    testEdge(a2, b2, x2_4, y2_4, TRI_FLAG.BIAS2, dMax2, dMin2, e2);
-    c.end();
 
-    // Append (triPtr | fullCover) to tile's bin chunk list
-    c.get(ty).get(tileCols).mul().get(tx).add().set(tileIdx);
-    c.get(0).i32load(SP.BIN_TAILS).get(tileIdx).i32(2).shl().add().i32load(0).set(tailPtr);
-    // Need new chunk if tailPtr == 0 or tail.count >= BIN_CHUNK_CAP
-    c.get(tailPtr).eqz().if_(T.i32); c.i32(1);
-    c.else_(); c.get(tailPtr).i32load(4).i32(BIN_CHUNK_CAP).ge_s();
-    c.end().if_();
-    c.get(arenaPtr).set(newChunk);
-    c.get(arenaPtr).i32(BIN_CHUNK_BYTES).add().set(arenaPtr);
-    c.get(arenaPtr).get(0).i32load(SP.ARENA_END).gt_u().if_(); c.i32(-1).return_(); c.end();
-    c.get(newChunk).i32(0).i32store(0); // next = 0
-    c.get(newChunk).i32(0).i32store(4); // count = 0
-    c.get(tailPtr).eqz().if_();
-    c.get(0).i32load(SP.BIN_HEADS).get(tileIdx).i32(2).shl().add().get(newChunk).i32store(0);
+    // Fast path: 1x1 single-tile triangle (~60% of 3D mesh tris!) -> direct append, zero loops!
+    c.get(tx0).get(tx1).eq().get(ty0).get(ty1).eq().and().if_();
+      c.i32(0).set(fullCover);
+      c.get(ty0).get(tileCols).mul().get(tx0).add().set(tileIdx);
+      emitAppendTile();
     c.else_();
-    c.get(tailPtr).get(newChunk).i32store(0);
-    c.end();
-    c.get(0).i32load(SP.BIN_TAILS).get(tileIdx).i32(2).shl().add().get(newChunk).i32store(0);
-    c.get(newChunk).set(tailPtr);
-    c.end();
+      // multiTile = (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 2
+      c.get(tx1).get(tx0).sub().i32(1).add().get(ty1).get(ty0).sub().i32(1).add().mul().i32(2).gt_s().set(multiTile);
 
-    c.get(tailPtr).i32load(4).set(cnt);
-    c.get(tailPtr).i32(8).add().get(cnt).i32(2).shl().add().get(triPtr).get(fullCover).or().i32store(0);
-    c.get(tailPtr).get(cnt).i32(1).add().i32store(4);
-    c.get(0).i32load(SP.TILE_ACTIVE).get(tileIdx).add().i32(1).i32store8(0);
-    c.end(); // skipTile
+      // Precompute incremental i64 tile-edge start + steps + inner-clip tile bounds ONCE (ZERO i64.mul inside loops!)
+      c.get(multiTile).if_();
+        const prepEdgeInc = (xa, ya, xb, yb, ea, eb, oMax, oMin, sX, sY, biasBit, eRowOut) => {
+          c.get(ya).get(yb).sub().extend_s().set(ea);
+          c.get(xb).get(xa).sub().extend_s().set(eb);
+          c.get(ea).i64(496).i64mul().tee(dMax).i64(0).i64lt_s().if_(); c.i64(0).set(dMax); c.end();
+          c.get(eb).i64(496).i64mul().tee(dMin).i64(0).i64gt_s().if_(); c.get(dMax).get(dMin).i64add().set(dMax); c.end();
+          c.get(dMax).set(oMax);
+          c.get(ea).i64(496).i64mul().tee(dMin).i64(0).i64gt_s().if_(); c.i64(0).set(dMin); c.end();
+          c.get(eb).i64(496).i64mul().tee(dMax).i64(0).i64lt_s().if_(); c.get(dMin).get(dMax).i64add().set(dMin); c.end();
+          c.get(dMin).set(oMin);
+          c.get(ea).i64(TILE_SHIFT + 4).i64shl().set(sX);
+          c.get(eb).i64(TILE_SHIFT + 4).i64shl().set(sY);
+          // Initial edge value at tile (tx0, ty0)
+          c.get(eb).get(ty0).i32(TILE_SHIFT + 4).shl().get(yb === y1_4 && xa === x0_4 ? ya : ya).sub().extend_s().i64mul()
+            .get(ea).get(tx0).i32(TILE_SHIFT + 4).shl().get(xa).sub().extend_s().i64mul().i64add();
+          c.get(flags).i32(biasBit).and().if_(T.i64); c.i64(-1); c.else_(); c.i64(0); c.end().i64add().set(eRowOut);
+        };
+        prepEdgeInc(x0_4, y0_4, x1_4, y1_4, a0, b0, dMax0, dMin0, stepX0, stepY0, TRI_FLAG.BIAS0, e0Row);
+        prepEdgeInc(x1_4, y1_4, x2_4, y2_4, a1, b1, dMax1, dMin1, stepX1, stepY1, TRI_FLAG.BIAS1, e1Row);
+        prepEdgeInc(x2_4, y2_4, x0_4, y0_4, a2, b2, dMax2, dMin2, stepX2, stepY2, TRI_FLAG.BIAS2, e2Row);
+        // Precompute inner tile range fully contained in [CLIP_L..CLIP_R] x [CLIP_T..CLIP_B]
+        c.get(0).i32load(SP.CLIP_L).i32(31).add().i32(TILE_SHIFT).shr_s().set(inTx0);
+        c.get(0).i32load(SP.CLIP_R).i32(TILE_SHIFT).shr_s().i32(1).sub().set(inTx1);
+        c.get(0).i32load(SP.CLIP_T).i32(31).add().i32(TILE_SHIFT).shr_s().set(inTy0);
+        c.get(0).i32load(SP.CLIP_B).i32(TILE_SHIFT).shr_s().i32(1).sub().set(inTy1);
+      c.end();
 
-    c.get(tx).i32(1).add().tee(tx).get(tx1).le_s().br_if(tlx);
-    c.end();
-    c.get(ty).i32(1).add().tee(ty).get(ty1).le_s().br_if(tly);
+      c.get(ty0).set(ty);
+      const tly = c.loop();
+      c.get(multiTile).if_();
+        c.get(e0Row).set(e0); c.get(e1Row).set(e1); c.get(e2Row).set(e2);
+        c.get(ty).get(inTy0).ge_s().get(ty).get(inTy1).le_s().and().set(rowInClip);
+      c.end();
+      c.get(ty).get(tileCols).mul().get(tx0).add().set(tileIdx);
+      c.get(tx0).set(tx);
+      const tlx = c.loop();
+      c.i32(0).set(fullCover);
+
+      const skipTile = c.block();
+      c.get(multiTile).if_();
+        c.get(e0).get(dMax0).i64add().i64(0).i64lt_s().br_if(skipTile);
+        c.get(e1).get(dMax1).i64add().i64(0).i64lt_s().br_if(skipTile);
+        c.get(e2).get(dMax2).i64add().i64(0).i64lt_s().br_if(skipTile);
+        c.get(rowInClip)
+          .get(tx).get(inTx0).ge_s().and()
+          .get(tx).get(inTx1).le_s().and()
+          .get(e0).get(dMin0).i64add().i64(0).i64ge_s().and()
+          .get(e1).get(dMin1).i64add().i64(0).i64ge_s().and()
+          .get(e2).get(dMin2).i64add().i64(0).i64ge_s().and().set(fullCover);
+      c.end();
+
+      emitAppendTile();
+      c.end(); // skipTile
+
+      c.get(multiTile).if_();
+        c.get(e0).get(stepX0).i64add().set(e0);
+        c.get(e1).get(stepX1).i64add().set(e1);
+        c.get(e2).get(stepX2).i64add().set(e2);
+      c.end();
+      c.get(tileIdx).i32(1).add().set(tileIdx);
+      c.get(tx).i32(1).add().tee(tx).get(tx1).le_s().br_if(tlx);
+      c.end();
+      c.get(multiTile).if_();
+        c.get(e0Row).get(stepY0).i64add().set(e0Row);
+        c.get(e1Row).get(stepY1).i64add().set(e1Row);
+        c.get(e2Row).get(stepY2).i64add().set(e2Row);
+      c.end();
+      c.get(ty).i32(1).add().tee(ty).get(ty1).le_s().br_if(tly);
+      c.end();
     c.end();
 
     // Commit updated arenaPtr and increment TRIS_EMITTED
     c.get(0).i32load(SP.ARENA_PTR_LOC).get(arenaPtr).i32store(0);
     c.get(0).get(0).i32load(SP.TRIS_EMITTED).i32(1).add().i32store(SP.TRIS_EMITTED);
     c.i32(1);
-    return mod.func([T.i32, T.i32, T.i32, T.i32, T.i32], [T.i32], L.types, c, 'emit_tri');
+    return mod.func([T.i32, T.i32, T.i32, T.i32, T.i32, T.i32], [T.i32], L.types, c, 'emit_tri');
   })();
 
   // ---- 3b. Atomic reservation helper for multi-triangle primitives (clipped polygon fans, points, lines):
@@ -658,12 +699,12 @@ export function buildGeometryModule(shared) {
       .get(3).get(triBytes).mul().add().set(needTri);
     c.get(needTri).get(arenaEnd).gt_u().if_(); c.i32(0).return_(); c.end();
 
-    // Compute screen bbox over vertsBase[0..vCount-1]
+    // Compute screen bbox over vertsBase[0..vCount-1] (bufA stride = CLIP_STRIDE = 192B)
     c.i32(0x7fffffff).set(minX); c.i32(-0x7fffffff).set(maxX);
     c.i32(0x7fffffff).set(minY); c.i32(-0x7fffffff).set(maxY);
     c.i32(0).set(i);
     const vlp = c.loop();
-    c.get(1).get(i).i32(OUT_VERT_BYTES).mul().add().set(vp);
+    c.get(1).get(i).i32(CLIP_STRIDE).mul().add().set(vp);
     c.get(4).if_();
       c.get(vp).f32load(0).set(sx);
       c.get(vp).f32load(4).set(sy);
@@ -747,45 +788,26 @@ export function buildGeometryModule(shared) {
       c.get(vertsPtr).get(idxLoc).i32(OUT_VERT_BYTES).mul().add().set(outAddr);
     };
 
-    // Clip code for 3D vertex at `vPtr`:
-    //   bit0: z<0, bit1: z>w, bit2: x<-w, bit3: x>w, bit4: y<-w, bit5: y>w,
-    //   bit6: x<-4w, bit7: x>4w, bit8: y<-4w, bit9: y>4w, bit10: w<=0
-    const clipCode = (vPtr, outCode) => {
-      c.get(vPtr).f32load(0).set(cx);
-      c.get(vPtr).f32load(4).set(cy);
-      c.get(vPtr).f32load(8).set(cz);
-      c.get(vPtr).f32load(12).set(cw);
-      c.get(cz).f32c(0).f32lt();
-      c.get(cz).get(cw).f32gt().i32(1).shl().or();
-      c.get(cx).get(cw).f32neg().f32lt().i32(2).shl().or();
-      c.get(cx).get(cw).f32gt().i32(3).shl().or();
-      c.get(cy).get(cw).f32neg().f32lt().i32(4).shl().or();
-      c.get(cy).get(cw).f32gt().i32(5).shl().or();
-      c.get(cx).get(cw).f32c(-4.0).f32mul().f32lt().i32(6).shl().or();
-      c.get(cx).get(cw).f32c(4.0).f32mul().f32gt().i32(7).shl().or();
-      c.get(cy).get(cw).f32c(-4.0).f32mul().f32lt().i32(8).shl().or();
-      c.get(cy).get(cw).f32c(4.0).f32mul().f32gt().i32(9).shl().or();
-      c.get(cw).f32c(1e-7).f32le().i32(10).shl().or();
-      c.set(outCode);
-    };
-
-    // Submit triangle (v0, v1, v2) with optional 3D clipping; returns -1 on arena full
+    // Submit triangle (v0, v1, v2) using precomputed OV.CLIP & pre-projected OV.SCR!
     const submitTri = (onFull) => {
       c.get(rhw).if_();
-      c.get(0).get(v0).get(v1).get(v2).get(v0).call(fnEmitTri).i32(-1).eq().br_if(onFull);
+      c.get(0).get(v0).get(v1).get(v2).get(v0).i32(1).call(fnEmitTri).i32(-1).eq().br_if(onFull);
       c.else_();
-      clipCode(v0, c0); clipCode(v1, c1); clipCode(v2, c2);
+      // Read precomputed 11-bit clipCode from OV.CLIP (3 integer loads instead of 12 f32loads + 33 compares!)
+      c.get(v0).i32load(OV.CLIP).set(c0);
+      c.get(v1).i32load(OV.CLIP).set(c1);
+      c.get(v2).i32load(OV.CLIP).set(c2);
       // Trivial reject: all 3 outside same frustum plane (bits 0..5) or all w <= 0 (bit 10)
       c.get(c0).get(c1).and().get(c2).and().i32(0x43f).and().eqz().if_();
       // Need clip only if any vertex violates z<0, z>w, |x|>4w, |y|>4w, or w<=0 (bits 0,1,6,7,8,9,10 = 0x7c3)
       c.get(c0).get(c1).or().get(c2).or().i32(0x7c3).and().eqz().if_();
-      // Fast path: 0 clipping!
-      c.get(0).get(v0).get(v1).get(v2).get(v0).call(fnEmitTri).i32(-1).eq().br_if(onFull);
+      // Fast path: 0 clipping, pre-projected OV.SCR!
+      c.get(0).get(v0).get(v1).get(v2).get(v0).i32(1).call(fnEmitTri).i32(-1).eq().br_if(onFull);
       c.else_();
-      // Copy 3 vertices into bufA, clip against the 6 planes (0..5) ping-ponging bufA <-> bufB
-      c.get(bufA).get(v0).i32(OUT_VERT_BYTES).memcopy();
-      c.get(bufA).i32(OUT_VERT_BYTES).add().get(v1).i32(OUT_VERT_BYTES).memcopy();
-      c.get(bufA).i32(OUT_VERT_BYTES * 2).add().get(v2).i32(OUT_VERT_BYTES).memcopy();
+      // Copy 3 vertices (192B CLIP_STRIDE) into bufA, clip against 6 planes ping-ponging bufA <-> bufB
+      c.get(bufA).get(v0).i32(CLIP_STRIDE).memcopy();
+      c.get(bufA).i32(CLIP_STRIDE).add().get(v1).i32(CLIP_STRIDE).memcopy();
+      c.get(bufA).i32(CLIP_STRIDE * 2).add().get(v2).i32(CLIP_STRIDE).memcopy();
       c.i32(3).set(polyN);
       c.get(bufA).get(polyN).get(bufB).i32(0).call(fnClipPlane).set(polyN);
       c.get(bufB).get(polyN).get(bufA).i32(1).call(fnClipPlane).set(polyN);
@@ -799,9 +821,9 @@ export function buildGeometryModule(shared) {
       c.i32(1).set(f);
       const flp = c.loop();
       c.get(0).get(bufA)
-        .get(bufA).get(f).i32(OUT_VERT_BYTES).mul().add()
-        .get(bufA).get(f).i32(1).add().i32(OUT_VERT_BYTES).mul().add()
-        .get(v0).call(fnEmitTri).i32(-1).eq().br_if(onFull);
+        .get(bufA).get(f).i32(CLIP_STRIDE).mul().add()
+        .get(bufA).get(f).i32(1).add().i32(CLIP_STRIDE).mul().add()
+        .get(v0).i32(0).call(fnEmitTri).i32(-1).eq().br_if(onFull);
       c.get(f).i32(1).add().tee(f).get(polyN).i32(1).sub().lt_s().br_if(flp);
       c.end();
       c.end();
@@ -869,10 +891,10 @@ export function buildGeometryModule(shared) {
       c.end();
       c.end();
       c.get(cx).f32c(-1e8).f32gt().if_();
-      // Build 4 corners in bufA[0..3] as RHW coords (temporarily force SP.RHW=1, SP.CULL=1 for emit)
+      // Build 4 corners in bufA[0..3] (stride CLIP_STRIDE) as RHW coords (temporarily force SP.RHW=1, SP.CULL=1 for emit)
       for (let q = 0; q < 4; q++) {
-        const dst = q * OUT_VERT_BYTES;
-        c.get(bufA).i32(dst).add().get(v0).i32(OUT_VERT_BYTES).memcopy();
+        const dst = q * CLIP_STRIDE;
+        c.get(bufA).i32(dst).add().get(v0).i32(CLIP_STRIDE).memcopy();
         c.get(bufA).i32(dst).add().get(cx).get(half); if (q === 0 || q === 3) c.f32sub(); else c.f32add(); c.f32store(0);
         c.get(bufA).i32(dst).add().get(cy).get(half); if (q === 0 || q === 1) c.f32sub(); else c.f32add(); c.f32store(4);
         c.get(bufA).i32(dst).add().get(cz).f32store(8);
@@ -886,8 +908,8 @@ export function buildGeometryModule(shared) {
       c.get(0).i32load(SP.CULL).set(res);
       c.get(0).i32(1).i32store(SP.RHW);
       c.get(0).i32(1).i32store(SP.CULL);
-      c.get(0).get(bufA).get(bufA).i32(OUT_VERT_BYTES).add().get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).call(fnEmitTri).set(c0);
-      c.get(0).get(bufA).get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).call(fnEmitTri).set(c1);
+      c.get(0).get(bufA).get(bufA).i32(CLIP_STRIDE).add().get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(0).call(fnEmitTri).set(c0);
+      c.get(0).get(bufA).get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(CLIP_STRIDE * 3).add().get(bufA).i32(0).call(fnEmitTri).set(c1);
       c.get(0).get(rhw).i32store(SP.RHW);
       c.get(0).get(res).i32store(SP.CULL);
       c.get(c0).i32(-1).eq().get(c1).i32(-1).eq().or().br_if(done);
@@ -901,7 +923,7 @@ export function buildGeometryModule(shared) {
       fetchIdx(() => c.get(p).i32(1).add(), i1);
       c.end();
       vertAddr(i0, v0); vertAddr(i1, v1);
-      // Clip 3D line segment in bufB[0..1] against near plane (z >= 0) and w >= 1e-5 so lines crossing camera clip cleanly!
+      // Clip 3D line segment in bufB[0..1] (stride CLIP_STRIDE) against near plane (z >= 0) and w >= 1e-5!
       const lerpVert = (dstOff, srcOff, tLoc) => {
         c.i32(0).set(kL);
         const ilp = c.loop();
@@ -911,43 +933,40 @@ export function buildGeometryModule(shared) {
           .get(bufB).i32(dstOff).add().get(kL).add().v128load(0).f32x4sub();
         c.get(tLoc).f32x4splat().f32x4mul().f32x4add();
         c.v128store(0);
-        c.get(kL).i32(16).add().tee(kL).i32(OUT_VERT_BYTES).lt_s().br_if(ilp);
+        c.get(kL).i32(16).add().tee(kL).i32(CLIP_STRIDE).lt_s().br_if(ilp);
         c.end();
       };
-      c.get(bufB).get(v0).i32(OUT_VERT_BYTES).memcopy();
-      c.get(bufB).i32(OUT_VERT_BYTES).add().get(v1).i32(OUT_VERT_BYTES).memcopy();
+      c.get(bufB).get(v0).i32(CLIP_STRIDE).memcopy();
+      c.get(bufB).i32(CLIP_STRIDE).add().get(v1).i32(CLIP_STRIDE).memcopy();
       c.i32(1).set(res); // res = lineVisible
       c.get(rhw).eqz().if_();
-        // 1) Clip against near plane z >= 0
         c.get(bufB).f32load(8).set(z0L);
-        c.get(bufB).i32(OUT_VERT_BYTES).add().f32load(8).set(z1L);
+        c.get(bufB).i32(CLIP_STRIDE).add().f32load(8).set(z1L);
         c.get(z0L).f32c(0.0).f32lt().get(z1L).f32c(0.0).f32lt().and().if_();
           c.i32(0).set(res);
         c.else_(); c.get(z0L).f32c(0.0).f32lt().if_();
           c.get(z0L).get(z0L).get(z1L).f32sub().f32div().set(tL);
-          lerpVert(0, OUT_VERT_BYTES, tL);
+          lerpVert(0, CLIP_STRIDE, tL);
         c.else_(); c.get(z1L).f32c(0.0).f32lt().if_();
           c.get(z1L).get(z1L).get(z0L).f32sub().f32div().set(tL);
-          lerpVert(OUT_VERT_BYTES, 0, tL);
+          lerpVert(CLIP_STRIDE, 0, tL);
         c.end().end().end();
-        // 2) Clip against w >= 1e-5 if still visible
         c.get(res).if_();
           c.get(bufB).f32load(12).set(z0L);
-          c.get(bufB).i32(OUT_VERT_BYTES).add().f32load(12).set(z1L);
+          c.get(bufB).i32(CLIP_STRIDE).add().f32load(12).set(z1L);
           c.get(z0L).f32c(1e-5).f32lt().get(z1L).f32c(1e-5).f32lt().and().if_();
             c.i32(0).set(res);
           c.else_(); c.get(z0L).f32c(1e-5).f32lt().if_();
             c.f32c(1e-5).get(z0L).f32sub().get(z1L).get(z0L).f32sub().f32div().set(tL);
-            lerpVert(0, OUT_VERT_BYTES, tL);
+            lerpVert(0, CLIP_STRIDE, tL);
           c.else_(); c.get(z1L).f32c(1e-5).f32lt().if_();
             c.f32c(1e-5).get(z1L).f32sub().get(z0L).get(z1L).f32sub().f32div().set(tL);
-            lerpVert(OUT_VERT_BYTES, 0, tL);
+            lerpVert(CLIP_STRIDE, 0, tL);
           c.end().end().end();
         c.end();
       c.end();
-      // Project both clipped endpoints from bufB[0..1] into bufA[0..1], expand perpendicular by +-0.5 px into bufA[0..3]
       const projLineEnd = (srcOff, dstOff) => {
-        c.get(bufA).i32(dstOff).add().get(bufB).i32(srcOff).add().i32(OUT_VERT_BYTES).memcopy();
+        c.get(bufA).i32(dstOff).add().get(bufB).i32(srcOff).add().i32(CLIP_STRIDE).memcopy();
         c.get(rhw).eqz().if_();
         c.get(bufB).i32(srcOff).add().f32load(12).set(cw);
         c.f32c(1.0).get(cw).f32c(1e-7).f32max().f32div().set(cw);
@@ -959,30 +978,28 @@ export function buildGeometryModule(shared) {
       };
       c.get(res).if_();
       projLineEnd(0, 0);
-      projLineEnd(OUT_VERT_BYTES, OUT_VERT_BYTES);
-      c.get(bufA).i32(OUT_VERT_BYTES).add().f32load(0).get(bufA).f32load(0).f32sub().set(dx);
-      c.get(bufA).i32(OUT_VERT_BYTES).add().f32load(4).get(bufA).f32load(4).f32sub().set(dy);
+      projLineEnd(CLIP_STRIDE, CLIP_STRIDE);
+      c.get(bufA).i32(CLIP_STRIDE).add().f32load(0).get(bufA).f32load(0).f32sub().set(dx);
+      c.get(bufA).i32(CLIP_STRIDE).add().f32load(4).get(bufA).f32load(4).f32sub().set(dy);
       c.get(dx).get(dx).f32mul().get(dy).get(dy).f32mul().f32add().f32sqrt().set(len);
       c.get(len).f32c(1e-5).f32gt().if_();
-      // Normal = (-dy/len * 0.5, dx/len * 0.5)
       c.get(dy).f32neg().get(len).f32div().f32c(0.5).f32mul().set(cx);
       c.get(dx).get(len).f32div().f32c(0.5).f32mul().set(cy);
-      // Copy v1 -> slot2 (+n), v0 -> slot3 (+n), shift slot0/slot1 by (-n)
-      c.get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).i32(OUT_VERT_BYTES).add().i32(OUT_VERT_BYTES).memcopy();
-      c.get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).i32(OUT_VERT_BYTES).memcopy();
+      c.get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(CLIP_STRIDE).add().i32(CLIP_STRIDE).memcopy();
+      c.get(bufA).i32(CLIP_STRIDE * 3).add().get(bufA).i32(CLIP_STRIDE).memcopy();
       c.get(bufA).get(bufA).f32load(0).get(cx).f32sub().f32store(0);
       c.get(bufA).get(bufA).f32load(4).get(cy).f32sub().f32store(4);
-      c.get(bufA).i32(OUT_VERT_BYTES).add().get(bufA).i32(OUT_VERT_BYTES).add().f32load(0).get(cx).f32sub().f32store(0);
-      c.get(bufA).i32(OUT_VERT_BYTES).add().get(bufA).i32(OUT_VERT_BYTES).add().f32load(4).get(cy).f32sub().f32store(4);
-      c.get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).i32(OUT_VERT_BYTES * 2).add().f32load(0).get(cx).f32add().f32store(0);
-      c.get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).i32(OUT_VERT_BYTES * 2).add().f32load(4).get(cy).f32add().f32store(4);
-      c.get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).i32(OUT_VERT_BYTES * 3).add().f32load(0).get(cx).f32add().f32store(0);
-      c.get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).i32(OUT_VERT_BYTES * 3).add().f32load(4).get(cy).f32add().f32store(4);
+      c.get(bufA).i32(CLIP_STRIDE).add().get(bufA).i32(CLIP_STRIDE).add().f32load(0).get(cx).f32sub().f32store(0);
+      c.get(bufA).i32(CLIP_STRIDE).add().get(bufA).i32(CLIP_STRIDE).add().f32load(4).get(cy).f32sub().f32store(4);
+      c.get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(CLIP_STRIDE * 2).add().f32load(0).get(cx).f32add().f32store(0);
+      c.get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(CLIP_STRIDE * 2).add().f32load(4).get(cy).f32add().f32store(4);
+      c.get(bufA).i32(CLIP_STRIDE * 3).add().get(bufA).i32(CLIP_STRIDE * 3).add().f32load(0).get(cx).f32add().f32store(0);
+      c.get(bufA).i32(CLIP_STRIDE * 3).add().get(bufA).i32(CLIP_STRIDE * 3).add().f32load(4).get(cy).f32add().f32store(4);
       c.get(0).get(bufA).i32(4).i32(2).i32(1).call(fnReserveMulti).eqz().br_if(done);
       c.get(0).i32load(SP.CULL).set(res);
       c.get(0).i32(1).i32store(SP.RHW); c.get(0).i32(1).i32store(SP.CULL);
-      c.get(0).get(bufA).get(bufA).i32(OUT_VERT_BYTES).add().get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).call(fnEmitTri).set(c0);
-      c.get(0).get(bufA).get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).call(fnEmitTri).set(c1);
+      c.get(0).get(bufA).get(bufA).i32(CLIP_STRIDE).add().get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(0).call(fnEmitTri).set(c0);
+      c.get(0).get(bufA).get(bufA).i32(CLIP_STRIDE * 2).add().get(bufA).i32(CLIP_STRIDE * 3).add().get(bufA).i32(0).call(fnEmitTri).set(c1);
       c.get(0).get(rhw).i32store(SP.RHW); c.get(0).get(res).i32store(SP.CULL);
       c.get(c0).i32(-1).eq().get(c1).i32(-1).eq().or().br_if(done);
       c.end();
