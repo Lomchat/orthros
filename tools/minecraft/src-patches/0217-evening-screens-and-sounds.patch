@@ -1,0 +1,1423 @@
+diff --git a/src/basicSounds.ts b/src/basicSounds.ts
+index 99df76d..6420915 100644
+--- a/src/basicSounds.ts
++++ b/src/basicSounds.ts
+@@ -21,6 +21,9 @@ interface ActiveSound {
+   url?: string
+   extraGain: number
+   stop: () => void
++  /** held where it is (the game paused), and taken up there again */
++  pause?: () => void
++  resume?: () => void
+ }
+ const activeSounds: ActiveSound[] = []
+ window.activeSounds = activeSounds
+@@ -151,14 +154,37 @@ async function playSound (url, soundVolume = 1, loop = false, tag: SoundTag = {}
+   }
+ 
+   const gainNode = audioContext.createGain()
+-  const source = audioContext.createBufferSource()
+-  source.buffer = soundBuffer
+-  source.loop = loop
+-  source.playbackRate.value = Math.min(Math.max(pitch, 0.5), 2)
+-  source.connect(gainNode)
+   gainNode.connect(audioContext.destination)
+   gainNode.gain.value = volume
+-  source.start(0)
++  const rate = Math.min(Math.max(pitch, 0.5), 2)
++
++  const callbacks = [] as Array<() => void>
++  const finished = () => {
++    // Remove from active sounds when finished
++    removeActive(entry)
++
++    for (const callback of callbacks) {
++      callback()
++    }
++    callbacks.length = 0
++  }
++
++  // (a buffer source plays once: a pause ends it, a resume starts another where it was)
++  let source: AudioBufferSourceNode
++  let startedAt = 0
++  let played = 0
++  let paused = false
++  const start = () => {
++    source = audioContext.createBufferSource()
++    source.buffer = soundBuffer
++    source.loop = loop
++    source.playbackRate.value = rate
++    source.connect(gainNode)
++    source.onended = finished
++    source.start(0, loop ? played % soundBuffer.duration : played)
++    startedAt = audioContext.currentTime
++  }
++  start()
+ 
+   // Add to active sounds
+   const entry: ActiveSound = {
+@@ -168,6 +194,7 @@ async function playSound (url, soundVolume = 1, loop = false, tag: SoundTag = {}
+     url,
+     extraGain: 1,
+     stop () {
++      if (paused) return finished()
+       try {
+         source.stop()
+       } catch (err) {
+@@ -175,20 +202,22 @@ async function playSound (url, soundVolume = 1, loop = false, tag: SoundTag = {}
+       }
+       removeActive(entry)
+     },
++    pause () {
++      if (paused) return
++      paused = true
++      played += Math.max(0, audioContext.currentTime - startedAt) * rate
++      source.onended = null
++      source.stop()
++    },
++    resume () {
++      if (!paused) return
++      paused = false
++      if (!loop && played >= soundBuffer.duration) finished()
++      else start()
++    },
+   }
+   activeSounds.push(entry)
+ 
+-  const callbacks = [] as Array<() => void>
+-  source.onended = () => {
+-    // Remove from active sounds when finished
+-    removeActive(entry)
+-
+-    for (const callback of callbacks) {
+-      callback()
+-    }
+-    callbacks.length = 0
+-  }
+-
+   return {
+     onEnded (callback: () => void) {
+       callbacks.push(callback)
+@@ -197,6 +226,18 @@ async function playSound (url, soundVolume = 1, loop = false, tag: SoundTag = {}
+     gainNode,
+   }
+ }
++
++/**
++ * SoundManager.pauseAllExcept(MUSIC, UI) and SoundManager.resume for the sounds of this module (soundPause.ts): all but
++ * the music and the interface's held where they are
++ */
++export function pauseSoundsExceptMusicAndUi (paused: boolean) {
++  for (const entry of [...activeSounds]) {
++    if (entry.tag.category === 'music' || entry.tag.category === 'ui') continue
++    if (paused) entry.pause?.()
++    else entry.resume?.()
++  }
++}
+ // (the page's buttons: the game's interface sounds, under the UI slider)
+ window.playSound = async (url, soundVolume = 1, loop = false, tag?: SoundTag) => playSound(url, soundVolume, loop, tag ?? { category: 'ui' })
+ 
+diff --git a/src/mineflayer/blockUsePrediction.ts b/src/mineflayer/blockUsePrediction.ts
+index 50543cf..1df3054 100644
+--- a/src/mineflayer/blockUsePrediction.ts
++++ b/src/mineflayer/blockUsePrediction.ts
+@@ -386,6 +386,12 @@ export function predictedBlockUseItemOn (bot: Bot, block: CursorBlock, item: Ite
+   if (!loaded() || onSquid()) return undefined
+   const props = block.getProperties() as Record<string, unknown>
+   const pos = block.position
++  // (BeehiveBlock's use on a full hive: honey bottled — the sound its player's own —, or sheared: its player's own
++  // before 26.1, the server's to all from it)
++  if ((block.name === 'beehive' || block.name === 'bee_nest') && Number(props.honey_level) === 5) {
++    const sound = item?.name === 'glass_bottle' ? 'item.bottle.fill' : item?.name === 'shears' && bot.registry.version['<']('26.1') ? 'block.beehive.shear' : undefined
++    if (sound) return { result: 'success', apply: () => playSound(bot, sound, bot.entity.position.clone(), 1, 1) }
++  }
+   if (inBlockTag(bot, 'campfires', block) && props.lit === true && inItemTag(bot, 'douses_campfires', item)) {
+     return {
+       result: 'success',
+diff --git a/src/mineflayer/ownUseSounds.ts b/src/mineflayer/ownUseSounds.ts
+new file mode 100644
+index 0000000..ade7d40
+--- /dev/null
++++ b/src/mineflayer/ownUseSounds.ts
+@@ -0,0 +1,50 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import type { Item } from 'prismarine-item'
++import type { SoundCategory } from '../sounds/soundMixer'
++import { itemHasTag } from './blockPredicate'
++
++/**
++ * (Orthros) The sounds of a player's own use of an item on an entity, played by its client alone, as the game's
++ * (26.3 and 26.4 alike: player.playSound and level.playSound(player, …) leave that player out of what the server sends):
++ * a cow's or a goat's milking (AbstractCow, Goat.mobInteract), a creeper lit (Creeper.mobInteract), an item given to an
++ * allay or taken back, an allay duplicated (Allay.mobInteract). A block's and a bucket's are blockUsePrediction.ts',
++ * a bottle's and a bundle's beside their use. A mooshroom's bowl, a fish's bucket and the shears on a mob are the
++ * server's, to all.
++ */
++
++export interface OwnSound {
++  sound: string
++  /** where: the entity, or the player (Player.playSound) */
++  at: 'entity' | 'player'
++  volume: number
++  pitch: number
++  category: SoundCategory
++}
++
++/** The sound of a use that the client predicted to act (predictEntityUse: success or consume), if it has one of its own */
++export function ownEntityUseSound (bot: Bot, entity: Entity, item: Item | null, hand: 0 | 1): OwnSound | undefined {
++  const name = entity.name ?? ''
++  const itemName = item?.name ?? ''
++  const keys: string[] = (bot.registry as any)?.entitiesByName?.[name]?.metadataKeys ?? []
++  const meta = (key: string) => (keys.includes(key) ? (entity.metadata as any)?.[keys.indexOf(key)] : undefined)
++  if (itemName === 'bucket' && /^(cow|mooshroom|goat)$/.test(name) && meta('baby') !== true) {
++    const sound = name === 'goat'
++      ? (meta('is_screaming_goat') === true ? 'entity.goat.screaming.milk' : 'entity.goat.milk')
++      : 'entity.cow.milk'
++    return { sound, at: 'player', volume: 1, pitch: 1, category: 'player' }
++  }
++  if (name === 'creeper' && item && (itemHasTag(bot, 'creeper_igniters', item) ?? /^(flint_and_steel|fire_charge)$/.test(itemName))) {
++    return { sound: itemName === 'fire_charge' ? 'item.firecharge.use' : 'item.flintandsteel.use', at: 'entity', volume: 1, pitch: Math.random() * 0.4 + 0.8, category: 'hostile' }
++  }
++  if (name === 'allay') {
++    // (a lead ties it and a named tag names it before its own use: Mob.interact)
++    if (itemName === 'lead' || (itemName === 'name_tag' && (item as any)?.customName)) return undefined
++    const held = (entity.equipment as Array<Item | null | undefined> | undefined)?.[0]
++    const allay = (sound: string): OwnSound => ({ sound, at: 'entity', volume: 2, pitch: 1, category: 'neutral' })
++    if (itemName === 'amethyst_shard' && meta('dancing') === true && meta('can_duplicate') !== false) return allay('block.amethyst_block.chime')
++    if (!held && item) return allay('entity.allay.item_given')
++    if (held && !item && hand === 0) return allay('entity.allay.item_taken')
++  }
++  return undefined
++}
+diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
+index 24b5a91..c2b0d86 100644
+--- a/src/mineflayer/useItemHands.ts
++++ b/src/mineflayer/useItemHands.ts
+@@ -11,6 +11,7 @@ import type {} from 'mineflayer-mouse'
+ import { gameMasterUse } from './gameMasterUse'
+ import { canEatFood } from './useHungerGate'
+ import { interactWithEntity } from './entityInteract'
++import { ownEntityUseSound } from './ownUseSounds'
+ import { entityBoundingBox } from './entityBoxes'
+ import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
+ import { axisOf, FACES, isReplaceable, placementEffects, type Dir } from './placementPrediction'
+@@ -571,6 +572,8 @@ function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: Curs
+   } else {
+     bot.activateItem(offhand)
+     bucket?.apply?.()
++    // (BottleItem.use: a bottle filled from water, level.playSound(player, …) — the server leaves its player out)
++    if (item.name === 'glass_bottle' && use.result === 'success') bot.emit('soundEffectHeard' as any, 'item.bottle.fill', bot.entity.position.clone(), 1, 1, 'neutral')
+     if (use.result === 'consume' || use.result === 'success') {
+       // (an instant use: started and ended for the screens — a book's editor — and the hand's pose, nothing held)
+       bot.emit('startUsingItem', item, handSlot(bot, hand), offhand, 0)
+@@ -599,6 +602,9 @@ export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
+       const cooling = !!item && since26_4(bot) && onCooldown(bot, item, mouse.tick)
+       const result = spectator || cooling ? 'pass' : predictEntityUse(bot, target.entity, item)
+       if (result === 'success' || result === 'consume') {
++        // (the sounds its client alone plays: milking, a creeper lit, an allay's item — ownUseSounds.ts)
++        const own = ownEntityUseSound(bot, target.entity, item, hand)
++        if (own) bot.emit('soundEffectHeard' as any, own.sound, (own.at === 'entity' ? target.entity : bot.entity).position.clone(), own.volume, own.pitch, own.category)
+         if (result === 'success') {
+           // (26.4's Sheep and Wolf.mobInteract: level.playSound(player, …), which the server sends to the others only; what
+           // a version before plays is left as it was)
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 4a43143..9a4a88a 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -18,6 +18,8 @@ import { getVersionAutoSelect } from './versionAutoSelect'
+ import { exportData, importData } from './core/importExport'
+ import { ActionRow, ChoicePicker, OptionRow, Segmented, SettingRow, SettingsViewContext, Switch } from './react/settings/SettingsControls'
+ import { gameLanguageName, gameText } from './gameLanguage'
++import { formatText, translateUi } from './uiLanguage'
++import { serverViewLimit } from './utils'
+ import { chooseGameLanguage } from './gameLanguageChoice'
+ import { audioOutputs, canChooseAudioOutput } from './sounds/soundMixer'
+ import { maxGuiScale } from './scaleInterface'
+@@ -103,7 +105,13 @@ const RenderDistanceRow = () => {
+   const sp = singleplayer || !gameLoaded
+   // vanilla's 2 to 32: no more is drawn than the server sends (utils.ts getEffectiveRenderDistance); the in-browser single player
+   // generates what it sends, up to 16 (SQUID_MAX_RENDER_DISTANCE)
+-  return <OptionRow item={{ option: 'renderDistance', text: 'Render Distance', tooltip: 'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.', unit: '', min: 2, max: sp ? 16 : 32 }} />
++  // (a server that sends less than asked — a private world's too — said on the row: the game draws no further either)
++  useSnapshot(options)
++  const limit = serverViewLimit()
++  const about = 'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.'
++  const tooltip = limit === undefined ? about : formatText(translateUi('This server sends %s chunks at most: nothing further is drawn.'), [limit])
++  const valueText = limit === undefined ? undefined : (v: number) => formatText(translateUi('%s (server: %s)'), [v, limit])
++  return <OptionRow item={{ option: 'renderDistance', text: 'Render Distance', tooltip, valueText, unit: '', min: 2, max: sp ? 16 : 32 }} />
+ }
+ 
+ // (Orthros) the game's "Resource Packs..." (OptionsScreen: the pack screen, PackSelectionScreen — react/ResourcePacksScreen.tsx;
+diff --git a/src/react/KeybindingsScreen.module.css b/src/react/KeybindingsScreen.module.css
+index d5f9979..354e7a7 100644
+--- a/src/react/KeybindingsScreen.module.css
++++ b/src/react/KeybindingsScreen.module.css
+@@ -1,17 +1,10 @@
+ .container {
+-    overflow-x: auto;
+     width: 100%;
+     display: flex;
+     flex-direction: column;
+     gap: 10px;
+ }
+ 
+-@media (max-width: 590px) {
+-    .container {
+-        width: 90vw;
+-    }
+-}
+-
+ .group {
+     display: flex;
+     flex-direction: column;
+@@ -240,7 +233,7 @@
+   border: 1px solid var(--settings-accent, #6cc349);
+ }
+ 
+-/* (Orthros) a key another action has too: [ key ] in red (KeyBindsList.KeyEntry); the key being chosen: > key < in yellow */
++/* (Orthros) a key another action has too: [ key ], its brackets yellow (KeyBindsList.KeyEntry); the key being chosen: > key < */
+ .conflict,
+ .selected {
+   overflow: hidden;
+@@ -248,7 +241,7 @@
+ }
+ 
+ .conflictText {
+-  color: #ff5555;
++  color: #ffff55;
+ }
+ 
+ .conflictKey {
+@@ -279,7 +272,7 @@
+   padding: 0 2px;
+ }
+ 
+-/* Reset Keys (and Done on the screen of its own) below the list, always in view */
++/* Reset Keys below the list (inside the settings screen), always in view */
+ .footer {
+   position: sticky;
+   bottom: 0;
+diff --git a/src/react/KeybindingsScreen.tsx b/src/react/KeybindingsScreen.tsx
+index a27c7f7..01ce535 100644
+--- a/src/react/KeybindingsScreen.tsx
++++ b/src/react/KeybindingsScreen.tsx
+@@ -7,18 +7,24 @@ import { hideModal, miscUiState } from '../globalState'
+ import { gameLocale, gameText } from '../gameLanguage'
+ import { keyboardLayoutReady } from '../keybindNames'
+ import { CATEGORY_ENGLISH, KeyCategory, keyConflicts, mappingOfCommand, sameKeys, sortMappings, VanillaKeyMapping } from '../keyMappings'
++import { useUiLanguage } from '../uiLanguage'
++import { useAppScale } from '../scaleInterface'
+ import PixelartIcon, { pixelartIcons } from './PixelartIcon'
+ import KeybindingsCustom, { CustomCommandsMap } from './KeybindingsCustom'
+ import { BindingActionsContext } from './KeybindingsScreenProvider'
+ import Button from './Button'
+ import FlatButton from './ui/FlatButton'
+-import Screen from './Screen'
++import { CentredLine, FOOTER, GuiList, HEADER, WidgetText } from './guiList'
++import { fill, GuiLine, useScreenSize } from './guiDraw'
++import { textWidth } from './guiText'
+ import Keybinding from './Keybinding'
+ import { bindingNameNow } from './parseKeybindingName'
+ import { voiceChatStatus } from './VoiceMicrophone'
+ import styles from './KeybindingsScreen.module.css'
+ 
+-// (Orthros) the game's Key Binds screen (KeyBindsScreen, KeyBindsList): its key mappings (keyMappings.ts) by category in
++// (Orthros) the game's Key Binds screen (KeyBindsScreen, KeyBindsList), laid out as the game's (its own screen: a list
++// between a header and a footer, rows of 20 pixels, 340 wide — the action's name, its key on a button 75 wide, Reset on
++// one 50 wide — and Reset Keys, Done under it; inside the client's settings screen, that screen's rows): its key mappings (keyMappings.ts) by category in
+ // the game's order, named in the player's language; one key each, the mouse's buttons too — a click on the key, then the
+ // key or the mouse button to bind, Escape for none —; a key bound twice in red on both rows, the other actions in its
+ // tooltip; Reset per row and Reset Keys. The client's own actions follow, in a section of their own; its gamepad column
+@@ -304,7 +310,6 @@ export default ({
+     return words.every(word => text.includes(word))
+   }
+ 
+-  const ResetButton = embedded ? FlatButton : Button
+   const shown = rows.filter(rowMatches)
+   const sections: Array<[KeyCategory | 'client', Row[]]> = []
+   for (const row of shown) {
+@@ -313,84 +318,166 @@ export default ({
+     else sections.push([row.category, [row]])
+   }
+ 
++  const context = {
++    isPS,
++    userConfig,
++    setUserConfig,
++    handleClick,
++    conflicts,
++    selected,
++    embedded
++  }
++  const reset = (row: Row) => resetBinding(row.group, row.action, 'keyboard')
++  const gamepadButton = (row: Row) => <ButtonWithMatchesAlert
++    group={row.group}
++    action={row.action}
++    index={0}
++    inputType="gamepad"
++    keys={row.defaultKeys}
++    gamepad={commands[row.group]?.[row.action]?.gamepad}
++  />
++  const custom = <KeybindingsCustom
++    customCommands={customCommands}
++    updateCurrBind={() => { }}
++    resetBinding={resetBinding}
++  />
++
++  if (!embedded) {
++    return <Context.Provider value={context}>
++      <GameScreen
++        overlay={selected?.type === 'gamepad' && <AwaitingInputOverlay isGamepad />}
++        sections={sections}
++        gamepadShown={gamepadShown}
++        conflicts={conflicts}
++        onReset={reset}
++        onResetAll={resetAll}
++        allDefault={rows.every(row => row.isDefault)}
++        gamepadButton={gamepadButton}
++      >
++        {custom}
++      </GameScreen>
++    </Context.Provider>
++  }
++
+   const groups = sections.map(([category, sectionRows]) => <div key={`group-${category}`} className={styles.group} data-category={category}>
+     <div className={styles['group-category']}>{categoryLabel(category)}</div>
+     {sectionRows.map(row => <div key={`action-${row.command}`} className={`${styles.actionBinds} ${gamepadShown ? styles.withGamepad : ''}`} data-command={row.command}>
+       <div className={styles.actionName} title={row.label}>{row.label}</div>
+       <KeyButton row={row} />
+-      <ResetButton
++      <FlatButton
+         className={styles.reset}
+         data-reset
+         disabled={row.isDefault}
+-        onClick={() => resetBinding(row.group, row.action, 'keyboard')}
++        onClick={() => reset(row)}
+       >{gameText('controls.reset', 'Reset')}
+-      </ResetButton>
+-      {gamepadShown && <ButtonWithMatchesAlert
+-        group={row.group}
+-        action={row.action}
+-        index={0}
+-        inputType="gamepad"
+-        keys={row.defaultKeys}
+-        gamepad={commands[row.group]?.[row.action]?.gamepad}
+-      />}
++      </FlatButton>
++      {gamepadShown && gamepadButton(row)}
+     </div>)}
+   </div>)
+ 
+-  const context = {
+-    isPS,
+-    userConfig,
+-    setUserConfig,
+-    handleClick,
+-    conflicts,
+-    selected,
+-    embedded
+-  }
+-
+-  const resetAllButton = <ResetButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</ResetButton>
++  return <Context.Provider value={context}>
++    {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
++    <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
++      {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
++      {words.length === 0 && custom}
++      <div className={styles.footer}>
++        <FlatButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</FlatButton>
++      </div>
++    </div>
++  </Context.Provider>
++}
+ 
+-  if (embedded) {
+-    return <Context.Provider value={context}>
+-      {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
+-      <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
+-        {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
+-        {words.length === 0 && <KeybindingsCustom
+-          customCommands={customCommands}
+-          updateCurrBind={() => { }}
+-          resetBinding={resetBinding}
+-        />}
+-        <div className={styles.footer}>{resetAllButton}</div>
++/**
++ * The screen of its own, as the game's (KeyBindsScreen: OptionsSubScreen's header and footer; KeyBindsList: its entries
++ * 20 pixels high from 2 under the header, a row 340 wide; KeyEntry: Reset 50 wide ending 2 pixels inside the row, the key
++ * 75 wide 5 before it, a yellow mark 6 before a key another action has; CategoryEntry: its name centred, bold and
++ * underlined).
++ */
++const GameScreen = ({ sections, gamepadShown, conflicts, onReset, onResetAll, allDefault, gamepadButton, overlay, children }: {
++  sections: Array<[KeyCategory | 'client', Row[]]>
++  gamepadShown: boolean
++  conflicts: Map<string, string[]>
++  onReset: (row: Row) => void
++  onResetAll: () => void
++  allDefault: boolean
++  gamepadButton: (row: Row) => React.ReactNode
++  /** over the screen (inside it: the screen's own layer would cover it) */
++  overlay: React.ReactNode
++  children: React.ReactNode
++}) => {
++  useUiLanguage()
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  const rowWidth = Math.min(340, width - 16)
++  const rowLeft = Math.trunc(width / 2) - Math.trunc(rowWidth / 2)
++  const gamepadX = rowLeft + rowWidth - 2 - 60
++  const resetX = (gamepadShown ? gamepadX - 5 : rowLeft + rowWidth - 2) - 50
++  const keyX = resetX - 5 - 75
++  const footerY = height - FOOTER + Math.trunc((FOOTER - 20) / 2)
++  const title = gameText('controls.keybinds.title', 'Key Binds')
++
++  let top = 2
++  const list: React.ReactNode[] = []
++  for (const [category, rows] of sections) {
++    // (CategoryEntry: bold and underlined, its widget's 4 pixels of padding above the text)
++    const heading = [{ text: categoryLabel(category), bold: true, underlined: true }]
++    list.push(
++      <div key={`group-${category}`} data-category={category}>
++        <GuiLine parts={heading} x={Math.trunc(width / 2) - Math.trunc(textWidth(heading) / 2)} y={top + 5} />
+       </div>
+-    </Context.Provider>
++    )
++    top += 20
++    for (const row of rows) {
++      list.push(
++        <div key={`action-${row.command}`} data-command={row.command}>
++          <GuiLine parts={[{ text: row.label }]} x={rowLeft + 2} y={top + 6} style={{ maxWidth: keyX - rowLeft - 10, overflow: 'hidden' }} />
++          {conflicts.has(row.command) && fill(keyX - 6, top + 1, keyX - 3, top + 18, '#ffff00')}
++          <div className='mc-options-widget' style={{ left: keyX, top, width: 75 }}>
++            <KeyButton row={row} width={75} />
++          </div>
++          <div className='mc-options-widget' style={{ left: resetX, top, width: 50 }}>
++            <Button noTranslate style={{ width: 50 }} data-reset disabled={row.isDefault} onClick={() => onReset(row)}>
++              <WidgetText value={gameText('controls.reset', 'Reset')} width={50} />
++            </Button>
++          </div>
++          {gamepadShown && <div className='mc-options-widget' style={{ left: gamepadX, top, width: 60 }}>
++            {gamepadButton(row)}
++          </div>}
++        </div>
++      )
++      top += 20
++    }
+   }
+ 
+-  return <Context.Provider value={context}>
+-    <Screen title={gameText('controls.keybinds.title', 'Key Binds')} backdrop>
+-      {selected?.type === 'gamepad' && <AwaitingInputOverlay isGamepad />}
+-      <div
+-        className={styles.container}
+-        ref={containerRef}
+-      >
+-        {groups}
+-
+-        <KeybindingsCustom
+-          customCommands={customCommands}
+-          updateCurrBind={() => { }}
+-          resetBinding={resetBinding}
+-        />
+-        <div className={styles.footer}>
+-          {resetAllButton}
+-          <Button onClick={() => { hideModal() }}>{gameText('gui.done', 'Done')}</Button>
+-        </div>
++  return <>
++    <div className='backdrop' />
++    <div className='mc-options-screen' data-keybindings-screen data-narration-title={title}>
++      <CentredLine value={title} width={width} y={Math.trunc((HEADER - 9) / 2)} />
++      <GuiList width={width} height={height} rowStep={10} barX={Math.min(rowLeft + rowWidth + 6 + 2, width - 6)}>
++        <div style={{ position: 'relative', height: top }}>{list}</div>
++        <div style={{ width: rowWidth, marginLeft: rowLeft }}>{children}</div>
++      </GuiList>
++      {/* (KeyBindsScreen.addFooter: Reset Keys, Done, 150 wide, 8 apart) */}
++      <div className='mc-options-widget' style={{ left: Math.trunc(width / 2) - 154, top: footerY, width: 150 }}>
++        <Button noTranslate style={{ width: 150 }} disabled={allDefault} onClick={onResetAll} data-reset-all>
++          <WidgetText value={gameText('controls.resetAll', 'Reset Keys')} width={150} />
++        </Button>
+       </div>
+-    </Screen>
+-  </Context.Provider>
++      <div className='mc-options-widget' style={{ left: Math.trunc(width / 2) + 4, top: footerY, width: 150 }}>
++        <Button noTranslate style={{ width: 150 }} onClick={() => { hideModal() }}>
++          <WidgetText value={gameText('gui.done', 'Done')} width={150} />
++        </Button>
++      </div>
++      {overlay}
++    </div>
++  </>
+ }
+ 
+ /**
+  * A row's key as the game shows it (KeyBindsList.KeyEntry): its name, `[ name ]` in red when another action has it too
+  * (the tooltip names them), `> name <` in yellow while the key to bind is awaited.
+  */
+-const KeyButton = ({ row }: { row: Row }) => {
++const KeyButton = ({ row, width }: { row: Row, width?: number }) => {
+   const { handleClick, conflicts, selected, embedded } = useContext(Context)
+   const Component = embedded ? FlatButton : Button
+   const names = row.keys.map(key => bindingNameNow(key, gameText)).filter(Boolean)
+@@ -398,18 +485,18 @@ const KeyButton = ({ row }: { row: Row }) => {
+   const others = conflicts.get(row.command)
+   const isSelected = selected?.type === 'keyboard' && selected.group === row.group && selected.action === row.action
+   const title = others?.length ? gameText('controls.keybinds.duplicateKeybinds', 'This key is also used for:\n%s').replace('%s', others.join(', ')) : undefined
+-  return <div className={styles['warning-container']}>
+-    <Component
+-      className={`${styles.button} ${others?.length ? styles.conflict : ''} ${isSelected ? styles.selected : ''}`}
+-      title={title}
+-      data-key-button={others?.length ? 'conflict' : isSelected ? 'selected' : ''}
+-      onClick={() => handleClick(row.group, row.action, 0, 'keyboard')}
+-    >
+-      {isSelected
+-        ? <span className={styles.selectedText}>&gt; <u>{name}</u> &lt;</span>
+-        : others?.length ? <span className={styles.conflictText}>[ <span className={styles.conflictKey}>{name}</span> ]</span> : name}
+-    </Component>
+-  </div>
++  const content = isSelected
++    ? <span className={styles.selectedText}>&gt; <u>{name}</u> &lt;</span>
++    : others?.length ? <span className={styles.conflictText}>[ <span className={styles.conflictKey}>{name}</span> ]</span> : name
++  const plain = isSelected ? `> ${name} <` : others?.length ? `[ ${name} ]` : name
++  const button = <Component
++    {...width ? { noTranslate: true, style: { width } } : { className: `${styles.button} ${others?.length ? styles.conflict : ''} ${isSelected ? styles.selected : ''}` }}
++    title={title}
++    data-key-button={others?.length ? 'conflict' : isSelected ? 'selected' : ''}
++    onClick={() => handleClick(row.group, row.action, 0, 'keyboard')}
++  >{width ? <WidgetText value={plain} width={width}>{content}</WidgetText> : content}
++  </Component>
++  return width ? button : <div className={styles['warning-container']}>{button}</div>
+ }
+ 
+ /** a custom command's key at its index, or a row's gamepad button: the client's own columns */
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index e39a55a..7030289 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -8,14 +8,8 @@
+ // (options-<page>): Done and Escape go back to the screen it was opened from, as the game's. The client's own settings
+ // (its tabbed screen: react/settings/SettingsScreen.tsx) are a page of these, Client Settings..., where the game has its
+ // Telemetry Data....
+-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
++import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+ import { useSnapshot } from 'valtio'
+-import headerSeparator from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
+-import footerSeparator from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
+-import inworldHeaderSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
+-import inworldFooterSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
+-import listBackground from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
+-import inworldListBackground from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
+ import accessibilityIcon from 'mc-assets/dist/other-textures/latest/gui/sprites/icon/accessibility.png'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
+ import { hideCurrentModal, miscUiState, showModal } from '../globalState'
+@@ -23,9 +17,9 @@ import { disabledSettings, options } from '../optionsStorage'
+ import '../cursorChanges'
+ import { chooseGameLanguage } from '../gameLanguageChoice'
+ import { gameFontState } from '../gameFont'
+-import { translateUi, uiText, useUiLanguage } from '../uiLanguage'
++import { formatText, translateUi, uiText, useUiLanguage } from '../uiLanguage'
+ import { maxGuiScale, useAppScale } from '../scaleInterface'
+-import { goFullscreen } from '../utils'
++import { goFullscreen, serverViewLimit } from '../utils'
+ import { appViewer } from '../appViewer'
+ import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
+ import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
+@@ -37,9 +31,9 @@ import Button from './Button'
+ import Slider from './Slider'
+ import MessageFormatted from './MessageFormatted'
+ import { TextHoverTooltip } from './TextHoverTooltipBox'
+-import { splitLines, textWidth } from './guiText'
+-import { GuiLine, NineSlice, tiled, useScreenSize } from './guiDraw'
+-import { MENU_SPRITES } from './guiSprites'
++import { splitLines } from './guiText'
++import { useScreenSize } from './guiDraw'
++import { CentredLine, FOOTER, GuiList, HEADER, WidgetText } from './guiList'
+ import { openResourcePacksScreen } from './resourcePacksShared'
+ import { builtInPackMissing, HIGH_CONTRAST } from '../resourcePack'
+ import './optionsScreens.css'
+@@ -354,7 +348,17 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+         // (its value v: (2v+1)² columns, options.biomeBlendRadius.<2v+1>)
+         slider('biomeBlendRadius', 0, 7, (v) => valueLabel(text(['options.biomeBlendRadius', 'Biome Blend']), text([`options.biomeBlendRadius.${v * 2 + 1}`, BIOME_BLEND_NAMES[v] ?? String(v)]))),
+         // (vanilla's 2 to 32; the in-browser single player — and the title screen's — up to the 16 it generates)
+-        slider('renderDistance', 2, () => (miscUiState.singleplayer || !miscUiState.gameLoaded ? 16 : 32), (v) => valueLabel(text(['options.renderDistance', 'Render Distance']), text(['options.chunks', '%s Chunks'], v))),
++        // (a server that sends less — a private world's too —: said beside the value, and why in its tooltip)
++        slider('renderDistance', 2, () => (miscUiState.singleplayer || !miscUiState.gameLoaded ? 16 : 32), (v) => {
++          const label = valueLabel(text(['options.renderDistance', 'Render Distance']), text(['options.chunks', '%s Chunks'], v))
++          const limit = serverViewLimit()
++          return limit === undefined ? label : formatText(translateUi('%s (server: %s)'), [label, limit])
++        }, {
++          tooltip: () => {
++            const limit = serverViewLimit()
++            return limit === undefined ? undefined : formatText(translateUi('This server sends %s chunks at most: nothing further is drawn.'), [limit])
++          },
++        }),
+         // (the browser world's Space Squid simulation; a private world's server takes it too, as far as the view it sends)
+         slider('simulationDistance', 5, 32, (v) => valueLabel(text(['options.simulationDistance', 'Simulation Distance']), text(['options.chunks', '%s Chunks'], v)), { inactive: () => miscUiState.gameLoaded && !(globalThis as any).localServer && !currentServerWorld() ? text(['options.simulationDistance', 'Simulation Distance']) : undefined }),
+         // (the game meshes every chunk again: LevelRenderer.allChanged)
+@@ -615,8 +619,6 @@ const soundDevice: Cycle<string> = {
+ const deviceNames = new Map<string, string>()
+ 
+ // ---------------------------------------------------------------- drawing
+-const HEADER = 33
+-const FOOTER = 33
+ const ROW_WIDTH = 310
+ const ROW_HEIGHT = 25
+ const LINE_HEIGHT = 9
+@@ -624,18 +626,6 @@ const LINE_HEIGHT = 9
+ type TooltipState = { lines: MessageFormatPart[][], x: number, y: number } | null
+ type ShowTooltip = (tooltip: string | undefined, e: React.PointerEvent) => void
+ 
+-/** a button's or slider's text: centred, or scrolled to and fro when wider than the widget (renderScrollingString) */
+-const WidgetText = ({ value, width }: { value: string, width: number }) => {
+-  const room = width - 4
+-  const overflow = textWidth([{ text: value }]) - room
+-  if (overflow <= 0) return <span className='mc-options-text' style={{ width: room }}>{value}</span>
+-  // (the game: offset = overflow · (sin(π/2 · cos(2π t / period)) + 1) / 2, period max(overflow / 2, 3) seconds)
+-  const period = Math.max(overflow * 0.5, 3)
+-  return <span className='mc-options-text mc-options-text-scroll' style={{ width: room }}>
+-    <span style={{ ['--overflow' as any]: `${overflow}px`, animationDuration: `${period / 2}s` }}>{value}</span>
+-  </span>
+-}
+-
+ const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: number, y: number, width: number, showTooltip: ShowTooltip }) => {
+   const locked = widget.option && disabledSettings.value.has(widget.option as string) ? 'Locked by the server or the page link' : undefined
+   const inactive = locked ?? widget.inactive?.()
+@@ -691,12 +681,6 @@ const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: n
+   return <div className='mc-options-widget' style={{ left: x, top: y, width }} {...hover}>{control}</div>
+ }
+ 
+-/** a centred line of text (a title, a header), as the game's StringWidget */
+-const CentredLine = ({ value, width, y, color }: { value: string, width: number, y: number, color?: string }) => {
+-  const parts = [{ text: value }]
+-  return <GuiLine parts={parts} x={Math.trunc((width - textWidth(parts)) / 2)} y={y} color={color} />
+-}
+-
+ /** the screen's frame: its background, the tooltip of the widget under the pointer */
+ const useTooltip = () => {
+   const [tooltip, setTooltip] = useState<TooltipState>(null)
+@@ -735,79 +719,25 @@ const layoutRows = (rows: Row[]) => {
+   return { placed, contentHeight: top - 2 + 4 }
+ }
+ 
+-/** the list between the header and the footer: its background, separators, rows and scroll bar (OptionsList) */
++/** the list between the header and the footer (guiList.tsx) with a page's rows */
+ const OptionsList = ({ rows, width, height, showTooltip }: { rows: Row[], width: number, height: number, showTooltip: ShowTooltip }) => {
+-  const { gameLoaded } = useSnapshot(miscUiState)
+-  const scroller = useRef<HTMLDivElement>(null)
+-  const [scroll, setScroll] = useState(0)
+-  const dragging = useRef<{ y: number, scroll: number } | null>(null)
+-  const listHeight = Math.max(0, height - HEADER - FOOTER)
+   const { placed, contentHeight } = layoutRows(rows)
+-  const maxScroll = Math.max(0, contentHeight - listHeight)
+   const rowLeft = Math.trunc(width / 2) - ROW_WIDTH / 2
+ 
+-  // (the wheel: a notch scrolls half a row, AbstractSelectionList.scrollRate; a touchpad's small steps as they come)
+-  useEffect(() => {
+-    const element = scroller.current
+-    if (!element) return
+-    const onWheel = (e: WheelEvent) => {
+-      const notches = e.deltaMode === 1 ? Math.abs(e.deltaY) / 3 : Math.abs(e.deltaY) / 100
+-      if (e.deltaMode === 0 && Math.abs(e.deltaY) < 50) return
+-      e.preventDefault()
+-      element.scrollTop += Math.sign(e.deltaY) * Math.max(1, Math.round(notches)) * ROW_HEIGHT / 2
+-    }
+-    element.addEventListener('wheel', onWheel, { passive: false })
+-    return () => element.removeEventListener('wheel', onWheel)
+-  }, [])
+-
+-  const scrollerHeight = maxScroll > 0 ? Math.min(Math.max(Math.trunc(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
+-  const scrollerY = HEADER + (maxScroll > 0 ? Math.trunc(Math.min(scroll, maxScroll) * (listHeight - scrollerHeight) / maxScroll) : 0)
+-  const barX = rowLeft + ROW_WIDTH + 6 + 2
+-  const guiScale = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
+-
+-  return <>
+-    {tiled(gameLoaded ? inworldListBackground : listBackground, 0, HEADER, width, listHeight, 32, 32)}
+-    <div
+-      ref={scroller}
+-      className='mc-options-list'
+-      style={{ top: HEADER, height: listHeight }}
+-      onScroll={e => setScroll(e.currentTarget.scrollTop)}
+-    >
+-      <div style={{ position: 'relative', height: contentHeight }}>
+-        {placed.map(({ row, top, widgets }) => {
+-          if ('header' in row) {
+-            // (FocusableTextWidget: the text 4 pixels inside its entry's content)
+-            return <CentredLine key={`header-${row.header[0]}`} value={text(row.header)} width={width} y={top + 2 + 4} />
+-          }
+-          return widgets!.map((widget, i) => {
+-            const isBig = 'big' in row
+-            return <WidgetView key={widget.id} widget={widget} x={rowLeft + i * 160} y={top + 2} width={isBig ? ROW_WIDTH : 150} showTooltip={showTooltip} />
+-          })
+-        })}
+-      </div>
++  return <GuiList width={width} height={height} contentHeight={contentHeight} rowStep={ROW_HEIGHT / 2} barX={rowLeft + ROW_WIDTH + 6 + 2}>
++    <div style={{ position: 'relative', height: contentHeight }}>
++      {placed.map(({ row, top, widgets }) => {
++        if ('header' in row) {
++          // (FocusableTextWidget: the text 4 pixels inside its entry's content)
++          return <CentredLine key={`header-${row.header[0]}`} value={text(row.header)} width={width} y={top + 2 + 4} />
++        }
++        return widgets!.map((widget, i) => {
++          const isBig = 'big' in row
++          return <WidgetView key={widget.id} widget={widget} x={rowLeft + i * 160} y={top + 2} width={isBig ? ROW_WIDTH : 150} showTooltip={showTooltip} />
++        })
++      })}
+     </div>
+-    {tiled(gameLoaded ? inworldHeaderSeparator : headerSeparator, 0, HEADER - 2, width, 2, 32, 2)}
+-    {tiled(gameLoaded ? inworldFooterSeparator : footerSeparator, 0, height - FOOTER, width, 2, 32, 2)}
+-    {maxScroll > 0 && <>
+-      <NineSlice url={MENU_SPRITES.scrollerBackground} x={barX} y={HEADER} width={6} height={listHeight} border={[1, 1, 1, 1]} />
+-      <div
+-        className='mc-options-scroller'
+-        style={{ left: barX, top: scrollerY, width: 6, height: scrollerHeight }}
+-        onPointerDown={e => {
+-          dragging.current = { y: e.clientY / guiScale(), scroll: scroller.current?.scrollTop ?? 0 }
+-          e.currentTarget.setPointerCapture(e.pointerId)
+-        }}
+-        onPointerMove={e => {
+-          if (!dragging.current || !scroller.current) return
+-          const dy = e.clientY / guiScale() - dragging.current.y
+-          scroller.current.scrollTop = dragging.current.scroll + dy * maxScroll / Math.max(1, listHeight - scrollerHeight)
+-        }}
+-        onPointerUp={() => { dragging.current = null }}
+-      >
+-        <NineSlice url={MENU_SPRITES.scroller} x={0} y={0} width={6} height={scrollerHeight} border={[1, 1, 1, 1]} />
+-      </div>
+-    </>}
+-  </>
++  </GuiList>
+ }
+ 
+ const DoneButton = ({ width, height }: { width: number, height: number }) => (
+diff --git a/src/react/guiList.tsx b/src/react/guiList.tsx
+new file mode 100644
+index 0000000..790cce3
+--- /dev/null
++++ b/src/react/guiList.tsx
+@@ -0,0 +1,118 @@
++// (Orthros) The frame of the game's list screens (OptionsSubScreen: a header and a footer of 33 interface pixels, the list
++// between them — its background, separators and scroll bar, AbstractSelectionList) and their centred and scrolling texts.
++// Laid out in the interface's pixels; shared by the Options pages (OptionsScreens.tsx) and Key Binds
++// (KeybindingsScreen.tsx).
++import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
++import { useSnapshot } from 'valtio'
++import headerSeparator from 'mc-assets/dist/other-textures/latest/gui/header_separator.png'
++import footerSeparator from 'mc-assets/dist/other-textures/latest/gui/footer_separator.png'
++import inworldHeaderSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_header_separator.png'
++import inworldFooterSeparator from 'mc-assets/dist/other-textures/latest/gui/inworld_footer_separator.png'
++import listBackground from 'mc-assets/dist/other-textures/latest/gui/menu_list_background.png'
++import inworldListBackground from 'mc-assets/dist/other-textures/latest/gui/inworld_menu_list_background.png'
++import { miscUiState } from '../globalState'
++import { GuiLine, NineSlice, tiled } from './guiDraw'
++import { textWidth } from './guiText'
++import { MENU_SPRITES } from './guiSprites'
++import './optionsScreens.css'
++
++export const HEADER = 33
++export const FOOTER = 33
++
++/** a centred line of text (a title, a header), as the game's StringWidget */
++export const CentredLine = ({ value, width, y, color }: { value: string, width: number, y: number, color?: string }) => {
++  const parts = [{ text: value }]
++  return <GuiLine parts={parts} x={Math.trunc((width - textWidth(parts)) / 2)} y={y} color={color} />
++}
++
++/**
++ * A button's or slider's text: centred, or scrolled to and fro when wider than the widget (renderScrollingString).
++ * `value`: its plain text, which is measured; `children`: what is drawn when it is more than that (coloured runs).
++ */
++export const WidgetText = ({ value, width, children = value }: { value: string, width: number, children?: ReactNode }) => {
++  const room = width - 4
++  const overflow = textWidth([{ text: value }]) - room
++  if (overflow <= 0) return <span className='mc-options-text' style={{ width: room }}>{children}</span>
++  // (the game: offset = overflow · (sin(π/2 · cos(2π t / period)) + 1) / 2, period max(overflow / 2, 3) seconds)
++  const period = Math.max(overflow * 0.5, 3)
++  return <span className='mc-options-text mc-options-text-scroll' style={{ width: room }}>
++    <span style={{ ['--overflow' as any]: `${overflow}px`, animationDuration: `${period / 2}s` }}>{children}</span>
++  </span>
++}
++
++/**
++ * The list between the header and the footer: it scrolls (wheel, touch, focus), its bar drawn at `barX`. `contentHeight`
++ * when the caller knows it, else measured; `rowStep`: what a wheel notch scrolls (half a row).
++ */
++export const GuiList = ({ width, height, contentHeight: given, rowStep, barX, children }: {
++  width: number, height: number, contentHeight?: number, rowStep: number, barX: number, children: ReactNode
++}) => {
++  const { gameLoaded } = useSnapshot(miscUiState)
++  const scroller = useRef<HTMLDivElement>(null)
++  const content = useRef<HTMLDivElement>(null)
++  const [measured, setMeasured] = useState(0)
++  const [scroll, setScroll] = useState(0)
++  const dragging = useRef<{ y: number, scroll: number } | null>(null)
++  const listHeight = Math.max(0, height - HEADER - FOOTER)
++  const contentHeight = given ?? measured
++  const maxScroll = Math.max(0, contentHeight - listHeight)
++
++  useLayoutEffect(() => {
++    const element = content.current
++    if (given !== undefined || !element) return
++    const observer = new ResizeObserver(() => setMeasured(element.offsetHeight))
++    observer.observe(element)
++    return () => observer.disconnect()
++  }, [given])
++
++  // (the wheel: a notch scrolls half a row, AbstractSelectionList.scrollRate; a touchpad's small steps as they come)
++  useEffect(() => {
++    const element = scroller.current
++    if (!element) return
++    const onWheel = (e: WheelEvent) => {
++      const notches = e.deltaMode === 1 ? Math.abs(e.deltaY) / 3 : Math.abs(e.deltaY) / 100
++      if (e.deltaMode === 0 && Math.abs(e.deltaY) < 50) return
++      e.preventDefault()
++      element.scrollTop += Math.sign(e.deltaY) * Math.max(1, Math.round(notches)) * rowStep
++    }
++    element.addEventListener('wheel', onWheel, { passive: false })
++    return () => element.removeEventListener('wheel', onWheel)
++  }, [rowStep])
++
++  const scrollerHeight = maxScroll > 0 ? Math.min(Math.max(Math.trunc(listHeight * listHeight / contentHeight), 32), listHeight - 8) : 0
++  const scrollerY = HEADER + (maxScroll > 0 ? Math.trunc(Math.min(scroll, maxScroll) * (listHeight - scrollerHeight) / maxScroll) : 0)
++  const guiScale = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--guiScale')) || 1
++
++  return <>
++    {tiled(gameLoaded ? inworldListBackground : listBackground, 0, HEADER, width, listHeight, 32, 32)}
++    <div
++      ref={scroller}
++      className='mc-options-list'
++      style={{ top: HEADER, height: listHeight }}
++      onScroll={e => setScroll(e.currentTarget.scrollTop)}
++    >
++      <div ref={content}>{children}</div>
++    </div>
++    {tiled(gameLoaded ? inworldHeaderSeparator : headerSeparator, 0, HEADER - 2, width, 2, 32, 2)}
++    {tiled(gameLoaded ? inworldFooterSeparator : footerSeparator, 0, height - FOOTER, width, 2, 32, 2)}
++    {maxScroll > 0 && <>
++      <NineSlice url={MENU_SPRITES.scrollerBackground} x={barX} y={HEADER} width={6} height={listHeight} border={[1, 1, 1, 1]} />
++      <div
++        className='mc-options-scroller'
++        style={{ left: barX, top: scrollerY, width: 6, height: scrollerHeight }}
++        onPointerDown={e => {
++          dragging.current = { y: e.clientY / guiScale(), scroll: scroller.current?.scrollTop ?? 0 }
++          e.currentTarget.setPointerCapture(e.pointerId)
++        }}
++        onPointerMove={e => {
++          if (!dragging.current || !scroller.current) return
++          const dy = e.clientY / guiScale() - dragging.current.y
++          scroller.current.scrollTop = dragging.current.scroll + dy * maxScroll / Math.max(1, listHeight - scrollerHeight)
++        }}
++        onPointerUp={() => { dragging.current = null }}
++      >
++        <NineSlice url={MENU_SPRITES.scroller} x={0} y={0} width={6} height={scrollerHeight} border={[1, 1, 1, 1]} />
++      </div>
++    </>}
++  </>
++}
+diff --git a/src/react/inventory/Inventory.tsx b/src/react/inventory/Inventory.tsx
+index de2eaca..4a3ade8 100644
+--- a/src/react/inventory/Inventory.tsx
++++ b/src/react/inventory/Inventory.tsx
+@@ -19,6 +19,7 @@ import { getJeiItems, getItemRecipes, getItemUsages } from '../../inventoryWindo
+ import { useUsingTouch } from '../utilsApp'
+ import { withWindowTypes } from '../../windowTypes'
+ import { PlayerModelViewer } from './PlayerModelViewer'
++import { withBundleSounds } from './bundleSounds'
+ import { withMerchantTrades } from './merchant'
+ import { renderMountEntity, renderWindowLayer } from './WindowLayers'
+ import { InventoryEffects } from './InventoryEffects'
+@@ -64,7 +65,7 @@ export const Inventory = () => {
+     if (!inventoryType) return null
+     const Item = PItem(bot.version)
+     // (Orthros: with the trading screen's offers, merchant.ts)
+-    return withMerchantTrades(createMineflayerConnector(bot as MineflayerBot, {
++    return withBundleSounds(withMerchantTrades(createMineflayerConnector(bot as MineflayerBot, {
+       itemMapper: buildItemMapper(bot.version),
+       formatTitle: formatWindowTitle,
+       computeAnvilCost (item1, item2) {
+@@ -76,7 +77,7 @@ export const Inventory = () => {
+           return null
+         }
+       },
+-    }))
++    })))
+   }, [textureVersion, !!inventoryType])
+ 
+   // Destroy connector on unmount — handles E-key close (unmount without handleClose)
+diff --git a/src/react/inventory/bundleContents.test.ts b/src/react/inventory/bundleContents.test.ts
+index 001de65..9f9e06a 100644
+--- a/src/react/inventory/bundleContents.test.ts
++++ b/src/react/inventory/bundleContents.test.ts
+@@ -39,3 +39,31 @@ test('bundle weight, bars and items shown', async () => {
+   // BundleContents.getNumberOfItemsToShow: all up to 12, then fewer so that the "+N" cell ends the bottom row
+   expect([1, 5, 12, 13, 14, 16, 30].map(bundleItemsToShow)).toEqual([1, 5, 12, 8, 9, 11, 9])
+ })
++
++test('a bundle click\'s sound (BundleItem\'s overrides: put in, refused when full, taken out)', async () => {
++  vi.stubGlobal('navigator', { userAgent: 'Linux' })
++  const { bundleClickSound } = await import('./bundleSounds')
++  const registry: any = PrismarineRegistry('26.1')
++  const stack = (name: string, count: number) => ({ type: registry.itemsByName[name].id, count, components: [] })
++  const bundled = (count: number) => ({ ...stack('bundle', 1), components: count ? [{ type: 'bundle_contents', data: { contents: [{ itemId: registry.itemsByName.stone.id, itemCount: count, components: [] }] } }] : [] })
++  const click = (carried: any, inSlot: any, primary: boolean) => bundleClickSound({ selectedItem: carried, slots: [inSlot] }, 0, primary, registry)?.sound
++  expect(click(stack('stone', 8), bundled(0), true)).toBe('item.bundle.insert')
++  expect(click(bundled(0), stack('stone', 8), true)).toBe('item.bundle.insert')
++  expect(click(stack('stone', 8), bundled(64), true)).toBe('item.bundle.insert_fail')
++  expect(click(undefined, bundled(8), false)).toBe('item.bundle.remove_one')
++  expect(click(bundled(8), undefined, false)).toBe('item.bundle.remove_one')
++  expect(click(undefined, bundled(0), false)).toBeUndefined()
++  expect(click(stack('stone', 8), stack('dirt', 1), true)).toBeUndefined()
++
++  // before 1.21.2 (BundleItem's overrides of 1.20.4): the right click alone, both ways; a refusal silent
++  const old: any = PrismarineRegistry('1.20.4')
++  const was = (name: string, count: number) => ({ type: old.itemsByName[name].id, count })
++  const stones = (count: number) => ({ type: 'compound', value: { id: { type: 'string', value: 'minecraft:stone' }, Count: { type: 'byte', value: count } } }).value
++  const held = (count: number) => ({ ...was('bundle', 1), nbt: { type: 'compound', name: '', value: { Items: { type: 'list', value: { type: 'compound', value: count ? [stones(count)] : [] } } } } })
++  const then = (carried: any, inSlot: any, primary = false) => bundleClickSound({ selectedItem: carried, slots: [inSlot] }, 0, primary, old)?.sound
++  expect([then(was('stone', 8), held(0), true), then(held(0), was('stone', 8), true)]).toEqual([undefined, undefined])
++  expect([then(was('stone', 8), held(0)), then(held(0), was('stone', 8))]).toEqual(['item.bundle.insert', 'item.bundle.insert'])
++  expect([then(was('stone', 8), held(64)), then(undefined, held(0))]).toEqual([undefined, undefined])
++  // (the carried bundle's click on an empty slot is heard even with nothing to put down)
++  expect([then(undefined, held(8)), then(held(0), undefined)]).toEqual(['item.bundle.remove_one', 'item.bundle.remove_one'])
++})
+diff --git a/src/react/inventory/bundleContents.ts b/src/react/inventory/bundleContents.ts
+index 73b9b63..98c4d3a 100644
+--- a/src/react/inventory/bundleContents.ts
++++ b/src/react/inventory/bundleContents.ts
+@@ -80,6 +80,20 @@ const stackWeight = (raw: RawItem, registry: any): Fraction => {
+ 
+ const contentsWeight = (contents: RawItem[], registry: any): Fraction => contents.reduce<Fraction>((sum, raw) => add(sum, stackWeight(raw, registry)), [0, 1])
+ 
++/** The stacks a bundle holds, the first the one a use takes out ([] for another item) */
++export const bundleStacks = (raw: RawItem, registry: any): RawItem[] => {
++  const name: string | undefined = registry?.items?.[raw.type]?.name
++  return (isBundleItem(name) && contentsOf(raw, name, registry)) || []
++}
++
++/** How many of `item`'s stack go into `bundle` (BundleContents.getMaxAmountToAdd; a shulker box never) */
++export const bundleRoomFor = (bundle: RawItem, item: RawItem, registry: any): number => {
++  if (/(^|_)shulker_box$/.test(registry?.items?.[item.type]?.name ?? '')) return 0
++  const [n, d] = contentsWeight(bundleStacks(bundle, registry), registry)
++  const [each, of] = stackWeight({ ...item, count: 1 }, registry)
++  return Math.max(Math.min(Math.trunc((d - n) * of / (d * each)), item.count), 0)
++}
++
+ /** Whether the tooltip shows the bundle's contents (tooltip_display, 1.21.5+: its hidden component types). */
+ const contentsShown = (raw: RawItem, registry: any) => {
+   const hiddenIds: any[] = componentOf(raw.components, 'tooltip_display')?.data?.hiddenComponents ?? []
+diff --git a/src/react/inventory/bundleSounds.ts b/src/react/inventory/bundleSounds.ts
+new file mode 100644
+index 0000000..f47ebe2
+--- /dev/null
++++ b/src/react/inventory/bundleSounds.ts
+@@ -0,0 +1,58 @@
++import type { InventoryConnector } from 'minecraft-inventory/src/connector/types'
++import type { InventoryAction } from 'minecraft-inventory/src/types'
++import { bundleRoomFor, bundleStacks, isBundleItem } from './bundleContents'
++
++// (Orthros) The sounds of a bundle clicked in a screen, which the game's client plays itself (BundleItem's
++// overrideStackedOnOther, with the bundle carried, and overrideOtherStackedOnMe, with it in the slot: player.playSound,
++// which the server leaves its player out of): an item put in (or refused), one taken out. What goes in or comes out is
++// the server's answer; the sound is worked out from the window as it is at the click. From 1.21.2 a left click puts in
++// and a right click takes out; before (1.17 to 1.21.1), only the right click acts on a bundle, both ways, a refusal is
++// silent, and the carried bundle's click on an empty slot is heard even with the bundle empty.
++
++export interface BundleSound { sound: string, volume: number, pitch: number }
++
++/** The sound of a PICKUP click (left: `primary`, else right) on slot `slot` of `win` (a prismarine window), if a bundle's */
++export function bundleClickSound (win: any, slot: number, primary: boolean, registry: any, random = Math.random): BundleSound | undefined {
++  const carried = win?.selectedItem
++  const item = slot >= 0 ? win?.slots?.[slot] : undefined
++  if (slot < 0 || (!carried && !item)) return undefined
++  const isBundle = (stack: any) => !!stack && isBundleItem(registry?.items?.[stack.type]?.name)
++  // (BundleItem.playInsertSound, playRemoveOneSound: 0.8, a pitch of 0.8 to 1.2; playInsertFailSound: as it is)
++  const played = (sound: string): BundleSound => ({ sound, volume: 0.8, pitch: 0.8 + random() * 0.4 })
++  const refused = { sound: 'item.bundle.insert_fail', volume: 1, pitch: 1 }
++  const mayPickup = win.mayPickup?.(slot) !== false
++  const mayPlace = (stack: any) => !stack || win.mayPlace?.(slot, stack) !== false
++  if (!registry?.version?.['>=']?.('1.21.2')) {
++    if (primary) return undefined
++    const putIn = (bundle: any, stack: any) => (bundleRoomFor(bundle, stack, registry) > 0 ? played('item.bundle.insert') : undefined)
++    // (BundleItem.overrideStackedOnOther takes the click: the slot's own override is not asked)
++    if (isBundle(carried)) return item ? (mayPickup ? putIn(carried, item) : undefined) : played('item.bundle.remove_one')
++    if (!isBundle(item) || !mayPickup || !mayPlace(item)) return undefined
++    if (carried) return putIn(item, carried)
++    return bundleStacks(item, registry).length ? played('item.bundle.remove_one') : undefined
++  }
++  if (isBundle(carried) && (primary ? !!item : !item)) {
++    if (primary) return mayPickup && bundleRoomFor(carried, item, registry) > 0 ? played('item.bundle.insert') : refused
++    const [out] = bundleStacks(carried, registry)
++    return out && mayPlace({ ...out, name: registry?.items?.[out.type]?.name }) ? played('item.bundle.remove_one') : undefined
++  }
++  if (isBundle(item) && (primary ? !!carried : !carried)) {
++    const modifiable = mayPickup && mayPlace(item)
++    if (primary) return modifiable && bundleRoomFor(item, carried, registry) > 0 ? played('item.bundle.insert') : refused
++    return modifiable && bundleStacks(item, registry).length ? played('item.bundle.remove_one') : undefined
++  }
++  return undefined
++}
++
++/** The inventory connector, its bundle clicks heard */
++export const withBundleSounds = (connector: InventoryConnector): InventoryConnector => ({
++  ...connector,
++  async sendAction (action: InventoryAction) {
++    if (action.type === 'click' && action.mode === 'normal' && (action.button === 'left' || action.button === 'right') && bot.registry.version['>=']('1.17')) {
++      // (before the click changes the window)
++      const own = bundleClickSound(bot.currentWindow ?? bot.inventory, action.slotIndex, action.button === 'left', bot.registry)
++      if (own) bot.emit('soundEffectHeard' as any, own.sound, bot.entity.position.clone(), own.volume, own.pitch, 'player')
++    }
++    return connector.sendAction(action)
++  },
++})
+diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
+index 40cdaa9..559e20c 100644
+--- a/src/sounds/botSoundSystem.ts
++++ b/src/sounds/botSoundSystem.ts
+@@ -14,6 +14,8 @@ import { createSoundMap, SoundMap, soundKeyOf } from './soundsMap'
+ import { isWaterBlock, UNDERWATER_ENTER_SOUND, UNDERWATER_EXIT_SOUND, WaterSoundTracker } from './waterSounds'
+ import { registerGameplaySounds } from './gameplaySounds'
+ import './musicSystem'
++import './soundPause'
++import { gameTicks } from '../gameClock'
+ import { loadEmbeddedSounds } from './embeddedSounds'
+ import { registerLevelEventSounds } from './levelEventSounds'
+ import { startSoundscape } from './soundscape'
+@@ -42,7 +44,9 @@ const DECODE_SOUND_MS = 4000
+ const PRELOADED_SOUNDS = [
+   'block.grass.step', 'block.stone.step', 'block.gravel.step', 'block.wood.step', 'block.sand.step',
+   'block.grass.break', 'block.stone.break', 'block.wood.break', 'block.gravel.break',
+-  'entity.player.hurt', 'entity.item.pickup', 'entity.experience_orb.pickup', 'entity.generic.eat'
++  'entity.player.hurt', 'entity.item.pickup', 'entity.experience_orb.pickup', 'entity.generic.eat',
++  'entity.player.small_fall', 'entity.player.attack.weak', 'entity.player.attack.strong', 'entity.player.splash',
++  'block.wooden_door.open', 'block.wooden_door.close', 'block.chest.open', 'block.chest.close'
+ ]
+ /**
+  * sounds the client plays itself for its player that a server sends it too (the burp after eating: the game's server
+@@ -82,6 +86,8 @@ const onSoundSystemGameLoaded = async () => {
+    * entity it follows (EntityBoundSoundInstance: entityBoundSounds.ts), `position` its place at the start
+    */
+   const playGeneralSound = async (soundName: string, position?: Vec3, volume = 1, pitch?: number, category: SoundCategory = 'master', extra: { seed?: unknown, entity?: any } = {}) => {
++    // (paused: the client does not tick, so none of its own sounds starts but the interface's — soundPause.ts)
++    if (gameTicks.paused && category !== 'ui' && category !== 'music') return
+     const soundKey = soundKeyOf(soundName)
+     // (its closed caption, before any volume is looked at: the game captions a muted sound too)
+     if (soundMap) soundSubtitle(soundMap, soundKey, position, volume)
+@@ -292,10 +298,21 @@ const onSoundSystemGameLoaded = async () => {
+   soundscape.bound = startSoundscape(soundMap, playGeneralSound)
+ 
+   // (the common sounds' files fetched ahead, a little after the world's first chunks, one at a time: their first play is
+-  // not late on a slow link)
++  // not late on a slow link; first the steps and breaks of the blocks the player stands among, what they hear first)
+   const preloadFor = soundMap
+   setTimeout(async () => {
+-    for (const url of new Set(PRELOADED_SOUNDS.flatMap(key => preloadFor.getSoundFileUrls(key)))) {
++    const around = new Set<string>()
++    const feet = bot?.entity?.position.floored()
++    for (let y = -1; feet && y <= 1; y++) {
++      for (let x = -2; x <= 2; x++) {
++        for (let z = -2; z <= 2; z++) {
++          const name = bot.world?.getBlock(feet.offset(x, y, z))?.name
++          if (name) around.add(name)
++        }
++      }
++    }
++    const theirs = [...around].flatMap(name => (['step', 'break'] as const).map(category => preloadFor.blockSound(name, category)?.key ?? []).flat())
++    for (const url of new Set([...theirs, ...PRELOADED_SOUNDS].flatMap(key => preloadFor.getSoundFileUrls(key)))) {
+       if (soundMap !== preloadFor || !miscUiState.gameLoaded) return
+       await soundFileUrl(url, 'low')
+     }
+diff --git a/src/sounds/entityEventSounds.ts b/src/sounds/entityEventSounds.ts
+index 4d7b18c..ec66871 100644
+--- a/src/sounds/entityEventSounds.ts
++++ b/src/sounds/entityEventSounds.ts
+@@ -1,5 +1,6 @@
+ import type { Vec3 } from 'vec3'
+ import { instrumentOf } from '../mineflayer/instruments'
++import { bundleStacks, isBundleItem } from '../react/inventory/bundleContents'
+ import { entitySoundCategory, type SoundCategory } from './soundMixer'
+ import { entityIsSilent } from './entityBoundSounds'
+ import { soundKeyOf, type SoundMap } from './soundsMap'
+@@ -99,6 +100,35 @@ export const registerEntityEventSounds = (play: Play, soundMap: SoundMap) => {
+     }
+   })
+ 
++  // (the player's own bundle emptied by its use — the stacks are the server's to take out, the sounds these:
++  // from 1.21.2, BundleItem.onUseTick takes one stack at once then every other tick after the tenth, and its client plays
++  // each one's item.bundle.remove_one (Player.playSound, which the server leaves its player out of); the
++  // item.bundle.drop_contents is the server's, to all (level.playSound(null, …)). Before, BundleItem.use drops them all
++  // and item.bundle.drop_contents is Player.playSound: the player's own, once)
++  let emptying: { ticks: number, left: number } | undefined
++  const bundleSound = (key: string) => {
++    void play(key, bot.entity.position.clone(), 0.8, 0.8 + Math.random() * 0.4, 'player')
++  }
++  bot.on('startUsingItem' as any, (item: any) => {
++    emptying = undefined
++    const stacks = item?.name && isBundleItem(item.name) && bot.entity?.position ? bundleStacks(item, bot.registry).length : 0
++    if (!stacks) return
++    if (!bot.registry.version['>=']('1.21.2')) return bundleSound('item.bundle.drop_contents')
++    bundleSound('item.bundle.remove_one')
++    emptying = { ticks: 0, left: stacks - 1 }
++  })
++  bot.on('stopUsingItem' as any, () => {
++    emptying = undefined
++  })
++  bot.on('physicsTick', () => {
++    if (!emptying?.left) return
++    emptying.ticks++
++    if (emptying.ticks > 10 && emptying.ticks % 2 === 0) {
++      emptying.left--
++      bundleSound('item.bundle.remove_one')
++    }
++  })
++
+   // (the player's goat horn: its use started — not on cooldown —, heard by the player at once)
+   bot.on('startUsingItem' as any, (item: any, _slot: number, _offhand: boolean, duration: number) => {
+     if (item?.name !== 'goat_horn' || duration === 0 || !bot.entity?.position) return
+diff --git a/src/sounds/gameplaySounds.ts b/src/sounds/gameplaySounds.ts
+index 0762d23..c8419ba 100644
+--- a/src/sounds/gameplaySounds.ts
++++ b/src/sounds/gameplaySounds.ts
+@@ -255,6 +255,12 @@ export function registerGameplaySounds (play: Play, soundMap: SoundMap) {
+     })
+   }
+ 
++  // the player's death (entity event 3, LivingEntity.handleEntityEvent: its death sound, played by its own client —
++  // LocalPlayer.playSound — besides the hurt's, at its voice's pitch)
++  bot._client.on('entity_status', ({ entityId, entityStatus }: { entityId: number, entityStatus: number }) => {
++    if (entityStatus === 3 && entityId === bot.entity?.id) void play('entity.player.death', bot.entity.position.clone(), 1, 1 + (random() - random()) * 0.2)
++  })
++
+   // a pickup by anyone near: the pop or the experience ding where the item was, and its flight to the collector
+   bot.on('playerCollect', (collector, collected) => {
+     if (!collected?.name || !collected.position) return
+diff --git a/src/sounds/musicManager.test.ts b/src/sounds/musicManager.test.ts
+index dc0257a..62a2e8d 100644
+--- a/src/sounds/musicManager.test.ts
++++ b/src/sounds/musicManager.test.ts
+@@ -66,6 +66,18 @@ describe('music pacing (the game\'s MusicManager)', () => {
+   })
+ })
+ 
++describe('a world joined', () => {
++  it('stops the title screen\'s track (SoundManager.stop), the world\'s music due within the menu\'s delay', () => {
++    const fake = fakePlayer()
++    const manager = new MusicManager(fake.player, 'default', () => 0.999_999)
++    ticksUntilStart(manager, fake.started, MUSICS.menu)
++    manager.levelSet()
++    expect(manager.currentMusic).toBeUndefined()
++    expect(ticksUntilStart(manager, fake.started, MUSICS.game)).toBeLessThanOrEqual(601)
++    expect(fake.started).toEqual(['music.menu', 'music.game'])
++  })
++})
++
+ describe('situational music', () => {
+   // (the server's registry elements, NBT simplified, as a 26.1 server sends them)
+   const overworld = { attributes: { 'minecraft:audio/background_music': { default: { sound: 'minecraft:music.game', min_delay: 12_000, max_delay: 24_000 }, creative: { sound: 'minecraft:music.creative', min_delay: 12_000, max_delay: 24_000 } } } }
+diff --git a/src/sounds/musicManager.ts b/src/sounds/musicManager.ts
+index e4eefe9..f702026 100644
+--- a/src/sounds/musicManager.ts
++++ b/src/sounds/musicManager.ts
+@@ -263,6 +263,18 @@ export class MusicManager<T extends MusicTrack = MusicTrack> {
+     this.nextSongDelay = nextSongDelay(this.frequency, music, this.random) + 100
+   }
+ 
++  /**
++   * A world joined (Minecraft.updateLevelInEngines → SoundManager.stop): the title screen's track stops with every other
++   * sound. The game's screen is then still a menu (no player yet), so the next track — the world's — is due after the
++   * menu music's delay, 1 to 30 seconds, not after a game track's 10 to 20 minutes
++   */
++  levelSet () {
++    if (!this.currentMusic) return
++    this.player.stop(this.currentMusic)
++    this.currentMusic = undefined
++    this.nextSongDelay = Math.min(this.nextSongDelay, nextSongDelay(this.frequency, MUSICS.menu, this.random))
++  }
++
+   /** The Music Frequency option changed */
+   setFrequency (frequency: MusicFrequency, music: Music | undefined) {
+     this.frequency = frequency
+diff --git a/src/sounds/musicSystem.ts b/src/sounds/musicSystem.ts
+index 16211de..4e31d4d 100644
+--- a/src/sounds/musicSystem.ts
++++ b/src/sounds/musicSystem.ts
+@@ -198,8 +198,9 @@ setInterval(() => {
+   if (creditsMusic && music !== MUSICS.credits && manager.currentMusic?.sound === MUSICS.credits.sound) manager.stopPlaying(MUSICS.credits)
+   creditsMusic = music === MUSICS.credits
+   if (dimension !== lastDimension) {
+-    // (the next track after the new place's delay, plus 5 s; the world joined from the title screen keeps its track)
++    // (another dimension: the next track after the new place's delay, plus 5 s; a world joined: the title's track stops)
+     if (dimension && lastDimension) manager.stopPlaying(music)
++    else if (dimension) manager.levelSet()
+     lastDimension = dimension
+   }
+   // (a track still downloading for long when a join starts gives way to it — slowLinkStartup.ts —: its download held
+diff --git a/src/sounds/ownSounds.test.ts b/src/sounds/ownSounds.test.ts
+new file mode 100644
+index 0000000..c260311
+--- /dev/null
++++ b/src/sounds/ownSounds.test.ts
+@@ -0,0 +1,55 @@
++// (Orthros) Sounds the player's client plays itself, and what a pause holds: a bundle emptied by its use is heard stack by
++// stack from 1.21.2 (the drop_contents is the server's then: played here it was heard twice), once before; a disc still
++// loading as the game pauses is held as it starts (paused before, its play() is cut short and the renderer drops it).
++import { EventEmitter } from 'events'
++import PrismarineRegistry from 'prismarine-registry'
++import { Vec3 } from 'vec3'
++import { afterEach, expect, test, vi } from 'vitest'
++import { registerEntityEventSounds } from './entityEventSounds'
++import { pauseWorldSounds } from './soundPause'
++
++vi.mock('../optionsStorage', () => ({ options: { mouseWheelSensitivity: 1, discreteMouseScroll: false } }))
++vi.mock('../basicSounds', () => ({ pauseSoundsExceptMusicAndUi () {} }))
++// (the sound map's module reads the page's state at import: only its key's form is wanted here)
++vi.mock('./soundsMap', () => ({ soundKeyOf: (name: string) => name.replace(/^minecraft:/, '') }))
++vi.mock('../gameClock', async () => ({ gameTicks: (await import('valtio/vanilla')).proxy({ paused: false }) }))
++afterEach(() => { vi.unstubAllGlobals() })
++
++const bundleUse = (version: string) => {
++  const registry: any = PrismarineRegistry(version)
++  const bot: any = Object.assign(new EventEmitter(), { registry, _client: new EventEmitter(), entity: { position: new Vec3(0, 64, 0) } })
++  vi.stubGlobal('bot', bot)
++  const heard: string[] = []
++  registerEntityEventSounds(key => heard.push(key), {} as any)
++  const { id } = registry.itemsByName.stone
++  const stacks = [1, 2, 3].map(count => ({ itemId: id, itemCount: count, components: [] }))
++  const nbt = { type: 'compound', value: { Items: { type: 'list', value: { type: 'compound', value: stacks.map(() => ({ id: { type: 'string', value: 'minecraft:stone' }, Count: { type: 'byte', value: 1 } })) } } } }
++  bot.emit('startUsingItem', { name: 'bundle', type: registry.itemsByName.bundle.id, count: 1, components: [{ type: 'bundle_contents', data: { contents: stacks } }], nbt }, 0, false, -1)
++  for (let tick = 0; tick < 40; tick++) bot.emit('physicsTick')
++  return heard
++}
++
++test('a bundle emptied by its use: each stack taken out from 1.21.2, the drop once before', () => {
++  vi.stubGlobal('navigator', { userAgent: 'Linux' })
++  expect(bundleUse('1.21.4')).toEqual(['item.bundle.remove_one', 'item.bundle.remove_one', 'item.bundle.remove_one'])
++  expect(bundleUse('1.20.4')).toEqual(['item.bundle.drop_contents'])
++})
++
++test('a disc still loading as the game pauses is not cut short: held once it starts', () => {
++  const element: any = Object.assign(new EventTarget(), {
++    paused: false,
++    readyState: 0,
++    pauses: 0,
++    pause () { this.pauses++; this.paused = true },
++    async play () { this.paused = false },
++    getAttribute: () => 'blob:disc',
++  })
++  vi.stubGlobal('appViewer', { backend: { soundSystem: { activeSounds: [{ source: { mediaElement: element } }] } } })
++  pauseWorldSounds(true)
++  expect(element.pauses).toBe(0)
++  element.readyState = 4
++  element.dispatchEvent(new Event('playing'))
++  expect(element.paused).toBe(true)
++  pauseWorldSounds(false)
++  expect(element.paused).toBe(false)
++})
+diff --git a/src/sounds/soundPause.ts b/src/sounds/soundPause.ts
+new file mode 100644
+index 0000000..38b5529
+--- /dev/null
++++ b/src/sounds/soundPause.ts
+@@ -0,0 +1,54 @@
++import { subscribeKey } from 'valtio/utils'
++import { pauseSoundsExceptMusicAndUi } from '../basicSounds'
++import { gameTicks } from '../gameClock'
++
++/**
++ * (Orthros) The sounds of a paused game, as the game's (Minecraft.runTick: a single player world, not open to LAN, its
++ * pause menu up — gameClock.ts gameTicks.paused): SoundManager.pauseAllExcept(MUSIC, UI), resumed when the screens close
++ * (Gui.setScreen(null): SoundManager.resume). The positional sounds — the world's, the jukebox's discs — play in the
++ * renderer's audio context, which holds neither music nor interface sounds: suspended, its <audio> elements (streamed
++ * discs, which would run on unheard) paused too — one still loading only as it starts: paused before, its play() is cut
++ * short (AbortError), which the renderer takes for a failure and lets the disc go. A server — and a world open to others —
++ * does not pause.
++ */
++
++/** what a pause holds, to take up again (the renderer may be gone by then: a world quit from its pause menu) */
++let held: { context?: AudioContext, elements: HTMLMediaElement[] } | undefined
++
++/** HTMLMediaElement.HAVE_FUTURE_DATA: below it, an element asked to play has not started */
++const HAVE_FUTURE_DATA = 3
++
++const hold = (element: HTMLMediaElement, elements: HTMLMediaElement[]) => {
++  element.pause()
++  elements.push(element)
++}
++
++/** an element that was still loading starts: held if the game is still paused (or paused again) */
++const holdStarted = (element: HTMLMediaElement) => {
++  if (held && !element.paused && !held.elements.includes(element)) hold(element, held.elements)
++}
++
++export const pauseWorldSounds = (paused: boolean) => {
++  pauseSoundsExceptMusicAndUi(paused)
++  if (paused && !held) {
++    const soundSystem = (globalThis as any).appViewer?.backend?.soundSystem
++    const context = soundSystem?.audioListener?.context as AudioContext | undefined
++    const elements: HTMLMediaElement[] = []
++    for (const sound of soundSystem?.activeSounds ?? []) {
++      const element = sound?.source?.mediaElement as HTMLMediaElement | undefined
++      if (!element || element.paused) continue
++      if (element.readyState >= HAVE_FUTURE_DATA) hold(element, elements)
++      else element.addEventListener('playing', () => holdStarted(element), { once: true })
++    }
++    void context?.suspend?.()
++    held = { context, elements }
++  } else if (!paused && held) {
++    const { context, elements } = held
++    held = undefined
++    void context?.resume?.()
++    // (a disc stopped meanwhile has let its file go: nothing to play)
++    for (const element of elements) if (element.getAttribute('src')) void element.play().catch(() => {})
++  }
++}
++
++subscribeKey(gameTicks, 'paused', pauseWorldSounds)
+diff --git a/src/sounds/soundscape.ts b/src/sounds/soundscape.ts
+index 6af6b8a..6f1a121 100644
+--- a/src/sounds/soundscape.ts
++++ b/src/sounds/soundscape.ts
+@@ -1,4 +1,5 @@
+ import { subscribeKey } from 'valtio/utils'
++import { gameTicks } from '../gameClock'
+ import { watchUnloadForCleanup } from '../gameUnload'
+ import type { SoundMap } from './soundsMap'
+ import { SoundLoops } from './soundLoops'
+@@ -48,7 +49,8 @@ export const startSoundscape = (soundMap: SoundMap, play: PlaySound): EntityBoun
+ 
+   let dimension = bot.game?.dimension
+   const tick = () => {
+-    if (!bot.entity?.position) return
++    // (a paused game does not tick its sounds: the private world's player ticks on — gameClock.ts)
++    if (!bot.entity?.position || gameTicks.paused) return
+     const start = performance.now()
+     guarded('ambient', () => ambient.tick())
+     guarded('blocks', () => blocks.tick())
+diff --git a/src/uiLanguageTexts.ts b/src/uiLanguageTexts.ts
+index 2544349..8dc266b 100644
+--- a/src/uiLanguageTexts.ts
++++ b/src/uiLanguageTexts.ts
+@@ -417,6 +417,8 @@ export const ORTHROS_TEXTS: Record<string, Record<string, string>> = {
+     'Cheap effects: waving grass, warm colours, sun shadows': 'Effets légers : herbe ondulante, couleurs chaudes, ombres du soleil',
+     'Everything on for desktop GPUs (soft shadows, FXAA, bloom, god rays), no motion blur or vignette': "Tout activé pour les cartes graphiques d'ordinateur (ombres douces, FXAA, halo, rayons de soleil), sans flou de mouvement ni vignette",
+     // ------------------------------------------------ settings: Quick
++    'This server sends %s chunks at most: nothing further is drawn.': "Ce serveur envoie %s chunks au plus : rien n'est affiché au-delà.",
++    '%s (server: %s)': '%s (serveur : %s)',
+     'How far the world is loaded around you, in chunks. Servers can limit it; more costs memory and loading time.': "Jusqu'où le monde est chargé autour de vous, en chunks. Les serveurs peuvent la limiter ; plus loin coûte de la mémoire et du temps de chargement.",
+     'How wide you see. Higher shows more around you, lower looks zoomed in.': 'La largeur de votre vue. Plus grand montre plus autour de vous, plus petit semble zoomé.',
+     'Size of the whole interface. Applies when you release the slider.': "Taille de toute l'interface. Appliquée quand vous relâchez le curseur.",
+diff --git a/src/utils.ts b/src/utils.ts
+index 035e66c..042ec0d 100644
+--- a/src/utils.ts
++++ b/src/utils.ts
+@@ -166,6 +166,12 @@ export const getEffectiveRenderDistance = () => {
+   return server > 0 ? Math.min(requested, server) : requested
+ }
+ 
++/** The server's view distance when the player asks for more than it (a server's, a private world's), else undefined */
++export const serverViewLimit = () => {
++  const server = miscUiState.flyingSquid ? 0 : (window as any).bot?.game?.serverViewDistance ?? 0
++  return miscUiState.gameLoaded && server > 0 && options.renderDistance > server ? server as number : undefined
++}
++
+ let prevRenderDistance = options.renderDistance
+ export const setRenderDistance = () => {
+   assertDefined(appViewer.worldView)
