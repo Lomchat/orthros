@@ -444,6 +444,21 @@ const ACTS = {
     await d.shut();
     await d.off();
   },
+  /** its rider up and back with it as it rears, at a jump (one with NoAI does not) */
+  async rearing(d) {
+    for (const [kind, yaw] of [['horse', 0], ['donkey', 57]]) {
+      await d.horse(kind, `Tame:1b,${SADDLE}`);
+      await d.hold('air');
+      await d.mount();
+      await d.look(yaw);
+      await d.drive(8, Y, 8, yaw, 0, true);
+      await d.sits(`on a ${kind}`);
+      await d.jump(100);
+      await d.later(8, 'as it rears');
+      await d.later(26, 'on its four feet again');
+      await d.off();
+    }
+  },
   /** a dispenser's saddle, armour and chest */
   async dispensed(d) {
     await d.cmd(`setblock 6 ${Y} 8 dispenser[facing=east]`);
@@ -670,6 +685,10 @@ const actor = (bot, rec, on) => {
     /** whether it is led, and the leads on the ground, wherever it is */
     async led(label) { const nbt = await horse(); notes.push([label, nbt?.leash ? 'led' : 'free', `${(await on.lying()).filter((w) => / lead$/.test(w)).join() || 'no lead'} on the ground`]); },
     async jump(power) { action('start_riding_jump', power); await on.wait(); },
+    async look(yaw) { c.write('look', { yaw, pitch: 0, flags: { onGround: false, hasHorizontalCollision: false } }); await on.tick(2); await on.wait(); },
+    async later(n, label) { await on.tick(n); await d.sits(label); },
+    /** where the player really is (a passenger's Pos, which `where` reads, has its vehicle's x and z: Entity.saveWithoutId) */
+    async sits(label) { await on.wait(); notes.push([label, `the horse at ${placeWords(await horse())}, the player at ${await on.seat()}`]); },
     async inventory() { action('open_inventory'); await on.wait(); },
     async press(slot, mouseButton, mode) { await until('its window open', () => rec.win.id && rec.win.content); c.write('window_click', { windowId: rec.win.id, stateId: rec.win.stateId, slot, mouseButton, mode, changedSlots: [], cursorItem: { itemCount: 0 } }); await on.wait(); },
     async shut() { if (rec.win.id) c.write('close_window', { windowId: rec.win.id }); rec.win.id = 0; await on.wait(); }
@@ -710,6 +729,7 @@ async function squidActor(name) {
     lying: async () => { const all = {}; for (const e of Object.values(serv.entities)) if (e.name === 'item') all[e.item.name] = (all[e.item.name] ?? 0) + e.item.count; return Object.entries(all).map(([n, c]) => `${c} ${n}`).sort(); },
     inventory: async () => serv.entityNbt(player).value.Inventory.value.value,
     place: async () => [player.position.x, player.position.y, player.position.z].map(round).join(' '),
+    seat: async () => [player.position.x, player.position.y, player.position.z].map(round).join(' '),
     health: async () => player.health
   });
   return { d, errors, stop: async () => { await sleep(20); await stop(); } };
@@ -754,6 +774,12 @@ async function vanillaActor(server, registry, sounds) {
     },
     inventory: () => d.inventoryNow(),
     place: async () => placeWords({ Pos: await nbtOf('Testeur Pos') }),
+    async seat() {
+      await run('execute at Testeur run summon marker ~ ~ ~ {Tags:["seat"]}');
+      const words = placeWords({ Pos: await nbtOf('@e[tag=seat,limit=1] Pos') });
+      await run('kill @e[tag=seat]');
+      return words;
+    },
     health: async () => Number(/(-?[\d.]+)f/.exec(await run('data get entity Testeur Health'))[1])
   });
   // (a part at a time: an answer of the remote console is cut past 4 KB)

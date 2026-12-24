@@ -4,7 +4,7 @@
 // data/engines/minecraft-server-26.1.2, a world of its own in --server-dir) on 127.0.0.1. The server's console (RCON)
 // puts the bot on a horse, a boat on water, a chest boat on packed ice, a pig with a carrot on a stick, a camel sitting,
 // a harnessed happy ghast, a strider on lava with a warped fungus on a stick and a tamed nautilus underwater; the bot
-// drives each with its keys (charged jumps and dashes too, the pig's boost, a /tp of the driven horse); after each drive
+// drives each with its keys (charged jumps and dashes too, the pig's boost, a /tp of the driven horse, its rider's seat as it rears); after each drive
 // the vehicle's position on the server must be the client's and the server's log must say no "moved wrongly" / "moved
 // too quickly". Never against a live server (it summons, fills, kills entities and teleports): it refuses the live
 // servers' ports (FC2M2's, the private worlds') and a server folder or log outside /tmp/orthros-scratch/.
@@ -251,6 +251,36 @@ async function main () {
       await ticks(10)
       const after = bot.vehicle?.position
       report('horse teleported by the server', after != null && Math.abs(after.x - (target.x + 6)) < 0.01, `local ${after}`)
+      // (its rider's place, on a horse half as big again, turned: at its seat, then up and back as it rears at a jump —
+      // AbstractHorse.getPassengerAttachmentPoint)
+      await cmd('attribute @e[type=horse,limit=1] minecraft:scale base set 1.5')
+      bot.look(Math.PI - 57 * Math.PI / 180, 0, true)
+      await ticks(20)
+      const seat = async () => {
+        await cmd('execute at CheckVehicles run summon minecraft:marker ~ ~ ~ {Tags:["seat"]}')
+        const [rider, horse] = [await serverPos('@e[tag=seat,limit=1]'), await serverPos('@e[type=horse,limit=1]')]
+        await cmd('kill @e[tag=seat]')
+        return [rider.x - horse.x, rider.y - horse.y, rider.z - horse.z]
+      }
+      const own = () => { const p = bot.entity.position.minus(bot.vehicle.position); return [p.x, p.y, p.z] }
+      const words = (v) => v.map((n) => n.toFixed(3)).join(' ')
+      const still = [own(), await seat()]
+      const offsets = []
+      const each = () => offsets.push(own())
+      bot.setControlState('jump', true)
+      await ticks(11)
+      bot.on('physicsTick', each)
+      bot.setControlState('jump', false)
+      await ticks(9)
+      const reared = [own(), await seat()]
+      await ticks(30)
+      bot.removeListener('physicsTick', each)
+      // (in the air the two are not read at the same moment on the server: its height is the seat's alone)
+      const gaps = [Math.hypot(...still[0].map((v, i) => v - still[1][i])), Math.hypot(reared[0][0] - reared[1][0], reared[0][2] - reared[1][2])]
+      const [far, back] = [Math.hypot(reared[0][0], reared[0][2]), own()]
+      const steps = offsets.map((o) => Math.hypot(o[0], o[2])).filter((d) => d > 0.01).slice(0, 4).map((d) => d.toFixed(3))
+      report('horse rearing, its rider with it', Math.max(...gaps) < 0.01 && Math.abs(far - 1.05) < 0.01 && Math.hypot(back[0], back[2]) < 1e-6,
+        `seat ${words(still[0])} (server ${words(still[1])}), reared ${words(reared[0])} (server ${words(reared[1])}), back by ${steps.join(' ')}…`)
       await dismount()
     }
     if (want('boat')) {

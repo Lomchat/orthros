@@ -4783,7 +4783,7 @@ Not changed, and why:
 
 ### Minecraft client r24: boats, horses and the animals of the land
 
-Source patches `0201` to `0206` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), nearly all of them on Space Squid, this browser's own worlds:
+Source patches `0201` to `0207` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), nearly all of them on Space Squid, this browser's own worlds:
 
 | patch | what it does | where |
 | --- | --- | --- |
@@ -4793,6 +4793,7 @@ Source patches `0201` to `0206` (2026-12-24, wave 9; the owner: "les barques et 
 | `0204-single-player-r24-assembly` | what the reviews had left and what joins the three (below) | this section |
 | `0205-single-player-r24-fixes` | what the review of the four together found (below) | this section |
 | `0206-r24-evening` | what playing it found: the death screen's buttons, a mount's preview, who rides a boat turned as the game's (below) | this section |
+| `0207-r24-rearing-mount` | the eyes and the body of who rides a rearing horse moved with it, on every server (below) | this section |
 
 The three were made and reviewed apart, each on r23; their Space Squids were merged as sources, one after the other, so
 `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that point. **One code for what they share**: whoever is ridden is a
@@ -4832,6 +4833,25 @@ those of 1.20.5 to 1.21.1 were not the game's).
   as it looks, and a `/tp` that turns a vehicle turning its riders by as much (from 1.21.2); on the client, the riders turned with the boat it drives (mineflayer's `turnOtherBoatRiders`) and a mob's head drawn from its yaw and the
   boat's (minecraft-renderer's `boatRiderTurn`): a pig's was held 75 degrees aside.
 
+**A rearing mount takes its riders with it** (`0207`; on every server, and in r23). At each jump the horse ridden rears, and the first-person view went inside its head and neck: the renderer had the pose, the rider
+stayed at his seat.
+- **The game** (`AbstractHorse.getPassengerAttachmentPoint`; `positionRider` up to 1.20.1; the same numbers from 1.18.2 to 26.4): the rider goes 0.15 up and 0.7 back, times how far the horse stands and, from 1.20.2, its size,
+  turned by its yaw, a tick behind the pose (`standAnimO`). Horses, donkeys, mules, skeleton and zombie horses; a llama and a camel never rear (`canPerformRearing`). The mount ridden is drawn whole in first person, as
+  here (`LevelExtractor.extractVisibleEntities` leaves out the player alone). The crosshair and the reach start from the eyes so moved.
+- **The client.** mineflayer counts how far each horse stands, by its flag (`tickRearing`, `entity.standAnimO`, the event `entityRearing`), and moves the player, so his crosshair and reach (`syncEntityWithVehicle`);
+  `src/mineflayer/riders.ts` moves the others. The renderer moves its camera, the player's model and the other riders by the state it poses the horse with (`mountModels.ts` `equineRidersStand`,
+  `vehiclePassengerUpdate.ts` `rearingOffset`), so that the view and the neck go together at any frame rate; the client gives it the place without the rearing (`cameraMovementMode.ts` `seatedPosition`).
+- **Its driver's client rears it at once** up to 1.19.3 and from 1.21.5 (`standIfPossible`, `isEffectiveAi`), before the server says so; between them it waits for the server's word. It always waited: on a 1.21.5 or later server the horse
+  stopped for eight ticks or so on landing (`allowStandSliding` lost) where the game's gallops on.
+- **A mount of another size** (the `scale` attribute): who drives it sits at its seat times that size (mineflayer's `getModernPassengerOffset`).
+- **Space Squid** already had the rider's place on its side (`living/horse.js` `seat`). Where he gets off comes from the mount's own place, not his.
+
+Checked: `squid-horse-check.mjs`, act `rearing` (a horse, a donkey turned 57 degrees), against the vanilla 1.21.4 server; the rider's place is read by a marker summoned at him, for a passenger's `Pos` in
+`data get` has its vehicle's x and z (`Entity.saveWithoutId`). `vehicles-check.cjs horse`, the same against a vanilla 26.1.2 server, on a horse of scale 1.5. A unit test (`entityLiveState.test.ts`), with those numbers.
+In a browser (SwiftShader, 7 to 12 frames a second, frame by frame, before and after), in single player (1.21.4) and on a scratch vanilla 26.3 server: a jump on flat land, on the spot, then up a step (one block in single
+player, two on the server), a donkey's (single player); the inside of the head filled the view for the whole of the jump, the neck stands before the player now, his eyes 0.994 up and 0.7 back once reared, as the server has him; in F5 the
+same; another player's jump seen from the side (the server), the rider on his saddle. A boat and a minecart: the same seat as before, to a thousandth. Before, on that server, was r23's build. Not seen: a skeleton or a zombie horse, servers before 1.21.4, a real GPU.
+
 **Checked** on them together, without a browser: `squid-check`, `squid-redstone-check`, `squid-minecart-check`, `squid-commands-check`, `squid-light-check`, `squid-boat-check`, `squid-horse-check`
 and `squid-creatures-check` (`tools/minecraft/*.mjs`, the eight side by side in two minutes and a half: the longest have their parts in three or four processes), `tsc`, the client's 429 unit tests and `make test`. New against the vanilla 1.21.4 server: six boats tied to
 fences and one held by a player, tick by tick; a horse tied to a fence sent to the Nether. What failed on the packages as they came and holds now: the lead across worlds, the watered
@@ -4846,7 +4866,7 @@ The evening's three, the same way (2026-12-24): a donkey's window bare, then sad
 then 105 at most; four deaths in the void. No page error.
 
 **Cost** (KB of 1,024 bytes, here and in the three sections): 40.2 KB more in brotli in single player's chunk (261.4 KB in r23, 301.6: 6.8 for the boats, 22.7 for the horses, 9.8 for the animals, the rest for what joins them), 40 being what the three might take together; the title screen
-648.8 KB as r23 (648.6), a join 1,782.0 KB after it, 2 more (mineflayer and its physics, which drive a boat and a mount from 1.9 on), under the ceilings of 667 and 1,825. A tick: 0.04 ms for two boats in the page; in Node 0.4 ms for 200 cows (0.3 far from every player), the horses' in their section.
+648.8 KB as r23 (648.6), a join 1,783.5 KB after it, 4 more (mineflayer and its physics, which drive a boat and a mount from 1.9 on; 1.5 for `0207`), under the ceilings of 667 and 1,825. A tick: 0.04 ms for two boats in the page; in Node 0.4 ms for 200 cows (0.3 far from every player), the horses' in their section.
 
 ### Minecraft client r23: light in single player
 
@@ -6658,7 +6678,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   stand sliding its rider's jump allowed (AbstractHorse.tick), so a rearing horse stops under its rider again. The rider
   sits where Entity.positionRider puts it (1.20.2+): the 26.1 passenger attachment of each vehicle (horse 1.44375,
   donkey 1.1125, pig 0.86875…, a camel's two seats, a happy ghast's four, the boats' two and a chest boat's 0.15
-  forward) less the player's own 0.6. `vehicle_move` carries the vehicle's ground flag (1.21.2+); a passenger of a
+  forward), times the mount's size, less the player's own 0.6; on a rearing horse, up and back with it ("Minecraft client
+  r24", `0207`). `vehicle_move` carries the vehicle's ground flag (1.21.2+); a passenger of a
   vehicle it does not drive sends its look each tick and its input when it changes, never the server's position back (it
   did); the server's corrections (`vehicle_move`), its teleports of the vehicle and its velocity are taken, its other
   position updates of the driven vehicle are not (as the game's ClientPacketListener); every correction is taken and the
@@ -6674,7 +6695,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   patched mineflayer and physics-util as a 26.1 client of a scratch vanilla 26.1.2 server it starts and stops, 1.5 GB of
   heap; 90 s; `--running <log> --rcon-password <p>` for a scratch server already running, of another version with `--version
   <v>`; it refuses the live servers'
-  ports and a folder or log outside `/tmp/orthros-scratch/`), 15/15, every vehicle's server position equal to the
+  ports and a folder or log outside `/tmp/orthros-scratch/`), 15/15 (16 since r24: the rider's place on a rearing horse), every vehicle's server position equal to the
   client's after the drive and no "moved wrongly" or "moved too quickly": a horse (0.3 speed: 0.648 block a tick; a full
   charge 3.97 blocks up with 0.8 jump strength; taken back after a /tp of it), a boat on water (15.3 blocks in 55 ticks,
   turning), a chest boat on packed ice (46.6 blocks), a pig (boost synced), a wild sitting camel stood up, walked and
@@ -11421,8 +11442,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   chunk.
   Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~1 min 30 s, four processes), against what a vanilla 1.21.4 server did with the same
   commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): eleven scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, a piston's among them — up a block, a slab, onto a chest boat —, blows, dying; the ways
-  walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 242 acts by what the player's client is told, the
-  horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, dispensers, eggs, dying under a rider, sent elsewhere
+  walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 248 acts by what the player's client is told, the
+  horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, rearing, dispensers, eggs, dying under a rider, sent elsewhere
   and to the Nether, under a rider or tied to a fence, under water); the saves both
   ways; 3,000 births of each kind against the game's distributions; then lives (tamed, thrown off, a guest over LAN, left and opened on its back,
   a donkey's 64 diamonds through an explosion, one got off and on while the world is saved, looked for in the files after each write, `/tp` with moves on their way, drowned, left as it died, a horse of r23) and ten versions from 1.8.8 to 1.21.6, their packets written and
