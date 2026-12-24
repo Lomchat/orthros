@@ -1220,3 +1220,65 @@ test('Review minors: 3D line near-plane clip, ps_2_0 texkill .w, stream 1 bindin
     backend.destroy();
   }
 });
+
+test('Parallel WASM DXT1/3/5 bit-exactness and off-path prewarm/predictPrograms compilation', async () => {
+  const { decodeDxtTiled } = await import('../src/gfx/soft/textures.js');
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 3 });
+  try {
+    // 1) Parallel WASM DXT1/DXT3/DXT5 must match JS decodeDxtTiled bit-for-bit across odd & large sizes
+    let seed = 0x51a7c321;
+    const rng = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) & 0xff);
+    for (const [fmt, code] of [[FMT.DXT1, 0], [FMT.DXT3, 1], [FMT.DXT5, 2]]) {
+      const bs = fmt === FMT.DXT1 ? 8 : 16;
+      for (const [w, h, pad] of [[3, 5, 0], [128, 128, 1], [256, 128, 0]]) {
+        const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2);
+        const src = new Uint8Array(bw * bh * bs);
+        for (let i = 0; i < src.length; i++) src[i] = rng();
+        const pitchW = w + pad;
+        const jsOut = new Uint32Array(pitchW * (h + pad));
+        decodeDxtTiled(fmt, src, 0, w, h, jsOut, 0, pitchW);
+        const dstPtr = backend.arena.malloc(pitchW * (h + pad) * 4);
+        assert.ok(backend.pool.decodeDxt(code, src, 0, src.length, dstPtr, w, h, pitchW));
+        backend.arena.views();
+        const wasmOut = backend.arena.u32.subarray(dstPtr >> 2, (dstPtr >> 2) + pitchW * (h + pad));
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          assert.equal(wasmOut[y * pitchW + x], jsOut[y * pitchW + x], `DXT fmt=${fmt} ${w}x${h} mismatch at (${x},${y})`);
+        }
+        backend.arena.free(dstPtr, pitchW * (h + pad) * 4);
+      }
+    }
+
+    // 2) Off-path prewarm from learned FF key + predictPrograms must resolve via WebAssembly.compile and hit at draw!
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = backend.createDevice(dev);
+    const ffKey = 'ff:f324:0::1:1:0:0:0:0:1:0:0:1:0/0,1/0:0|ff:3,2,0,1,3,2,0,1,0,0,0,0;1,2,1,1,1,2,1,1,0,0,0,0:0:0:0';
+    backend.programCache.queue.push({ key: ffKey });
+    // Pump prewarm (as replayLoop does between slices) until all queued jobs compile off-path
+    for (let i = 0; i < 100; i++) {
+      backend.prewarm(4);
+      if (backend.programCache.queue.length === 0 && backend.programCache.pending === 0 && backend.programCache.resolved >= 4) break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(backend.programCache.resolved >= 4, `prewarm must compile learned FF WASM modules off-path (resolved=${backend.programCache.resolved})`);
+
+    dev.fvf = 324; // FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1
+    dev.rs.set(RS.LIGHTING, 0); dev.rs.set(RS.ZENABLE, 0); dev.rs.set(RS.ALPHABLENDENABLE, 0);
+    dev.rs.set(RS.CULLMODE, 1);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG2); dev.tss[0].set(TSS.COLORARG2, TA.DIFFUSE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG2); dev.tss[0].set(TSS.ALPHAARG2, TA.DIFFUSE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    const quad = makeRhwVerts([
+      { x: 0, y: 0, col: 0xff22cc44 }, { x: 32, y: 0, col: 0xff22cc44 }, { x: 32, y: 32, col: 0xff22cc44 },
+      { x: 0, y: 0, col: 0xff22cc44 }, { x: 32, y: 32, col: 0xff22cc44 }, { x: 0, y: 32, col: 0xff22cc44 },
+    ]);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quad, 28);
+    assert.ok(backend.programCache.hits >= 1, `expected precompiled hit at draw, got hits=${backend.programCache.hits}`);
+    const px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [0x22, 0xcc, 0x44], 'prewarmed pipeline must render exact color');
+  } finally {
+    backend.destroy();
+  }
+});

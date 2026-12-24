@@ -79,7 +79,7 @@ async function init(m) {
     }
   }
   if (!backend) { Atomics.store(ctl, CTL.READY, -1); self.postMessage({ type: 'failed', reason: 'WebGL2 and software backend unavailable in the render worker' }); return; }
-  if (!backend.isSoft) programSync(o.programs);
+  programSync(o.programs);
   replayer = new Replayer(new Int32Array(m.ring), {
     mem, ack: new Int32Array(m.ack), createBackend: (mirror) => backend.createDevice(mirror),
     // (?glworker=compare-worker: the back buffer of every `compareEvery`-th frame sent for comparison, no frame shown)

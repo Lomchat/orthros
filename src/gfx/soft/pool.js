@@ -161,9 +161,10 @@ export class TilePool {
 
   /**
    * Register a newly compiled pixel pipeline WASM module into the local table (and queue it
-   * for helper workers before the next pass dispatch). Returns its `pipeIdx`.
+   * for helper workers before the next pass dispatch). Accepts an optional precompiled
+   * `WebAssembly.Module` from off-path `WebAssembly.compile()` to avoid synchronous compilation stalls.
    */
-  registerPipeline(bytes) {
+  registerPipeline(bytes, precompiledMod = null) {
     let pipeIdx;
     if (this.freePipeIdxs.length) {
       pipeIdx = this.freePipeIdxs.pop();
@@ -171,7 +172,7 @@ export class TilePool {
       if (this.nextPipeIdx >= PIPE_TABLE_SIZE) throw new Error('SoftRenderer pipeline table exhausted (4096)');
       pipeIdx = this.nextPipeIdx++;
     }
-    const mod = new WebAssembly.Module(bytes);
+    const mod = precompiledMod instanceof WebAssembly.Module ? precompiledMod : new WebAssembly.Module(bytes);
     const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
     this.table.set(pipeIdx, inst.exports.rast_tri);
     const rec = { pipeIdx, mod, bytes };

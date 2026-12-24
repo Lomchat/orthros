@@ -5,6 +5,7 @@
 import { FMT, FLOAT_FORMATS, surfacePitch, texChannels } from '../../win32/d3d8.js';
 import { fvfLayout, declLayout, RS, TSS, TOP, TS_WORLD, TS_VIEW, TS_PROJECTION, TS_TEXTURE0, MAX_STAGES, MAX_LIGHTS } from '../d3d8-shaders.js';
 import { instanceCount, streamDivisor } from '../d3d9-shaders.js';
+import { ffKeyRegenerable, programRecipe, codeFromText } from '../program-id.js';
 import { SoftArena, PASS, RT_FMT, TILE_SHIFT, LUT_GAMMA, MIN_PAGES } from './arena.js';
 import { SoftResources, isDxt } from './textures.js';
 import { compileFFVertexShader, compileShaderVertexShader, OUT_VERT_BYTES, FFU, SHU } from './compiler-vs.js';
@@ -132,6 +133,10 @@ export class SoftDevice {
     this.fvfCache = new Map();
     this.vsCache = opts.vsCache ?? new Map();
     this.psCache = opts.psCache ?? new Map();
+    this.precompiledVs = opts.precompiledVs ?? null;
+    this.precompiledPs = opts.precompiledPs ?? null;
+    this.programCache = opts.programCache ?? null;
+    this.enqueuePredict = opts.enqueuePredict ?? null;
     this.ownsCaches = !opts.vsCache;
     this.gammaActive = false;
     this.imgData = null;
@@ -611,28 +616,44 @@ export class SoftDevice {
     let vsRec = this.vsCache.get(vsKey);
     if (!vsRec) {
       const tc = performance.now();
-      let bytes;
-      if (L.code) {
-        bytes = compileShaderVertexShader(L.code, L.layout, L.dx9, this.arena.shared, this.log);
+      const pre = this.precompiledVs?.get(vsKey);
+      if (pre) {
+        this.precompiledVs.delete(vsKey);
+        const inst = new WebAssembly.Instance(pre.mod, { env: { mem: this.arena.memory } });
+        vsRec = {
+          fn: inst.exports.vs_batch,
+          maxVsConst: pre.maxVsConst ?? 256,
+          usesConstIB: pre.usesConstIB ?? true,
+          shaders: new Set(L.shader ? [L.shader] : []),
+        };
+        if (this.programCache) {
+          this.programCache.hits++;
+          if (pre.predicted) this.programCache.predictHits = (this.programCache.predictHits ?? 0) + 1;
+        }
       } else {
-        bytes = compileFFVertexShader({
-          layout: L.layout, lighting, lights: lightTypes,
-          colorVertex: this.rs(RS.COLORVERTEX, 1) !== 0,
-          diffuseSrc: this.rs(RS.DIFFUSEMATERIALSOURCE, 1), specularSrc: this.rs(RS.SPECULARMATERIALSOURCE, 2),
-          ambientSrc: this.rs(RS.AMBIENTMATERIALSOURCE, 0), emissiveSrc: this.rs(RS.EMISSIVEMATERIALSOURCE, 0),
-          specularEnable: specular, localViewer: this.rs(RS.LOCALVIEWER, 1) !== 0, normalize: this.rs(RS.NORMALIZENORMALS, 0) !== 0,
-          fogVertex: fog === -1 && !rhw ? vertexMode : 0, rangeFog: this.rs(RS.RANGEFOGENABLE, 0) !== 0,
-          stages: stages.slice(0, stageCount), rhw, blend: this.rs(RS.VERTEXBLEND, 0) ? (L.layout.blend || 1) + 1 : 0,
-        }, this.arena.shared);
+        let bytes;
+        if (L.code) {
+          bytes = compileShaderVertexShader(L.code, L.layout, L.dx9, this.arena.shared, this.log);
+        } else {
+          bytes = compileFFVertexShader({
+            layout: L.layout, lighting, lights: lightTypes,
+            colorVertex: this.rs(RS.COLORVERTEX, 1) !== 0,
+            diffuseSrc: this.rs(RS.DIFFUSEMATERIALSOURCE, 1), specularSrc: this.rs(RS.SPECULARMATERIALSOURCE, 2),
+            ambientSrc: this.rs(RS.AMBIENTMATERIALSOURCE, 0), emissiveSrc: this.rs(RS.EMISSIVEMATERIALSOURCE, 0),
+            specularEnable: specular, localViewer: this.rs(RS.LOCALVIEWER, 1) !== 0, normalize: this.rs(RS.NORMALIZENORMALS, 0) !== 0,
+            fogVertex: fog === -1 && !rhw ? vertexMode : 0, rangeFog: this.rs(RS.RANGEFOGENABLE, 0) !== 0,
+            stages: stages.slice(0, stageCount), rhw, blend: this.rs(RS.VERTEXBLEND, 0) ? (L.layout.blend || 1) + 1 : 0,
+          }, this.arena.shared);
+        }
+        const mod = new WebAssembly.Module(bytes);
+        const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
+        vsRec = {
+          fn: inst.exports.vs_batch,
+          maxVsConst: bytes._maxVsConst ?? 256,
+          usesConstIB: bytes._usesConstIB ?? true,
+          shaders: new Set(L.shader ? [L.shader] : []),
+        };
       }
-      const mod = new WebAssembly.Module(bytes);
-      const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
-      vsRec = {
-        fn: inst.exports.vs_batch,
-        maxVsConst: bytes._maxVsConst ?? 256,
-        usesConstIB: bytes._usesConstIB ?? true,
-        shaders: new Set(L.shader ? [L.shader] : []),
-      };
       this.vsCache.set(vsKey, vsRec);
       this.stats.vsCompiled++; this.stats.programs++;
       this.stats.compileMs += performance.now() - tc;
@@ -717,24 +738,37 @@ export class SoftDevice {
     let psRec = this.psCache.get(psKey);
     if (!psRec) {
       const tc = performance.now();
-      const actStages = stages.slice(0, stageCount);
-      const compiled = compilePsPipeline({
-        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, is2D, anySrgbTex, uSign, texAlias,
-        cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
-        projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
-        specular, flat, alphaTest, fog, rtFmt: tgt.fmt,
-        hasDepth, zEnable, zWrite, zFunc, stencilEnable, twoSidedStencil,
-        blendMode, colorMask, srgbWrite,
-      }, this.arena.shared, this.log);
-      const pipeIdx = this.pool.registerPipeline(compiled.bytes);
-      const vo = compiled.analysis.varOffs;
+      const pre = this.precompiledPs?.get(psKey);
+      let pipeIdx, analysis;
+      if (pre) {
+        this.precompiledPs.delete(psKey);
+        pipeIdx = this.pool.registerPipeline(pre.bytes, pre.mod);
+        analysis = pre.analysis;
+        if (this.programCache) {
+          this.programCache.hits++;
+          if (pre.predicted) this.programCache.predictHits = (this.programCache.predictHits ?? 0) + 1;
+        }
+      } else {
+        const actStages = stages.slice(0, stageCount);
+        const compiled = compilePsPipeline({
+          psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, is2D, anySrgbTex, uSign, texAlias,
+          cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
+          projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
+          specular, flat, alphaTest, fog, rtFmt: tgt.fmt,
+          hasDepth, zEnable, zWrite, zFunc, stencilEnable, twoSidedStencil,
+          blendMode, colorMask, srgbWrite,
+        }, this.arena.shared, this.log);
+        pipeIdx = this.pool.registerPipeline(compiled.bytes);
+        analysis = compiled.analysis;
+      }
+      const vo = analysis.varOffs;
       const varOffsPtr = vo.length ? this.res.mallocOrEvict(vo.length * 4) : 0;
       if (vo.length && !varOffsPtr) throw new Error('SoftArena OOM allocating pipeline varOffs');
       if (varOffsPtr) {
         this.arena.views();
         for (let i = 0; i < vo.length; i++) this.arena.i32[(varOffsPtr >> 2) + i] = vo[i];
       }
-      psRec = { pipeIdx, varOffs: vo, varOffsPtr, analysis: compiled.analysis, shaders: new Set(ps ? [ps] : []) };
+      psRec = { pipeIdx, varOffs: vo, varOffsPtr, analysis, shaders: new Set(ps ? [ps] : []) };
       this.psCache.set(psKey, psRec);
       this.stats.psCompiled++; this.stats.programs++;
       this.stats.compileMs += performance.now() - tc;
@@ -1498,7 +1532,84 @@ export class SoftDevice {
   setClipPlane() {} setRenderState() {} setTexture() {} setTextureStageState() {} setSamplerState() {}
   createVertexShader() {} setVertexShader() {} setVertexShaderConstant() {} setStreamSource() {} setIndices() {}
   createPixelShader() {} setPixelShader() {} setPixelShaderConstant() {} setCursor() {}
-  constTouched() {} predictPrograms() {}
+  constTouched() {}
+  predictPrograms(info) {
+    if (!info || !this.enqueuePredict) return;
+    const fog = info.fog ? (info.table || -1) : 0;
+    const alphaTest = info.at ? (info.af || 8) : 0;
+    for (const psCode of info.ps ?? []) {
+      if (psCode && psCode.length >= 2) this.enqueuePredict({ psCode, dx9: this.dev.api9, fog, alphaTest });
+    }
+  }
+}
+
+/**
+ * Parse a learned fixed-function WebGL program key (`ff:f<fvf>:...|ff:...[|flat]`) into soft VS + PS descriptors
+ * for off-path asynchronous `WebAssembly.compile()` prewarming.
+ */
+function parseLearnedFFEntry(key) {
+  if (!ffKeyRegenerable(key)) return null;
+  const parts = key.split('|'), v = parts[0].split(':'), f = parts[1].split(':');
+  if (v.length !== 16 || f.length !== 5) return null;
+  const fvfNum = Number(v[1].slice(1));
+  if (!Number.isFinite(fvfNum)) return null;
+  const layout = fvfLayout(fvfNum), rhw = !!layout.rhw;
+  const tcs = v[14].split(','), fst = f[1].split(';');
+  if (tcs.length !== fst.length) return null;
+  const stages = [];
+  for (let i = 0; i < tcs.length; i++) {
+    const t = tcs[i].split('/'), x = fst[i].split(',').map(Number);
+    if (t.length !== 2 || (x.length !== 12 && !(x.length === 13 && (x[12] === 1 || x[12] === 2)))) return null;
+    stages.push({
+      colorOp: x[0], colorArg1: x[1], colorArg2: x[2], colorArg0: x[3],
+      alphaOp: x[4], alphaArg1: x[5], alphaArg2: x[6], alphaArg0: x[7],
+      resultTemp: x[8] === 1, cube: x[9] === 1, volume: false, projected: x[10] === 1,
+      bound: x[11] === 1, ch: x[12] ?? 4, tci: Number(t[0]), ttff: Number(t[1]),
+    });
+  }
+  const lighting = v[2] === '1', lights = v[3] ? v[3].split(',').map(Number) : [], specular = Number(v[9]) !== 0;
+  const fog = Number(f[4]), alphaTest = Number(f[2]), flat = parts.length === 3;
+  const layoutKey = 'f' + fvfNum;
+  let stKey = '';
+  for (let i = 0; i < stages.length; i++) stKey += `${stages[i].tci}/${stages[i].ttff},`;
+  const vsKey = `ff:${layoutKey}:${lighting ? 1 : 0}:${lights.join(',')}:${Number(v[4])}:${Number(v[5])}:${Number(v[6])}:${Number(v[7])}:${Number(v[8])}:${specular ? 1 : 0}:${Number(v[10])}:${Number(v[11])}:${rhw ? 0 : Number(v[12])}:${Number(v[13])}:${stKey}:${Number(v[15])}`;
+  const vsOpts = {
+    layout, lighting, lights,
+    colorVertex: Number(v[4]) !== 0, diffuseSrc: Number(v[5]), specularSrc: Number(v[6]),
+    ambientSrc: Number(v[7]), emissiveSrc: Number(v[8]), specularEnable: specular,
+    localViewer: Number(v[10]) !== 0, normalize: Number(v[11]) !== 0,
+    fogVertex: rhw ? 0 : Number(v[12]), rangeFog: Number(v[13]) !== 0,
+    stages, rhw, blend: Number(v[15]) ? (layout.blend || 1) + 1 : 0,
+  };
+  let canIntFF = fog === 0 && !specular;
+  if (canIntFF) {
+    for (let i = 0; i < stages.length; i++) {
+      const s = stages[i];
+      if (s.colorOp === TOP.DISABLE) break;
+      if (s.cube || s.volume || s.projected || s.resultTemp || !INT_FF_OPS.has(s.colorOp) || !INT_FF_OPS.has(s.alphaOp)
+        || !INT_FF_ARGS.has(s.colorArg1 & 0xf) || !INT_FF_ARGS.has(s.colorArg2 & 0xf)
+        || !INT_FF_ARGS.has(s.alphaArg1 & 0xf) || !INT_FF_ARGS.has(s.alphaArg2 & 0xf)) { canIntFF = false; break; }
+    }
+  }
+  let texAlias = null;
+  for (let i = 1; i < Math.min(MAX_STAGES, stages.length); i++) {
+    const si = stages[i];
+    if (!si || si.ttff !== 0) continue;
+    for (let j = 0; j < i; j++) {
+      const sj = stages[j];
+      if (sj && sj.ttff === 0 && sj.tci === si.tci) {
+        if (!texAlias) texAlias = [0, 1, 2, 3, 4, 5, 6, 7];
+        texAlias[i] = j; break;
+      }
+    }
+  }
+  let sKey = '';
+  for (let i = 0; i < stages.length; i++) {
+    const s = stages[i];
+    sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},0,${s.projected ? 1 : 0},${s.bound ? 1 : 0};`;
+  }
+  const psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}`;
+  return { vsKey, vsOpts, stages, canIntFF, texAlias, psCoreKey, fog, alphaTest, flat, specular, rhw };
 }
 
 /**
@@ -1521,9 +1632,178 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   const rendererName = `Orthros Soft (WASM SIMD, ${pool.threads} thread${pool.threads > 1 ? 's' : ''})`;
   log(`d3d-soft: ready (${rendererName}, shared=${arena.shared})`);
   const vsCache = new Map(), psCache = new Map();
+  const precompiledVs = new Map(), precompiledPs = new Map();
+  const seenPrecompile = new Set();
+  const predictQueue = [];
   const devices = new Set();
   const owner = { open: null, inFlight: null };
-  const programCache = { queue: [], ready: new Map(), learned: [], used: [], started: 0, pending: 0, hits: 0, parallel: false, devices };
+  let destroyed = false;
+  const MAX_PRECOMPILE_LIVE = 4, MAX_PRECOMPILE_CACHE = 512;
+  const prewarmJobs = [];
+  const programCache = {
+    queue: [], ready: new Map(), learned: [], used: [],
+    started: 0, pending: 0, hits: 0, resolved: 0, predicted: 0, predictStarted: 0, predictHits: 0,
+    parallel: true, devices,
+  };
+
+  const kickAsyncVs = (vsKey, vsOpts, predicted = false) => {
+    if (destroyed || vsCache.has(vsKey) || precompiledVs.has(vsKey) || seenPrecompile.has(vsKey)) return false;
+    if (precompiledVs.size >= MAX_PRECOMPILE_CACHE) return false;
+    seenPrecompile.add(vsKey);
+    const bytes = compileFFVertexShader(vsOpts, arena.shared);
+    programCache.started++; programCache.pending++;
+    if (predicted) programCache.predictStarted++;
+    WebAssembly.compile(bytes).then((mod) => {
+      programCache.pending = Math.max(0, programCache.pending - 1);
+      programCache.resolved++;
+      if (!destroyed && !vsCache.has(vsKey)) {
+        precompiledVs.set(vsKey, { mod, maxVsConst: bytes._maxVsConst ?? 256, usesConstIB: bytes._usesConstIB ?? true, predicted });
+      }
+    }).catch(() => { programCache.pending = Math.max(0, programCache.pending - 1); });
+    return true;
+  };
+
+  const kickAsyncPs = (psKey, psDesc, predicted = false) => {
+    if (destroyed || psCache.has(psKey) || precompiledPs.has(psKey) || seenPrecompile.has(psKey)) return false;
+    if (precompiledPs.size >= MAX_PRECOMPILE_CACHE) return false;
+    seenPrecompile.add(psKey);
+    const compiled = compilePsPipeline(psDesc, arena.shared, null);
+    programCache.started++; programCache.pending++;
+    if (predicted) programCache.predictStarted++;
+    WebAssembly.compile(compiled.bytes).then((mod) => {
+      programCache.pending = Math.max(0, programCache.pending - 1);
+      programCache.resolved++;
+      if (!destroyed && !psCache.has(psKey)) {
+        precompiledPs.set(psKey, { mod, bytes: compiled.bytes, analysis: compiled.analysis, predicted });
+      }
+    }).catch(() => { programCache.pending = Math.max(0, programCache.pending - 1); });
+    return true;
+  };
+
+  const enqueuePredict = (item) => {
+    if (predictQueue.length >= 64) return;
+    predictQueue.push(item);
+    programCache.predicted++;
+  };
+
+  const drainPrewarm = (budgetMs = 2) => {
+    if (destroyed || programCache.pending >= MAX_PRECOMPILE_LIVE) return;
+    const deadline = performance.now() + budgetMs;
+    const runQueued = () => {
+      while (prewarmJobs.length && programCache.pending < MAX_PRECOMPILE_LIVE && performance.now() < deadline) {
+        const j = prewarmJobs.shift();
+        if (j.kind === 'vs') kickAsyncVs(j.key, j.opts, j.predicted);
+        else kickAsyncPs(j.key, j.desc, j.predicted);
+      }
+    };
+    runQueued();
+    // 1. Learned programs from /api/programs/<manifest> (fixed-function keys & DX9 shader recipes)
+    while (programCache.queue.length && programCache.pending < MAX_PRECOMPILE_LIVE && prewarmJobs.length < 16 && performance.now() < deadline) {
+      const e = programCache.queue.shift();
+      if (!e || typeof e !== 'object') continue;
+      if (typeof e.key === 'string' && ffKeyRegenerable(e.key)) {
+        const parsed = parseLearnedFFEntry(e.key);
+        if (!parsed) continue;
+        prewarmJobs.push({ kind: 'vs', key: parsed.vsKey, opts: parsed.vsOpts, predicted: false });
+        const variants = parsed.rhw
+          ? [
+              { zEn: false, zW: false, zF: 8, st: false, b: 1, cm: 7 },
+              { zEn: false, zW: false, zF: 8, st: false, b: 0, cm: 7 },
+              { zEn: false, zW: false, zF: 8, st: false, b: 0, cm: 15 },
+            ]
+          : [
+              { zEn: true, zW: true, zF: 4, st: true, b: 0, cm: 7 },
+              { zEn: true, zW: true, zF: 4, st: false, b: 0, cm: 7 },
+              { zEn: true, zW: false, zF: 4, st: false, b: 1, cm: 7 },
+            ];
+        for (const v of variants) {
+          const is2D = !v.zEn && parsed.fog === 0 && parsed.canIntFF;
+          const psKey = `${parsed.psCoreKey}|f${parsed.fog}|a${parsed.alphaTest}|fl${parsed.flat ? 1 : 0}|rt0|z1${v.zEn ? 1 : 0}${v.zW ? 1 : 0}${v.zF}|st${v.st ? 1 : 0}0|b${v.b}|cm${v.cm}|sr0${parsed.texAlias ? '|ta' + parsed.texAlias.join('') : ''}${is2D ? '|2d' : ''}`;
+          prewarmJobs.push({
+            kind: 'ps', key: psKey, predicted: false,
+            desc: {
+              psCode: null, dx9: true, stages: parsed.stages, canIntFF: parsed.canIntFF, canIntSM: false, is2D,
+              anySrgbTex: false, uSign: 0, texAlias: parsed.texAlias,
+              cube: parsed.stages.map((s) => s.cube), volume: parsed.stages.map(() => false),
+              projected: parsed.stages.map((s) => s.projected), ch: parsed.stages.map((s) => s.ch),
+              specular: parsed.specular, flat: parsed.flat, alphaTest: parsed.alphaTest, fog: parsed.fog, rtFmt: 0,
+              hasDepth: true, zEnable: v.zEn, zWrite: v.zW, zFunc: v.zF,
+              stencilEnable: v.st, twoSidedStencil: false, blendMode: v.b, colorMask: v.cm, srgbWrite: false,
+            },
+          });
+        }
+      } else if (programRecipe(e.r)) {
+        try {
+          const psCode = codeFromText(e.r.ps);
+          const usedMask = getPsUsedSamplers(psCode);
+          const maxUsed = usedMask ? (32 - Math.clz32(usedMask)) : 0;
+          const sm1Proj = (psCode[0] & 0xff00) < 0x0200;
+          const stageCount = sm1Proj ? Math.max(MAX_STAGES, maxUsed) : maxUsed;
+          const stages = [];
+          let sKey = '', anyFloat = false;
+          for (let i = 0; i < stageCount; i++) {
+            const off = i * 2;
+            const fl = off < e.r.e.length ? Number(e.r.e[off]) : 0;
+            const ch = off + 1 < e.r.e.length ? Number(e.r.e[off + 1]) : 4;
+            const cube = (fl & 1) !== 0, volume = (fl & 2) !== 0, projected = (fl & 4) !== 0;
+            if (ch < 4) anyFloat = true;
+            stages.push({ bound: !!(usedMask & (1 << i)), cube, volume, projected, ch });
+            sKey += (cube ? 'c' : volume ? 'v' : projected ? 'p' : 't') + (ch < 4 ? ch : '');
+          }
+          const canIntSM = e.r.fog === 0 && !anyFloat;
+          const psCoreKey = `ps9:${hashCode(psCode)}:${sKey}:${canIntSM ? 1 : 0}:0:u0`;
+          for (const st of [false, true]) {
+            const psKey = `${psCoreKey}|f${e.r.fog}|a${e.r.at}|fl${e.r.f}|rt0|z1114|st${st ? 1 : 0}0|b0|cm7|sr0`;
+            prewarmJobs.push({
+              kind: 'ps', key: psKey, predicted: false,
+              desc: {
+                psCode, dx9: true, stages, canIntFF: false, canIntSM, is2D: false, anySrgbTex: false, uSign: 0, texAlias: null,
+                cube: stages.map((s) => s.cube), volume: stages.map((s) => s.volume),
+                projected: stages.map((s) => s.projected), ch: stages.map((s) => s.ch),
+                specular: false, flat: e.r.f === 1, alphaTest: e.r.at, fog: e.r.fog, rtFmt: 0,
+                hasDepth: true, zEnable: true, zWrite: true, zFunc: 4,
+                stencilEnable: st, twoSidedStencil: false, blendMode: 0, colorMask: 7, srgbWrite: false,
+              },
+            });
+          }
+        } catch { /* ignore malformed learned recipe */ }
+      }
+      runQueued();
+    }
+    // 2. Effect-predicted pixel shaders from SoftDevice.predictPrograms()
+    while (predictQueue.length && programCache.pending < MAX_PRECOMPILE_LIVE && prewarmJobs.length < 16 && performance.now() < deadline) {
+      const p = predictQueue.shift();
+      const psCode = p.psCode;
+      const usedMask = getPsUsedSamplers(psCode);
+      const maxUsed = usedMask ? (32 - Math.clz32(usedMask)) : 0;
+      const sm1Proj = !p.dx9 || ((psCode[0] & 0xff00) < 0x0200);
+      const stageCount = sm1Proj ? Math.max(MAX_STAGES, maxUsed) : maxUsed;
+      const stages = [];
+      let sKey = '';
+      for (let i = 0; i < stageCount; i++) {
+        stages.push({ bound: !!(usedMask & (1 << i)), cube: false, volume: false, projected: false, ch: 4 });
+        sKey += 't';
+      }
+      const canIntSM = p.fog === 0;
+      const psCoreKey = `ps${p.dx9 ? 9 : 8}:${hashCode(psCode)}:${sKey}:${canIntSM ? 1 : 0}:0:u0`;
+      for (const st of [false, true]) {
+        const psKey = `${psCoreKey}|f${p.fog}|a${p.alphaTest}|fl0|rt0|z1114|st${st ? 1 : 0}0|b0|cm7|sr0`;
+        prewarmJobs.push({
+          kind: 'ps', key: psKey, predicted: true,
+          desc: {
+            psCode, dx9: p.dx9, stages, canIntFF: false, canIntSM, is2D: false, anySrgbTex: false, uSign: 0, texAlias: null,
+            cube: stages.map(() => false), volume: stages.map(() => false),
+            projected: stages.map(() => false), ch: stages.map(() => 4),
+            specular: false, flat: false, alphaTest: p.alphaTest, fog: p.fog, rtFmt: 0,
+            hasDepth: true, zEnable: true, zWrite: true, zFunc: 4,
+            stencilEnable: st, twoSidedStencil: false, blendMode: 0, colorMask: 7, srgbWrite: false,
+          },
+        });
+      }
+      runQueued();
+    }
+  };
+
   const backend = {
     isSoft: true,
     arena,
@@ -1533,23 +1813,26 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
     programCache,
     renderer: rendererName,
     gl: null,
-    prewarm() {},
-    afterSlice() {},
+    prewarm(budgetMs = 2) { drainPrewarm(budgetMs); },
+    afterSlice() { drainPrewarm(1); },
     beforeSlice() {},
-    wake() {},
+    wake() { if (prewarmJobs.length || programCache.queue.length || predictQueue.length) drainPrewarm(0.5); },
     finish() {
       for (const d of devices) d.flushPass(false, true);
       pool.waitPass();
     },
     createDevice(dev) {
-      const d = new SoftDevice(arena, pool, geomInst.exports, dev, { canvas, ctx2d, log, dump, vsCache, psCache, owner, devices });
+      const d = new SoftDevice(arena, pool, geomInst.exports, dev, {
+        canvas, ctx2d, log, dump, vsCache, psCache, precompiledVs, precompiledPs, programCache, enqueuePredict, owner, devices,
+      });
       devices.add(d);
       return (this.device = d);
     },
     destroy() {
+      destroyed = true;
       for (const d of [...devices]) d.destroy();
       for (const r of psCache.values()) if (r.varOffsPtr) arena.free(r.varOffsPtr, r.varOffs.length * 4);
-      vsCache.clear(); psCache.clear();
+      vsCache.clear(); psCache.clear(); precompiledVs.clear(); precompiledPs.clear();
       pool.destroy();
     },
   };
