@@ -824,3 +824,200 @@ test('Review #7: two SoftDevices sharing one backend do not corrupt each other a
     backend.destroy();
   }
 });
+
+test('Review #8: float 2D linear filtering, cube bilinear+mips, and volume CLAMP/trilinear/DXT1/G16R16', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    // SM 2.0 PS: ps_2_0; dcl t0.xyz; dcl_2d s0; texld r0, t0, s0; mov oC0, r0; end
+    const ps2d = new Uint32Array([0xffff0200, 0x0200001f, 0x80000000, 0x90070000, 0x0200001f, 0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000, 0x0000ffff]);
+    // SM 2.0 PS: dcl_cube s0 (0x98000000) vs dcl_volume s0 (0xa0000000)
+    const psCube = new Uint32Array([0xffff0200, 0x0200001f, 0x80000000, 0x90070000, 0x0200001f, 0x98000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000, 0x0000ffff]);
+    const psVol = new Uint32Array([0xffff0200, 0x0200001f, 0x80000000, 0x90070000, 0x0200001f, 0xa0000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000, 0x0000ffff]);
+
+    // 1) Float 2D texture (R32F 2x1: [0.0, 1.0]) with LINEAR filter sampled at u=0.5 -> ~0.5 (128/255)
+    const fAddr = allocMem(mem, 8);
+    new DataView(mem.u8.buffer, mem.u8.byteOffset + fAddr, 8).setFloat32(0, 0.0, true);
+    new DataView(mem.u8.buffer, mem.u8.byteOffset + fAddr, 8).setFloat32(4, 1.0, true);
+    const r32Lv = { id: 8801, width: 2, height: 1, fmt: FMT.R32F, usage: 0, pitch: 8, bytes: 8, mem: fAddr, dirty: true, uploaded: false, level: 0, owner: null };
+    const r32Tex = { fmt: FMT.R32F, usage: 0, levels: [r32Lv], levelsClean: false };
+    r32Lv.owner = r32Tex;
+    const r32Ptr = dev.regCom(r32Tex);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.psObj = { code: ps2d };
+    dev.textures[0] = r32Ptr;
+    dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); // CLAMP
+    dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 0); // LINEAR
+    dev.stateVersion++; dev.programVersion++;
+    const quadUv = (u0, v0, u1, v1) => makeRhwVerts([
+      { x: 0, y: 0, u: u0, v: v0 }, { x: 32, y: 0, u: u1, v: v0 }, { x: 32, y: 32, u: u1, v: v1 },
+      { x: 0, y: 0, u: u0, v: v0 }, { x: 32, y: 32, u: u1, v: v1 }, { x: 0, y: 32, u: u0, v: v1 },
+    ]);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quadUv(0.5, 0.5, 0.5, 0.5), 28);
+    let px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.ok(Math.abs(px[mid] - 128) <= 2, `R32F bilinear at u=0.5 should be ~128, got ${px[mid]}`);
+
+    // 2) Cube map: mip0 2x2 (left=0, right=200), mip1 1x1 (solid 60); bilinear at center of +Z face -> ~100
+    const mkCubeFace = (w, fillFn, idBase) => {
+      const addr = allocMem(mem, w * w * 4);
+      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+        const c = fillFn(x, y);
+        const o = addr + (y * w + x) * 4;
+        mem.u8[o] = c; mem.u8[o + 1] = c; mem.u8[o + 2] = c; mem.u8[o + 3] = 255;
+      }
+      return { id: idBase, width: w, height: w, fmt: FMT.A8R8G8B8, usage: 0, pitch: w * 4, bytes: w * w * 4, mem: addr, dirty: true, uploaded: false };
+    };
+    const faces = Array.from({ length: 6 }, (_, f) => [
+      mkCubeFace(2, (x) => (x === 0 ? 0 : 200), 8810 + f * 2),
+      mkCubeFace(1, () => 60, 8811 + f * 2),
+    ]);
+    const cubeTex = { fmt: FMT.A8R8G8B8, usage: 0, faces, levelsClean: false };
+    const cubePtr = dev.regCom(cubeTex);
+    // XYZRHW | DIFFUSE | TEX1 (3-float texcoord: FVF_TEXCOORDSIZE3(0) = 0x10000) -> 32 bytes/vert
+    const mkVerts3D = (u, v, w) => {
+      const b = new ArrayBuffer(6 * 32), dv = new DataView(b);
+      const pts = [[0, 0], [32, 0], [32, 32], [0, 0], [32, 32], [0, 32]];
+      pts.forEach(([x, y], i) => {
+        const o = i * 32;
+        dv.setFloat32(o, x, true); dv.setFloat32(o + 4, y, true); dv.setFloat32(o + 8, 0.5, true); dv.setFloat32(o + 12, 1.0, true);
+        dv.setUint32(o + 16, 0xffffffff, true);
+        dv.setFloat32(o + 20, u, true); dv.setFloat32(o + 24, v, true); dv.setFloat32(o + 28, w, true);
+      });
+      return new Uint8Array(b);
+    };
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1 | 0x10000;
+    dev.psObj = { code: psCube };
+    dev.textures[0] = cubePtr;
+    dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 2);
+    dev.samplers[0].set(8, 0); // LOD bias 0
+    dev.stateVersion++; dev.programVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    // Direction (0, 0, 1) -> center of +Z face (u=0.5, v=0.5) -> bilinear average of 0 and 200 = 100!
+    soft.drawPrimitiveUP(4, 2, mkVerts3D(0, 0, 1), 32);
+    px = soft.readBackBufferTopDown().px;
+    assert.ok(Math.abs(px[mid] - 100) <= 2, `Cube bilinear at face center should be ~100, got ${px[mid]}`);
+    // With minified UV gradient across face (du/dx * w0 >= 2 -> lod >= 1) -> selects mip1 (solid 60)!
+    const bMin = new ArrayBuffer(6 * 32), dvMin = new DataView(bMin);
+    const ptsMin = [[0, 0, -1, -1], [1, 0, 1, -1], [1, 1, 1, 1], [0, 0, -1, -1], [1, 1, 1, 1], [0, 1, -1, 1]];
+    ptsMin.forEach(([x, y, ux, uy], i) => {
+      const o = i * 32;
+      dvMin.setFloat32(o, x * 2, true); dvMin.setFloat32(o + 4, y * 2, true); dvMin.setFloat32(o + 8, 0.5, true); dvMin.setFloat32(o + 12, 1.0, true);
+      dvMin.setUint32(o + 16, 0xffffffff, true);
+      dvMin.setFloat32(o + 20, ux * 0.9, true); dvMin.setFloat32(o + 24, uy * 0.9, true); dvMin.setFloat32(o + 28, 1.0, true);
+    });
+    dev.samplers[0].set(8, fBits(1.5)); // log2(0.9) + 1.5 = 1.35 -> clamped to mip1!
+    dev.stateVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, new Uint8Array(bMin), 32);
+    px = soft.readBackBufferTopDown().px;
+    assert.ok(Math.abs(px[0] - 60) <= 2, `Cube mip1 under minification should be ~60, got ${px[0]}`);
+    dev.samplers[0].set(8, 0);
+
+    // 3) Volume 3D texture: 2x2x2 G16R16 (slice0 R=0, slice1 R=200), CLAMP + trilinear!
+    const vAddr = allocMem(mem, 2 * 2 * 2 * 4);
+    for (let z = 0; z < 2; z++) for (let i = 0; i < 4; i++) {
+      const o = vAddr + (z * 4 + i) * 4;
+      mem.u8[o] = 0; mem.u8[o + 1] = z === 0 ? 0 : 200; // R16 high byte
+      mem.u8[o + 2] = 0; mem.u8[o + 3] = 50; // G16 high byte
+    }
+    const volLv = { id: 8850, width: 2, height: 2, depth: 2, fmt: FMT.G16R16, pitch: 8, slice: 16, mem: vAddr, dirty: true, uploaded: false };
+    const volTex = { fmt: FMT.G16R16, usage: 0, depth: 2, levels: [volLv], levelsClean: false };
+    const volPtr = dev.regCom(volTex);
+    dev.psObj = { code: psVol };
+    dev.textures[0] = volPtr;
+    dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); dev.samplers[0].set(3, 3); // CLAMP U/V/W
+    dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 0); // LINEAR
+    dev.stateVersion++; dev.programVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    // w=1.8 clamped -> slice 1 -> R=200, G=50!
+    soft.drawPrimitiveUP(4, 2, mkVerts3D(0.5, 0.5, 1.8), 32);
+    px = soft.readBackBufferTopDown().px;
+    assert.ok(Math.abs(px[mid] - 200) <= 2 && Math.abs(px[mid + 1] - 50) <= 2, `Volume G16R16 CLAMP expected (200,50), got (${px[mid]},${px[mid + 1]})`);
+    // w=0.5 trilinear -> halfway between slice 0 (0) and slice 1 (200) -> R=100, G=50!
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, mkVerts3D(0.5, 0.5, 0.5), 32);
+    px = soft.readBackBufferTopDown().px;
+    assert.ok(Math.abs(px[mid] - 100) <= 2 && Math.abs(px[mid + 1] - 50) <= 2, `Volume trilinear at w=0.5 expected (100,50), got (${px[mid]},${px[mid + 1]})`);
+
+    // 4) Volume DXT1 (4x4x2: slice0 pure red 0xf800, slice1 pure green 0x07e0)
+    const dxtAddr = allocMem(mem, 16);
+    const dvDxt = new DataView(mem.u8.buffer, mem.u8.byteOffset + dxtAddr, 16);
+    dvDxt.setUint16(0, 0xf800, true); dvDxt.setUint16(2, 0x0000, true); dvDxt.setUint32(4, 0x00000000, true); // slice 0: red
+    dvDxt.setUint16(8, 0x07e0, true); dvDxt.setUint16(10, 0x0000, true); dvDxt.setUint32(12, 0x00000000, true); // slice 1: green
+    const dxtVolLv = { id: 8851, width: 4, height: 4, depth: 2, fmt: FMT.DXT1, pitch: 8, slice: 8, mem: dxtAddr, dirty: true, uploaded: false };
+    const dxtVolTex = { fmt: FMT.DXT1, usage: 0, depth: 2, levels: [dxtVolLv], levelsClean: false };
+    dev.textures[0] = dev.regCom(dxtVolTex);
+    dev.stateVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, mkVerts3D(0.5, 0.5, 0.5), 32);
+    px = soft.readBackBufferTopDown().px;
+    assert.ok(Math.abs(px[mid] - 128) <= 3 && Math.abs(px[mid + 1] - 128) <= 3 && px[mid + 2] <= 2, `Volume DXT1 trilinear expected (~128,~128,0), got (${px[mid]},${px[mid + 1]},${px[mid + 2]})`);
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review #9: float render target supports generic D3D blend modes without clamping to [0,1]', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 16, h: 16, api9: true });
+    const soft = backend.createDevice(dev);
+    // Create RGBA32F render target texture
+    const rtLv = { id: 8901, width: 16, height: 16, fmt: FMT.A32B32G32R32F, usage: 1, pitch: 256, bytes: 4096, mem: 0, dirty: false, uploaded: true, level: 0, owner: null };
+    const rtTex = { fmt: FMT.A32B32G32R32F, usage: 1, levels: [rtLv], levelsClean: true };
+    rtLv.owner = rtTex;
+    dev.regCom(rtTex);
+    dev.renderTarget = rtLv;
+    dev.depthTarget = null;
+    dev.viewport = { x: 0, y: 0, w: 16, h: 16, minZ: 0, maxZ: 1 };
+    // SM 2.0 PS: mov oC0, c0; end
+    const psConstOut = new Uint32Array([0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff]);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.psObj = { code: psConstOut };
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    const quad = makeRhwVerts([
+      { x: 0, y: 0 }, { x: 16, y: 0 }, { x: 16, y: 16 },
+      { x: 0, y: 0 }, { x: 16, y: 16 }, { x: 0, y: 16 },
+    ]);
+
+    // Pass 1: write HDR unclamped value (2.0, 0.5, -0.5, 0.5)
+    dev.psConst.set([2.0, 0.5, -0.5, 0.5], 0);
+    dev.rs.set(RS.ALPHABLENDENABLE, 0);
+    dev.stateVersion++; dev.programVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quad, 28);
+
+    // Pass 2: ZERO / SRCCOLOR (dst * src) with (1.5, 2.0, 1.0, 1.0) -> (3.0, 1.0, -0.5, 0.5) unclamped!
+    dev.psConst.set([1.5, 2.0, 1.0, 1.0], 0);
+    dev.rs.set(RS.ALPHABLENDENABLE, 1);
+    dev.rs.set(RS.SRCBLEND, 1); // ZERO
+    dev.rs.set(RS.DESTBLEND, 3); // SRCCOLOR
+    dev.rs.set(RS.BLENDOP, 1); // ADD
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad, 28);
+
+    // Pass 3: SUBTRACT (src - dst) ONE / ONE with (5.0, 2.5, 0.0, 1.0) -> (2.0, 1.5, 0.5, 0.5)!
+    dev.psConst.set([5.0, 2.5, 0.0, 1.0], 0);
+    dev.rs.set(RS.SRCBLEND, 2); // ONE
+    dev.rs.set(RS.DESTBLEND, 2); // ONE
+    dev.rs.set(RS.BLENDOP, 2); // SUBTRACT
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad, 28);
+    soft.flushPass(false, true);
+
+    const fl = soft.res.readTargetFloat4(soft.res.targets.get(rtLv.id));
+    const o = (8 * 16 + 8) * 4;
+    assert.ok(Math.abs(fl[o] - 2.0) < 1e-4, `float RT R expected 2.0, got ${fl[o]}`);
+    assert.ok(Math.abs(fl[o + 1] - 1.5) < 1e-4, `float RT G expected 1.5, got ${fl[o + 1]}`);
+    assert.ok(Math.abs(fl[o + 2] - 0.5) < 1e-4, `float RT B expected 0.5, got ${fl[o + 2]}`);
+    assert.ok(Math.abs(fl[o + 3] - 0.5) < 1e-4, `float RT A expected 0.5, got ${fl[o + 3]}`);
+  } finally {
+    backend.destroy();
+  }
+});

@@ -259,27 +259,17 @@ export function uploadFloatTiled(mem, fmt, addr, w, h, pitch, dstF32, dstFloatOf
   }
 }
 
-/** Upload a 3D volume texture level linearly as RGBA8. */
+/** Upload a 3D volume texture level linearly as RGBA8 (supports all 2D formats including DXT1-5, G16R16, A2B10G10R10, Q8W8V8U8, V16U16). */
 export function uploadVolumeLinear(mem, fmt, l, dstU32, dstWordOff) {
-  const w = l.width, h = l.height, d = l.depth, u8 = mem.u8;
-  const bpp = TABLE_BPP[fmt], lut = bpp ? formatLut(fmt) : null;
+  const w = l.width, h = l.height, d = l.depth;
+  const dxt = isDxt(fmt);
+  const sliceBytes = l.slice || (dxt ? Math.max(1, (h + 3) >> 2) * l.pitch : h * l.pitch);
+  const base = l.mem >>> 0;
   for (let z = 0; z < d; z++) {
-    const zBase = l.mem + z * l.slice, dBase = dstWordOff + z * w * h;
-    for (let y = 0; y < h; y++) {
-      const row = zBase + y * l.pitch, dRow = dBase + y * w;
-      for (let x = 0; x < w; x++) {
-        if (lut) {
-          const v = bpp === 1 ? u8[row + x] : (u8[row + x * 2] | (u8[row + x * 2 + 1] << 8));
-          dstU32[dRow + x] = lut[v];
-        } else if (fmt === FMT.A8R8G8B8 || fmt === FMT.X8R8G8B8) {
-          const s = row + x * 4;
-          dstU32[dRow + x] = (u8[s + 2] | (u8[s + 1] << 8) | (u8[s] << 16) | ((fmt === FMT.X8R8G8B8 ? 255 : u8[s + 3]) << 24)) >>> 0;
-        } else {
-          const s = row + x * 4;
-          dstU32[dRow + x] = (u8[s] | (u8[s + 1] << 8) | (u8[s + 2] << 16) | (u8[s + 3] << 24)) >>> 0;
-        }
-      }
-    }
+    const zBase = base + z * sliceBytes;
+    const dBase = dstWordOff + z * w * h;
+    if (dxt) decodeDxtTiled(fmt, mem.u8, zBase, w, h, dstU32, dBase, w);
+    else uploadRgbaTiled(mem, fmt, zBase, w, h, l.pitch, dstU32, dBase, null, w);
   }
 }
 

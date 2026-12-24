@@ -2884,6 +2884,64 @@ function emitSMPixelShader(desc, env) {
 // ============================================================================
 // Color Packing, Blending (8 Fast i8x16/i16x8 SIMD Modes + Full Generic Blend), and L1 Tile Store
 // ============================================================================
+function emitGenericFloatBlend(c, L, dsPtr, srcArr, dstArr, oC, clampOut) {
+  const sF = L.vec4(), dF = L.vec4();
+  const bCode = L.i32(), opCode = L.i32(), sep = L.i32();
+  const evalFactor = (codeLoc, ch, outReg) => {
+    const done = c.block();
+    c.get(codeLoc).i32(1).eq().if_(); c.f32x4const(0).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(2).eq().if_(); c.f32x4const(1).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(3).eq().if_(); c.get(srcArr[ch]).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(4).eq().if_(); c.f32x4const(1).get(srcArr[ch]).f32x4sub().set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(5).eq().if_(); c.get(srcArr[3]).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(6).eq().if_(); c.f32x4const(1).get(srcArr[3]).f32x4sub().set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(7).eq().if_(); c.get(dstArr[3]).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(8).eq().if_(); c.f32x4const(1).get(dstArr[3]).f32x4sub().set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(9).eq().if_(); c.get(dstArr[ch]).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(10).eq().if_(); c.f32x4const(1).get(dstArr[ch]).f32x4sub().set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(11).eq().if_();
+      if (ch === 3) c.f32x4const(1).set(outReg);
+      else c.get(srcArr[3]).f32x4const(1).get(dstArr[3]).f32x4sub().f32x4fmin().set(outReg);
+      c.br(done); c.end();
+    c.get(codeLoc).i32(14).eq().if_(); c.get(dsPtr).v128load32splat(DRAW_PS.BLEND_FACTOR + ch * 4).set(outReg); c.br(done); c.end();
+    c.get(codeLoc).i32(15).eq().if_(); c.f32x4const(1).get(dsPtr).v128load32splat(DRAW_PS.BLEND_FACTOR + ch * 4).f32x4sub().set(outReg); c.br(done); c.end();
+    c.f32x4const(1).set(outReg);
+    c.end();
+  };
+  const evalBlendOp = (opLoc, ch) => {
+    c.get(opLoc).i32(4).eq().if_(T.v128);
+      c.get(srcArr[ch]).get(dstArr[ch]).f32x4fmin();
+    c.else_(); c.get(opLoc).i32(5).eq().if_(T.v128);
+      c.get(srcArr[ch]).get(dstArr[ch]).f32x4fmax();
+    c.else_(); c.get(opLoc).i32(2).eq().if_(T.v128);
+      c.get(srcArr[ch]).get(sF[ch]).f32x4mul().get(dstArr[ch]).get(dF[ch]).f32x4mul().f32x4sub();
+    c.else_(); c.get(opLoc).i32(3).eq().if_(T.v128);
+      c.get(dstArr[ch]).get(dF[ch]).f32x4mul().get(srcArr[ch]).get(sF[ch]).f32x4mul().f32x4sub();
+    c.else_();
+      c.fma(() => c.get(srcArr[ch]), () => c.get(sF[ch]), () => c.get(dstArr[ch]).get(dF[ch]).f32x4mul());
+    c.end().end().end().end();
+    if (clampOut) c.f32x4sat();
+    c.set(oC[ch]);
+  };
+  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB).set(bCode);
+  for (let ch = 0; ch < 3; ch++) evalFactor(bCode, ch, sF[ch]);
+  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 1).set(bCode);
+  for (let ch = 0; ch < 3; ch++) evalFactor(bCode, ch, dF[ch]);
+  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 2).set(opCode);
+  for (let ch = 0; ch < 3; ch++) evalBlendOp(opCode, ch);
+
+  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 3).set(sep);
+  c.get(sep).if_();
+    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_ALPHA).set(bCode); evalFactor(bCode, 3, sF[3]);
+    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_ALPHA + 1).set(bCode); evalFactor(bCode, 3, dF[3]);
+    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_ALPHA + 2).set(opCode); evalBlendOp(opCode, 3);
+  c.else_();
+    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB).set(bCode); evalFactor(bCode, 3, sF[3]);
+    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 1).set(bCode); evalFactor(bCode, 3, dF[3]);
+    evalBlendOp(opCode, 3);
+  c.end();
+}
+
 function emitColorBlendAndWrite(desc, env) {
   const { c, L, dsPtr, tileBuf, qIdx, liveMask, resR, resG, resB, resA, srcPk, dstPk, cAddr, t0, t1, t2, t3, prePacked } = env;
   const cw = desc.colorMask & 15;
@@ -2893,18 +2951,31 @@ function emitColorBlendAndWrite(desc, env) {
     const shift = ch === 1 ? 4 : ch === 2 ? 5 : 6;
     c.get(tileBuf).i32(TILE_COLOR_OFF).add().get(qIdx).i32(shift).shl().add().set(cAddr);
     const resCh = [resR, resG, resB, resA];
-    for (let k = 0; k < ch; k++) {
-      if (!(cw & (1 << k))) continue;
-      if (desc.blendMode === 0) {
+    if (desc.blendMode === 0) {
+      for (let k = 0; k < ch; k++) {
+        if (!(cw & (1 << k))) continue;
         c.get(cAddr).get(resCh[k]).get(cAddr).v128load(k * 16).get(liveMask).i32x4select().v128store(k * 16);
-      } else if (desc.blendMode === 2) {
+      }
+      return;
+    }
+    if (desc.blendMode === 2) {
+      for (let k = 0; k < ch; k++) {
+        if (!(cw & (1 << k))) continue;
         c.get(cAddr).v128load(k * 16).set(t0);
         c.get(cAddr).get(resCh[k]).get(t0).f32x4add().get(t0).get(liveMask).i32x4select().v128store(k * 16);
-      } else {
-        c.get(cAddr).v128load(k * 16).set(t0);
-        c.fma(() => c.get(resA), () => c.get(resCh[k]).get(t0).f32x4sub(), () => c.get(t0)).set(t1);
-        c.get(cAddr).get(t1).get(t0).get(liveMask).i32x4select().v128store(k * 16);
       }
+      return;
+    }
+    // Full generic unclamped float D3D8/9 blend (all factors, ops, and separate alpha, NO [0,1] clamping!)
+    const dstCh = L.vec4(), outCh = L.vec4();
+    for (let k = 0; k < 4; k++) {
+      if (k < ch) c.get(cAddr).v128load(k * 16).set(dstCh[k]);
+      else c.f32x4const(k === 3 ? 1.0 : 0.0).set(dstCh[k]);
+    }
+    emitGenericFloatBlend(c, L, dsPtr, resCh, dstCh, outCh, false);
+    for (let k = 0; k < ch; k++) {
+      if (!(cw & (1 << k))) continue;
+      c.get(cAddr).get(outCh[k]).get(dstCh[k]).get(liveMask).i32x4select().v128store(k * 16);
     }
     return;
   }
@@ -3024,8 +3095,7 @@ function emitColorBlendAndWrite(desc, env) {
 
   // ---- Full Generic Direct3D 8/9 Blend (blendMode == 8)
   const dR = L.v128(), dG = L.v128(), dB = L.v128(), dA = L.v128();
-  const sF = L.vec4(), dF = L.vec4(), oC = L.vec4();
-  const bCode = L.i32(), opCode = L.i32(), sep = L.i32();
+  const oC = L.vec4();
   const inv255 = 1 / 255;
 
   c.get(resR).f32x4sat().set(resR); c.get(resG).f32x4sat().set(resG);
@@ -3035,61 +3105,7 @@ function emitColorBlendAndWrite(desc, env) {
   c.get(dstPk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dB);
   c.get(dstPk).i32(24).i32x4shr_u().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dA);
 
-  const srcArr = [resR, resG, resB, resA], dstArr = [dR, dG, dB, dA];
-
-  const evalFactor = (codeLoc, ch, outReg) => {
-    const done = c.block();
-    c.get(codeLoc).i32(1).eq().if_(); c.f32x4const(0).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(2).eq().if_(); c.f32x4const(1).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(3).eq().if_(); c.get(srcArr[ch]).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(4).eq().if_(); c.f32x4const(1).get(srcArr[ch]).f32x4sub().set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(5).eq().if_(); c.get(resA).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(6).eq().if_(); c.f32x4const(1).get(resA).f32x4sub().set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(7).eq().if_(); c.get(dA).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(8).eq().if_(); c.f32x4const(1).get(dA).f32x4sub().set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(9).eq().if_(); c.get(dstArr[ch]).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(10).eq().if_(); c.f32x4const(1).get(dstArr[ch]).f32x4sub().set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(11).eq().if_();
-      if (ch === 3) c.f32x4const(1).set(outReg);
-      else c.get(resA).f32x4const(1).get(dA).f32x4sub().f32x4fmin().set(outReg);
-      c.br(done); c.end();
-    c.get(codeLoc).i32(14).eq().if_(); c.get(dsPtr).v128load32splat(DRAW_PS.BLEND_FACTOR + ch * 4).set(outReg); c.br(done); c.end();
-    c.get(codeLoc).i32(15).eq().if_(); c.f32x4const(1).get(dsPtr).v128load32splat(DRAW_PS.BLEND_FACTOR + ch * 4).f32x4sub().set(outReg); c.br(done); c.end();
-    c.f32x4const(1).set(outReg);
-    c.end();
-  };
-
-  const evalBlendOp = (opLoc, ch) => {
-    c.get(opLoc).i32(4).eq().if_(T.v128);
-      c.get(srcArr[ch]).get(dstArr[ch]).f32x4fmin();
-    c.else_(); c.get(opLoc).i32(5).eq().if_(T.v128);
-      c.get(srcArr[ch]).get(dstArr[ch]).f32x4fmax();
-    c.else_(); c.get(opLoc).i32(2).eq().if_(T.v128);
-      c.get(srcArr[ch]).get(sF[ch]).f32x4mul().get(dstArr[ch]).get(dF[ch]).f32x4mul().f32x4sub();
-    c.else_(); c.get(opLoc).i32(3).eq().if_(T.v128);
-      c.get(dstArr[ch]).get(dF[ch]).f32x4mul().get(srcArr[ch]).get(sF[ch]).f32x4mul().f32x4sub();
-    c.else_();
-      c.fma(() => c.get(srcArr[ch]), () => c.get(sF[ch]), () => c.get(dstArr[ch]).get(dF[ch]).f32x4mul());
-    c.end().end().end().end().f32x4sat().set(oC[ch]);
-  };
-
-  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB).set(bCode);
-  for (let ch = 0; ch < 3; ch++) evalFactor(bCode, ch, sF[ch]);
-  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 1).set(bCode);
-  for (let ch = 0; ch < 3; ch++) evalFactor(bCode, ch, dF[ch]);
-  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 2).set(opCode);
-  for (let ch = 0; ch < 3; ch++) evalBlendOp(opCode, ch);
-
-  c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 3).set(sep);
-  c.get(sep).if_();
-    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_ALPHA).set(bCode); evalFactor(bCode, 3, sF[3]);
-    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_ALPHA + 1).set(bCode); evalFactor(bCode, 3, dF[3]);
-    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_ALPHA + 2).set(opCode); evalBlendOp(opCode, 3);
-  c.else_();
-    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB).set(bCode); evalFactor(bCode, 3, sF[3]);
-    c.get(dsPtr).i32load8u(DRAW_PS.BLEND_RGB + 1).set(bCode); evalFactor(bCode, 3, dF[3]);
-    evalBlendOp(opCode, 3);
-  c.end();
+  emitGenericFloatBlend(c, L, dsPtr, [resR, resG, resB, resA], [dR, dG, dB, dA], oC, true);
 
   c.get(oC[0]).set(resR); c.get(oC[1]).set(resG); c.get(oC[2]).set(resB); c.get(oC[3]).set(resA);
   packSrc();
