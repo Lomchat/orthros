@@ -9,6 +9,8 @@ import { CpuState, THREAD_STATES_BASE, EXIT, F, ST } from '../src/cpu/state.js';
 import { Interp } from '../src/cpu/interp.js';
 import '../src/cpu/interp-x87.js';
 import { Jit } from '../src/cpu/jit/jit.js';
+import { RegionFeed } from '../src/cpu/jit/region-feed.js';
+import { TranslatorPool, shardOf } from '../src/cpu/jit/translator-pool.js';
 
 // the loop of jit-fpu-mode-guard.test.js: x87 code with mode switches, a local call, a conditional branch
 const CODE_HEX = 'b914000000d906d84e04d99f00020000f7c1010000007404d92beb03d96b02d94608d8760cdd1ccfe8040000004975d5f4d97b08d96b04d94610db9c8f00010000d96b08c3';
@@ -65,6 +67,42 @@ function setupShared() {
   jit.attachBackground({ postMessage: (m) => handleMessage(m, (r) => replies.push(r)) });
   return { mem, cpu, jit, replies };
 }
+
+test('two translators share the work by address, their cache files apart; their regions run like the others', async () => {
+  const a = setup();
+  a.jit.learned = [];
+  assert.equal(runAll(a.jit), EXIT.HALT);
+  const two = [handleMessage, (await import('../src/cpu/jit/bg-translate.js?second')).handleMessage], b = setupShared(), got = [[], []], inits = [];
+  b.jit.attachBackground(new TranslatorPool(two.map((h, i) => ({ postMessage: (m) => { if (m.type === 'init') { inits.push(m.cache); m = { ...m, cache: null }; } h(m, (r) => got[i].push(r)); } }))), { name: 'g', sources: [] });
+  assert.deepEqual(inits.map((c) => c.name), ['g', 'g~1']); assert.equal(inits[0].maxBytes, inits[1].maxBytes);
+  // (the same code on other pages, for the other translator)
+  let other = CODE + 0x2000; while (shardOf(other, 2) === shardOf(CODE, 2)) other += 0x2000;
+  b.mem.writeBytes(other, bytes);
+  const list = a.jit.learned.map(([eip, fpc]) => [eip, fpc]);
+  assert.equal(b.jit.bgPrewarm([...list, ...list.map(([eip, fpc]) => [eip - CODE + other, fpc])]), 2 * list.length);
+  assert.deepEqual(got.map((l) => l.length), [1, 1], 'a batch each');
+  for (const r of got.flat()) b.jit.bgInstall(r);
+  assert.equal(b.jit.bg.installed, 2 * list.length); assert.equal(b.jit.bgPending(), 0); assert.equal(b.jit.bgLeast(), 0);
+  assert.equal(runAll(b.jit), EXIT.HALT);
+  assert.equal(b.jit.stats.misses, 0, 'every region was ready');
+  assert.equal(Buffer.from(b.mem.bytes(OUT, 0x300)).toString('hex'), Buffer.from(a.mem.bytes(OUT, 0x300)).toString('hex'));
+});
+
+test('the feed follows what the game meets untranslated, then the order from the start; a module not loaded waits', () => {
+  const list = Array.from({ length: 3000 }, (_, i) => [i % 10 ? 'game.exe' : 'late.dll', i, null]);
+  const f = new RegionFeed(list), at = (l) => l.map(([a]) => a);
+  const game = { name: 'Game.exe', base: 0x400000, size: 0x100000 }, late = { name: 'late.dll', base: 0x900000, size: 2500 };
+  f.setModules([game]);
+  assert.deepEqual(at(f.next(3)), [0x400001, 0x400002, 0x400003]);
+  f.miss('game.exe', 2005); f.miss('game.exe', 99999); f.miss('none.dll', 1);
+  assert.deepEqual(at(f.next(5)), [0x4007d6, 0x4007d7, 0x4007d8, 0x4007d9, 0x4007db], 'from the place of the miss on, without the other module');
+  const seen = new Set(at(f.next(1e6))); for (let l; (l = f.next(100)).length;) for (const a of at(l)) { assert.ok(!seen.has(a), 'once each'); seen.add(a); }
+  assert.ok(f.done && seen.has(0x400004));
+  f.setModules([game, late]);
+  assert.equal(f.next(1e6).length, 250, "the module's entries, once it is loaded (beyond its size: none)");
+  f.restart(); f.setModules([game]);
+  assert.equal(f.next(1e6).length, 2700);
+});
 
 test('regions translated by the background worker are installed and run like the others', () => {
   const a = setup();

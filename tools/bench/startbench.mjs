@@ -26,6 +26,8 @@ import { jitMix, jitShape, stackSlotMix } from './jit-mix.mjs';
 import { NodeScenario } from './node-scenario.mjs';
 import { installNodeGfx, programsLine } from './node-gfx.mjs';
 import { LearnedHeat, RangeHeat } from '../../src/cpu/jit/heat.js';
+import { RegionFeed } from '../../src/cpu/jit/region-feed.js';
+import { TranslatorPool } from '../../src/cpu/jit/translator-pool.js';
 import { acct, C as ACCT, catsObject } from '../../src/core/frame-acct.js';
 import { VMem } from '../../src/win32/vmem.js';
 import { resHeapStats } from '../../src/win32/res-mem.js';
@@ -141,25 +143,28 @@ const bgThreads = bgWanted ? await import('node:worker_threads') : null;
 /** a background translator for VM `v` (the process at start, and with --child each child process: its own worker) */
 const attachBg = (v) => {
   const { Worker, MessageChannel, receiveMessageOnPort } = bgThreads;
-  const ch = new MessageChannel();
-  const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
-    workerData.port.on('message', (m) => handleMessage(m, (r, t = []) => workerData.port.postMessage(r, t)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
-  w.unref();
-  v.jit.attachBackground({ postMessage: (m) => ch.port1.postMessage(m) });
+  const channels = [];
+  for (let i = 0; i < Number(opt('translators') ?? 1); i++) { // (--translators <n>: several, as the page has on a machine with threads to spare — translator-pool.js)
+    const ch = new MessageChannel(); channels.push(ch);
+    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
+      workerData.port.on('message', (m) => handleMessage(m, (r, t = []) => workerData.port.postMessage(r, t)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+    w.unref();
+  }
+  v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)));
   v.jit.coldTier = args.includes('--cold');
-  let regionPos = 0, regionMods = -1, modMap = null;
+  const shards = channels.length, feed = learnedRegions ? new RegionFeed(learnedRegions) : null;
+  if (args.includes('--miss-report')) v.jit.learned = [];
+  if (feed) v.jit.missed = [];
   const sliceEnd = v.sliceEnd.bind(v);
   v.sliceEnd = (t, o) => {
-    if (learnedRegions && v.proc) {
-      if (regionMods !== v.proc.moduleList.length) { regionMods = v.proc.moduleList.length; modMap = new Map(v.proc.moduleList.map((x) => [x.name.toLowerCase(), x])); regionPos = 0; }
-      while (v.jit.bgPending() < 2 && regionPos < learnedRegions.length) {
-        const list = [];
-        while (list.length < 48 && regionPos < learnedRegions.length) { const [m, rva, fpc] = learnedRegions[regionPos++]; const mod = modMap.get(m); if (mod && rva < mod.size) list.push([mod.base + rva, fpc]); }
-        if (list.length) v.jit.bgPrewarm(list);
-      }
+    if (feed && v.proc) {
+      feed.setModules(v.proc.moduleList);
+      if (!args.includes('--feed-in-order')) for (const eip of v.jit.missed) { const mod = v.proc.moduleByAddr(eip); if (mod) feed.miss(mod.name.toLowerCase(), eip - mod.base); }
+      v.jit.missed.length = 0;
+      while (v.jit.bgLeast() < 2 && v.jit.bgPending() < 4 * shards) { const list = feed.next(48 * shards); if (!list.length) break; v.jit.bgPrewarm(list); }
     }
     if (v.jit.coldQueue.length) v.jit.flushCold();
-    for (let m; (m = receiveMessageOnPort(ch.port1)); ) v.jit.bgInstall(m.message);
+    for (const ch of channels) for (let m; (m = receiveMessageOnPort(ch.port1)); ) v.jit.bgInstall(m.message);
     return sliceEnd(t, o);
   };
 };
@@ -303,6 +308,15 @@ const report = (why) => {
   if (args.includes('--sleeps')) console.log(`[sleeps] threads: ${(vm.proc?.threads ?? []).map((t) => `t${t.id} prio ${t.priority ?? 0} ${['ready', 'running', 'blocked', 'suspended', 'done'][t.state] ?? t.state}${t.blockReason ? ` [${typeof t.blockReason === 'function' ? t.blockReason() : t.blockReason}]` : ''}`).join(', ')}`);
   for (const t of vm.proc?.threads ?? []) if (t.pollIdle) { const s = t.pollIdle; console.log(`[pollidle] t${t.id}: ${s.parks} waits (${s.longParks} long), polling ended ${s.ends} times (${s.cut} right after a wait), wait overshoot ${s.over.toFixed(2)} ms, interval min ${s.ivs.length ? Math.min(...s.ivs).toFixed(2) : '-'} of [${s.ivs.map((x) => x.toFixed(1)).join(' ')}] ms, spins near the expected end ${s.near}, ends after it ${s.late} (by ${(s.lateMs / Math.max(1, s.late)).toFixed(2)} ms), streaks broken by guest work ${s.loose}, no wait for a ready thread of its priority ${s.busy ?? 0}${s.hist ? `, guest instructions between calls (log2 histogram) ${s.hist.map((n, i) => n ? `2^${i}:${n}` : '').filter(Boolean).join(' ')}` : ''}`); }
   for (const l of vm.peekReport()) console.log(l);
+  // --miss-report (with --regions): the entries met before their translation (translated here, or asked by the cold tier), by phase
+  if (args.includes('--miss-report') && learnedRegions) {
+    const known = new Set(learnedRegions.map(([m, rva]) => `${m}:${rva}`)), by = new Map();
+    for (const [eip, , t] of vm.jit.learned ?? []) {
+      const mod = vm.proc.moduleByAddr(eip), ph = scenario?.results.find((x) => t + performance.timeOrigin <= x.endMs)?.label ?? 'end';
+      const b = by.get(ph) ?? [0, 0]; by.set(ph, b); b[0]++; if (!mod || !known.has(`${mod.name.toLowerCase()}:${eip - mod.base}`)) b[1]++;
+    }
+    console.log(`[misses] ${[...by].map(([ph, [n, u]]) => `${ph} ${n} (${u} not in the learned list)`).join(', ')}`);
+  }
   // (--bg: the background translator's work — the learned regions translated ahead, as the page's "regions:" line)
   for (const v of vm.group?.vms ?? [vm]) if (v.jit?.bg) { const b = v.jit.bg; console.log(`[bg] ${v.proc?.exe?.name ?? '?'}: ${b.sent} sent, ${b.installed} installed, ${b.rejected} dropped, ${b.covered} skipped; ${Math.round(b.bgMs)} ms there (${Math.round(b.translateMs)} translating, ${Math.round(b.compileMs)} compiling); misses here ${v.jit.stats.misses}, ${v.jit.stats.regions} regions translated here in ${Math.round(v.jit.stats.translateMs)} ms`); }
   console.log(`${why}: wall ${wall.toFixed(1)} s, CPU ${cpu.toFixed(1)} s, ~${minsns.toFixed(0)} M guest instructions (${(minsns / cpu).toFixed(0)} MIPS per CPU second), ${vm.jit?.stats.regions ?? 0} regions, translation ${(vm.jit?.stats.translateMs ?? 0).toFixed(0)} ms`);

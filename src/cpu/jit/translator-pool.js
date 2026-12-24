@@ -1,0 +1,22 @@
+// Several background translators (bg-translate.js) for one JIT: a restored machine has no translated code, and a game's
+// load asks for hundreds of regions a second — more than one thread translates. Each address belongs to one of them
+// (`shardOf`): the regions it translated, the blocks they cover and its persistent cache's file are its own, the same
+// ones at every session. Jit.bgPrewarm splits its requests; everything else (code heat, options) goes to them all.
+import { TRANSLATOR_CACHE_BYTES } from './code-cache.js';
+
+/** translators for a machine of `cores` threads (the game's own thread, the renderer's, audio and downloads keep theirs) */
+export const translatorsFor = (cores) => (cores >= 12 ? 3 : cores >= 6 ? 2 : 1);
+
+export class TranslatorPool {
+  /** @param {Array<{ postMessage: Function }>} workers */
+  constructor(workers) { this.workers = workers; this.shards = workers.length; }
+  /** `shard`: the translator a batch is for (absent: a message for all of them) */
+  postMessage(m, shard) {
+    if (shard !== undefined) { this.workers[shard].postMessage(m); return; }
+    this.workers.forEach((w, i) => w.postMessage(m.type === 'init' && m.cache && this.shards > 1
+      ? { ...m, cache: { ...m.cache, name: i ? `${m.cache.name}~${i}` : m.cache.name, maxBytes: Math.floor((m.cache.maxBytes ?? TRANSLATOR_CACHE_BYTES) / this.shards) } } : m));
+  }
+  terminate() { for (const w of this.workers) { try { w.terminate?.(); } catch { /* gone */ } } }
+}
+/** the translator of address `eip` among `n`: by 8 KB of code, so that a function's blocks are mostly with one */
+export const shardOf = (eip, n) => (n > 1 ? (Math.imul(eip >>> 13, 0x9e3779b1) >>> 16) % n : 0);

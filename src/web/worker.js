@@ -42,6 +42,8 @@ import { applyNewProfileIni, profileIniMode } from '../vfs/profile-ini.js';
 import { parseMode } from '../win32/display-modes.js';
 import { flushProfileOpfs, profileDumpOf } from '../vfs/profile-opfs.js';
 import { LearnedHeat } from '../cpu/jit/heat.js';
+import { RegionFeed } from '../cpu/jit/region-feed.js';
+import { TranslatorPool, translatorsFor } from '../cpu/jit/translator-pool.js';
 import { captureVm, restoreVm, notQuiet, persistentChanged } from '../core/vm-snapshot.js';
 import { encodeSnapshot, decodeSnapshot, SnapshotStale } from '../core/snapshot.js';
 import { SnapshotWatch } from './snapshot-watch.js';
@@ -75,12 +77,12 @@ const netStat = (k, parts = dataParts) => { let v = 0; for (const p of parts) v 
 const storeStat = (k) => { let v = 0; const seen = new Set(); for (const p of primaryFiles?.parts ?? []) { const st = p.store?.stats; if (st && !seen.has(st)) { seen.add(st); v += st[k] ?? 0; } } return v; };
 let programSink = null, programsPostedAt = 0; // (GL programs this session built at a draw, sent to the server: see server.js)
 /** code regions earlier sessions translated ([module, rva, x87 mode], from the server), translated while the game waits */
-let regionQueue = null, regionPos = 0, regionSink = null, regionsPostedAt = 0;
+let regionFeed = null, regionSink = null, regionsPostedAt = 0;
 // learned code heat (src/cpu/jit/heat.js): earlier sessions' ranges, applied to the JIT as modules load; this session's
 // visit flags sent back with the regions
 let learnedHeat = null, heatModules = 0, heatSink = null;
 let audioMixDirect = true; // (?audiomix=worker: the game's worker mixes into the ring, as before)
-let bgTranslator = null, regionLater = [], bgDoneLogged = false; const bgMods = { n: -1, map: null }; // (background translation)
+let bgTranslator = null, bgDoneLogged = false; // (background translation: a TranslatorPool)
 let lastFlush = 0, running = false, stopped = false;
 let profileReady = false; // (the profile complete — the browser's copy, the harness's files, the shared first-launch ones, the moves: profileDump)
 let snapshotWanted = null; // (the page asked for a snapshot of the machine: { id, at }, taken at the next quiet point — docs/snapshot.md)
@@ -265,7 +267,7 @@ async function start(m) {
     fetch(heatUrl).then((r) => (r.ok ? r.json() : null)).then((o) => {
       if (o && typeof o === 'object') { learnedHeat = new LearnedHeat(o); heatModules = 0; let n = 0; for (const l of Object.values(o)) n += Array.isArray(l) ? l.length / 2 : 0; if (n) log('file', `heat: ${n} code ranges learned from earlier sessions (${Object.keys(o).length} modules)`); }
     }).catch(() => {}).finally(() => {
-      fetch(url).then((r) => (r.ok ? r.json() : [])).then((list) => { if (Array.isArray(list) && list.length) { regionQueue = list; log('file', `regions: ${list.length} learned from earlier sessions, translated ${bgTranslator ? 'ahead in a background worker' : 'while the game waits'}`); } }).catch(() => {});
+      fetch(url).then((r) => (r.ok ? r.json() : [])).then((list) => { if (Array.isArray(list) && list.length) { regionFeed = new RegionFeed(list); log('file', `regions: ${list.length} learned from earlier sessions, translated ${bgTranslator ? 'ahead in a background worker' : 'while the game waits'}`); } }).catch(() => {});
     });
     heatSink = (body) => fetch(heatUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {}); // (body: JSON { heat: [[module, offset, length], ...] })
     regionSink = (list, covered) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ regions: list, covered }) }).catch(() => {});
@@ -538,10 +540,18 @@ let bgOpts = null;
 function startBackground(v) {
   const m = { opts: bgOpts };
   try {
-    const translator = bgTranslator = new Worker(new URL('../cpu/jit/bg-translate.js', import.meta.url), { type: 'module' });
-    const jit = v.jit;
-    translator.onmessage = (e) => { if (e.data?.type === 'batch') { jit.bgInstall(e.data); if (bgTranslator === translator) feedBackground(); } else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`); else if (e.data?.type === 'cache-stats' && jit.bg) jit.bg.cache = e.data.cache; };
-    translator.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) bgTranslator = null; };
+    // (one, two or three of them: ?dbg=ORTHROS_TRANSLATORS=n)
+    const n = Math.max(1, Math.min(4, globalThis.ORTHROS_TRANSLATORS ?? translatorsFor(navigator.hardwareConcurrency ?? 4)));
+    const workers = Array.from({ length: n }, () => new Worker(new URL('../cpu/jit/bg-translate.js', import.meta.url), { type: 'module' }));
+    const translator = bgTranslator = new TranslatorPool(workers), jit = v.jit;
+    workers.forEach((w, i) => {
+      w.onmessage = (e) => {
+        if (e.data?.type === 'batch') { jit.bgInstall(e.data); if (bgTranslator === translator) feedBackground(); }
+        else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
+        else if (e.data?.type === 'cache-stats' && jit.bg && e.data.cache) jit.bgCacheStats(e.data.cache, i);
+      };
+      w.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) bgTranslator = null; };
+    });
     // (translations kept across sessions in OPFS, keyed by the translator's own sources: ?codecache=0, off)
     const jitUrl = (f) => new URL(`../cpu/jit/${f}`, import.meta.url).href;
     jit.attachBackground(translator, codeCacheOn(m.opts) ? { name: manifestName, sources: [jitUrl('bg-translate.js'), jitUrl('jit.js'), jitUrl('runtime.js')] } : null);
@@ -564,11 +574,11 @@ function adoptForeground(v) {
   v.readSliceMs = prev.readSliceMs;
   if (regionSink && v.jit) { v.jit.learned ??= []; v.jit.coveredLearned ??= []; }
   if (heatSink && v.jit && v.jit.opts.visit === undefined && !v.jit.opts.blockCounts) v.jit.opts.visit = prev.jit?.opts.visit;
-  heatModules = 0; bgMods.n = -1; bgDoneLogged = false;
+  heatModules = 0; bgDoneLogged = false;
   if (bgTranslator && v.jit) {
     const old = bgTranslator; bgTranslator = null;
     try { old.terminate(); } catch { /* gone */ }
-    if (regionQueue) { for (const e of regionLater) regionQueue.push(e); regionLater = []; regionPos = 0; } // (the entries of its modules: this process's now)
+    regionFeed?.restart(); // (the entries of its modules: this process's now)
     startBackground(v);
   }
 }
@@ -836,12 +846,12 @@ function pump() {
   if (!running || stopped) return;
   gapEnd();
   if (learnedHeat && vm?.jit && vm.proc && vm.proc.moduleList.length !== heatModules) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
-  if (bgTranslator && regionQueue) feedBackground();
+  if (bgTranslator && regionFeed) feedBackground();
   if (pumpEndAt) { const g = performance.now() - pumpEndAt; pumpIdleMs += g; pumpGaps++; if (g > pumpGapMax) pumpGapMax = g; }
   if (Atomics.load(host.ctl, CTL.STOP)) { stop('stopped'); return; }
   // (debugging, --dbg ORTHROS_BG_FIRST=1: the guest waits until the learned regions of the loaded modules are installed —
   // the background translation as a very fast machine has it)
-  if (globalThis.ORTHROS_BG_FIRST && bgTranslator && regionQueue && vm?.jit && (regionPos < regionQueue.length || vm.jit.bgPending())) { schedulePump(5); return; }
+  if (globalThis.ORTHROS_BG_FIRST && bgTranslator && regionFeed && vm?.jit && (!regionFeed.done || vm.jit.bgPending())) { schedulePump(5); return; }
   let r;
   if (host.gfx?.beforeSlice) { acct.enter(ACCT.prog); host.gfx.beforeSlice(2); acct.enter(ACCT.host); } // (GL programs compiled ahead, resolved when the GPU process has caught up: see createWebGLBackend)
   acct.enter(ACCT.guest);
@@ -904,7 +914,7 @@ function pump() {
     // (loading progress for the page's loading screen: the learned downloads, translations and program builds done ahead)
     const pfBlocks = sumOf(prefetches, 'blocks'), pfTotal = sumOf(prefetches, 'total'), pfBytes = sumOf(prefetches, 'bytes');
     const load = { pfDone: pfBlocks, pfTotal, pfFinished: (prefetches.length > 0 && prefetches.every((x) => x.done)) || (pfTotal > 0 && pfBlocks >= pfTotal), pfMB: Math.round(pfBytes / 1048576),
-      rgDone: regionQueue ? regionPos : 0, rgTotal: regionQueue ? regionQueue.length : 0, pgDone: pc ? pc.started : 0, pgTotal: pc ? pc.started + pc.queue.length : 0 };
+      rgDone: regionFeed?.taken ?? 0, rgTotal: regionFeed?.list.length ?? 0, pgDone: pc ? pc.started : 0, pgTotal: pc ? pc.started + pc.queue.length : 0 };
     const fa = host.frameAcct.takeInterval(); if (fa) fa.heavy = acct.heavyApis; // (frame accounting of the interval: frame-acct.js)
     post({ type: 'stats', acct: fa, load, net: netInfo(), dt, hostWait: hostWaiter.totals(), render: host.remoteGl ? 'worker' : host.gfx ? (host.gfx.mode ?? 'thread') : 'none', busy: Math.round(pumpStats.runMs / dt / 10), jitMs: Math.round((vm.jit?.stats.translateMs ?? 0) - (vm.jit?.stats.prewarmMs ?? 0)), netMs: Math.round(netMs), netReq, frameMax: iv.max, slow33: iv.slow33, slow50: iv.slow50, ioMB: Math.round(netStat('bytes', primaryFiles?.parts ?? []) / 1048576), offlineMB: Math.round(sumOf(offlineCopies, 'bytes') / 1048576), prefetchMB: Math.round(pfBytes / 1048576), offlineTotalMB: Math.round(sumOf(offlineCopies, 'total') / 1048576), apiPerSec: (vm.apiCalls - lastApi) / dt, mips: (vm.slices - lastSlices) * 0.1 / dt, fps: (host.framesPresented - lastFrames) / dt, frameP50: p(0.5), frameP99: p(0.99), regions: vm.jit?.stats.regions ?? 0, threads: vm.proc.threads.length, vmemMB: Math.round(vm.proc.vmem.reservedBytes() / 1048576), frames: host.framesPresented, videoFrames: host.display.videoFrames, firstD3D: vm.firstD3DCall?.name ?? null, d3d: vm.d3dDevice ? { frames: vm.d3dDevice.frames, draws: vm.d3dDevice.draws, w: vm.d3dDevice.pp.width, h: vm.d3dDevice.pp.height, programs: vm.d3dDevice.gfx?.stats.programs ?? 0, vaos: vm.d3dDevice.gfx?.stats.vaos ?? 0, programMs: Math.round(vm.d3dDevice.gfx?.stats.programMs ?? 0), programTakeMs: Math.round(vm.d3dDevice.gfx?.stats.prewarmTakeMs ?? 0), gpu: vm.d3dDevice.gfx?.stats.gpu ?? null, glCalls: vm.d3dDevice.gfx?.stats.glCalls ?? null } : null, unknownImports: vm.proc.unknownImports.size, compat: compatSummary({ unknownImports: vm.proc.unknownImports, notImpl: vm.com?.notImpl, shaderOps: vm.d3dDevice?.gfx?.stats.unsupportedOps }), gl: host.gfx?.stats?.() ?? null, fallbacksPerSec: ((vm.jit?.stats.fallbackSteps ?? 0) - lastFallbacks) / dt, pump: `${Math.round(pumpStats.runs / dt)} slices/s busy ${Math.round(pumpStats.runMs / dt / 10)}% sleeps ${Math.round(pumpStats.sleeps / dt)}/s avg ${(pumpStats.sleepMs / Math.max(1, pumpStats.sleeps)).toFixed(1)}ms idles ${Math.round(pumpStats.idles / dt)}/s threads ${threadTimes(dt)}`, topFallback: vm.jit?.fallbackHist ? [...vm.jit.fallbackHist].map(([k, v]) => [k, v - (lastFbHist.get(k) ?? 0)]).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${OP_NAMES[k] ?? k}=${Math.round(v / dt)}`).join(' ') : '', audioBuffers: vm.audio?.buffers.size ?? 0, audioPlaying: audioPlaying(vm.audio), audioMix: !vm.audio ? null : vm.audio.worklet ? 'worklet' : 'worker', audioDecodeFailures: audioDecodeStats.failures, audioPeak: host.audioPeak ?? 0, audioMs: (host.audioMs ?? 0) / dt, audioFrames: (host.audioFrames ?? 0) / dt, topApi: hist ? [...hist].map(([k, v]) => [k, v - (lastHist.get(k) ?? 0)]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k.replace(/^(com|kernel32|user32|winmm|gdi32)\.dll!/, '')}=${Math.round(v / dt)}`).join(' ') : '' });
     if (hist) lastHist = hist;
@@ -962,47 +972,37 @@ function pump() {
 }
 
 /**
- * Translate learned regions for up to `budgetMs` (the game is waiting): after the first frame (the code is in place),
- * in the order earlier sessions first needed them; entries of modules not loaded (yet) are passed over.
- */
-/**
- * Learned regions to the background translator, in their order of first use, up to two batches in flight (the rest
- * waits for the answers: installing stays in step with what the other thread produces). Entries of modules not loaded
- * yet are kept for later.
+ * Learned regions to the background translators: what the game asks for now first, then their order of first use (see
+ * cpu/jit/region-feed.js), about two batches in flight at each (the rest waits for the answers: installing stays in
+ * step with what the other threads produce). Entries of modules not loaded yet are kept for later.
  */
 function feedBackground() {
-  if (!bgTranslator || !regionQueue || !vm?.jit) return;
-  const jit = vm.jit;
-  if (bgMods.n !== vm.proc.moduleList.length) { bgMods.n = vm.proc.moduleList.length; bgMods.map = new Map(vm.proc.moduleList.map((x) => [x.name.toLowerCase(), x])); if (regionLater.length) { regionQueue.push(...regionLater); regionLater = []; } }
-  while (jit.bgPending() < 2 && regionPos < regionQueue.length) {
-    const list = [];
-    while (list.length < 48 && regionPos < regionQueue.length) {
-      const e = regionQueue[regionPos++];
-      if (!Array.isArray(e) || !Number.isInteger(e[1]) || e[1] < 0) continue;
-      const mod = bgMods.map.get(e[0]);
-      if (!mod) { if (regionLater.length < 65536) regionLater.push(e); continue; }
-      if (e[1] < mod.size) list.push([mod.base + e[1], e[2] ?? null]);
-    }
-    if (list.length) jit.bgPrewarm(list);
-  }
-  if (regionPos >= regionQueue.length && !jit.bgPending() && !bgDoneLogged && !regionLater.length) {
+  if (!bgTranslator || !regionFeed || !vm?.jit) return;
+  const jit = vm.jit, shards = jit.bg.shards;
+  regionFeed.setModules(vm.proc.moduleList);
+  feedMisses(jit);
+  while (jit.bgLeast() < 2 && jit.bgPending() < 4 * shards) { const list = regionFeed.next(48 * shards); if (!list.length) break; jit.bgPrewarm(list); }
+  if (regionFeed.done && !jit.bgPending() && !bgDoneLogged) {
     bgDoneLogged = true;
     const bg = jit.bg;
-    log('file', `regions: ${bg.installed} translated ahead in the background and installed by t=${(performance.now() / 1000).toFixed(1)}s (${Math.round(bg.bgMs)} ms there, ${Math.round(bg.translateMs)} of them translating, ${Math.round(bg.compileMs)} compiling, ${Math.round(jit.stats.bgInstallMs ?? 0)} ms installing here${bg.cache ? `; translated code cache: ${bg.cacheHits} reused, ${bg.cache.misses} not (${bg.cache.missNew} new, other extent ${bg.cache.missExtent}, other inline-API slots ${bg.cache.missDeps}, other bytes ${bg.cache.missBytes}, other heat ${bg.cache.missHeat ?? 0}), ${bg.cache.added} added, ${bg.cache.superseded ?? 0} superseded, ${bg.cache.evicted ?? 0} evicted, ${bg.cache.loaded} entries read in ${Math.round(bg.cache.loadMs)} ms (session ${bg.cache.session ?? '-'}), ${Math.round(bg.cache.bytes / 1048576)} MiB (${Math.round((bg.cache.dead ?? 0) / 1048576)} unused)${bg.cache.compactions ? `, ${bg.cache.compactions} compaction(s) in ${Math.round(bg.cache.compactMs)} ms` : ''}${bg.cache.reset ? ` (emptied: ${bg.cache.reset})` : ''}` : ''}), ${bg.rejected} dropped (code changed, or translated here first), ${bg.covered} skipped (blocks of regions translated before), ${bg.sent - bg.installed - bg.rejected - bg.covered} not translatable; ${regionQueue.length - bg.sent} entries already translated or without code`);
+    log('file', `regions: ${bg.installed} translated ahead in the background and installed by t=${(performance.now() / 1000).toFixed(1)}s (${Math.round(bg.bgMs)} ms there, ${Math.round(bg.translateMs)} of them translating, ${Math.round(bg.compileMs)} compiling, ${Math.round(jit.stats.bgInstallMs ?? 0)} ms installing here${bg.cache ? `; translated code cache: ${bg.cacheHits} reused, ${bg.cache.misses} not (${bg.cache.missNew} new, other extent ${bg.cache.missExtent}, other inline-API slots ${bg.cache.missDeps}, other bytes ${bg.cache.missBytes}, other heat ${bg.cache.missHeat ?? 0}), ${bg.cache.added} added, ${bg.cache.superseded ?? 0} superseded, ${bg.cache.evicted ?? 0} evicted, ${bg.cache.loaded} entries read in ${Math.round(bg.cache.loadMs)} ms (session ${bg.cache.session ?? '-'}), ${Math.round(bg.cache.bytes / 1048576)} MiB (${Math.round((bg.cache.dead ?? 0) / 1048576)} unused)${bg.cache.compactions ? `, ${bg.cache.compactions} compaction(s) in ${Math.round(bg.cache.compactMs)} ms` : ''}${bg.cache.reset ? ` (emptied: ${bg.cache.reset})` : ''}` : ''}), ${bg.rejected} dropped (code changed, or translated here first), ${bg.covered} skipped (blocks of regions translated before), ${bg.sent - bg.installed - bg.rejected - bg.covered} not translatable; ${regionFeed.taken - bg.sent} entries already translated or without code`);
   }
 }
+/** the entries the game met before their translation, to the feed */
+function feedMisses(jit) {
+  if (!jit.missed) { jit.missed = []; return; }
+  if (!jit.missed.length) return;
+  for (const eip of jit.missed) { const mod = vm.proc.moduleByAddr(eip); if (mod) regionFeed.miss(mod.name.toLowerCase(), eip - mod.base); }
+  jit.missed.length = 0;
+}
+/** Without a background translator: learned regions translated here for up to `budgetMs` (the game is waiting), after the first frame (the code is in place). */
 function prewarmRegions(budgetMs) {
   if (bgTranslator) { feedBackground(); return; }
-  if (!regionQueue || regionPos >= regionQueue.length || !vm.jit || !host.framesPresented) return;
+  if (!regionFeed || regionFeed.done || !vm.jit || !host.framesPresented) return;
   const end = performance.now() + budgetMs;
-  const mods = new Map(vm.proc.moduleList.map((x) => [x.name.toLowerCase(), x]));
-  while (regionPos < regionQueue.length && performance.now() < end) {
-    const e = regionQueue[regionPos++];
-    const mod = Array.isArray(e) ? mods.get(e[0]) : null;
-    if (!mod || !Number.isInteger(e[1]) || e[1] < 0 || e[1] >= mod.size) continue;
-    vm.jit.prewarm(mod.base + e[1], e[2] ?? null);
-  }
-  if (regionPos >= regionQueue.length) log('file', `regions: ${vm.jit.stats.prewarmed ?? 0} of ${regionQueue.length} translated ahead in ${Math.round(vm.jit.stats.prewarmMs ?? 0)} ms`);
+  regionFeed.setModules(vm.proc.moduleList); feedMisses(vm.jit);
+  while (!regionFeed.done && performance.now() < end) for (const [eip, fpc] of regionFeed.next(1)) vm.jit.prewarm(eip, fpc);
+  if (regionFeed.done) log('file', `regions: ${vm.jit.stats.prewarmed ?? 0} of ${regionFeed.list.length} translated ahead in ${Math.round(vm.jit.stats.prewarmMs ?? 0)} ms`);
 }
 
 /** Instruction mix of translated regions (by entry EIP): mnemonic counts per region and overall — profiler companion. */
@@ -1179,7 +1179,7 @@ function onPageMessage(m) {
   else if (m.type === 'frames') { const f = host?.frameStats(m.fromMs ?? 0); post({ type: 'frames', text: f ? `frames from t=${((m.fromMs ?? 0) / 1000).toFixed(0)}s: ${f.frames} frames in ${f.seconds.toFixed(0)}s = ${f.fps.toFixed(1)} fps; frame time p50 ${f.p50.toFixed(1)} p90 ${f.p90.toFixed(1)} p99 ${f.p99.toFixed(1)} max ${f.max.toFixed(0)} ms; >33ms ${f.over33} (${(100 * f.over33 / f.frames).toFixed(2)}%), >50ms ${f.over50}` : 'no frames' }); }
   else if (m.type === 'report') {
     const hist = vm?.apiHist();
-    const apis = (hist ? '[report] API calls since start (' + hist.size + ' functions):\n' + [...hist].sort((a, b) => b[1] - a[1]).map(([k, v]) => `  ${v} ${k}`).join('\n') + '\n' : '') + (vm?.d3dDevice ? '[report] Direct3D states used (distinct values):\n  ' + stateUseReport(vm.d3dDevice) + '\n' : '') + (vm?.jit ? `[report] JIT: ${vm.jit.stats.regions} regions translated in ${(vm.jit.stats.translateMs / 1000).toFixed(1)} s (emit ${(vm.jit.stats.tEmit / 1000).toFixed(1)}, build ${(vm.jit.stats.tBuild / 1000).toFixed(1)}, compile ${(vm.jit.stats.tModule / 1000).toFixed(1)}, instantiate ${(vm.jit.stats.tInstance / 1000).toFixed(1)}, consolidate ${(vm.jit.stats.tConsolidate / 1000).toFixed(1)} s), ${(vm.jit.stats.bytes / 1048576).toFixed(0)} MiB of WASM, ${vm.jit.stats.blocks} blocks for ${vm.jit.blockMap.size} distinct block addresses, ${vm.jit.stats.fpuVersions ?? 0} FPU-mode versions, ${vm.jit.stats.fpuModeMisses ?? 0} mode misses, ${vm.jit.stats.misses} translated at a miss${vm.jit.stats.coldEntries ? `; cold tier: ${vm.jit.stats.coldEntries} entries interpreted (${vm.jit.stats.coldSteps ?? 0} instructions), ${vm.jit.stats.coldRequests ?? 0} asked of the background worker, ${vm.jit.stats.coldHot ?? 0} translated here when hot` : ''}${vm.jit.stats.prewarmed ? `; ${vm.jit.stats.prewarmed} translated ahead (learned) in ${(vm.jit.stats.prewarmMs / 1000).toFixed(1)} s, ${regionPos} of ${regionQueue?.length ?? 0} entries looked at` : ''}\n` : '') + (netLink ? `[report] connection: ${(() => { const n = netLink.snapshot(); return `${n.bw ? `${Math.round(n.bw / 1024)} KB/s measured` : 'not measured'}, round trip ${n.rtt ?? '-'} ms; game reads ${n.demandRequests} requests ${(n.demandBytes / 1048576).toFixed(1)} MB (waited ${Math.round(n.demandMs / 1000)} s), background ${n.bgRequests} requests ${(n.bgBytes / 1048576).toFixed(1)} MB, ${n.abortedRequests} aborted`; })()}\n` : '') + (primaryFiles ? (() => { const parts = primaryFiles.parts, st = (k) => netStat(k, parts); return `[report] game files over HTTP: ${st('requests')} requests, ${(st('bytes') / 1048576).toFixed(0)} MiB, ${st('ms').toFixed(0)} ms${parts.some((p) => p.store) ? `; block store: ${storeStat('hits')} hits, ${storeStat('puts')} blocks added, writes ${Math.round(storeStat('putMs'))} ms (${storeStat('flushes')} index flushes, ${Math.round(storeStat('flushMs'))} ms)` : ''}${st('aheadRequests') ? `; ${st('aheadRequests')} learned piece requests ahead of the game (${(st('aheadBytes') / 1048576).toFixed(0)} MiB)` : ''}${parts.length > 1 ? ` (${parts.map((p) => p.name).join(' + ')})` : ''}\n`; })() : '') + (dataLink ? `[report] data worker: ${dataLink.report()}\n` : '') +(host?.gfx?.device?.stats ? `[report] GL programs built at a draw: ${host.gfx.device.stats.programs} in ${(host.gfx.device.stats.programMs ?? 0).toFixed(0)} ms (slowest ${(host.gfx.device.stats.programMaxMs ?? 0).toFixed(1)} ms); ${host.gfx.device.stats.programsShared ?? 0} keys given a program of the same sources\n` : '') + (host?.gfx?.programCache?.started ? `[report] GL programs compiled ahead: ${host.gfx.programCache.started}, ${host.gfx.programCache.resolved ?? 0} resolved ahead when the GPU process had caught up (${host.gfx.programCache.caughtUp ?? 0} times; ${(host.gfx.programCache.resolveMs ?? 0).toFixed(0)} ms, slowest ${(host.gfx.programCache.resolveMaxMs ?? 0).toFixed(1)}; ${host.gfx.programCache.polls ?? 0} completion checks in ${(host.gfx.programCache.pollMs ?? 0).toFixed(0)} ms; starts ${(host.gfx.programCache.startMs ?? 0).toFixed(0)} ms), ${host.gfx.programCache.hits} used (${host.gfx.programCache.resolvedHits ?? 0} of them resolved; ${(host.gfx.device?.stats?.prewarmTakeMs ?? 0).toFixed(0)} ms waiting for the others at draws)\n` : '') + (host?.gfx?.device?.stats?.uploadsBy ? `[report] texture level uploads: ${[...host.gfx.device.stats.uploadsBy.values()].reduce((a, b) => a + b, 0)} (${((host.gfx.device.stats.uploadBytes ?? 0) / 1048576).toFixed(0)} MiB as RGBA8) in ${(host.gfx.device.stats.texMs ?? 0).toFixed(0)} ms\n` : '') + (host?.gfx?.device?.stats?.uploadsBy ? '[report] texture level uploads by format:size (most frequent):\n  ' + [...host.gfx.device.stats.uploadsBy].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k, v]) => `${k} x${v}`).join(', ') + '\n' : '');
+    const apis = (hist ? '[report] API calls since start (' + hist.size + ' functions):\n' + [...hist].sort((a, b) => b[1] - a[1]).map(([k, v]) => `  ${v} ${k}`).join('\n') + '\n' : '') + (vm?.d3dDevice ? '[report] Direct3D states used (distinct values):\n  ' + stateUseReport(vm.d3dDevice) + '\n' : '') + (vm?.jit ? `[report] JIT: ${vm.jit.stats.regions} regions translated in ${(vm.jit.stats.translateMs / 1000).toFixed(1)} s (emit ${(vm.jit.stats.tEmit / 1000).toFixed(1)}, build ${(vm.jit.stats.tBuild / 1000).toFixed(1)}, compile ${(vm.jit.stats.tModule / 1000).toFixed(1)}, instantiate ${(vm.jit.stats.tInstance / 1000).toFixed(1)}, consolidate ${(vm.jit.stats.tConsolidate / 1000).toFixed(1)} s), ${(vm.jit.stats.bytes / 1048576).toFixed(0)} MiB of WASM, ${vm.jit.stats.blocks} blocks for ${vm.jit.blockMap.size} distinct block addresses, ${vm.jit.stats.fpuVersions ?? 0} FPU-mode versions, ${vm.jit.stats.fpuModeMisses ?? 0} mode misses, ${vm.jit.stats.misses} translated at a miss${vm.jit.stats.coldEntries ? `; cold tier: ${vm.jit.stats.coldEntries} entries interpreted (${vm.jit.stats.coldSteps ?? 0} instructions), ${vm.jit.stats.coldRequests ?? 0} asked of the background worker, ${vm.jit.stats.coldHot ?? 0} translated here when hot` : ''}${vm.jit.stats.prewarmed ? `; ${vm.jit.stats.prewarmed} translated ahead (learned) in ${(vm.jit.stats.prewarmMs / 1000).toFixed(1)} s, ${regionFeed?.taken ?? 0} of ${regionFeed?.list.length ?? 0} entries looked at` : ''}\n` : '') + (netLink ? `[report] connection: ${(() => { const n = netLink.snapshot(); return `${n.bw ? `${Math.round(n.bw / 1024)} KB/s measured` : 'not measured'}, round trip ${n.rtt ?? '-'} ms; game reads ${n.demandRequests} requests ${(n.demandBytes / 1048576).toFixed(1)} MB (waited ${Math.round(n.demandMs / 1000)} s), background ${n.bgRequests} requests ${(n.bgBytes / 1048576).toFixed(1)} MB, ${n.abortedRequests} aborted`; })()}\n` : '') + (primaryFiles ? (() => { const parts = primaryFiles.parts, st = (k) => netStat(k, parts); return `[report] game files over HTTP: ${st('requests')} requests, ${(st('bytes') / 1048576).toFixed(0)} MiB, ${st('ms').toFixed(0)} ms${parts.some((p) => p.store) ? `; block store: ${storeStat('hits')} hits, ${storeStat('puts')} blocks added, writes ${Math.round(storeStat('putMs'))} ms (${storeStat('flushes')} index flushes, ${Math.round(storeStat('flushMs'))} ms)` : ''}${st('aheadRequests') ? `; ${st('aheadRequests')} learned piece requests ahead of the game (${(st('aheadBytes') / 1048576).toFixed(0)} MiB)` : ''}${parts.length > 1 ? ` (${parts.map((p) => p.name).join(' + ')})` : ''}\n`; })() : '') + (dataLink ? `[report] data worker: ${dataLink.report()}\n` : '') +(host?.gfx?.device?.stats ? `[report] GL programs built at a draw: ${host.gfx.device.stats.programs} in ${(host.gfx.device.stats.programMs ?? 0).toFixed(0)} ms (slowest ${(host.gfx.device.stats.programMaxMs ?? 0).toFixed(1)} ms); ${host.gfx.device.stats.programsShared ?? 0} keys given a program of the same sources\n` : '') + (host?.gfx?.programCache?.started ? `[report] GL programs compiled ahead: ${host.gfx.programCache.started}, ${host.gfx.programCache.resolved ?? 0} resolved ahead when the GPU process had caught up (${host.gfx.programCache.caughtUp ?? 0} times; ${(host.gfx.programCache.resolveMs ?? 0).toFixed(0)} ms, slowest ${(host.gfx.programCache.resolveMaxMs ?? 0).toFixed(1)}; ${host.gfx.programCache.polls ?? 0} completion checks in ${(host.gfx.programCache.pollMs ?? 0).toFixed(0)} ms; starts ${(host.gfx.programCache.startMs ?? 0).toFixed(0)} ms), ${host.gfx.programCache.hits} used (${host.gfx.programCache.resolvedHits ?? 0} of them resolved; ${(host.gfx.device?.stats?.prewarmTakeMs ?? 0).toFixed(0)} ms waiting for the others at draws)\n` : '') + (host?.gfx?.device?.stats?.uploadsBy ? `[report] texture level uploads: ${[...host.gfx.device.stats.uploadsBy.values()].reduce((a, b) => a + b, 0)} (${((host.gfx.device.stats.uploadBytes ?? 0) / 1048576).toFixed(0)} MiB as RGBA8) in ${(host.gfx.device.stats.texMs ?? 0).toFixed(0)} ms\n` : '') + (host?.gfx?.device?.stats?.uploadsBy ? '[report] texture level uploads by format:size (most frequent):\n  ' + [...host.gfx.device.stats.uploadsBy].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k, v]) => `${k} x${v}`).join(', ') + '\n' : '');
     post({ type: 'report', text: vm ? apis + vm.threadsReport() + '\n' + vm.crashReport(vm.lastThread ?? vm.proc.threads[0], 'state dump') : 'no vm' });
   }
 }
