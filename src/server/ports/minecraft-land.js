@@ -63,20 +63,21 @@ const SILENCE_MS = 5000; // no receipt: a chunk now and then all the same
 
 /**
  * `send(bytes)`: to the page. `read(bytes)`: from the server, in place of sending them. `told(text)`: the page's text
- * messages (true when it was one of these). `bytes`: what is held.
+ * messages (true when it was one of these). `bytes`: what is held and waits for the link; none while a bundle is open:
+ * nothing goes before its end, for which the server must be read on.
  */
 export function landValve({ send, now = () => performance.now() }) {
   let state = 'login', table = null, threshold = -1, announced = -1, rest = null, bundle = false, centre = null, world = null;
   const held = new Map(), has = new Set(); // (the chunks held, and those the page has, by key)
   let bytes = 0;
   // the link
-  let sent = 0, got = 0, window = START, starting = true, base = Infinity, baseNow = Infinity, baseAt = now(), bareAt = now(), emptying = 0, cutAt = -Infinity, heardAt = now();
+  let sent = 0, got = 0, window = START, starting = true, base = Infinity, baseNow = Infinity, baseAt = now(), bareAt = now(), emptying = 0, cutAt = -Infinity, heardAt = now(), size = 0; // (size: the last chunk sent's)
   const rates = []; // [when, bytes a ms the page received while its last bytes were on their way]
   let log = []; // what is on its way: [bytes sent with it, when, bytes received by then, when they were]
 
   const give = (data) => { const t = now(); if (sent === got) heardAt = t; sent += data.length; if (state !== 'off') log.push([sent, t, got, heardAt]); send(data); };
   const keyOf = ([x, z]) => (x + 2097152) * 4194304 + z + 2097152;
-  const release = (key, chunk) => { held.delete(key); bytes -= chunk.bytes; if (chunk.whole) has.add(key); give(chunk.parts.length > 1 ? Buffer.concat(chunk.parts) : chunk.parts[0]); };
+  const release = (key, chunk) => { held.delete(key); bytes -= chunk.bytes; size = chunk.bytes; if (chunk.whole) has.add(key); give(chunk.parts.length > 1 ? Buffer.concat(chunk.parts) : chunk.parts[0]); };
   const flush = () => { for (const [key, chunk] of held) release(key, chunk); };
   const off = () => { flush(); state = 'off'; log = []; has.clear(); };
   const hold = (key, at, frame, whole) => {
@@ -137,7 +138,7 @@ export function landValve({ send, now = () => performance.now() }) {
       // 1.20.2, one that may be: what is held then goes first)
       if (kind.does !== 'all' && !(kind.does === 'respawn' && world?.includes(p.body.subarray(0, 20)))) { held.clear(); bytes = 0; }
       flush(); if (kind.does === 'all') return false;
-      has.clear(); centre = null; bundle = false; world = Buffer.from(open(frame, at, true)?.body ?? p.body);
+      has.clear(); centre = null; if (kind.does !== 'respawn') bundle = false; world = Buffer.from(open(frame, at, true)?.body ?? p.body);
       if (kind.does === 'configuration') state = 'configuration';
       return false;
     }
@@ -146,7 +147,8 @@ export function landValve({ send, now = () => performance.now() }) {
     const key = keyOf(where);
     if (kind.does === 'unload') {
       const chunk = held.get(key); if (!chunk) { has.delete(key); return false; }
-      held.delete(key); bytes -= chunk.bytes; return true;
+      // (the page is told all the same: after a respawn in the same world it still has what it had before)
+      held.delete(key); bytes -= chunk.bytes; return false;
     }
     if (kind.does === 'change' ? !held.has(key) : has.has(key)) return false;
     // (the first ones, those under the player's feet, go as they come: nothing is seen nor done before them)
@@ -182,16 +184,19 @@ export function landValve({ send, now = () => performance.now() }) {
     const took = Math.max(1, t - last[1] - ago);
     if (t - baseAt > 60000) { base = baseNow; baseNow = Infinity; baseAt = t; }
     base = Math.min(base, took); baseNow = Math.min(baseNow, took);
-    const wait = took - base;
-    rates.push([t, (total - last[2]) / Math.max(1, t - last[3])]); while (rates[0][0] < t - RATE_MS) rates.shift();
+    // (what the link takes: the best of the last while, first in the list — one less than a later one is never the best again)
+    const did = (total - last[2]) / Math.max(1, t - last[3]); while (rates.length && rates.at(-1)[1] <= did) rates.pop();
+    rates.push([t, did]); while (rates[0][0] < t - RATE_MS) rates.shift();
+    // (a chunk goes whole: its own passage is no queue — counted as one, the land of heavy chunks was cut for less than the link takes)
+    const rate = rates[0][1], wait = Math.max(0, took - base - size / rate);
     if (wait > QUEUE_MS * 1.5) {
       // (once a round trip: what it carries for that long, and the wait allowed; never less than a quarter at once — a page
       // that stood still is not a slow link)
       if (t > cutAt) {
-        const rate = Math.max(...rates.map((x) => x[1]));
         window = Math.max(LEAST, window / 4, Math.min(window, rate * (base + QUEUE_MS))); cutAt = t + took; starting = false;
       }
-    } else if (full) window = Math.min(MOST, window + news * (starting ? 1 : 0.5) * (1 - wait / QUEUE_MS));
+    } else if (full) window = Math.max(LEAST, Math.min(MOST, window + news * (starting ? 1 : 0.5) * (1 - wait / QUEUE_MS)));
+    // (late by a little, less; but never nothing: nothing would go, and no receipt come)
   };
   const told = (text) => {
     if (text.startsWith('got:')) {
@@ -208,5 +213,5 @@ export function landValve({ send, now = () => performance.now() }) {
     } catch { /* not a table: as without one */ }
     return true;
   };
-  return { read, told, get bytes() { return bytes; }, get state() { return state; } };
+  return { read, told, get bytes() { return bundle ? 0 : bytes; }, get state() { return state; } };
 }
