@@ -579,6 +579,42 @@ function compareEflags(E, quiet = false) {
   c.get(L_EFLAGS).i32(F.PF).and(); const u = c.hint(false).if_(); unorderedIE(E, quiet); c.end(); void u; // (PF: unordered)
 }
 
+// ---- Exact 16-bit FILD m32 lookback and batched f32Mode safe-exponent run guard
+const SAFE_INT_LOOKBACK_OPS = new Set([OP.MOV, OP.LEA, OP.ADD, OP.SUB, OP.SHL, OP.SHR, OP.SAR, OP.AND, OP.OR, OP.XOR, OP.CMP, OP.TEST, OP.INC, OP.DEC, OP.IMUL, OP.MOVZX, OP.MOVSX, OP.FLD, OP.FILD, OP.FST, OP.FSTP, OP.FMUL, OP.FMULP, OP.FADD, OP.FADDP, OP.FSUB, OP.FSUBP, OP.FSUBR, OP.FSUBRP, OP.FXCH, OP.FCHS, OP.FABS, OP.FNOP]);
+/**
+ * True when `FILD m32` at `b.insns[idx]` loads a stack slot `[esp/ebp+disp]` just written from a register proven
+ * in [-32768, 65535] (e.g. `MOVZX r, m16 ; MOV [esp+d], r ; FILD 4B[esp+d]`), so the integer is exact in f32
+ * (narrow 16-bit bounds) without promoting through f64.
+ */
+function isFild16(b, idx, o) {
+  if (!b || o.t !== OT.MEM || o.size !== 4 || (o.base !== 4 && o.base !== 5) || o.index >= 0 || o.seg === 4 || o.seg === 5) return false;
+  const insns = b.insns;
+  let reg = -1, storeAt = -1;
+  for (let k = idx - 1; k >= 0 && k >= idx - 6; k--) {
+    const ins = insns[k];
+    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op)) return false;
+    const d0 = ins.ops[0];
+    if (ins.op === OP.MOV && d0?.t === OT.MEM && d0.size === 4 && d0.base === o.base && d0.index < 0 && d0.disp === o.disp && ins.ops[1]?.t === OT.REG && ins.ops[1].size === 4) {
+      reg = ins.ops[1].r; storeAt = k; break;
+    }
+    if (d0?.t === OT.MEM) return false; // unknown memory write may alias [base+disp]
+    if (d0?.t === OT.REG && d0.r === o.base && ins.op !== OP.CMP && ins.op !== OP.TEST) return false;
+  }
+  if (reg < 0) return false;
+  for (let k = storeAt - 1; k >= 0 && k >= storeAt - 6; k--) {
+    const ins = insns[k];
+    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op)) return false;
+    const d0 = ins.ops[0], d1 = ins.ops[1];
+    if (d0?.t === OT.REG && d0.r === reg && ins.op !== OP.CMP && ins.op !== OP.TEST) {
+      if ((ins.op === OP.MOVZX || ins.op === OP.MOVSX) && d1 && d1.size <= 2) return true;
+      if (ins.op === OP.XOR && d1?.t === OT.REG && d1.r === reg) return true;
+      if (ins.op === OP.AND && d1?.t === OT.IMM && (d1.v >>> 0) <= 0xffff) return true;
+      return false;
+    }
+  }
+  return false;
+}
+
 // ---- loads / stores
 HANDLERS[OP.FLD] = (E, insn) => {
   const o = insn.ops[0];
@@ -592,7 +628,17 @@ HANDLERS[OP.FLD] = (E, insn) => {
   loadFpOperand(E, o); // value on the WASM stack survives the rotation of the locals
   push(E); storeSTStack(E, 0); setNarrow(E, 0, nw, rng);
 };
-HANDLERS[OP.FILD] = (E, insn) => { const sz = insn.ops[0].size; loadIntOperand(E, insn.ops[0]); push(E); storeSTStack(E, 0); setNarrow(E, 0, sz === 2, (sz * 8) << 16); };
+HANDLERS[OP.FILD] = (E, insn, b) => {
+  const o = insn.ops[0], sz = o.size;
+  const is16 = sz === 2 || (sz === 4 && isFild16(b, E.insnIdx - 1, o));
+  if (f32Mode(E) && !f32Off('m32', insn.addr) && is16) {
+    const off = E.eaOff(o);
+    if (sz === 2) E.c.i32load16s(off).f32convert_i32_s();
+    else E.c.i32load(off, 0).f32convert_i32_s();
+    push(E); storeST32Stack(E, 0, false); return;
+  }
+  loadIntOperand(E, o); push(E); storeSTStack(E, 0); setNarrow(E, 0, is16, (is16 ? 16 : sz * 8) << 16);
+};
 /** scratch locals of the inline m80 conversions (fpmath-f80.js) */
 const F80_LOAD = { m: L_I64A, se: L_T4, e: L_T5, r: L_F64A }, F80_STORE = { b: L_I64A, exp: L_T4, sg: L_T5 };
 function fstore(E, insn, doPop) {
@@ -637,17 +683,22 @@ HANDLERS[OP.FSTP] = (E, insn) => fstore(E, insn, true);
 function istore(E, insn, doPop, trunc) {
   const c = E.c; const o = insn.ops[0];
   E.eaTo(o);
-  loadST(E, 0); roundRC(E, trunc); c.set(L_F64A);
+  const isTrunc = trunc || (E.fpcStatic !== null && (E.fpcStatic >> 10) === 3);
+  loadST(E, 0);
+  if (!isTrunc) roundRC(E, false);
+  c.set(L_F64A);
   if (o.size === 8) {
     // out of range / NaN -> 0x8000000000000000 and IE (the interpreter's storeInt; PE of an inexact value is not raised);
-    // the in-range test hinted likely: the IE update stays out of line
+    // at +-2^63 every f64 is already an integer (ULP >= 1024), so raw bounds match truncated bounds identically
     c.get(L_F64A).f64c(-9223372036854775808).f64ge().get(L_F64A).f64c(9223372036854775808).f64lt().and();
     const i = c.hint(true).if_(T.i64); c.get(L_F64A).i64trunc_sat_f64_s(); c.else_(); raise(E, 0); c.i64(-0x8000000000000000n); c.end(); void i;
     c.set(L_I64A); c.get(L_TA).get(L_I64A).i64store(0, 0);
   } else {
     const lim = o.size === 4 ? 2147483648 : 32768;
     const indef = o.size === 4 ? -2147483648 : -32768;
-    c.get(L_F64A).f64c(-lim).f64ge().get(L_F64A).f64c(lim).f64lt().and();
+    // Truncating mode: i32.trunc_sat_f64_s already truncates toward zero; raw x in (-lim - 1, lim) iff trunc(x) in [-lim, lim).
+    if (isTrunc) c.get(L_F64A).f64c(-lim - 1).f64gt().get(L_F64A).f64c(lim).f64lt().and();
+    else c.get(L_F64A).f64c(-lim).f64ge().get(L_F64A).f64c(lim).f64lt().and();
     const i = c.hint(true).if_(T.i32); c.get(L_F64A).i32trunc_sat_f64_s(); c.else_(); raise(E, 0); c.i32(indef); c.end(); void i;
     c.set(L_TV); c.get(L_TA).get(L_TV); if (o.size === 4) c.i32store(0, 0); else c.i32store16(0);
   }
