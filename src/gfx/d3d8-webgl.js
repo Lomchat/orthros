@@ -277,7 +277,7 @@ export class WebGLDevice {
     return this.rsc.currentMode().mode === 'auto' && pp && pp.width * pp.height <= 400 * 300;
   }
   reset(dev) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl;
     this.dev = dev;
     const c = gl.canvas;
@@ -391,6 +391,7 @@ export class WebGLDevice {
   }
   contextRestored() {
     if (this.batch) { this.batch.kind = 0; this.batch.n = 0; this.batch.upBytes = 0; this.batch.upVerts = 0; }
+    if (this.glCtx.batchDev === this) this.glCtx.batchDev = null;
     const gl = this.gl;
     this.s3tc = gl.getExtension('WEBGL_compressed_texture_s3tc'); this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     this.multiDraw = gl.getExtension('WEBGL_multi_draw');
@@ -398,27 +399,27 @@ export class WebGLDevice {
     this.firstVertexConvention();
     this.programs.clear(); this.programsBySrc.clear(); this.progBySig?.clear(); this.lastProgram = null; if (this.pc) { this.pc.ready.clear(); this.pc.pending = 0; }
     this.textures.clear(); this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
-    this.vaos?.clear(); this.vaosByBuf?.clear(); this.curVao = null; this.gamma = null;
+    this.vaos?.clear(); this.vaosByBuf?.clear(); this.vaoGen = (this.vaoGen ?? 0) + 1; this.curVao = null; this.gamma = null;
     this.upVbo = gl.createBuffer(); this.upIbo = gl.createBuffer(); this.vao = gl.createVertexArray();
     this.invalidateGlState(); gl.bindVertexArray(this.vao);
     this.reset(this.dev);
     this.log('d3d-webgl: context restored, resources recreated on use');
   }
-  destroy() { if (this.batch?.kind) this.flushBatch(); this.pc?.devices?.delete(this); const gl = this.gl; for (const t of this.textures.values()) gl.deleteTexture(t.tex); for (const n of this.nullTex ?? []) if (n) gl.deleteTexture(n.tex); if (this.onesFbo) gl.deleteFramebuffer(this.onesFbo); for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb); for (const b of this.buffers.values()) gl.deleteBuffer(b.buf); this.dropTargets(); for (const p of this.programsBySrc.values()) gl.deleteProgram(p.prog); }
+  destroy() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); this.pc?.devices?.delete(this); const gl = this.gl; for (const t of this.textures.values()) gl.deleteTexture(t.tex); for (const n of this.nullTex ?? []) if (n) gl.deleteTexture(n.tex); if (this.onesFbo) gl.deleteFramebuffer(this.onesFbo); for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb); for (const b of this.buffers.values()) gl.deleteBuffer(b.buf); this.dropTargets(); for (const p of this.programsBySrc.values()) gl.deleteProgram(p.prog); }
 
   // ---------------------------------------------------------------- resources
   createTexture() {} createBuffer() {} createSurface() {}
-  surfaceUpdated() { if (this.batch?.kind) this.flushBatch(); }
-  volumeUpdated() { if (this.batch?.kind) this.flushBatch(); }
+  surfaceUpdated() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
+  volumeUpdated() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
   /** A locked range was written: remember the union of dirty bytes so the upload can be partial. */
   bufferUpdated(b, start = 0, size = b.length) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const end = Math.min(b.length, start + size);
     if (!b.dirtyRange) { b.dirtyLo = start; b.dirtyHi = end; b.dirtyRange = true; } else { if (start < b.dirtyLo) b.dirtyLo = start; if (end > b.dirtyHi) b.dirtyHi = end; }
     b.dirty = true;
   }
   destroyResource(r) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl;
     // (GL unbinds a deleted texture from every unit and a deleted framebuffer from its binding: the GL state cache too —
     // a clear no longer drops the whole cache, so such entries would otherwise stay until the next drop)
@@ -652,7 +653,7 @@ export class WebGLDevice {
     const target = kind === 'ib' ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
     if (!g) { g = { buf: gl.createBuffer(), size: 0 }; this.buffers.set(b.id, g); b.dirty = true; }
     if (b.dirty) {
-      if (this.batch?.kind) this.flushBatch();
+      if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
       gl.bindBuffer(target, g.buf);
       if (kind === 'ib' && this.curVao) this.curVao.ib = g.buf; // an element array binding is state of the bound VAO
       // (uploads read the guest memory through offsets into its one view: no view object per upload; a length of 0
@@ -755,7 +756,7 @@ export class WebGLDevice {
    * framebuffer (nearest: the game reads its own colors back, not blends of them).
    */
   readTargetPixels(f) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl, w = f.dw, h = f.dh;
     if (f.fl) {
       const px = new Float32Array(w * h * 4);
@@ -802,7 +803,7 @@ export class WebGLDevice {
    * at the start of a frame); scaled texture levels uploaded from guest memory are uploaded again.
    */
   applyRenderScale(s) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl, from = this.rscale;
     if (s === from) return;
     this.rscale = s;
@@ -909,7 +910,7 @@ export class WebGLDevice {
   deleteTarget(f) { const gl = this.gl; gl.deleteFramebuffer(f.fbo); if (f.color) gl.deleteRenderbuffer(f.color); }
   /** every target record's GL objects deleted, the depth storages with them; the records forgotten */
   dropTargets() {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     for (const f of this.fbos.values()) this.deleteTarget(f);
     this.fbos.clear();
     const gl = this.gl;
@@ -970,7 +971,7 @@ export class WebGLDevice {
     return this.ownBusy.ms;
   }
   readbackSurface(s) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const dev = this.dev;
     const prev = dev.renderTarget; dev.renderTarget = s;
     const f = this.bindTarget(), w = f.dw, h = f.dh, flip = f.flip;
@@ -1003,7 +1004,7 @@ export class WebGLDevice {
    * null: the device copies them on the CPU. The render worker's recorder takes the same decision (d3d-recorder.js).
    */
   stretchRect(src, sr, dst, dr, filter) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl, dev = this.dev, mem = this.mem;
     if (this.sigOn) this.sigMix(src.id, dst.id, filter, -1);
     if (this.capturing) this.log(`d3d-webgl: [cap] stretchRect ${src.owner ? `tex#${src.owner.id}.${src.level ?? 0}` : `surf#${src.id}`}:${src.width}x${src.height} -> ${dst.owner ? `tex#${dst.owner.id}.${dst.level ?? 0}` : `surf#${dst.id}`}:${dst.width}x${dst.height} filter ${filter}${this.fbos.has(src.id) ? '' : ' (source never drawn to: CPU copy)'}`);
@@ -1134,15 +1135,15 @@ export class WebGLDevice {
     if (ver !== this.sigRsV) { this.sigRsV = ver; let h = 0x2545f491; for (const k of RASTER_KEYS) h = Math.imul(h ^ ((t.get(k) ?? -1) | 0), 0x01000193); this.sigRsH = h; }
     return this.sigRsH;
   }
-  endScene() { if (this.batch?.kind) this.flushBatch(); }
+  endScene() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
   present() {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl, dev = this.dev;
     this.probe?.endRun();
     const prev = dev.renderTarget; dev.renderTarget = dev.backBuffers[0];
     const bf = this.bindTarget(), { w, h } = bf;
     dev.renderTarget = prev;
-    gl.disable(gl.SCISSOR_TEST); this.gs.en[gl.SCISSOR_TEST] = false;
+    this.glEnable(gl.SCISSOR_TEST, false);
     if (globalThis.ORTHROS_FRAME_GRAB > 0 && this.dump) this.grabFrame(bf);
     const sig = this.sigOn ? this.frameSig >>> 0 : undefined; this.frameSig = 0; // (the frame's command signature, when the probe asked for it: sigMix)
     if (this.sigOn) this.valFrame = this.valPresent(); else if (this.valPrevN >= 0 || this.valFrame) { this.valFrame = null; this.valPrevN = -1; this.valN = 0; this.valSig = 0; this.valCsig = 0; } // (its values: valDraw)
@@ -1184,13 +1185,14 @@ export class WebGLDevice {
     const s = this.autoScaleFloor() ? 1 : this.rsc.present(this.rscale);
     if (s !== this.rscale) this.applyRenderScale(s);
     if (this.rsc.software) {
-      const busyNow = this.rsc.busy?.() ?? 0, dtBusy = Math.max(0, busyNow - this.swLastBusy);
-      this.swLastBusy = busyNow;
-      if (this.frame > 2 && dtBusy < 2000) this.swAvgRender = this.swAvgRender ? this.swAvgRender * 0.85 + dtBusy * 0.15 : dtBusy;
       // Full quality default: render every shadow map every frame; opt-in reuse via ORTHROS_SW_SHADOW_SKIP=1 (or ORTHROS_SW_ALL_SHADOWS=0)
       const swShadowSkip = (globalThis.ORTHROS_SW_SHADOW_SKIP === 1 || globalThis.ORTHROS_SW_ALL_SHADOWS === 0) && globalThis.ORTHROS_SW_ALL_SHADOWS !== 1;
-      this.swShadowPeriod = !this.glValidate && swShadowSkip && this.frame > 15
-        ? (this.swAvgRender > 120 ? 3 : this.swAvgRender > 65 ? 2 : 1) : 1;
+      if (swShadowSkip && !this.glValidate) {
+        const busyNow = this.rsc.busy?.() ?? 0, dtBusy = Math.max(0, busyNow - this.swLastBusy);
+        this.swLastBusy = busyNow;
+        if (this.frame > 2 && dtBusy < 2000) this.swAvgRender = this.swAvgRender ? this.swAvgRender * 0.85 + dtBusy * 0.15 : dtBusy;
+        this.swShadowPeriod = this.frame > 15 ? (this.swAvgRender > 120 ? 3 : this.swAvgRender > 65 ? 2 : 1) : 1;
+      } else this.swShadowPeriod = 1;
     }
   }
   /**
@@ -1317,7 +1319,7 @@ export class WebGLDevice {
     }
     const want = !!globalThis.ORTHROS_GL_NULL;
     if (want === !!this.glNull) return;
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     if (want) {
       const keep = /^(create|get|is|check|read|fenceSync|clientWaitSync|deleteSync|shaderSource|compileShader|attachShader|linkProgram|bindAttribLocation|detachShader|delete|flush|finish|makeXRCompatible|drawingBuffer)/;
       const proto = Object.getPrototypeOf(gl), noop = () => {};
@@ -1386,7 +1388,7 @@ export class WebGLDevice {
     this.log(`d3d-webgl: GL timing entry points (calls/frame, ms/frame inclusive): ${[...T.entry].filter(([, e]) => e.n).sort((x, y) => y[1].ms - x[1].ms).map(([k, e]) => `${k} ${(e.n / F).toFixed(1)} ${f1(e.ms)}`).join('; ')}`);
   }
   clear(n, rects, flags, color, z, stencil) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     if (this.skipSecondaryFloat()) return;
     const gl = this.gl, dev = this.dev;
     if (this.sigOn) { const v = dev.viewport; this.sigMix(flags, color, (dev.renderTarget ?? dev.backBuffers[0]).id, n); this.sigMix((z * 16777215) | 0, stencil, (v.x & 0xffff) | (v.y << 16), (v.w & 0xffff) | (v.h << 16)); }
@@ -1394,23 +1396,58 @@ export class WebGLDevice {
     const f = this.bindTarget(), r = this.tmpRect;
     if (f.fl) { f.shadowFrame = this.frame; f.shadowRendered = 1; }
     const v = dev.viewport, gs = this.gs;
+    const wholeVp = !(n && rects) && v.x <= 0 && v.y <= 0 && v.w >= f.dw && v.h >= f.dh;
     // (a clear of the whole depth storage, and its stencil when it has one, replaces what an orientation change would mirror)
-    this.syncDepth(f, (flags & 2) !== 0 && ((flags & 4) !== 0 || !STENCIL_FORMATS.has(dev.depthTarget?.fmt)) && !(n && rects) && v.x === 0 && v.y === 0 && v.w >= f.dw && v.h >= f.dh, (flags & 6) !== 0);
-    // (the masks and the scissor are set directly below and the GL state cache told what they are now — not dropped: a
-    // dropped cache made the next draw bind its program, textures, samplers, vertex array and every capability again,
-    // 8 clears per frame in Age of the Ring's play; the raster states are compared again at the next draw)
-    gl.enable(gl.SCISSOR_TEST);
-    glRect(v.x, v.y, v.x + v.w, v.y + v.h, f.dh, f.flip, f.kx, f.ky, r); gl.scissor(r[0], r[1], r[2], r[3]);
-    let mask = 0;
-    if (flags & 1) { const c = colorToVec(color, this.tmp.v4), cm = f.cm; gl.colorMask((cm & 1) !== 0, (cm & 2) !== 0, (cm & 4) !== 0, (cm & 8) !== 0); gl.clearColor(c[0], c[1], c[2], c[3]); mask |= gl.COLOR_BUFFER_BIT; gs.cw = cm & 15; }
-    if (flags & 2) { gl.depthMask(true); gl.clearDepth(z); mask |= gl.DEPTH_BUFFER_BIT; gs.depthMask = true; }
-    if (flags & 4) { gl.stencilMask(0xff); gl.clearStencil(stencil); mask |= gl.STENCIL_BUFFER_BIT; gs.swmask = 0xff; }
+    this.syncDepth(f, (flags & 2) !== 0 && ((flags & 4) !== 0 || !STENCIL_FORMATS.has(dev.depthTarget?.fmt)) && wholeVp, (flags & 6) !== 0);
+    glRect(v.x, v.y, v.x + v.w, v.y + v.h, f.dh, f.flip, f.kx, f.ky, r);
+    const whole = wholeVp && r[0] === 0 && r[1] === 0 && r[2] >= f.w && r[3] >= f.h;
+    if (whole) {
+      this.glEnable(gl.SCISSOR_TEST, false);
+    } else {
+      this.glEnable(gl.SCISSOR_TEST, true);
+      if (gs.scx !== r[0] || gs.scy !== r[1] || gs.scw !== r[2] || gs.sch !== r[3]) { gl.scissor(r[0], r[1], r[2], r[3]); gs.scx = r[0]; gs.scy = r[1]; gs.scw = r[2]; gs.sch = r[3]; }
+    }
+    let mask = 0, rseqDirty = false;
+    if (flags & 1) {
+      const cm = f.cm & 15;
+      if (gs.cw !== cm) { gl.colorMask((cm & 1) !== 0, (cm & 2) !== 0, (cm & 4) !== 0, (cm & 8) !== 0); gs.cw = cm; rseqDirty = true; }
+      const cWord = color >>> 0;
+      if (gs.clearC !== cWord) { const c = colorToVec(color, this.tmp.v4); gl.clearColor(c[0], c[1], c[2], c[3]); gs.clearC = cWord; }
+      mask |= gl.COLOR_BUFFER_BIT;
+    }
+    if (flags & 2) {
+      if (gs.depthMask !== true) { gl.depthMask(true); gs.depthMask = true; rseqDirty = true; }
+      if (gs.clearZ !== z) { gl.clearDepth(z); gs.clearZ = z; }
+      mask |= gl.DEPTH_BUFFER_BIT;
+    }
+    if (flags & 4) {
+      if (gs.swmask !== 0xff) { gl.stencilMask(0xff); gs.swmask = 0xff; rseqDirty = true; }
+      if (gs.clearS !== stencil) { gl.clearStencil(stencil); gs.clearS = stencil; }
+      mask |= gl.STENCIL_BUFFER_BIT;
+    }
+    // Tell tile-based GPUs (e.g. Intel Gen12/Xe) that cleared whole attachments need not be loaded from memory
+    if (whole && mask && globalThis.ORTHROS_GL_INVALIDATE !== 0 && typeof gl.invalidateFramebuffer === 'function') {
+      const invColor = (flags & 1) !== 0 && (f.fl ? f.fl.n === f.fl.ch : (f.cm & 15) === 15);
+      const invDs = f.depth !== null ? (flags & 6) : 0;
+      const invKey = (invColor ? 1 : 0) | invDs;
+      if (invKey) {
+        let arr = (this.invBufs ??= new Array(8))[invKey];
+        if (!arr) {
+          arr = [];
+          if (invKey & 1) arr.push(gl.COLOR_ATTACHMENT0);
+          if ((invKey & 6) === 6) arr.push(gl.DEPTH_STENCIL_ATTACHMENT);
+          else if (invKey & 2) arr.push(gl.DEPTH_ATTACHMENT);
+          else if (invKey & 4) arr.push(gl.STENCIL_ATTACHMENT);
+          this.invBufs[invKey] = arr;
+        }
+        gl.invalidateFramebuffer(gl.FRAMEBUFFER, arr);
+      }
+    }
     // (rectangles in guest memory, or their values copied by a render worker's recorder: 4 per rectangle)
-    if (n && rects) { const mem = this.mem, copied = typeof rects !== 'number'; for (let i = 0; i < n; i++) { const p = rects + 16 * i; const l = copied ? rects[4 * i] : mem.readS32(p), t = copied ? rects[4 * i + 1] : mem.readS32(p + 4), rr = copied ? rects[4 * i + 2] : mem.readS32(p + 8), b = copied ? rects[4 * i + 3] : mem.readS32(p + 12); glRect(l, t, rr, b, f.dh, f.flip, f.kx, f.ky, r); gl.scissor(r[0], r[1], r[2], r[3]); gl.clear(mask); } }
+    if (n && rects) { const mem = this.mem, copied = typeof rects !== 'number'; for (let i = 0; i < n; i++) { const p = rects + 16 * i; const l = copied ? rects[4 * i] : mem.readS32(p), t = copied ? rects[4 * i + 1] : mem.readS32(p + 4), rr = copied ? rects[4 * i + 2] : mem.readS32(p + 8), b = copied ? rects[4 * i + 3] : mem.readS32(p + 12); glRect(l, t, rr, b, f.dh, f.flip, f.kx, f.ky, r); gl.scissor(r[0], r[1], r[2], r[3]); gl.clear(mask); } gs.scx = r[0]; gs.scy = r[1]; gs.scw = r[2]; gs.sch = r[3]; }
     else gl.clear(mask);
-    gl.disable(gl.SCISSOR_TEST);
-    gs.en[gl.SCISSOR_TEST] = false; gs.scx = r[0]; gs.scy = r[1]; gs.scw = r[2]; gs.sch = r[3];
-    gs.rseq++; // (depth / color / stencil masks: applyRaster compares them with the cache again, whichever device draws next)
+    if (!whole) this.glEnable(gl.SCISSOR_TEST, false);
+    if (rseqDirty) gs.rseq++; // (depth / color / stencil masks: applyRaster compares them with the cache again, whichever device draws next)
   }
   setTransform() {} setViewport() {} setMaterial() {} setLight() {} lightEnable() {} setClipPlane() {} setRenderState() {} setTexture() {} setTextureStageState() {} setSamplerState() {}
   createVertexShader() {} setVertexShader() {} setVertexShaderConstant() {} setStreamSource() {} setIndices() {} createPixelShader() {} setPixelShader() {} setPixelShaderConstant() {}
@@ -1421,6 +1458,7 @@ export class WebGLDevice {
    * shaders with the same translated sources: rebuilt at their next draw).
    */
   dropProgramsOf(sh) {
+    if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     this.progBySig?.clear();
     for (const [k, p] of this.programs) {
       if (!p.shaders.has(sh)) continue;
@@ -2051,7 +2089,20 @@ export class WebGLDevice {
       actStages = info.actStages;
     }
     const stageLen = actStages ? actStages.length : info.stages.length;
-    for (let si = 0; si < stageLen; si++) {
+    // Active-unit-first: if gs.active is among this draw's stages, bind it first so alternating multi-stage draws
+    // (e.g. stages 0 & 1 changing per draw) save half of all gl.activeTexture calls.
+    const actFirst = globalThis.ORTHROS_GL_ACTIVE_FIRST !== 0 && stageLen > 1 && gs.active >= 0 && gs.active < info.stages.length;
+    let firstSi = -1;
+    if (actFirst) {
+      if (actStages) {
+        for (let k = 1; k < stageLen; k++) if (actStages[k] === gs.active) { firstSi = k; break; }
+      } else if (gs.active > 0 && gs.active < stageLen) firstSi = gs.active;
+    }
+    const swLight = this.rsc.software && !this.glValidate && globalThis.ORTHROS_SW_LIGHT_FILTER === 1 && globalThis.ORTHROS_SW_FULL_FILTER !== 1;
+    const nearestG = !!globalThis.ORTHROS_GL_NEAREST;
+    for (let step = firstSi >= 0 ? -1 : 0; step < stageLen; step++) {
+      if (step === firstSi) continue;
+      const si = step < 0 ? firstSi : step;
       const i = actStages ? actStages[si] : si;
       const st = info.stages[i];
       if (!st.bound) { // (a stage the program samples without a texture: black, see bindNullTexture)
@@ -2067,14 +2118,12 @@ export class WebGLDevice {
       // the sampler of this stage's last draw when neither its states (the table's version) nor its texture changed
       const stbl = dev.api9 ? dev.samplers[i] : dev.tss[i], sc = this.smpCache ??= [];
       let ce = sc[i];
-      // Full quality default: trilinear and anisotropic filtering everywhere; opt-in light filtering on software via ORTHROS_SW_LIGHT_FILTER=1
-      const swLight = this.rsc.software && !this.glValidate && globalThis.ORTHROS_SW_LIGHT_FILTER === 1 && globalThis.ORTHROS_SW_FULL_FILTER !== 1;
-      const smpHit = ce !== undefined && ce.tbl === stbl && ce.ver === stbl?.ver && ce.tex === tex && ce.lod === tex.lod && ce.dev === dev && ce.nearest === !!globalThis.ORTHROS_GL_NEAREST && ce.swLight === swLight && !this.glValidate && !this.noStateCache;
+      const smpHit = ce !== undefined && ce.tbl === stbl && ce.ver === stbl?.ver && ce.tex === tex && ce.lod === tex.lod && ce.dev === dev && ce.nearest === nearestG && ce.swLight === swLight && !this.glValidate && !this.noStateCache;
       if (smpHit && !apiOpt.glCheck) {
         if (gs.smp[i] !== ce.smp) { gl.bindSampler(i, ce.smp); gs.smp[i] = ce.smp; }
         continue;
       }
-      // sampler objects are pooled by parameter combination: switching settings is one bindSampler
+      // sampler objects are pooled by canonical GL parameter combination: switching settings is one bindSampler
       const au = this.samp(i, SAMP.ADDRESSU, 1), av = this.samp(i, SAMP.ADDRESSV, 1), aw = this.samp(i, SAMP.ADDRESSW, 1);
       const mag = this.samp(i, SAMP.MAGFILTER, 1), min = this.samp(i, SAMP.MINFILTER, 1), mip = this.samp(i, SAMP.MIPFILTER, 0);
       const levels = st.cube ? tex.faces[0].length : tex.levels.length;
@@ -2086,22 +2135,31 @@ export class WebGLDevice {
       const effMip = swLight && mip >= 2 ? 1 : mip; // (bilinear mip-nearest halves texture fetches per pixel in SwiftShader when opted in)
       // D3DSAMP_MAXMIPLEVEL / IDirect3DBaseTexture::SetLOD (managed textures): the most detailed level sampled (0: the
       // largest) — GL's minimum LOD (mipmapped sampling; the levels below it stay in use)
-      const minLod = levels > 1 && effMip ? Math.min(levels - 1, Math.max(this.samp(i, SAMP.MAXMIPLEVEL, 0) >>> 0, tex.lod ?? 0)) : 0;
+      const hasMip = levels > 1 && effMip > 0;
+      const minLod = hasMip ? Math.min(levels - 1, Math.max(this.samp(i, SAMP.MAXMIPLEVEL, 0) >>> 0, tex.lod ?? 0)) : 0;
       // (measurement, dbg ORTHROS_GL_NEAREST=1: every sampler point-sampled from one level — the texture filtering's cost;
       // a 32-bit float texture without OES_texture_float_linear is point-sampled too: linear filtering would leave it incomplete)
-      const nearestG = !!globalThis.ORTHROS_GL_NEAREST, nearest = nearestG || (!this.f32lin && FLOAT_FORMATS.get(tex.fmt)?.bits === 32);
-      const skey = ((au & 7) | ((av & 7) << 3) | ((aw & 7) << 6) | ((mag & 3) << 9) | ((min & 3) << 11) | ((effMip & 3) << 13) | ((levels > 1 ? 1 : 0) << 15) | ((an & 31) << 16)) + minLod * 0x200000 + (nearest ? 2 ** 40 : 0);
+      const nearest = nearestG || (!this.f32lin && FLOAT_FORMATS.get(tex.fmt)?.bits === 32);
+      const wu = au === 2 ? 2 : (au >= 3 && au <= 5) ? 3 : 1;
+      const wv = av === 2 ? 2 : (av >= 3 && av <= 5) ? 3 : 1;
+      const ww = aw === 2 ? 2 : (aw >= 3 && aw <= 5) ? 3 : 1;
+      const magLin = mag >= 2 && !nearest ? 1 : 0;
+      const minMode = nearest ? (hasMip ? 4 : 0) : hasMip ? (min >= 2 ? (effMip >= 2 ? 3 : 2) : (effMip >= 2 ? 5 : 4)) : (min >= 2 ? 1 : 0);
+      const effAn = nearest ? 1 : an;
+      const maxLod0 = levels <= 1 ? 1 : 0;
+      const skey = (wu | (wv << 2) | (ww << 4) | (magLin << 6) | (minMode << 7) | (maxLod0 << 10) | ((effAn & 31) << 11)) + minLod * 0x10000;
       let smp = this.samplerPool.get(skey);
       if (!smp) {
         smp = gl.createSampler(); this.samplerPool.set(skey, smp);
-        const wrap = (m) => (m === 2 ? gl.MIRRORED_REPEAT : m === 3 || m === 4 || m === 5 ? gl.CLAMP_TO_EDGE : gl.REPEAT);
-        gl.samplerParameteri(smp, gl.TEXTURE_WRAP_S, wrap(au)); gl.samplerParameteri(smp, gl.TEXTURE_WRAP_T, wrap(av)); gl.samplerParameteri(smp, gl.TEXTURE_WRAP_R, wrap(aw));
-        gl.samplerParameteri(smp, gl.TEXTURE_MAG_FILTER, mag >= 2 && !nearest ? gl.LINEAR : gl.NEAREST);
-        gl.samplerParameteri(smp, gl.TEXTURE_MIN_FILTER, nearest ? (levels > 1 && effMip ? gl.NEAREST_MIPMAP_NEAREST : gl.NEAREST) : levels > 1 && effMip ? (min >= 2 ? (effMip >= 2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR_MIPMAP_NEAREST) : (effMip >= 2 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST_MIPMAP_NEAREST)) : (min >= 2 ? gl.LINEAR : gl.NEAREST));
-        if (this.aniso) gl.samplerParameterf(smp, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, nearest ? 1 : an);
+        const wrap = (m) => (m === 2 ? gl.MIRRORED_REPEAT : m === 3 ? gl.CLAMP_TO_EDGE : gl.REPEAT);
+        gl.samplerParameteri(smp, gl.TEXTURE_WRAP_S, wrap(wu)); gl.samplerParameteri(smp, gl.TEXTURE_WRAP_T, wrap(wv)); gl.samplerParameteri(smp, gl.TEXTURE_WRAP_R, wrap(ww));
+        gl.samplerParameteri(smp, gl.TEXTURE_MAG_FILTER, magLin ? gl.LINEAR : gl.NEAREST);
+        const minF = minMode === 0 ? gl.NEAREST : minMode === 1 ? gl.LINEAR : minMode === 2 ? gl.LINEAR_MIPMAP_NEAREST : minMode === 3 ? gl.LINEAR_MIPMAP_LINEAR : minMode === 4 ? gl.NEAREST_MIPMAP_NEAREST : gl.NEAREST_MIPMAP_LINEAR;
+        gl.samplerParameteri(smp, gl.TEXTURE_MIN_FILTER, minF);
+        if (this.aniso) gl.samplerParameterf(smp, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, effAn);
         gl.samplerParameterf(smp, gl.TEXTURE_MIN_LOD, minLod);
         if (minLod && (this.minLodLogs = (this.minLodLogs ?? 0) + 1) <= 4) this.log(`d3d-webgl: sampler from mip level ${minLod} (MAXMIPLEVEL ${this.samp(i, SAMP.MAXMIPLEVEL, 0)}, texture LOD ${tex.lod ?? 0}, ${levels} levels)`);
-        if (levels <= 1) gl.samplerParameterf(smp, gl.TEXTURE_MAX_LOD, 0);
+        if (maxLod0) gl.samplerParameterf(smp, gl.TEXTURE_MAX_LOD, 0);
       }
       if (smpHit && smp !== ce.smp) this.cacheMiss(`sampler of stage ${i}`);
       if (gs.smp[i] !== smp) { gl.bindSampler(i, smp); gs.smp[i] = smp; }
@@ -2409,26 +2467,63 @@ export class WebGLDevice {
       if (vb) {
         const stride = s.stride || s0[1].stride, base = (s.offset ?? 0) + baseVertex * stride;
         const buf = this.glBuffer(vb, 'vb').buf; // uploads pending data (ARRAY_BUFFER binding is not VAO state)
-        const byVb = Q.vaoByVb ?? (Q.vaoByVb = new Map());
-        const lv = Q.lastVao;
-        let m, v = lv && lv.vbId === vb.id && lv.stride === stride && vaos.get(lv.v.key) === lv.v ? lv.v : null;
+        const vgen = this.vaoGen ?? 0, useBaseCache = globalThis.ORTHROS_GL_VAO_BASE !== 0;
+        let v = Q.lastV && Q.lastGen === vgen && Q.lastVbId === vb.id && Q.lastStride === stride
+          && (useBaseCache ? Q.lastBase === base : true) && vaos.get(Q.lastV.key) === Q.lastV ? Q.lastV : null;
         if (!v) {
-          m = byVb.get(vb.id); v = m?.get(stride);
-          if (v && vaos.get(v.key) !== v) v = null; // (dropped since)
-        }
-        if (!v) {
-          if (vaos.size >= 8192) { this.dropVaos(); m = null; }
-          const key = `${Q.vid}|${vb.id}:${stride}`;
-          v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
-          this.stats.vaos++;
-          vaos.set(key, v); Q.vaoKeys.push(key);
-          if (!m) byVb.set(vb.id, (m = new Map()));
-          m.set(stride, v);
-          let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
-          gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
-          for (let i = 0; i < v.specs.length; i += 5) gl.enableVertexAttribArray(v.specs[i]);
+          if (Q.vaoGen !== vgen) { Q.vaoByVb = null; Q.vaoGen = vgen; }
+          const byVb = Q.vaoByVb ?? (Q.vaoByVb = new Map());
+          let m = byVb.get(vb.id);
+          let slot = m?.get(stride);
+          if (useBaseCache) {
+            v = slot?.fixed?.get(base) ?? null;
+            if (v && vaos.get(v.key) !== v) { slot.fixed.delete(base); v = null; }
+            if (!v) {
+              if (!slot) { if (!m) byVb.set(vb.id, (m = new Map())); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
+              if (slot.fixed.size < 96) {
+                if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = new Map(); byVb.set(vb.id, m); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
+                const key = `${Q.vid}|${vb.id}:${stride}@${base}`;
+                const sp = this.attrSpecs(P, L, s0[1].attrs);
+                v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base, specs: sp };
+                this.stats.vaos++;
+                vaos.set(key, v); Q.vaoKeys.push(key); slot.fixed.set(base, v);
+                let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
+                gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
+                gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                for (let i = 0; i < sp.length; i += 5) { gl.enableVertexAttribArray(sp[i]); gl.vertexAttribPointer(sp[i], sp[i + 1], sp[i + 2], sp[i + 3] !== 0, stride, base + sp[i + 4]); }
+              } else {
+                v = slot.mut;
+                if (v && vaos.get(v.key) !== v) v = slot.mut = null;
+                if (!v) {
+                  if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = new Map(); byVb.set(vb.id, m); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
+                  const key = `${Q.vid}|${vb.id}:${stride}`;
+                  v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
+                  this.stats.vaos++;
+                  vaos.set(key, v); Q.vaoKeys.push(key); slot.mut = v;
+                  let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
+                  gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
+                  for (let i = 0; i < v.specs.length; i += 5) gl.enableVertexAttribArray(v.specs[i]);
+                } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
+              }
+            } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
+          } else {
+            v = slot?.mut ?? null;
+            if (v && vaos.get(v.key) !== v) v = null;
+            if (!v) {
+              if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = null; slot = null; }
+              if (!m) byVb.set(vb.id, (m = new Map()));
+              if (!slot) m.set(stride, (slot = { fixed: new Map(), mut: null }));
+              const key = `${Q.vid}|${vb.id}:${stride}`;
+              v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
+              this.stats.vaos++;
+              vaos.set(key, v); Q.vaoKeys.push(key); slot.mut = v;
+              let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
+              gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
+              for (let i = 0; i < v.specs.length; i += 5) gl.enableVertexAttribArray(v.specs[i]);
+            } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
+          }
         } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
-        Q.lastVao = { vbId: vb.id, stride, v };
+        Q.lastVbId = vb.id; Q.lastStride = stride; Q.lastBase = base; Q.lastV = v; Q.lastGen = this.vaoGen ?? 0;
         if (v.base !== base) {
           const sp = v.specs;
           gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -2520,7 +2615,7 @@ export class WebGLDevice {
     const keys = bufId !== undefined ? [...(this.vaosByBuf?.get(bufId) ?? [])] : P ? P.vaoKeys ?? [] : [...(this.vaos?.keys() ?? [])];
     for (const k of keys) { const v = this.vaos.get(k); if (!v) continue; if (this.gs.vao === v.vao) { this.gl.bindVertexArray(this.vao); this.gs.vao = this.vao; } this.gl.deleteVertexArray(v.vao); this.vaos.delete(k); if (bufId !== undefined) v.P?.vaoByVb?.delete(bufId); }
     if (bufId !== undefined) this.vaosByBuf?.delete(bufId);
-    if (bufId === undefined && !P) this.vaosByBuf?.clear();
+    if (bufId === undefined && !P) { this.vaosByBuf?.clear(); this.vaoGen = (this.vaoGen ?? 0) + 1; }
   }
   glMode(type) { const gl = this.gl; return (this.modeTable ??= [0, gl.POINTS, gl.LINES, gl.LINE_STRIP, gl.TRIANGLES, gl.TRIANGLE_STRIP, gl.TRIANGLE_FAN])[type] ?? gl.TRIANGLES; }
   vertexCount(type, prims) { switch (type) { case PT.POINTLIST: return prims; case PT.LINELIST: return prims * 2; case PT.LINESTRIP: return prims + 1; case PT.TRIANGLELIST: return prims * 3; default: return prims + 2; } }
@@ -2539,46 +2634,50 @@ export class WebGLDevice {
   /** True when consecutive draws with identical GL state may be merged / multi-drawn. */
   canBatch() {
     return !this.noBatchOpt && globalThis.ORTHROS_GL_BATCH !== 0 && this.stats.draws > 64 && !this.sigOn && !this.capturing
-      && !this.glValidate && !apiOpt.glCheck && this.dprobe === null && !this.probe?.hot && !this.noStateCache && !(globalThis.ORTHROS_GL_FLUSH > 0);
+      && !this.glValidate && !apiOpt.glCheck && this.dprobe === null && !this.noStateCache && !(globalThis.ORTHROS_GL_FLUSH > 0);
   }
   /** True when `dev` still holds the exact device state captured in `this.batch`. */
   sameBatchState(B, dev) {
-    if (dev.renderTarget !== B.rt || dev.depthTarget !== B.ds || dev.programVersion !== B.pv
+    if (this.glCtx.batchDev !== this || dev.renderTarget !== B.rt || dev.depthTarget !== B.ds || dev.programVersion !== B.pv
       || dev.stateVersion !== B.sv || dev.transformVersion !== B.tv || dev.constVersion !== B.cv
       || dev.viewportVersion !== B.vv || dev.lightVersion !== B.lv || dev.viewport !== B.vpo || dev.scissor !== B.sco
       || dev.vsObj !== B.vs || dev.psObj !== B.ps || dev.fvf !== B.fvf || dev.vertexDecl !== B.decl) return false;
-    const n = B.texN, tp = B.texPtrs, to = B.texObjs, tsv = B.texSampVer, dt = dev.textures, sm = dev.api9 ? dev.samplers : dev.tss;
+    const n = B.texN, tp = B.texPtrs, to = B.texObjs, tsv = B.texSampVer, tlod = B.texLod, dt = dev.textures, sm = dev.api9 ? dev.samplers : dev.tss;
     for (let i = 0; i < n; i++) {
       const s = B.texStages[i];
       if ((dt[s] | 0) !== tp[i]) return false;
       if (((sm?.[s]?.ver) | 0) !== tsv[i]) return false;
       const o = to[i];
-      if (o && (o.levelsClean !== true || o.texJob)) return false;
+      if (o && (o.levelsClean !== true || o.texJob || (o.lod ?? 0) !== tlod[i])) return false;
     }
     return true;
   }
   /** Snapshot the current device state into `B` for consecutive draw batching. */
   saveBatchState(B, dev, info) {
+    this.glCtx.batchDev = this;
     B.rt = dev.renderTarget; B.ds = dev.depthTarget; B.pv = dev.programVersion;
     B.sv = dev.stateVersion; B.tv = dev.transformVersion; B.cv = dev.constVersion;
     B.vv = dev.viewportVersion; B.lv = dev.lightVersion; B.vpo = dev.viewport; B.sco = dev.scissor;
     B.vs = dev.vsObj; B.ps = dev.psObj; B.fvf = dev.fvf; B.decl = dev.vertexDecl;
-    const tp = B.texPtrs ?? (B.texPtrs = new Int32Array(16)), ts = B.texStages ?? (B.texStages = new Uint8Array(16)), to = B.texObjs ?? (B.texObjs = new Array(16)), tsv = B.texSampVer ?? (B.texSampVer = new Int32Array(16));
+    const tp = B.texPtrs ?? (B.texPtrs = new Int32Array(16)), ts = B.texStages ?? (B.texStages = new Uint8Array(16)), to = B.texObjs ?? (B.texObjs = new Array(16)), tsv = B.texSampVer ?? (B.texSampVer = new Int32Array(16)), tlod = B.texLod ?? (B.texLod = new Int32Array(16));
     const sm = dev.api9 ? dev.samplers : dev.tss;
     let tn = 0;
     for (let i = 0; i < info.stages.length; i++) {
       if (!info.stages[i].bound) continue;
-      ts[tn] = i; const p = dev.textures[i] | 0; tp[tn] = p; to[tn] = p ? this.comImpl(p) : null; tsv[tn] = (sm?.[i]?.ver) | 0; tn++;
+      ts[tn] = i; const p = dev.textures[i] | 0; tp[tn] = p; const o = p ? this.comImpl(p) : null; to[tn] = o; tsv[tn] = (sm?.[i]?.ver) | 0; tlod[tn] = o ? (o.lod ?? 0) : 0; tn++;
     }
     B.texN = tn;
   }
   /** Emit any pending batched draw calls before a state/resource change or present. */
   flushBatch() {
+    if (this.glCtx.batchDev && this.glCtx.batchDev !== this) this.glCtx.batchDev.flushBatch();
     const B = this.batch;
     if (!B || !B.kind) return;
     const kind = B.kind, n = B.n;
     B.kind = 0; B.n = 0;
+    if (this.glCtx.batchDev === this) this.glCtx.batchDev = null;
     const gl = this.gl;
+    if (this.probe?.hot) this.probe.draw();
     if (kind === 1) {
       if (n === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
       else if (n > 1) this.multiDraw.multiDrawElementsWEBGL(B.mode, B.counts, 0, B.idxType, B.offsets, 0, n);
@@ -2598,7 +2697,7 @@ export class WebGLDevice {
     if (e) { this.stats.errors++; this.log(`d3d-webgl: GL error 0x${e.toString(16)} after ${where} (draw ${this.stats.draws})`); }
   }
   drawPrimitive(type, start, count) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     if (this.skipSecondaryFloat()) return;
     const gl = this.gl;
     if (this.fakeFlicker && this.fakeSkip()) return; // (debugging: ORTHROS_FAKE_FLICKER)
@@ -2659,7 +2758,7 @@ export class WebGLDevice {
         return;
       }
     }
-    if (B.kind) this.flushBatch();
+    if (B.kind || this.glCtx.batchDev) this.flushBatch();
     const ib = this.comImpl(dev.indices.ib); if (!ib) return;
     const info = this.program(); const P = info.p;
     if ((P.failed || P.building) && !this.drawable(P)) return;
@@ -2727,7 +2826,7 @@ export class WebGLDevice {
       this.stats.draws++; this.stats.batchedDraws++; this.frameDraws++;
       return;
     }
-    if (B.kind) this.flushBatch();
+    if (B.kind || this.glCtx.batchDev) this.flushBatch();
     const info = this.program(); const P = info.p;
     if ((P.failed || P.building) && !this.drawable(P)) return;
     this.applyState(P, info, type, count, -2);
@@ -2751,7 +2850,7 @@ export class WebGLDevice {
     if (this.capturing) this.dumpTarget('dpup');
   }
   drawIndexedPrimitiveUP(type, minIdx, numV, count, idx, ifmt, data, stride) {
-    if (this.batch?.kind) this.flushBatch();
+    if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     if (this.skipSecondaryFloat()) return;
     const gl = this.gl;
     if (this.fakeFlicker && this.fakeSkip()) return; // (debugging: ORTHROS_FAKE_FLICKER)
