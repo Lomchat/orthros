@@ -109,7 +109,7 @@ async function bgSession(p, regs, { maxBlocks, slice, learned = null, bgCompile 
 test('opts.bgCompile: the background translator compiles its regions by calling them once on a state block of its own — guest memory and thread state untouched, results exact', async () => {
   // (the memory a call could touch: the program's code and data, the thread's state block, the x87-version slots)
   const snap = (m) => [m.mem.bytes(CODE, 0x1000), m.mem.bytes(DATA, 0x1000), m.mem.bytes(THREAD_STATES_BASE, 0x400), m.mem.bytes(JIT_ALT_BASE, 0x1000)].map((b) => Buffer.from(b).toString('base64')).join('|');
-  let warmed = 0;
+  let compiledMs = 0;
   for (let i = 0, n = depth(32, 8); i < n; i++) { // (8 programs in the quick pass: every i % 2, 3, 4 and 5 case)
     const p = gen({ x87: i % 2 === 0, smc: i % 5 === 0 });
     const regs = [val(), val(), val(), val(), val()];
@@ -118,16 +118,15 @@ test('opts.bgCompile: the background translator compiles its regions by calling 
     const maxBlocks = i % 3 === 0 ? 3 : 48;
     const a = await bgSession(p, regs, { maxBlocks, slice: 7 });
     const b = await bgSession(p, regs, { maxBlocks, slice: 3 + (i % 9), learned: a.learned, bgCompile: true, onPrewarm: (m, before) => {
-      // (the warm block's control word: on three programs in four a mode no program uses — every x87 region leaves through
-      // its guard, writing the warm block —, on the others zero — 24-bit-precision regions pass it and trap at the dispatcher)
       if (before === undefined) { m.mem.fill(JIT_WARM_STATE, 0x400, 0); if (i % 4 !== 1) m.mem.write16(JIT_WARM_STATE + ST.FPU_CW, 0x0f7f); return snap(m); }
       assert.equal(snap(m), before, `program ${i}: memory written by the compiling calls`);
-      if (m.mem.read32(JIT_WARM_STATE + ST.EXIT_ARG) !== 0) warmed++;
+      assert.equal(m.mem.read32(JIT_WARM_STATE + ST.EXIT_ARG), 0, `program ${i}: dummy-memory compileHere must not write guest JIT_WARM_STATE`);
     } });
+    compiledMs += b.jit.bg?.compileMs ?? 0;
     assert.equal(b.r, ref.r, `program ${i}: exit`);
     assert.equal(b.s, ref.s, `program ${i}: state`);
   }
-  assert.ok(warmed > 0, 'some calls left through their guard (x87 mode) writing the warm state block');
+  assert.ok(compiledMs > 0, 'compileHere ran on isolated dummy memory');
 });
 
 test('opts.bgCompile with instrumented translations (visit flags, block counters, transition profiling): the compiling calls set no flag and count nothing', async () => {
@@ -146,5 +145,139 @@ test('opts.bgCompile with instrumented translations (visit flags, block counters
     } });
     assert.equal(b.r, ref.r, `program ${i}: exit`);
     assert.equal(b.s, ref.s, `program ${i}: state`);
+  }
+});
+
+test('async off-thread consolidation packs pending regions on the background worker without stalling translate()', async () => {
+  const p = gen({ x87: true, smc: false });
+  const regs = [val(), val(), val(), val(), val()];
+  const ref = reference(p, regs);
+  const m = machine(p.code, regs, true);
+  // Small consolidateEvery so several regions trigger off-thread consolidation immediately
+  const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2, warn: (msg) => { throw new Error(msg); } });
+  jit.cpu = m.cpu;
+  const replies = [];
+  jit.attachBackground({ postMessage: (msg) => handleMessage(msg, (rep) => replies.push(rep)) });
+  await tick();
+  let r, n = 0, consolidatedMsgs = 0;
+  for (;;) {
+    r = jit.run({ stopAt: p.end, maxInsns: 13 });
+    for (const rep of replies.splice(0)) {
+      if (rep.type === 'consolidated') consolidatedMsgs++;
+      jit.bgInstall(rep);
+    }
+    if (r !== EXIT.TIMESLICE) break;
+    if (++n > 1e6) throw new Error('runaway');
+  }
+  CpuState.foldLazyFlags?.(m.cpu);
+  assert.equal(r, ref.r);
+  assert.equal(state(m.cpu, m.mem), ref.s);
+  assert.ok(consolidatedMsgs >= 1 && jit.stats.consolidations >= 1, `expected async consolidation (msgs=${consolidatedMsgs}, stats=${jit.stats.consolidations})`);
+  assert.equal(jit.stats.tConsolidate, 0, 'synchronous consolidation must not run on the game thread when bg is attached');
+});
+
+test('translators gone: what they were packing is packed on the game thread, nothing is waited for', async () => {
+  const p = gen({ x87: false, smc: false });
+  const regs = [val(), val(), val(), val(), val()];
+  const ref = reference(p, regs);
+  const m = machine(p.code, regs, true);
+  const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2 });
+  jit.cpu = m.cpu;
+  const deadMain = { postMessage: () => {} };
+  jit.attachBackground(deadMain);
+  jit.bgPrewarm([[CODE, null]], true);
+  assert.equal(jit.bgColdPending(), 1);
+  // Trigger a consolidation sent to deadMain (never replies), then detach deadMain -> must recover r.code and consolidate synchronously
+  let r;
+  for (let n = 0; n < 50; n++) { r = jit.run({ stopAt: p.end, maxInsns: 13 }); if (r !== EXIT.TIMESLICE) break; }
+  jit.detachBackground();
+  assert.equal(jit.bg, null); assert.equal(jit.bgColdPending(), 0);
+  while (r === EXIT.TIMESLICE) r = jit.run({ stopAt: p.end, maxInsns: 13 });
+  CpuState.foldLazyFlags?.(m.cpu);
+  assert.equal(r, ref.r);
+  assert.equal(state(m.cpu, m.mem), ref.s);
+  assert.ok(jit.stats.consolidations >= 1, `expected synchronous fallback consolidation (got ${jit.stats.consolidations})`);
+});
+
+test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory without touching guest memory', async () => {
+  const p = gen({ x87: true, smc: false });
+  const regs = [val(), val(), val(), val(), val()];
+  const ref = reference(p, regs);
+  const prev = globalThis.ORTHROS_JIT_WARM;
+  try {
+    // 1) Disabled via ORTHROS_JIT_WARM=0: zero warm calls
+    globalThis.ORTHROS_JIT_WARM = 0;
+    {
+      const m = machine(p.code, regs, true);
+      const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2 });
+      jit.cpu = m.cpu;
+      const replies = [];
+      let wstats = null;
+      const port = { postMessage: (msg) => handleMessage(msg, (rep) => { if (rep.type === 'warm-stats') wstats = rep.warm; else replies.push(rep); }) };
+      jit.attachBackground(port);
+      jit.bgPrewarm([[CODE, null]], true);
+      port.postMessage({ type: 'warm-stats' });
+      assert.equal(wstats?.warmed ?? 0, 0, 'ORTHROS_JIT_WARM=0 must not warm');
+    }
+    // 2) Enabled via ORTHROS_JIT_WARM=1: warms on isolated dummy memory, guest memory untouched, exact execution
+    globalThis.ORTHROS_JIT_WARM = 1;
+    {
+      const m = machine(p.code, regs, true);
+      const beforeGuest = m.mem.bytes(DATA, 0x800).slice();
+      const beforeCode = m.mem.bytes(CODE, 0x1000).slice();
+      const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2 });
+      jit.cpu = m.cpu;
+      const replies = [];
+      let wstats = null;
+      const port = { postMessage: (msg) => handleMessage(msg, (rep) => { if (rep.type === 'warm-stats') wstats = rep.warm; else replies.push(rep); }) };
+      jit.attachBackground(port);
+      jit.bgPrewarm([[CODE, null]], true);
+      await new Promise((r) => setTimeout(r, 40));
+      // Guest memory must be completely untouched by pre-warming!
+      assert.deepEqual(m.mem.bytes(DATA, 0x800), beforeGuest, 'pre-warming must not touch guest data');
+      assert.deepEqual(m.mem.bytes(CODE, 0x1000), beforeCode, 'pre-warming must not touch guest code');
+      for (const rep of replies.splice(0)) jit.bgInstall(rep);
+      let r, n = 0;
+      for (;;) {
+        r = jit.run({ stopAt: p.end, maxInsns: 13 });
+        for (const rep of replies.splice(0)) jit.bgInstall(rep);
+        if (r !== EXIT.TIMESLICE) break;
+        if (++n > 1e6) throw new Error('runaway');
+      }
+      port.postMessage({ type: 'warm-stats' });
+      CpuState.foldLazyFlags?.(m.cpu);
+      assert.equal(r, ref.r);
+      assert.equal(state(m.cpu, m.mem), ref.s);
+      assert.ok((wstats?.warmed ?? 0) >= 1, `expected >= 1 warmed function, got ${JSON.stringify(wstats)}`);
+      assert.equal(wstats?.skipped ?? 0, 0, 'trap-free L_BLK=-1 pre-warming must not skip or trap');
+      port.postMessage({ type: 'stop' });
+    }
+    // 3) Default (unset) is off; region starting with wild OOB load (0xffff002c) warms cleanly without trapping when on
+    delete globalThis.ORTHROS_JIT_WARM;
+    {
+      const oob = [0xa1, 0x2c, 0x00, 0xff, 0xff]; // mov eax, [0xffff002c] (would SEGV-crash chrome-headless-shell if executed)
+      for (let i = 0; i < 60; i++) oob.push(0x05, i & 0xff, 0, 0, 0); // add eax, i (push body > 512 B)
+      oob.push(0xc3); // ret
+      const m = machine(Uint8Array.from(oob), regs, true);
+      const jit = new Jit(m.mem, m.interp, { smc: true, bgCompile: true });
+      let wstats = null;
+      const port = { postMessage: (msg) => handleMessage(msg, (rep) => { if (rep.type === 'warm-stats') wstats = rep.warm; }) };
+      jit.attachBackground(port);
+      jit.bgPrewarm([[CODE, null]], true);
+      await new Promise((r) => setTimeout(r, 30));
+      port.postMessage({ type: 'warm-stats' });
+      assert.equal(wstats?.warmed ?? 0, 0, 'unset ORTHROS_JIT_WARM must default to off');
+      port.postMessage({ type: 'stop' });
+
+      globalThis.ORTHROS_JIT_WARM = 1;
+      jit.attachBackground(port);
+      jit.bgPrewarm([[CODE, null]], true);
+      await new Promise((r) => setTimeout(r, 40));
+      port.postMessage({ type: 'warm-stats' });
+      assert.ok((wstats?.warmed ?? 0) >= 1 && (wstats?.skipped ?? 0) === 0, `OOB-entry region must warm trap-free, got ${JSON.stringify(wstats)}`);
+      port.postMessage({ type: 'stop' });
+    }
+  } finally {
+    if (prev === undefined) delete globalThis.ORTHROS_JIT_WARM; else globalThis.ORTHROS_JIT_WARM = prev;
   }
 });

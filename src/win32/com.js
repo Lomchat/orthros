@@ -52,6 +52,7 @@ class ComObject {
     this.mem = mem; this.ptr = ptr; this.iface = iface; this.impl = impl; this.id = id; this.proc = proc;
     /** @type {any[]|null} methods resolved by index (Com.dispatch) */
     this.fns = null;
+    this.disposed = false;
     /** impl.iids as lowercase IIDs (Com.supports), and the array they were made from */
     this.iidsNorm = undefined; this.iidsOf = undefined;
   }

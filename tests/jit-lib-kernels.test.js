@@ -362,3 +362,99 @@ test('library kernels: _stricmp, tolower and strtok against the interpreter, at 
     }
   }
 });
+
+// Inline floor / ceil / fabs: non-x87 caller, x87 caller (live ST(0) + popped f32 shadow + consumer), and XMM caller
+// (dirty scalar shadow in xmm0 across floor/ceil's SSE2 path), via import stub (`call stub; jmp [slot]`) and `call [slot]`.
+test('library kernels run inline: floor, ceil and fabs in non-x87, x87 and XMM callers', { skip }, () => {
+  const img = new PeImage(new Uint8Array(fs.readFileSync(DLL)));
+  const dataSec = img.sections.find((s) => s.name === '.data');
+  const CALLER = 0x00500000, STUB = 0x00500100, SLOT = 0x00500200, n = depth(120, 40);
+  const FP_KINDS = new Set(['round', 'fabs']);
+  for (const def of LIB_KERNELS.filter((d) => FP_KINDS.has(d.kind))) {
+    const k = def.k, fn = def.name.split('!')[1];
+    const forced = !LIB_INLINE_KINDS.has(def.kind);
+    if (forced) LIB_INLINE_KINDS.add(def.kind);
+    try {
+    // (stub+x87, call+x87, call+nonx87, stub+xmm — covers both x87 register-resident and memory-resident paths + XMM sync)
+    for (const [mode, form, base, jitOpts] of [
+      ['x87', 'stub', img.imageBase, {}],
+      ['x87', 'call', 0x10000000, { chain: false }],
+      ['plain', 'call', img.imageBase, {}],
+      ['xmm', 'stub', 0x10000000, {}],
+    ]) {
+      if (mode === 'xmm' && def.kind === 'fabs') continue;
+      const A = machine(img, base, null), D = machine(img, base, { ...jitOpts, libKernels: false });
+      const B = machine(img, base, { ...jitOpts, libKernels: def.name, libInline: true, profile: true });
+      const entry = B.mod.exports.get(fn), data = [B.mod.base + dataSec.rva, B.mod.base + dataSec.rva + dataSec.virtualSize];
+      const sse2Addr = k.sse2 !== undefined ? entry + k.sse2 : data[0] + 0x100;
+      const cwgAddr = k.cwg !== undefined ? entry + k.cwg : data[0] + 0x104;
+      const cwg0 = A.mem.read32(cwgAddr);
+      // Assemble caller: copies double [esp+4..11] onto stack, optionally exercises x87/XMM live state, calls kernel,
+      // reads flags (setz dl), restores esp, returns.
+      const push2 = [0xff, 0x74, 0x24, 0x08, 0xff, 0x74, 0x24, 0x08]; // push [esp+8]; push [esp+8] (copies 8-byte arg)
+      let pre = [], post = [];
+      if (mode === 'x87') {
+        // fld dword [BUF]; fstp dword [BUF+4] (leaves popped f32 shadow); fld dword [BUF+8] (live ST(0) across call)
+        pre = [0xd9, 0x05, ...le32(BUF), 0xd9, 0x1d, ...le32(BUF + 4), 0xd9, 0x05, ...le32(BUF + 8)];
+        // faddp st(1), st(0); fstp qword [BUF+16] (consumes returned ST(0) + live ST(1) without touching flags)
+        post = [0xde, 0xc1, 0xdd, 0x1d, ...le32(BUF + 16)];
+      } else if (mode === 'xmm') {
+        // movss xmm0, [BUF]; addss xmm0, xmm0 (dirty lane-0 f32 shadow in xmm0)
+        pre = [0xf3, 0x0f, 0x10, 0x05, ...le32(BUF), 0xf3, 0x0f, 0x58, 0xc0];
+        // movups [BUF+32], xmm0; movups [BUF+48], xmm3
+        post = [0x0f, 0x11, 0x05, ...le32(BUF + 32), 0x0f, 0x11, 0x1d, ...le32(BUF + 48)];
+      }
+      const head = [...pre, ...push2];
+      const rel = STUB - (CALLER + head.length + 5);
+      const call = form === 'stub' ? [0xe8, ...le32(rel)] : [0xff, 0x15, ...le32(SLOT)];
+      // setz dl (captures ZF from kernel); lea esp, [esp+8]; post; ret
+      const code = [...head, ...call, 0x0f, 0x94, 0xc2, 0x8d, 0x64, 0x24, 0x08, ...post, 0xc3];
+      for (const M of [A, B, D]) {
+        M.mem.writeBytes(CALLER, code);
+        M.mem.writeBytes(STUB, [0xff, 0x25, ...le32(SLOT)]); M.mem.write32(SLOT, entry);
+      }
+      let expectInline = 0;
+      for (let i = 0; i < n; i++) {
+        const top = rnd(8), freeSlots = (1 << ((top - 1) & 7)) | (1 << ((top - 2) & 7)) | (1 << ((top - 3) & 7));
+        const buf = new Uint8Array(0x1000), dv = new DataView(buf.buffer);
+        dv.setFloat32(0, (rnd(200) - 100) / 4, true);
+        dv.setFloat32(8, (rnd(200) - 100) / 4, true);
+        const c = {
+          x: arg(), esp: STACK - 0x400 + 4 * rnd(64), regs: Array.from({ length: 8 }, r32), eflags: (r32() & 0x8d5) | 2,
+          cw: rnd(3) ? (0x27f | (rnd(4) << 10) | (rnd(2) ? 0 : 0x300)) & ~(rnd(4) ? 0 : 0x20) : rnd(0x10000), sw: r32() & 0xc7ff, top,
+          tw: rnd(6) ? (r32() & 0xff & ~freeSlots) : (r32() & 0xff), fpr: Array.from({ length: 8 }, () => [r32(), r32()]), garbage: Array.from({ length: 0x80 }, r32),
+          sse2: rnd(2), sse2Addr, mxcsr: rnd(6) ? 0x1f80 : [0x1f00, 0x9fc0, 0x1fc0, 0x7f80, 0x3f80][rnd(5)], xmm: Array.from({ length: 32 }, r32),
+          cwg: rnd(10) ? cwg0 : rnd(2) ? 0x133f : r32() & 0xffff, cwgAddr, buf,
+        };
+        for (const M of [A, B, D]) setup(M, CALLER, c);
+        const ra = A.I.run({ stopAt: RET, maxInsns: 20000 }), na = 20000 - A.I.remaining() - 1;
+        const rb = B.jit.run({ stopAt: RET, maxInsns: 20000 }), nb = 20000 - B.jit.remaining();
+        const rd = D.jit.run({ stopAt: RET, maxInsns: 20000 }), nd = 20000 - D.jit.remaining();
+        const what = `${def.name} inline (${mode}/${form} @${base.toString(16)}) case ${i}`;
+        const sb = snapshot(B, c, data);
+        assert.equal(rb, rd, what); assert.deepEqual(sb, snapshot(D, c, data), what); assert.equal(nb, nd, `${what}: instructions`);
+        // Compute whether the kernel's path applies at entry to the call (in x87 mode, TOP was decremented by 1 for live ST(0))
+        const hi = c.x[1], finite = (hi & 0x7ff00000) !== 0x7ff00000;
+        const callerOk = mode !== 'x87' || !(c.tw & (1 << ((c.top - 1) & 7)));
+        const t = mode === 'x87' ? (c.top - 1) & 7 : c.top;
+        const tw = mode === 'x87' ? (c.tw | (1 << t)) : c.tw;
+        const free1 = !(tw & (1 << ((t - 1) & 7))), free2 = free1 && !(tw & (1 << ((t - 2) & 7)));
+        let path = finite && free1;
+        if (def.kind === 'round') {
+          const d = new DataView(new ArrayBuffer(8)); d.setUint32(0, c.x[0], true); d.setUint32(4, hi, true);
+          const x = d.getFloat64(0, true), r = k.rc === 1 ? Math.floor(x) : Math.ceil(x);
+          const nan = !finite && ((hi & 0xfffff) !== 0 || c.x[0] !== 0);
+          path = c.sse2 ? free1 && !nan && (c.mxcsr & 0x1f80) === 0x1f80 && !(c.mxcsr & 0x8040) && (c.cw & 0x7f) === 0x7f
+            : finite && free2 && (c.cwg & 0xc00) === (k.rc << 10) && (r === x || (c.cw & 0x20) !== 0);
+        }
+        if (path && callerOk) {
+          assert.equal(rb, ra, what); assert.deepEqual(sb, snapshot(A, c, data), what); assert.equal(nb, na, `${what}: instructions`);
+        }
+        if (path && i > 0) expectInline++;
+      }
+      assert.ok(B.jit.stats.libInline > 0, `${def.name} (${mode}/${form}): translated inline`);
+      assert.ok(expectInline > n / 4 && B.jit.stats.prof.libInline >= expectInline - 1, `${def.name} (${mode}/${form}): inline path ran (${B.jit.stats.prof.libInline} vs ${expectInline})`);
+    }
+    } finally { if (forced) LIB_INLINE_KINDS.delete(def.kind); }
+  }
+});

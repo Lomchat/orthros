@@ -4,7 +4,7 @@ import { EXIT, ST, CpuState } from '../state.js';
 import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NEXT, SMC_NULL, JIT_ALT_BASE, JIT_ALT_SLOTS, JIT_WARM_STATE } from '../memory.js';
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
-import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
+import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, FID_GET_XFORM, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
 import { packItems } from './hot-pack.js';
 import { BlockList, BlockMap, unpackBatch } from './block-table.js';
 import { translateRegion, buildRegionModule, JIT_PROF, PROF_OPS_BASE, JIT_DEFAULTS, profOffset, VisitSlots, x87ModeOf, X87_MODE_TOP } from './translate.js';
@@ -139,13 +139,19 @@ export class Jit {
     /** region entries translated at a miss, [eip, x87 mode assumed (null: none / generic), ms since start] (learnRegions) */
     this.learned = null; this.missed = null; // (missed: entries met before their translation, for RegionFeed — an array, emptied by who feeds the translator)
     this.nextFn = 0;
+    // Direct-chained fast-API thunks (runtime.js ftDefer/ftAddRef/ftRelease/ftOther): fixed table slots kept across clearTables
+    this.ftSlots = null;
+    if (this.chaining && !opts.profile && this.runtime.ftDefer) {
+      const allocFt = (fn) => { const s = this.nextFn++; this.table.set(s, fn); return s; };
+      this.ftSlots = { defer: allocFt(this.runtime.ftDefer), addRef: allocFt(this.runtime.ftAddRef), release: allocFt(this.runtime.ftRelease), other: allocFt(this.runtime.ftOther) };
+    }
     this.stats = { regions: 0, blocks: 0, native: 0, fallback: 0, translateMs: 0, tEmit: 0, tBuild: 0, tModule: 0, tInstance: 0, tTableSet: 0, tConsolidate: 0, bytes: 0, misses: 0, invalidations: 0, dropped: 0, live: 0, fallbackSteps: 0, libKernels: 0, libFallbacks: 0, libInline: 0, loopBulk: 0, chained: 0, inlineApi: 0, consolidations: 0, bgInstallMs: 0, ifcvt: 0, fpuModeMisses: 0, fpuVersions: 0, genericTop: 0, dispatchBlocks: 0, reinserts: 0, steps: 0, prewarmMs: 0, prewarmed: 0, abSwitches: 0, interpRangeSteps: 0, smcKept: 0, smcChecks: 0, smcGroups: 0, smcGrouped: 0, nestSites: 0, linkedSites: 0, prof: null }; // (every field declared: one hidden class, see Vm's constructor)
     this.fallbackHist = opts.fallbackHist ? new Map() : null; // mnemonic -> interpreter fallback executions (diagnostic)
     this.lastFault = null;
     this.boundaries = null; // extra region boundaries (tests)
     this.pageRegions = new Map(); // page -> Set(region)
     // (fields set later, declared here: one hidden class for the dispatcher's loads, see Vm's constructor)
-    this.refFast = null; this.refFastOff = false; this.lockFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
+    this.refFast = null; this.refFastOff = false; this.lockFast = null; this.getXformFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
     this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null;
     /** tier 2 (tier2.js, opts.tier2: off by default): its profile window or its installed functions, and its last stats */
     this.t2 = null; this.t2Stats = null;
@@ -175,10 +181,34 @@ export class Jit {
     if (fid === undefined && defer !== undefined && (defer & (DEFER_TECH | DEFER_BEGIN | DEFER_END))) { (this.fxDefer ??= []).push(idx); this.setFxDefer(!this.fxDeferOff); }
     // (surface locks on the fast path: off unless ?dbg=ORTHROS_LOCK_FAST=1 — no load measured faster, docs/api-layer.md; setLockFast)
     if (fid === FID_SURF_LOCK || fid === FID_SURF_UNLOCK) { (this.lockFast ??= []).push([idx, fid]); if (globalThis.ORTHROS_LOCK_FAST !== 1) this.mem.u8[FAST_TABLE + idx] = 0; }
+    // (GetTransform fast path reads SHADOW_XFORM: only active while SetTransform shadow tracking & d3dxFast are on)
+    if (fid === FID_GET_XFORM) { (this.getXformFast ??= []).push(idx); if (this.d3dxFastOff || this.drawOptOff || this.drawOptPending || this.xformOff || this.xformPending) this.mem.u8[FAST_TABLE + idx] = 0; }
     if (fid === FID_ADDREF || fid === FID_RELEASE) { (this.refFast ??= []).push([idx, fid]); if (this.refFastOff) this.mem.u8[FAST_TABLE + idx] = 0; }
     // (the queued draws and the lights / material / FVF filter, switchable for measurement: setDrawOpt)
     if (defer !== undefined && DEFER_DRAWS.has(name)) { (this.drawFast ??= []).push(idx); if (this.drawOptOff) this.mem.u8[FAST_TABLE + idx] = 0; }
     if (defer !== undefined && (defer & DEFER_FX_MASK)) { (this.fxSpecs ??= []).push([idx, defer]); this.mem.write32(DEFER_SPEC + 4 * idx, this.fxSpecOf(defer)); }
+    this.syncFastThunk(idx);
+  }
+  fastChainOn() {
+    if (!this.ftSlots) return false;
+    if (globalThis.ORTHROS_FAST_CHAIN === 0 || globalThis.ORTHROS_FAST_CHAIN === '0' || globalThis.process?.env?.ORTHROS_FAST_CHAIN === '0') return false;
+    return (this.abOpts?.fastChain ?? this.opts.fastChain ?? JIT_DEFAULTS.fastChain) !== false;
+  }
+  syncFastThunk(idx) {
+    if (!this.ftSlots) return;
+    const eip = THUNK_BASE + idx * THUNK_SIZE;
+    const fid = this.fastChainOn() ? this.mem.u8[FAST_TABLE + idx] : 0;
+    if (!fid) { this.hashRemove(eip); return; }
+    const fnIdx = fid === FID_DEFER ? this.ftSlots.defer
+      : fid === FID_ADDREF ? this.ftSlots.addRef
+      : fid === FID_RELEASE ? this.ftSlots.release
+      : this.ftSlots.other;
+    this.hashInsert(eip, fnIdx, idx);
+  }
+  syncAllFastThunks() {
+    if (!this.ftSlots || !this.fastChainOn()) return;
+    const u8 = this.mem.u8;
+    for (let idx = 0; idx < 0x10000; idx++) if (u8[FAST_TABLE + idx]) this.syncFastThunk(idx);
   }
   /**
    * (measurement, dbg:ORTHROS_DRAW_OPT_OFF) the draws queued or handled at the call, and the lights / material / FVF
@@ -187,7 +217,7 @@ export class Jit {
    */
   setDrawOpt(on) {
     this.drawOptOff = !on;
-    for (const idx of this.drawFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? FID_DEFER : 0;
+    for (const idx of this.drawFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? FID_DEFER : 0; this.syncFastThunk(idx); }
     this.drawOptPending = on && this.mem.read32(DEFER_QUEUE) !== 0;
     if (!this.drawOptPending) this.setFxSpecs();
   }
@@ -196,7 +226,11 @@ export class Jit {
     const off = this.drawOptOff || this.drawOptPending || ((spec & DEFER_FX_MASK) === DEFER_FX_XFORM && (this.xformOff || this.xformPending));
     return off ? spec & ~(DEFER_FX_MASK | DEFER_F_FORGET) : spec;
   }
-  setFxSpecs() { for (const [idx, spec] of this.fxSpecs ?? []) this.mem.write32(DEFER_SPEC + 4 * idx, this.fxSpecOf(spec)); }
+  setFxSpecs() {
+    for (const [idx, spec] of this.fxSpecs ?? []) this.mem.write32(DEFER_SPEC + 4 * idx, this.fxSpecOf(spec));
+    const gxOn = !this.d3dxFastOff && !this.drawOptOff && !this.drawOptPending && !this.xformOff && !this.xformPending;
+    for (const idx of this.getXformFast ?? []) { this.mem.u8[FAST_TABLE + idx] = gxOn ? FID_GET_XFORM : 0; this.syncFastThunk(idx); }
+  }
   /**
    * (measurement, dbg:ORTHROS_XFORM_FILTER=1, off by default) SetTransform of the matrix the device holds already dropped before it is
    * queued (runtime.js SHADOW_XFORM). Back on only once the queue has run: transforms queued while it was off did not
@@ -210,18 +244,19 @@ export class Jit {
   /** (measurement, Vm.setApiFastPaths) AddRef/Release of Orthros COM objects on the fast path or in JavaScript */
   setRefFast(on) {
     this.refFastOff = !on;
-    for (const [idx, fid] of this.refFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? fid : 0;
+    for (const [idx, fid] of this.refFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; this.syncFastThunk(idx); }
   }
   /**
    * (measurement, dbg:ORTHROS_LOCK_FAST) IDirect3DSurface8/9::LockRect / UnlockRect on the WASM fast path or in
    * JavaScript: either way the lock state is the surfaces' lock entries (runtime.js FID_SURF_LOCK), so the switch may move
    * at any time; JavaScript arms no surface while it is off (d3d8.js Surface.arm); off by default (ORTHROS_LOCK_FAST=1: on)
    */
-  setLockFast(on) { for (const [idx, fid] of this.lockFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; }
+  setLockFast(on) { for (const [idx, fid] of this.lockFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; this.syncFastThunk(idx); } }
   /** (measurement, dbg:ORTHROS_D3DX_FAST_OFF / ORTHROS_API_OPT_OFF) D3DX math (fast-d3dx.js), effect parameter descriptions and raw values on the WASM fast path or in JavaScript */
   setD3dxFast(on) {
     this.d3dxFastOff = !on;
-    for (const [idx, fid] of this.optFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? fid : 0;
+    for (const [idx, fid] of this.optFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; this.syncFastThunk(idx); }
+    this.setFxSpecs();
     this.setFxDefer(!this.fxDeferOff);
     // (the bindings' issued-state filter: runtime.js DEFER_F_TEX / STREAM / IB — back on only once the queue has run: sets
     // queued while it was off did not update the shadow; Vm.drainDeferred ends optOnPending)
@@ -235,7 +270,7 @@ export class Jit {
    */
   setFxDefer(on) {
     this.fxDeferOff = !on;
-    for (const idx of this.fxDefer ?? []) this.mem.u8[FAST_TABLE + idx] = on && !this.d3dxFastOff ? FID_DEFER : 0;
+    for (const idx of this.fxDefer ?? []) { this.mem.u8[FAST_TABLE + idx] = on && !this.d3dxFastOff ? FID_DEFER : 0; this.syncFastThunk(idx); }
   }
   /** Per-process constants used by fast paths. */
   setProcessConsts(processHeapHandle) { this.mem.write32(PROC_CONSTS, processHeapHandle); }
@@ -260,8 +295,10 @@ export class Jit {
     this.genericFpu?.clear();
     this.genericTop?.clear();
     if (this.t2) { this.t2.discard(); this.t2 = null; }
-    this.libLive?.clear();
+    if (this.libLive) this.libLive.clear();
     this.mem.fill(LIB_LIVE, 4 * LIB_KERNELS.length, 0);
+    this.bg?.consolInflight?.clear();
+    this.syncAllFastThunks();
   }
 
   /** Drop every translation (e.g. between conformance cases). */
@@ -271,13 +308,15 @@ export class Jit {
   hashInsert(eip, fnIdx, block) {
     const m = this.mem;
     let idx = Math.imul(eip, 0x9e3779b1) >>> (32 - JIT_HASH_BITS);
+    let evict = 0;
     for (let p = 0; p < HASH_PROBES; p++) {
       const e = JIT_HASH_BASE + ((idx + p) & ((1 << JIT_HASH_BITS) - 1)) * HASH_ENTRY;
       const cur = m.read32(e);
       if (cur === 0 || cur === eip) { m.write32(e, eip); m.write32(e + 4, fnIdx); m.write32(e + 8, block); return; }
+      if (evict === p && cur >= THUNK_BASE && cur < THUNK_END) evict = p + 1;
     }
-    // evict the first slot
-    const e = JIT_HASH_BASE + (idx & ((1 << JIT_HASH_BITS) - 1)) * HASH_ENTRY;
+    // evict the first non-thunk slot (keeps direct-chained fast thunks pinned)
+    const e = JIT_HASH_BASE + ((idx + (evict < HASH_PROBES ? evict : 0)) & ((1 << JIT_HASH_BITS) - 1)) * HASH_ENTRY;
     m.write32(e, eip); m.write32(e + 4, fnIdx); m.write32(e + 8, block);
   }
   hashRemove(eip) {
@@ -360,7 +399,12 @@ export class Jit {
     // that byEntry still maps, so the one triggering it must already be there (or it would keep
     // its single-function instance forever)
     if (!version) this.pending.push(region); // (versions keep their own module: consolidation packs hash-reachable regions)
-    if (this.pending.length >= this.consolidateEvery) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+    if (this.pending.length >= this.consolidateEvery) {
+      // With a background translator attached, pack and pre-compile consolidated modules off the game thread
+      // (avoids synchronous consolidation stalls and lazy-recompilation waves mid-frame; ORTHROS_BG_CONSOLIDATE=0 disables).
+      if (this.bg && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
+      else { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+    }
     this.stats.bytes += bytes.length; this.stats.translateMs += performance.now() - t0;
     if (!version && assume === undefined) this.noteMiss(eip, fpc, t0);
     if (this.opts.log) this.opts.log(`jit: region ${eip.toString(16)} blocks=${blocks.length} native=${stats.native} fallback=${stats.fallback} bytes=${bytes.length}`);
@@ -469,7 +513,8 @@ export class Jit {
     if (!pairs?.length) return;
     if (!(this.heat instanceof RangeHeat)) this.heat = new RangeHeat();
     this.heat.addPairs(pairs);
-    this.bg?.port.postMessage({ type: 'heat', pairs: Int32Array.from(pairs) });
+    const p = Int32Array.from(pairs);
+    this.bg?.port?.postMessage({ type: 'heat', pairs: p });
   }
   /**
    * The blocks whose visit flag (opts.visit) was set since the last call, as pairs lo, hi, ... (added to the heat);
@@ -629,13 +674,31 @@ export class Jit {
    * equal the ones translated.
    */
   attachBackground(port, cache = null) {
-    this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
+    const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
+    const warm = rawWarm === 1 || rawWarm === '1' || rawWarm === true || rawWarm === 'true' || rawWarm === 'on';
+    this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), consolInflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: [] };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
-    port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
-    if (this.heat instanceof RangeHeat) port.postMessage({ type: 'heat', pairs: this.heat.pairs() }); // (the heat known so far)
+    const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };
+    port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: bgOpts });
+    if (this.heat instanceof RangeHeat) {
+      const pairs = this.heat.pairs();
+      port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
+    }
+  }
+  /** Notify background workers of the current session phase (0 boot, 1 menu/load, 2 busy 3D play) for pre-warm pacing. */
+  bgPhase(phase) {
+    const bg = this.bg;
+    if (!bg || bg.phase === phase) return;
+    bg.phase = phase;
+    try { bg.port?.postMessage({ type: 'phase', phase }); } catch {}
   }
   /** The background translators are gone (the page follows another process, or one of them failed): everything is translated here again. */
-  detachBackground() { this.bg = null; this.coldQueue = []; }
+  detachBackground() {
+    const bg = this.bg; this.bg = null; this.coldQueue = [];
+    // (the regions being packed there: packed here)
+    for (const rec of bg?.consolInflight.values() ?? []) if (rec.epoch === (this.abEpoch ?? 0)) for (const r of rec.live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
+    if (this.pending.length >= this.consolidateEvery) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+  }
   /** batches sent and not answered yet */
   bgPending() { return this.bg ? this.bg.inflight.size : 0; }
   /** batches waiting at the least busy translator (translator-pool.js) */
@@ -645,6 +708,9 @@ export class Jit {
     if (this.learned && this.learned.length < 65536) this.learned.push([eip, fpc, Math.round(t)]);
     if (this.missed && this.missed.length < 4096) this.missed.push(eip);
   }
+  /** batches of the cold tier sent and not answered yet; is batch `id` one of them? (installed first) */
+  bgColdPending() { return this.bg ? this.bg.urgent : 0; }
+  bgIsUrgent(id) { return ((this.bg?.inflight.get(id) ?? 0) & 0x100) !== 0; }
   /**
    * Ask the background worker for regions [eip, x87 mode (null: generic)] not translated yet; table indexes are
    * reserved now (an answer that is not installed leaves its index unused). `urgent`: the game runs them now (cold
@@ -684,20 +750,60 @@ export class Jit {
     for (const c of bg.caches) for (const k in c ?? {}) { const v = c[k]; sum[k] = typeof v !== 'number' ? sum[k] || v : k === 'session' ? Math.max(sum[k] ?? 0, v) : (sum[k] ?? 0) + v; }
     bg.cache = sum;
   }
+  /** Pack pending single-region modules off the game thread (bg-translate.js consolidateBatch), pre-compiled with compileHere. */
+  bgConsolidate() {
+    const bg = this.bg;
+    if (!bg) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; return; }
+    const live = this.pending.filter((r) => r.code && this.byEntry.get(r.entry) === r);
+    this.pending = [];
+    if (!live.length) return;
+    const epoch = this.abEpoch ?? 0;
+    // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.stats?.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
+    const id = bg.nextId++;
+    let shard = 0; for (let s = 1; s < bg.shards; s++) if (bg.load[s] < bg.load[shard]) shard = s; // (any translator can: the least busy one)
+    bg.consolInflight.set(id, { live, epoch });
+    bg.port.postMessage({ type: 'consolidate', id, epoch, items }, shard);
+  }
+  /** Install a consolidated module compiled off the game thread. */
+  bgInstallConsolidated(m) {
+    const rec = this.bg?.consolInflight?.get(m.id);
+    this.bg?.consolInflight?.delete(m.id);
+    if (m.epoch !== (this.abEpoch ?? 0)) return;
+    const requeue = () => {
+      if (!rec) return;
+      for (const r of rec.live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
+      if (this.pending.length >= this.consolidateEvery) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+    };
+    if (!m.module) { requeue(); return; }
+    const t0 = performance.now();
+    let inst;
+    try { inst = new WebAssembly.Instance(m.module, this.imports); }
+    catch (e) { if (this.opts.log) this.opts.log(`jit: bg consolidation failed: ${e.message}`); requeue(); return; }
+    for (let i = 0; i < m.entries.length; i++) {
+      const [fnIdx, entry] = m.entries[i];
+      if (this.byFn.get(fnIdx)?.entry === entry) this.table.set(fnIdx, inst.exports['r' + i]);
+    }
+    if (rec) for (const r of rec.live) if (this.byEntry.get(r.entry) === r) r.code = null;
+    this.stats.consolidations = (this.stats.consolidations ?? 0) + 1;
+    this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
+  }
   /** A batch from the background worker: each region whose bytes are unchanged and not translated meanwhile is installed. */
   bgInstall(m) {
     const p = acct.enter(ACCT.install);
     try { this.bgInstallNow(m); } finally { acct.leave(p); }
   }
   bgInstallNow(m) {
+    if (m.type === 'consolidated') { this.bgInstallConsolidated(m); return; }
     const bg = this.bg; if (!bg || !bg.inflight.has(m.id)) return;
     if (m.packed) m.items = unpackBatch(m.packed);
     for (const it of m.items) bg.asked.delete(it.eip);
     const flight = bg.inflight.get(m.id), shard = flight & 0xff; bg.inflight.delete(m.id); bg.load[shard]--; if (flight & 0x100) { bg.urgent--; (bg.lat ??= []).push(performance.now() - bg.sentAt.get(m.id)); }
     bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) this.bgCacheStats(m.cache, shard);
     const epoch = bg.epochOf?.get(m.id) ?? 0; bg.epochOf?.delete(m.id);
+    const sendUncover = (l) => { if (l?.length) bg.port.postMessage({ type: 'uncover', regions: l }); };
     // (a batch not installed as a whole: none of its regions covers its blocks for the worker any more)
-    const dropAll = () => { const l = m.items.filter((it) => it.k >= 0).map((it) => [it.eip, it.blocks.map((b) => b.eip)]); if (l.length) bg.port.postMessage({ type: 'uncover', regions: l }); };
+    const dropAll = () => { const l = m.items.filter((it) => it.k >= 0).map((it) => [it.eip, it.blocks.map((b) => b.eip)]); sendUncover(l); };
     // Entries the worker skipped as blocks of a region it translated before (see bg-translate.js), looked at once this
     // batch's regions are installed (a batch made only of them comes back without a module). Held by another region:
     // counted, and reported (the server need not list them). Not held — that region was not installed: its code
@@ -715,7 +821,7 @@ export class Jit {
           if (at.region.entry !== it.eip) this.coveredLearned?.push([it.eip, it.fpc]);
         }
       }
-      if (uncover) bg.port.postMessage({ type: 'uncover', regions: uncover });
+      sendUncover(uncover);
       if (again) { bg.sent -= again.length; this.bgPrewarm(again, (flight & 0x100) !== 0); } // (after the 'uncover' above: the worker sees it first)
     };
     if (!m.module || epoch !== (this.abEpoch ?? 0)) { dropAll(); covered(null); return; }

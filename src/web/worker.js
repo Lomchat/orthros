@@ -29,7 +29,7 @@ import { stateUseReport } from '../win32/d3d8.js';
 import { resHeapStats } from '../win32/res-mem.js';
 import { decode, OP_NAMES, OT, fmtInsn } from '../cpu/decoder.js';
 import { HANDLERS, PROF_OPS_BASE, NOCHAIN_PROF } from '../cpu/jit/translate.js';
-import { MATH_KERNELS, FAST_NAMES, FAST_PROF, FAST_STATS } from '../cpu/jit/runtime.js';
+import { MATH_KERNELS, FAST_NAMES, FAST_PROF, FAST_PROF_SLOTS, FAST_PROF_RING, FAST_STATS } from '../cpu/jit/runtime.js';
 import { listRegion } from '../cpu/jit/listing.js';
 import { acct, C as ACCT, catsObject } from '../core/frame-acct.js';
 import { refreshApiOpt } from '../core/api-opt.js';
@@ -82,7 +82,7 @@ let regionFeed = null, regionSink = null, regionsPostedAt = 0;
 // visit flags sent back with the regions
 let learnedHeat = null, heatModules = 0, heatSink = null;
 let audioMixDirect = true; // (?audiomix=worker: the game's worker mixes into the ring, as before)
-let bgTranslator = null, bgDoneLogged = false; // (background translation: a TranslatorPool)
+let bgTranslator = null, bgReadyUrgent = [], bgReady = [], bgDoneLogged = false; // (background translation: a TranslatorPool; its answers, installed a few ms at a time)
 let lastFlush = 0, running = false, stopped = false;
 let profileReady = false; // (the profile complete — the browser's copy, the harness's files, the shared first-launch ones, the moves: profileDump)
 let snapshotWanted = null; // (the page asked for a snapshot of the machine: { id, at }, taken at the next quiet point — docs/snapshot.md)
@@ -219,11 +219,6 @@ async function start(m) {
   for (const kv of (m.opts.dbg ?? '').split(',').filter(Boolean)) { const [k, v] = kv.split('='); if (/^ORTHROS_[A-Z0-9_]+$/.test(k)) globalThis[k] = Number.isNaN(Number(v)) ? v : Number(v); }
   refreshApiOpt();
   if (m.opts.jitOpts) try { globalThis.ORTHROS_JIT_OPTS = JSON.parse(m.opts.jitOpts); } catch (e) { log('warn', `jitopts ignored (not JSON: ${e.message}): ${m.opts.jitOpts}`); } // (debugging: ?jitopts={"consolidateEvery":...}; a run believed to use them must not silently run the defaults)
-  // Fast native x87 arithmetic in the browser runtime (unless explicitly disabled by ORTHROS_X87_EXACT=1 or manifest.compat.x87Exact)
-  if (globalThis.ORTHROS_X87_EXACT !== 1 && !manifest.compat?.x87Exact) {
-    const jo = globalThis.ORTHROS_JIT_OPTS ?? (globalThis.ORTHROS_JIT_OPTS = {});
-    if (jo.x87Fast === undefined) jo.x87Fast = true;
-  }
   globalThis.ORTHROS_DUMP_SHADERS = !!m.opts.dumpShaders; globalThis.ORTHROS_CAPTURE_FRAME = m.opts.captureFrame || 0; globalThis.ORTHROS_CAPTURE_DRAWS = !!m.opts.captureDraws; globalThis.ORTHROS_LOCK_LOG = (m.opts.log ?? []).includes('lock'); if (m.opts.burstFromId) globalThis.ORTHROS_BURST_FROM_ID = m.opts.burstFromId; globalThis.ORTHROS_NO_CULL = !!m.opts.noCull; globalThis.ORTHROS_JIT_PROFILE = !!m.opts.jitProfile; globalThis.ORTHROS_GL_DISCARD = !!m.opts.glDiscard; globalThis.ORTHROS_WATCH_TEX = m.opts.watchTex || undefined; globalThis.ORTHROS_NO_F32 = !!m.opts.noF32; globalThis.ORTHROS_F32_OFF = m.opts.f32Off || ''; globalThis.ORTHROS_GL_VALIDATE = !!m.opts.glValidate; globalThis.ORTHROS_INTERP_RANGES = m.opts.interpRange || undefined;
   // frame capture (--capture N): images (bound textures, render target after draws) encoded as PNG for the harness
   const dump = (name, w, h, rgba) => { try { const c = new OffscreenCanvas(w, h); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer instanceof ArrayBuffer ? rgba.buffer : rgba.slice().buffer, rgba.buffer instanceof ArrayBuffer ? rgba.byteOffset : 0, w * h * 4), w, h), 0, 0); c.convertToBlob({ type: 'image/png' }).then((b) => b.arrayBuffer()).then((ab) => post({ type: 'dump', name, data: ab }, [ab])); } catch (e) { log('warn', `dump ${name} failed: ${e.message}`); } };
@@ -537,7 +532,26 @@ async function start(m) {
  * one of its own (adoptForeground).
  */
 let bgOpts = null;
+/** Install ready background batches within `budgetMs` (urgent cold/consolidated FIFO first, then prewarm FIFO). */
+function hasBgReady() { return bgReadyUrgent.length > 0 || bgReady.length > 0; }
+function drainBgReady(budgetMs) {
+  if (!hasBgReady() || !vm?.jit) return;
+  const jit = vm.jit, t0 = performance.now(), unlimited = globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0';
+  while (bgReadyUrgent.length || bgReady.length) {
+    const m = bgReadyUrgent.length ? bgReadyUrgent.shift() : bgReady.shift();
+    if (m.jit === jit) jit.bgInstall(m.data);
+    if (!unlimited && performance.now() - t0 >= budgetMs) break;
+  }
+  if (bgTranslator && regionFeed) feedBackground();
+}
+/** The background translators of `targetVm` stopped: its code is translated on this thread from now on (or by others: startBackground). */
+function stopBackground(targetVm = vm) {
+  const old = bgTranslator; bgTranslator = null; bgReadyUrgent = []; bgReady = [];
+  targetVm?.jit?.detachBackground();
+  if (old) { try { old.postMessage({ type: 'stop' }); } catch { /* gone */ } old.terminate(); }
+}
 function startBackground(v) {
+  stopBackground(v);
   const m = { opts: bgOpts };
   try {
     // (one, two or three of them: ?dbg=ORTHROS_TRANSLATORS=n)
@@ -546,11 +560,17 @@ function startBackground(v) {
     const translator = bgTranslator = new TranslatorPool(workers), jit = v.jit;
     workers.forEach((w, i) => {
       w.onmessage = (e) => {
-        if (e.data?.type === 'batch') { jit.bgInstall(e.data); if (bgTranslator === translator) feedBackground(); }
-        else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
-        else if (e.data?.type === 'cache-stats' && jit.bg && e.data.cache) jit.bgCacheStats(e.data.cache, i);
+        const d = e.data;
+        if (d?.type === 'batch' || d?.type === 'consolidated') {
+          if (globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0') { jit.bgInstall(d); if (bgTranslator === translator) feedBackground(); return; }
+          // (what the game waits for first: the cold tier's; installed by the pump, drainBgReady)
+          (d.type === 'consolidated' || jit.bgIsUrgent(d.id) ? bgReadyUrgent : bgReady).push({ jit, data: d });
+          if (bgReadyUrgent.length + bgReady.length === 1 && !running) drainBgReady(Infinity);
+        } else if (d?.type === 'cache-error') log('warn', `translated code cache unavailable: ${d.message}`);
+        else if (d?.type === 'cache-stats' && jit.bg && d.cache) jit.bgCacheStats(d.cache, i);
+        else if (d?.type === 'warm-stats' && jit.bg) jit.bg.warm[i] = d.warm;
       };
-      w.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); translator.terminate(); jit.detachBackground(); if (bgTranslator === translator) bgTranslator = null; };
+      w.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) stopBackground(v); else { translator.terminate(); jit.detachBackground(); } };
     });
     // (translations kept across sessions in OPFS, keyed by the translator's own sources: ?codecache=0, off)
     const jitUrl = (f) => new URL(`../cpu/jit/${f}`, import.meta.url).href;
@@ -575,11 +595,10 @@ function adoptForeground(v) {
   if (regionSink && v.jit) { v.jit.learned ??= []; v.jit.coveredLearned ??= []; }
   if (heatSink && v.jit && v.jit.opts.visit === undefined && !v.jit.opts.blockCounts) v.jit.opts.visit = prev.jit?.opts.visit;
   heatModules = 0; bgDoneLogged = false;
-  if (bgTranslator && v.jit) {
-    const old = bgTranslator; bgTranslator = null;
-    old.terminate(); prev.jit?.detachBackground();
+  if (bgTranslator) {
+    stopBackground(prev);
     regionFeed?.restart(); // (the entries of its modules: this process's now)
-    startBackground(v);
+    if (v.jit) startBackground(v);
   }
 }
 
@@ -846,6 +865,7 @@ function pump() {
   if (!running || stopped) return;
   gapEnd();
   if (learnedHeat && vm?.jit && vm.proc && vm.proc.moduleList.length !== heatModules) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
+  if (hasBgReady()) drainBgReady(3);
   if (bgTranslator && regionFeed) feedBackground();
   if (pumpEndAt) { const g = performance.now() - pumpEndAt; pumpIdleMs += g; pumpGaps++; if (g > pumpGapMax) pumpGapMax = g; }
   if (Atomics.load(host.ctl, CTL.STOP)) { stop('stopped'); return; }
@@ -872,6 +892,7 @@ function pump() {
   } catch (e) {
     acct.enter(ACCT.host);
     running = false;
+    stopBackground();
     let report = e instanceof GuestCrash ? e.report : String(e.stack || e);
     // (an emulator error: the guest's state with it — threads, recent API calls — for the crash telemetry)
     if (!(e instanceof GuestCrash)) { try { report += '\n\n' + vm.crashReport(vm.current ?? vm.proc.threads[0], 'emulator error'); } catch { /* best effort */ } }
@@ -939,10 +960,18 @@ function pump() {
     const prof = vm.jit?.stats.prof;
     if (prof) { log('jitprof', `per s: ${Object.entries(prof).map(([k, v]) => `${k}=${Math.round((v - (lastProf[k] ?? 0)) / dt)}`).join(' ')} chained=${Math.round((vm.jit.stats.chained - (lastProf.chained ?? 0)) / dt)} misses=${Math.round((vm.jit.stats.misses - (lastProf.misses ?? 0)) / dt)} translated=${Math.round((vm.jit.stats.regions - (lastProf.regions ?? 0)) / dt)} steps=${Math.round(((vm.jit.stats.steps ?? 0) - (lastProf.steps ?? 0)) / dt)} fpuModeMisses=${Math.round(((vm.jit.stats.fpuModeMisses ?? 0) - (lastProf.fpuModeMisses ?? 0)) / dt)} api=${Math.round((vm.apiCalls - (lastProf.api ?? 0)) / dt)} unchained(thunk,stop,budget,miss)=${[0, 1, 2, 3].map((k) => { const v = vm.mem.read32(PROF_OPS_BASE + NOCHAIN_PROF + 4 * k); vm.mem.write32(PROF_OPS_BASE + NOCHAIN_PROF + 4 * k, 0); return Math.round(v / dt); }).join('/')} flags helper by op/s: ${vm.jit.flagsByOp().slice(0, 10).map(([k, n]) => `${k}=${Math.round(n / dt)}`).join(' ')}`); lastProf = { ...prof, chained: vm.jit.stats.chained, misses: vm.jit.stats.misses, regions: vm.jit.stats.regions, steps: vm.jit.stats.steps ?? 0, fpuModeMisses: vm.jit.stats.fpuModeMisses ?? 0, api: vm.apiCalls }; }
     if (prof) { // fast-path API calls (handled by the dispatcher in WASM): per API, and their most frequent call sites
-      const u32 = vm.mem.u32, base = FAST_PROF >>> 2, names = Object.entries(FAST_NAMES).reduce((a, [k, v]) => { a[v] ??= k.replace(/^kernel32\.dll!/, ''); return a; }, { 16: 'deferred COM' });
-      const per = []; for (let i = 0; i < 32; i++) { if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]); u32[base + i] = 0; }
-      const sites = new Map(); for (let i = 0; i < 1024; i++) { const a = u32[base + 0x40 + i]; if (a) sites.set(a, (sites.get(a) ?? 0) + 1); u32[base + 0x40 + i] = 0; }
+      const u32 = vm.mem.u32, base = FAST_PROF >>> 2, ring = FAST_PROF_RING >>> 2, names = Object.entries(FAST_NAMES).reduce((a, [k, v]) => { a[v] ??= k.replace(/^kernel32\.dll!/, ''); return a; }, { 16: 'deferred COM' });
+      const per = []; for (let i = 0; i < FAST_PROF_SLOTS; i++) { if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]); u32[base + i] = 0; }
+      const sites = new Map(); for (let i = 0; i < 1024; i++) { const a = u32[ring + i]; if (a) sites.set(a, (sites.get(a) ?? 0) + 1); u32[ring + i] = 0; }
       if (per.length) log('jitprof', `fast API calls per s: ${per.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}=${Math.round(n / dt)}`).join(' ')}; return sites (of the last 1024): ${[...sites].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([a, n]) => { let call = '?'; for (const len of [6, 2, 3, 5, 7, 4]) { try { const i = decode(vm.mem, a - len); if (i.next === a && OP_NAMES[i.op] === 'CALL') { call = fmtInsn(i); break; } } catch {} } return `${vm.proc.symbolize(a)} x${n} [${call}]`; }).join(', ')}`);
+    }
+    const d3d = vm.d3dDevice;
+    if (vm.jit?.bg) {
+      const df = d3d ? d3d.frames - lastFrames : 0;
+      const dd = d3d ? (d3d.draws - (vm.jit._lastDraws ?? 0)) : 0;
+      if (d3d) vm.jit._lastDraws = d3d.draws;
+      const dpf = df > 0 ? dd / df : 0;
+      vm.jit.bgPhase(!d3d || d3d.frames === 0 ? 0 : dpf >= 120 ? 2 : 1);
     }
     pumpStats.runs = pumpStats.sleeps = pumpStats.idles = pumpStats.sleepMs = pumpStats.runMs = 0;
     lastApi = vm.apiCalls; lastSlices = vm.slices; lastFrames = host.framesPresented; host.audioPeak = 0; host.audioMs = 0; host.audioFrames = 0;
@@ -956,9 +985,12 @@ function pump() {
   host.gfx?.afterSlice?.();
   acct.enter(ACCT.host);
   pumpEndAt = performance.now(); lastPumpReturn = r.state === 'sleep' ? `sleep ${Math.round(r.until - pumpEndAt)}ms` : r.state;
-  if (r.state === 'exited') { running = false; dataLink?.stop(); post({ type: 'exit', code: r.code, report: rootVm.exitReport ?? vm.exitReport ?? null }); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); return; }
+  if (r.state === 'exited') { running = false; stopBackground(); dataLink?.stop(); post({ type: 'exit', code: r.code, report: rootVm.exitReport ?? vm.exitReport ?? null }); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); return; }
   if (r.state === 'sleep') {
-    if (r.until - pumpEndAt >= 3) { acct.enter(ACCT.ahead); prewarmRegions(Math.min(8, r.until - pumpEndAt - 1)); acct.enter(ACCT.host); } // (the wait, used to translate ahead)
+    if (r.until - pumpEndAt >= 3) {
+      if (hasBgReady()) drainBgReady(Math.min(6, r.until - pumpEndAt - 1));
+      acct.enter(ACCT.ahead); prewarmRegions(Math.min(8, r.until - pumpEndAt - 1)); acct.enter(ACCT.host);
+    } // (the wait, used to translate ahead)
     heatSlack(r.until - performance.now());
     const ms = Math.max(0, r.until - performance.now()); pumpStats.sleeps++; pumpStats.sleepMs += ms; schedulePump(Math.max(1, ms));
     // every thread waiting a second or more: what for (a wait Windows would end sooner shows up here). Not while a game
@@ -966,7 +998,7 @@ function pump() {
     // launch those reads used up the 20 reports in the first seconds (RotWK: 20 of them by t = 3 s) and hid later ones.
     if (ms >= (longWaitMin ?? 1000) && !(vm.readsInFlight > 0) && (longWaitLogs = (longWaitLogs ?? 0) + 1) <= 20) log('hang', `every thread waits, next wake in ${(ms / 1000).toFixed(1)} s:\n${vm.threadsReport().split('\nsync objects')[0]}`);
   }
-  else if (r.state === 'idle') { pumpStats.idles++; acct.enter(ACCT.ahead); prewarmRegions(8); acct.enter(ACCT.host); heatSlack(20); schedulePump(30); }
+  else if (r.state === 'idle') { pumpStats.idles++; if (hasBgReady()) drainBgReady(8); acct.enter(ACCT.ahead); prewarmRegions(8); acct.enter(ACCT.host); heatSlack(20); schedulePump(30); }
   else schedulePump(0);
   gapBegin(r);
 }
@@ -981,7 +1013,7 @@ function feedBackground() {
   const jit = vm.jit, shards = jit.bg.shards;
   regionFeed.setModules(vm.proc.moduleList);
   feedMisses(jit);
-  while (jit.bgLeast() < 2 && jit.bgPending() < 4 * shards) { const list = regionFeed.next(48 * shards); if (!list.length) break; jit.bgPrewarm(list); }
+  while (jit.bgLeast() < 2 && jit.bgPending() < 4 * shards && bgReady.length < 4 * shards) { const list = regionFeed.next(48 * shards); if (!list.length) break; jit.bgPrewarm(list); }
   if (regionFeed.done && !jit.bgPending() && !bgDoneLogged) {
     bgDoneLogged = true;
     const bg = jit.bg;
@@ -1097,7 +1129,7 @@ function renderInThread(recorders, threadBackend) {
   log('gfx', `render: ${recorders.length} device(s) moved to the in-thread backend`);
 }
 
-function stop(reason) { stopped = true; running = false; dataLink?.stop(); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); post({ type: 'exit', code: -1, reason }); }
+function stop(reason) { stopped = true; running = false; stopBackground(); dataLink?.stop(); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); post({ type: 'exit', code: -1, reason }); }
 
 self.onmessage = (e) => {
   const tp = acct.taskStart();

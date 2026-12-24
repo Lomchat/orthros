@@ -120,3 +120,33 @@ test('stores around code on its own page, real and same-value rewrites: page-gra
   assert.ok(total.exact.kept > 0, 'data stores on a code page kept its translations');
   assert.ok(total.exact.regions < total.page.regions, `translations exact ${total.exact.regions} vs page-granular ${total.page.regions}`);
 });
+
+test('entering a second block externally with EBP pointing at code still detects SMC (even with smcEbp on)', () => {
+  // Block 0: mov ebp, esp ; jmp B1. Block 1 (B1): mov dword [ebp+1], 0x22222222 ; call F ; hlt.
+  // First run enters at Block 0 (EBP = stack, translates both blocks into one region); second run enters
+  // directly at B1 with EBP = F (a code address!): the store to [ebp+1] rewrites F's immediate and must
+  // trigger SMC invalidation rather than running stale translated code for F.
+  for (const smcEbp of [false, true]) {
+    const E = makeExec(true, { smcEbp });
+    const { mem, cpu } = E;
+    const B0 = P, B1 = P + 4, FN = P + 0x100;
+    mem.fill(P, 0x2000, 0x90);
+    // FN: mov eax, 0x11111111 ; ret
+    mem.writeBytes(FN, Uint8Array.from([0xb8, ...le(0x11111111), 0xc3]));
+    // B0: mov ebp, esp (89 e5) ; jmp rel8 +0 (eb 00) -> B1
+    // B1: mov dword [ebp+1], 0x22222222 (c7 45 01 ...) ; call FN ; hlt
+    const b1 = [0xc7, 0x45, 0x01, ...le(0x22222222)];
+    const callDisp = FN - (B1 + b1.length + 5);
+    b1.push(0xe8, ...le(callDisp), 0xf4);
+    mem.writeBytes(B0, Uint8Array.from([0x89, 0xe5, 0xeb, 0x00, ...b1]));
+    const exit = B1 + b1.length - 1;
+    // Run 1: from B0 with stack EBP -> translates region {B0, B1} and FN (returns 0x11111111)
+    cpu.reset(); cpu.eip = B0; cpu.esp = STACK;
+    assert.equal(run(E, exit, 1e6), EXIT.HALT);
+    assert.equal(cpu.eax >>> 0, 0x11111111);
+    // Run 2: enter directly at B1 with EBP = FN -> rewrites FN's immediate to 0x22222222
+    cpu.eip = B1; cpu.esp = STACK; cpu.ebp = FN;
+    assert.equal(run(E, exit, 1e6), EXIT.HALT);
+    assert.equal(cpu.eax >>> 0, 0x22222222, `smcEbp=${smcEbp}: rewritten immediate must be observed`);
+  }
+});

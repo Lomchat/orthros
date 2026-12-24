@@ -19,8 +19,9 @@ const NAMES = [
   'D3DXVec3Transform', 'D3DXVec3TransformCoord', 'D3DXVec3TransformNormal',
   'D3DXVec4Transform', 'D3DXVec3Cross', 'D3DXVec3Normalize',
   'D3DXMatrixScaling', 'D3DXMatrixTranslation',
+  'D3DXVec3TransformArray', 'D3DXVec3TransformCoordArray', 'D3DXVec3TransformNormalArray', 'D3DXVec4TransformArray',
 ];
-const ARGC = [3, 6, 6, 6, 3, 3, 2, 3, 3, 3, 3, 3, 2, 4, 4];
+const ARGC = [3, 6, 6, 6, 3, 3, 2, 3, 3, 3, 3, 3, 2, 4, 4, 6, 6, 6, 6];
 
 const ARGS = 0x10000800;
 const envs = new Map();
@@ -130,10 +131,13 @@ test('D3DXMatrixMultiply/Transpose/Scaling/Translation and D3DXVec*Transform/Cro
     ['D3DXVec3Transform', 3], ['D3DXVec3TransformCoord', 3], ['D3DXVec3TransformNormal', 3],
     ['D3DXVec4Transform', 3], ['D3DXVec3Cross', 3], ['D3DXVec3Normalize', 2],
   ]) {
-    for (let iter = 0; iter < 200; iter++) {
-      const a = Array.from({ length: 16 }, () => (rnd() - 0.5) * 40);
-      const b = Array.from({ length: 16 }, () => (rnd() - 0.5) * 40);
+    for (let iter = 0; iter < 250; iter++) {
+      const special = iter >= 200;
+      const a = Array.from({ length: 16 }, () => (special ? value() : (rnd() - 0.5) * 40));
+      const b = Array.from({ length: 16 }, () => (special ? value() : (rnd() - 0.5) * 40));
       if (iter % 20 === 0) { a[0] = a[1] = a[2] = 0; }
+      if (iter === 201) { a[0] = Infinity; a[1] = NaN; a[2] = 0; }
+      if (iter === 202) { a[0] = -0; a[1] = -0; a[2] = -0; b.fill(0); }
       const out = iter % 3 === 0 ? A : OUT;
       const args = argc === 2 ? [out, A] : [out, A, B];
       const init = (mem) => { writeF(mem, A, a); writeF(mem, B, b); for (let i = 0; i < 16; i++) mem.write32(OUT + 4 * i, 0xdeadbeef); };
@@ -148,6 +152,27 @@ test('D3DXMatrixMultiply/Transpose/Scaling/Translation and D3DXVec*Transform/Cro
       const init = (mem) => { for (let i = 0; i < 16; i++) mem.write32(OUT + 4 * i, 0xdeadbeef); };
       const { fast, ref } = both(name, [OUT, f32bits(x), f32bits(y), f32bits(z)], init, 0x100);
       assert.equal(fast.eax, ref.eax, `${name} return value`);
+      assert.deepEqual(words(fast.data), words(ref.data), `${name} memory, case ${iter}`);
+    }
+  }
+  const V = DATA + 0x40, OARR = DATA + 0x200;
+  for (const name of ['D3DXVec3TransformArray', 'D3DXVec3TransformCoordArray', 'D3DXVec3TransformNormalArray', 'D3DXVec4TransformArray']) {
+    for (let iter = 0; iter < 120; iter++) {
+      const special = iter >= 90;
+      const n = iter === 0 ? 0 : iter === 1 ? 1 : 2 + (iter % 13);
+      const vs = 16 + (iter % 3) * 4, os = 16 + ((iter >> 1) % 3) * 4;
+      const m = Array.from({ length: 16 }, () => (special ? value() : (rnd() - 0.5) * 40));
+      const vecs = Array.from({ length: n * 6 }, () => (special ? value() : (rnd() - 0.5) * 40));
+      if (iter === 91) { m.fill(0); vecs.fill(0); }
+      if (iter === 92) { m[12] = Infinity; m[15] = -0; }
+      const out = iter % 4 === 0 && os === vs ? V : OARR; // in-place aliasing when strides match
+      const init = (mem) => {
+        writeF(mem, DATA, m);
+        writeF(mem, V, vecs);
+        for (let i = 0; i < 0x100; i++) mem.write32(OARR + 4 * i, 0xdeadbeef);
+      };
+      const { fast, ref } = both(name, [out, os, V, vs, DATA, n], init, 0x600);
+      assert.equal(fast.eax, ref.eax, `${name} return value, case ${iter}`);
       assert.deepEqual(words(fast.data), words(ref.data), `${name} memory, case ${iter}`);
     }
   }

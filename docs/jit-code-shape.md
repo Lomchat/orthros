@@ -2132,9 +2132,38 @@ before the anchor, then play started in another game state at 10-15 fps; main's 
 loading screen: 24.9 fps, 21.0 ms worker CPU per frame, 2.54 ns per instruction. In Node, the same scenario ran
 exactly main's guest instruction counts in every phase of all three combined batches: the guest takes the same path.)
 
-Defaults: `strSmcOne`, `divFast`, `mmxTopOnce`, `smcGroup` on; `x87Bounds`, `nestCalls`, `linkExits`, `apiInline` off;
+Defaults: `strSmcOne`, `divFast`, `mmxTopOnce`, `smcGroup`, `x87Bounds`, `fastChain` on; `x87Fast`, `smcEbp`, `nestCalls`, `linkExits`, `apiInline` off;
 `regsMem` not merged. Deploy: the translated-code cache keys on JIT_DEFAULTS and the translator's source, so every
 player translates once again after the update; no server, manifest or data change.
+
+## Exact 24-bit x87, background JIT hitches, effect shadow & fast-API chaining (2026-12-24)
+
+- **Exactness (`x87Fast: false`, `x87Bounds: true`, `smcEbp: false`)**: `x87Fast` (D192) diverged `[gfxhash]` across all
+  four BFME games (24-bit vs 53-bit rounding mismatch between translated code and interpreter/cold paths); disabled by
+  default. `smcEbp` was unsound across blocks with distinct stack frames and measured neutral; disabled. `x87Bounds` is
+  now on by default alongside faster exact 24-bit checks (`arithF32` accepts all finite `f32` results for add/sub and
+  `|r| > 2^-126 && exp < 255` for mul/div; `roundF32` skips `vmovq` and the midpoint check when `narrowOps` holds and
+  demoted `exp in [2, 254]`; `f32RawMask` quiets signaling NaNs on raw `FLD m32 -> FSTP m32` copies to match the
+  interpreter bit-for-bit).
+- **Background JIT stall elimination**:
+  - `ORTHROS_BG_CONSOLIDATE=0` disables off-thread region consolidation (`bgConsolidate` / `consolidateBatch` in
+    `bg-translate.js`, with automatic synchronous fallback if a worker dies or compilation fails).
+  - `ORTHROS_BG_BUDGET=0` disables the per-frame background batch install budget (`drainBgReady(3)` ms during active
+    frames, FIFO urgent queue before learned prewarm queue).
+  - Urgent cold-tier chunks do not queue behind learned prewarm: first a second worker of their own, since 2026-12-25 the
+    translator pool (docs/startup.md "The translator follows the game": `translator-pool.js`, `urgentFirst`); packing goes
+    to its least busy translator.
+- **Effect shadow filter & direct-chained fast APIs**:
+  - `ORTHROS_FX_SHADOW=0` disables WASM-side `ID3DXEffect` numeric/texture shadow filtering and `REFS_SET` tracking.
+  - `fastChain` (`JIT_DEFAULTS`, `ORTHROS_FAST_CHAIN=0` disables): translated regions tail-call directly into
+    `ftDefer` / `ftAddRef` / `ftRelease` / `ftOther` via `JIT_HASH_BASE` and return-chain directly to `[ESP]` without
+    spilling/reloading guest registers or returning to `run()`. `fastD3dx` is split out of `fastApi` (removing 48 `f64`
+    locals from `fastApi`), and `SetRenderState` / `SetTextureStageState` / `SetSamplerState` take a zero-loop inline
+    fast path in `emitDeferBody`.
+- **FP library kernels (`floor`, `ceil`, `fabs` in `JIT_DEFAULTS.libKernels`)**: `fabs` (~280 B) runs inline directly
+  into cached x87 locals (`L_ST0 + (stShift - 1) & 7`, `L_FTW`, `L_SW`, static `stShift`/`tagSet` update, `f64.abs`),
+  while `floor` and `ceil` run via their out-of-line kernel functions (inlining `round`'s ~1.06 KB x87+SSE2 body
+  bloated L2 I-cache fills and V8 compile time on RotWK). BFME1 `[gfxhash]` bit-identical across 1.58 B D3D words.
 
 ## Measured, not kept
 
