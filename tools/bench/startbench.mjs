@@ -470,10 +470,12 @@ if (threadInsns && scenario && opt('slow-threads')) {
 // --cpu-prof <file.cpuprofile> --cpu-prof-window <phase>:<from s>:<to s>[,<phase>:<from>:<to>...]: a V8 CPU profile of
 // this thread between those seconds of a scenario phase (e.g. play:120:180: one minute of play), for Chrome DevTools or
 // a summary script (tools/dev/guest-profile.mjs: per guest function); several windows (in their order of play) write
-// <file>.1, <file>.2...
+// <file>.1, <file>.2... --alloc-prof <file> with the same windows: this thread's allocations instead (the sampling heap
+// profiler), printed by allocating function and its caller, in KB per frame.
 let cpuProf = null;
-if (scenario && opt('cpu-prof')) {
-  const wins = (opt('cpu-prof-window') ?? 'play:60:120').split(',').map((w, i, all) => { const [label, from, to] = w.split(':'); return { label, from: Number(from), to: Number(to), file: all.length > 1 ? `${opt('cpu-prof')}.${i + 1}` : opt('cpu-prof') }; });
+const allocProf = opt('alloc-prof') !== undefined;
+if (scenario && (opt('cpu-prof') || allocProf)) {
+  const wins = (opt('cpu-prof-window') ?? 'play:60:120').split(',').map((w, i, all) => { const [label, from, to] = w.split(':'); return { label, from: Number(from), to: Number(to), file: all.length > 1 ? `${opt('cpu-prof') ?? opt('alloc-prof')}.${i + 1}` : opt('cpu-prof') ?? opt('alloc-prof') }; });
   const { Session } = await import('node:inspector');
   cpuProf = { wins, ...wins[0], session: new Session(), on: false, done: false };
   cpuProf.session.connect();
@@ -488,13 +490,28 @@ const cpuProfTick = () => {
   }
   p.seen = true;
   const s = scenario.now() - ph.t;
-  if (!p.on && s >= p.from) { p.on = true; p.session.post('Profiler.enable'); p.session.post('Profiler.setSamplingInterval', { interval: 200 }); p.session.post('Profiler.start'); p.frames0 = scenario.vm.d3dDevice?.frames ?? 0; console.log(`[cpuprof] started at ${p.label}+${s.toFixed(1)} s, ${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions`); }
+  if (!p.on && s >= p.from) { p.on = true;
+    if (allocProf) p.session.post('HeapProfiler.startSampling', { samplingInterval: 8192, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+    else { p.session.post('Profiler.enable'); p.session.post('Profiler.setSamplingInterval', { interval: 200 }); p.session.post('Profiler.start'); }
+    p.frames0 = scenario.vm.d3dDevice?.frames ?? 0; console.log(`[cpuprof] started at ${p.label}+${s.toFixed(1)} s, ${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions`); }
   else if (p.on && s >= p.to) stopCpuProf(p, `${p.label}+${s.toFixed(1)} s`);
 };
 function stopCpuProf(p, at) {
   const file = p.file, frames = (scenario.vm.d3dDevice?.frames ?? 0) - p.frames0; p.wins.shift(); p.on = false;
   if (p.wins.length) Object.assign(p, p.wins[0], { seen: false }); else p.done = true;
+  if (allocProf) { p.session.post('HeapProfiler.stopSampling', (err, r) => { if (err) console.log(`[allocprof] failed: ${err.message}`); else allocReport(r.profile, frames, at); }); return; }
   p.session.post('Profiler.stop', (err, r) => { if (!err) fs.writeFileSync(file, JSON.stringify(r.profile)); console.log(`[cpuprof] ${err ? 'failed: ' + err.message : 'written ' + file} at ${at}, ${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions, ${frames} frames`); });
+}
+function allocReport(profile, frames, at) {
+  const self = new Map(); let total = 0;
+  const walk = (n, parent) => {
+    const cf = n.callFrame, k = `${cf.functionName || '(anonymous)'} ${cf.url.replace(/^.*\/(src|tools)\//, '')}:${cf.lineNumber + 1}`, key = cf.url ? k : `${k} < ${parent}`;
+    if (n.selfSize) { self.set(key, (self.get(key) ?? 0) + n.selfSize); total += n.selfSize; }
+    for (const c of n.children ?? []) walk(c, k);
+  };
+  walk(profile.head, '');
+  const kb = (b) => (b / 1024 / Math.max(1, frames)).toFixed(2).padStart(9);
+  console.log(`[allocprof] until ${at}: ${frames} frames, ${(total / 1048576).toFixed(0)} MB allocated, KB per frame: ${kb(total).trim()}\n${[...self].sort((a, b) => b[1] - a[1]).slice(0, 45).map(([k, b]) => `  ${kb(b)}  ${k}`).join('\n')}`);
 }
 // (`v`: the machine whose thread called the thunk — the root, or with --child a child process)
 let memTick = null; // (--mem: every machine's API calls, the root's and with --child the game's)
