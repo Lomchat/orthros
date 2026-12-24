@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: true, apiInline: false, x87Bounds: false, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -204,7 +204,53 @@ function libInlineOf(mem, insn, on) {
   return def && LIB_INLINE_KINDS.has(def.kind) ? { slot, entry, def, index: LIB_KERNELS.indexOf(def) } : null;
 }
 /** the region's scratch locals a kernel run inline uses (libkernels.js emitLibInline; G shares S) */
-const LIB_INLINE_LOCALS = Object.freeze({ S: L_TA, G: L_TA, N: L_TV, LEN: L_T2, B1: L_T3, B2: L_T4, I: L_T5, U: L_T6, J: L_T7, Q: L_I64A });
+const LIB_INLINE_LOCALS = Object.freeze({ S: L_TA, G: L_TA, N: L_TV, LEN: L_T2, B1: L_T3, B2: L_T4, I: L_T5, U: L_T6, J: L_T7, Q: L_I64A, T: L_T2, TW: L_T3, CW: L_T4, HI: L_T5, LO: L_T6, FG: L_T7, XB: L_I64A, TB: L_I64B, X: L_F64A, R: L_F64B });
+/** XMM registers overwritten by msvcr71 floor/ceil's SSE2 path (xmm0, 1, 2, 3, 7) */
+const ROUND_SSE_XMM_MASK = 0x8f;
+/**
+ * Prepare region state before a `slow`-guarded inline FP kernel (`fabs`/`round`): materialize pending x87 tags (and
+ * slot k2's f32 shadow for `round`, which SSE2 leaves untouched), and sync any dirty XMM shadows touched by SSE2.
+ */
+function prepLibFp(E, lib) {
+  const kind = lib.def.kind;
+  if (kind !== 'round' && kind !== 'fabs') return;
+  if (E.usesX87) {
+    E.applyTags();
+    if (kind === 'round') {
+      const k2 = (E.stShift - 2) & 7;
+      if ((E.f32Mask >> k2) & 1) {
+        E.c.get(L_S32 + k2).f64promote().set(L_ST0 + k2);
+        E.f32Mask &= ~(1 << k2); E.f32RawMask &= ~(1 << k2);
+      }
+    }
+  }
+  if (kind === 'round') {
+    const xm = E.xmmMask & ROUND_SSE_XMM_MASK;
+    if (xm) {
+      E.xmmShadowSync(E.xsDirty & xm); E.xmmShadowSync64(E.xdDirty & xm);
+      E.xsDirty &= ~xm; E.xdDirty &= ~xm;
+    }
+  }
+}
+/** Update Emitter's compile-time x87/XMM state after an inline FP kernel (`fabs`/`round`) took its fast path. */
+function finishLibFp(E, lib) {
+  const kind = lib.def.kind;
+  if (kind !== 'round' && kind !== 'fabs') return;
+  E.mmClean = false;
+  if (kind === 'round') {
+    const xm = E.xmmMask & ROUND_SSE_XMM_MASK;
+    if (xm) { E.xsValid &= ~xm; E.xdValid &= ~xm; }
+  }
+  if (E.usesX87) {
+    const k1 = (E.stShift - 1) & 7, k2 = (E.stShift - 2) & 7;
+    const clob = (1 << k1) | (kind === 'round' ? (1 << k2) : 0);
+    E.f32Mask &= ~clob; E.f32RawMask &= ~clob; E.g24Mask &= ~clob; E.rngMask &= ~clob;
+    E.stShift = k1;
+    E.stValid = (((E.stValid << 1) | (E.stValid >> 7)) & 0xff) | 1;
+    E.tagSet |= 1 << k1; E.tagClr &= ~(1 << k1);
+    E.c1Clear = true;
+  }
+}
 /**
  * A kernel run inline (libInlineOf) at a call (`ret`: its return address) or an import stub's jump (`ret` null): the
  * slot still holding the entry and the kernel live there, else `slow` (as for an input off the kernel's path); then the
@@ -212,9 +258,14 @@ const LIB_INLINE_LOCALS = Object.freeze({ S: L_TA, G: L_TA, N: L_TV, LEN: L_T2, 
  * of calls off its path). ESP is left as it is (a stub's return address still on the stack).
  */
 function emitLibRun(E, lib, slow, ret) {
-  const c = E.c, calls = LIB_CALLS + 4 * lib.index, L = LIB_INLINE_LOCALS;
+  const c = E.c, calls = LIB_CALLS + 4 * lib.index, L = LIB_INLINE_LOCALS, kind = lib.def.kind;
+  const fp = kind === 'round' || kind === 'fabs';
+  const xm = kind === 'round' ? (E.xmmMask & ROUND_SSE_XMM_MASK) : 0;
   c.i32(0).i32load(lib.slot).i32(lib.entry).ne().i32(0).i32load(LIB_LIVE + 4 * lib.index).i32(lib.entry).ne().or().hint(false).br_if(slow);
-  emitLibInline(c, lib.def, slow, L, ret, lib.entry);
+  if (xm) for (let r = 0; r < 8; r++) if (xm & (1 << r)) c.get(L_STATE).get(L_XMM0 + r).v128store(ST.XMM + 16 * r);
+  const x87 = fp && E.usesX87 ? { k1: (E.stShift - 1) & 7, k2: (E.stShift - 2) & 7, st0: L_ST0, ftw: L_FTW, sw: E.swLocal ? L_SW : -1 } : null;
+  emitLibInline(c, lib.def, slow, L, ret, lib.entry, x87);
+  if (xm) for (let r = 0; r < 8; r++) if (xm & (1 << r)) c.get(L_STATE).v128load(ST.XMM + 16 * r).set(L_XMM0 + r);
   c.get(L_ICOUNT).get(L.N).sub().set(L_ICOUNT);
   c.i32(0).i32(0).i32load(calls).i32(1).add().i32store(calls);
   E.count(PF.libInline);
@@ -555,8 +606,8 @@ const SMC_GROUP_SPAN = 0x1000;
 /** True when `insn` writes register 5 (EBP). */
 function writesEbp(insn) {
   const op = insn.op;
-  if (op === OP.LEAVE || op === OP.POPA || NC_CLOBBER_ALL.has(op) || !HANDLERS[op] || insn.inlineApi || insn.libInline) return true;
-  if (op === OP.POP || op === OP.XCHG) return insn.ops.some((o) => o.t === OT.REG && o.r === 5);
+  if (op === OP.LEAVE || op === OP.ENTER || op === OP.POPA || NC_CLOBBER_ALL.has(op) || !HANDLERS[op] || insn.inlineApi || insn.libInline) return true;
+  if (op === OP.POP || op === OP.XCHG || op === OP.XADD) return insn.ops.some((o) => o.t === OT.REG && o.r === 5);
   const o0 = insn.ops[0];
   if (o0 && o0.t === OT.REG && o0.r === 5 && op !== OP.CMP && op !== OP.TEST && op !== OP.BT && op !== OP.PUSH) return true;
   return false;
@@ -565,40 +616,6 @@ function writesEbp(insn) {
 function isMovEbpEsp(insn) {
   return insn.op === OP.MOV && insn.ops.length === 2 && insn.ops[0].t === OT.REG && insn.ops[0].r === 5 && insn.ops[0].size === 4
     && insn.ops[1].t === OT.REG && insn.ops[1].r === 4 && insn.ops[1].size === 4;
-}
-/** Compute `b.ebpIn` across the region's blocks: true iff EBP is proven to hold a stack frame pointer on every entry path. */
-function regionEbpStack(blocks, byEip, entry) {
-  const preds = new Map();
-  for (const b of blocks) { preds.set(b.index, []); b.ebpIn = false; }
-  for (const b of blocks) {
-    if (b.term === TERM_CALL && !byEip.has(b.target)) continue;
-    for (const a of [b.target, b.fallthrough]) {
-      const t = a !== undefined ? byEip.get(a) : null;
-      if (t) preds.get(t.index).push(b);
-    }
-  }
-  const transfer = (b, inVal) => {
-    let v = inVal;
-    for (const insn of b.insns) {
-      if (isMovEbpEsp(insn)) v = true;
-      else if (writesEbp(insn)) v = false;
-    }
-    return v;
-  };
-  const out = new Uint8Array(blocks.length);
-  for (const b of blocks) out[b.index] = transfer(b, false) ? 1 : 0;
-  for (let pass = 0; pass < 4; pass++) {
-    let changed = false;
-    for (const b of blocks) {
-      if (b.eip === entry) continue;
-      const ps = preds.get(b.index);
-      const nextIn = ps.length > 0 && ps.every((p) => out[p.index] === 1);
-      if (nextIn !== b.ebpIn) { b.ebpIn = nextIn; changed = true; }
-      const nextOut = transfer(b, nextIn) ? 1 : 0;
-      if (nextOut !== out[b.index]) { out[b.index] = nextOut; changed = true; }
-    }
-    if (!changed) break;
-  }
 }
 
 function planSmcGroups(insns, ebpIn = false) {
@@ -1405,7 +1422,7 @@ class Emitter {
     /** planned x87 shift at each block's entry (x87EntryPlan), null: every block entered at shift 0 */
     this.x87Plan = null;
     this.stShift = 0;
-    this.f32Mask = this.g24Mask = this.rngMask = 0; // (per block, see emitBlock)
+    this.f32Mask = this.f32RawMask = this.g24Mask = this.rngMask = 0; // (per block, see emitBlock)
   }
 
   run(entry) {
@@ -1419,7 +1436,6 @@ class Emitter {
     this.byEip = byEip;
     if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip);
     if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub);
-    if (this.smcEbp) regionEbpStack(blocks, byEip, entry);
     /** x87 region: the register stack, tag word and precision control live in locals (L_ST0..) */
     this.usesX87 = blocks.some((b) => b.insns.some(touchesFpu));
     if (!this.usesX87) this.fpcAssume = this.topAssume = null; // (nothing to specialize; L_FPC is not even loaded)
@@ -1607,6 +1623,7 @@ class Emitter {
     for (const u of units) {
       c.end(); // u.label: the unit's code follows
       if (!u.loop) { this.emitBlock(blocks[u.first], u.first + 1 < blocks.length ? blocks[u.first + 1] : null); continue; }
+      this.stats.loops = (this.stats.loops ?? 0) + 1;
       u.loopL = c.loop();
       this.emitUnits(u.children, () => this.loopPrologue(u));
       c.end(); // loop
@@ -1708,10 +1725,10 @@ class Emitter {
       // raises the access violation)
       c.get(L_TV).eqz(); { const t = c.hint(false).if_(); why(3); c.br(noChain); c.end(); void t; }
     } else {
-      // the same two tests in one compare: address 0 (wrapping to 0xffffffff) and every address from the thunks up (the
-      // thunks — the dispatcher runs them —, the emulator's private area and past the 2 GiB guest space: no translated
-      // code there, the hash probes would miss) leave through the dispatcher
-      c.get(L_TV).i32(1).sub().i32(THUNK_BASE - 1).ge_u(); { const t = c.if_(); c.br(noChain); c.end(); void t; }
+      // the same two tests in one compare: address 0 (wrapping to 0xffffffff) and every address past the chained
+      // range (THUNK_END when fastChain lets fast-API thunks chain directly via JIT_HASH_BASE, else THUNK_BASE)
+      const chainHi = (this.opts.fastChain ?? JIT_DEFAULTS.fastChain) && globalThis.ORTHROS_FAST_CHAIN !== 0 && globalThis.process?.env?.ORTHROS_FAST_CHAIN !== '0' ? THUNK_END : THUNK_BASE;
+      c.get(L_TV).i32(1).sub().i32(chainHi - 1).ge_u(); { const t = c.if_(); c.br(noChain); c.end(); void t; }
     }
     c.get(L_TV).get(L_STATE).i32load(ST.STOP_AT).eq(); { const t = c.hint(false).if_(); why(1); c.br(noChain); c.end(); void t; }
     // hash lookup: home slot in L_T2 (L_T3 in the shared exit tail, where L_T2 holds the exit kind and the x87 stack
@@ -1804,9 +1821,9 @@ class Emitter {
    * the rotation has moved.
    */
   x87Normalize(target = 0) {
-    const saved = { shift: this.stShift, f32: this.f32Mask, g24: this.g24Mask, rng: this.rngMask, tagSet: this.tagSet, tagClr: this.tagClr, xs: this.xsDirty, xd: this.xdDirty };
+    const saved = { shift: this.stShift, f32: this.f32Mask, f32Raw: this.f32RawMask, g24: this.g24Mask, rng: this.rngMask, tagSet: this.tagSet, tagClr: this.tagClr, xs: this.xsDirty, xd: this.xdDirty };
     this.materializeF32();
-    this.f32Mask = 0;
+    this.f32Mask = this.f32RawMask = 0;
     this.g24Mask = this.rngMask = 0; // (the locals rotate: what was known of their values is dropped, as the f32 shadows are)
     this.xmmShadowSync(this.xsDirty); // (XMM lane-0 shadows: the same discipline, see xsValid)
     this.xmmShadowSync64(this.xdDirty);
@@ -1860,10 +1877,10 @@ class Emitter {
    */
   x87ExitState() {
     // (g24: the narrow values known on the path that continues past the exit — the locals are not rotated here)
-    const saved = { shift: this.stShift, f32: this.f32Mask, g24: this.g24Mask, rng: this.rngMask, tagSet: this.tagSet, tagClr: this.tagClr, xs: this.xsDirty, xd: this.xdDirty };
+    const saved = { shift: this.stShift, f32: this.f32Mask, f32Raw: this.f32RawMask, g24: this.g24Mask, rng: this.rngMask, tagSet: this.tagSet, tagClr: this.tagClr, xs: this.xsDirty, xd: this.xdDirty };
     if (this.x87ExitRotate) { this.x87Normalize(); return saved; } // (measurement: the earlier exits)
     this.materializeF32();
-    this.f32Mask = 0;
+    this.f32Mask = this.f32RawMask = 0;
     this.xmmShadowSync(this.xsDirty);
     this.xmmShadowSync64(this.xdDirty);
     this.xsDirty = this.xdDirty = 0;
@@ -1872,7 +1889,7 @@ class Emitter {
     return saved;
   }
   /** Back to the static x87 state returned by x87Normalize (after an exit emitted on a conditional path). */
-  x87Restore(saved) { this.stShift = saved.shift; this.f32Mask = saved.f32; this.g24Mask = saved.g24; this.rngMask = saved.rng; this.tagSet = saved.tagSet; this.tagClr = saved.tagClr; this.xsDirty = saved.xs; this.xdDirty = saved.xd; }
+  x87Restore(saved) { this.stShift = saved.shift; this.f32Mask = saved.f32; this.f32RawMask = saved.f32Raw; this.g24Mask = saved.g24; this.rngMask = saved.rng; this.tagSet = saved.tagSet; this.tagClr = saved.tagClr; this.xsDirty = saved.xs; this.xdDirty = saved.xd; }
   // ---- XMM lane-0 shadows. Scalar single-precision code (MOVSS / ADDSS / MULSS / CVTSI2SS / COMISS...) keeps lane 0
   // of an XMM register in an f32 local L_XS0+r: xsValid bit r = the shadow holds lane 0; xsDirty bit r (a subset) =
   // the v128 local's lane 0 is stale. A chain of scalar operations then runs on f32 values (the host's mulss /
@@ -2020,7 +2037,7 @@ class Emitter {
     c.i32(0).set(L_TOP);
     this.loadX87Regs(); this.loadX87Tags();
     c.end(); void i;
-    this.f32Mask = this.g24Mask = this.rngMask = 0; // the f64 locals were written back (x87Normalize) and possibly reloaded
+    this.f32Mask = this.f32RawMask = this.g24Mask = this.rngMask = 0; // the f64 locals were written back (x87Normalize) and possibly reloaded
   }
 
   // ------------------------------------------------------------------ exits & jumps
@@ -2854,7 +2871,7 @@ class Emitter {
     this.lz = null; // unknown at block entry
     this.stValid = 0; // bit i: the tag of ST(i) is known set (a store in this block set it), x87 regions
     this.stShift = this.planOf(b.index); // pending static rotation of the x87 locals (see stLocal), x87 regions
-    this.f32Mask = 0; // x87 locals whose value is in the f32 shadow (see materializeF32)
+    this.f32Mask = this.f32RawMask = 0; // x87 locals whose value is in the f32 shadow (see materializeF32)
     this.g24Mask = 0; // x87 locals known to hold a value whose significand fits in 24 bits (translate-x87.js narrow)
     this.rngMask = 0; // x87 locals whose exponent bounds are known (translate-x87.js rngOf)
     this.tagSet = this.tagClr = 0; // pending tag word changes (see applyTags)
@@ -2888,8 +2905,9 @@ class Emitter {
     this.fpcStatic = this.fpcAssume; // (entries and in-region transfers are checked: see fpuModeGuard)
     const ifc = this.ifcvt && b.term === TERM_JCC ? this.ifcvtPlan(b) : null;
     this.ncPlan = this.nullPage ? planNullChecks(b.insns, this.smc, this.nullPage) : null;
-    this.ebpStack = !!(this.smcEbp && b.ebpIn);
-    this.smcPlan = this.smcGroup ? planSmcGroups(b.insns, this.ebpStack) : null;
+    // (intra-block only: any block in blockMap can be entered externally with arbitrary EBP)
+    this.ebpStack = false;
+    this.smcPlan = this.smcGroup ? planSmcGroups(b.insns, false) : null;
     for (const insn of b.insns) {
       this.insnIdx++;
       if (ifc && this.insnIdx === b.insns.length) { this.emitIfcvt(insn, b, ifc); this.c.site = -1; return; } // (it jumps to the merge)
@@ -3138,7 +3156,7 @@ class Emitter {
     this.reloadAll();
     this.lz = { kind: LZ.NONE, sz: 2 };
     this.stValid = 0;
-    this.f32Mask = this.g24Mask = this.rngMask = 0; // x87 values reloaded as f64, nothing known of them
+    this.f32Mask = this.f32RawMask = this.g24Mask = this.rngMask = 0; // x87 values reloaded as f64, nothing known of them
     this.tagSet = this.tagClr = 0; // (applied by x87Normalize before the flush, the tag word reloaded)
     this.c1Clear = false; // (the interpreter may have set C1: FPREM's quotient bit)
     // did the instruction branch?
@@ -3738,10 +3756,14 @@ HANDLERS[OP.JMP] = (E, insn, b) => {
   }
   const lib = insn.libInline;
   if (lib) { // an import stub `jmp [slot]` to a library kernel's function (libInlineOf): run inline, then return as RET does
-    const c = E.c, slow = c.block(), lz = E.lz;
+    const c = E.c, fp = lib.def.kind === 'round' || lib.def.kind === 'fabs';
+    prepLibFp(E, lib);
+    const slow = c.block(), lz = E.lz, fcmp = E.fcmp;
+    const saved = fp ? { shift: E.stShift, f32: E.f32Mask, f32Raw: E.f32RawMask, g24: E.g24Mask, rng: E.rngMask, tagSet: E.tagSet, tagClr: E.tagClr, xs: E.xsDirty, xd: E.xdDirty, xsV: E.xsValid, xdV: E.xdValid, stValid: E.stValid, c1: E.c1Clear, mm: E.mmClean } : null;
     emitLibRun(E, lib, slow, null);
+    finishLibFp(E, lib);
     c.get(L_REG + 4).i32load(0, 0).set(L_TV); c.get(L_REG + 4).i32(4).add().set(L_REG + 4); // (its ret)
-    E.lz = null; // (the flags it left: in the lazy locals, their kind known at run time only)
+    E.lz = null; E.fcmp = null; // (the flags it left: in the lazy locals, their kind known at run time only)
     for (const site of E.retSitesOf[E.cur] ?? []) {
       c.get(L_TV).i32(site).eq();
       const i = c.if_(); E.count(PF.retLocal); E.inRet = true; E.jumpTo(site, E.insnIdx); E.inRet = false; c.end(); void i;
@@ -3750,7 +3772,8 @@ HANDLERS[OP.JMP] = (E, insn, b) => {
     c.get(L_TV);
     E.exitToStack();
     c.end(); // slow
-    E.lz = lz;
+    E.lz = lz; E.fcmp = fcmp;
+    if (saved) { E.x87Restore(saved); E.xsValid = saved.xsV; E.xdValid = saved.xdV; E.stValid = saved.stValid; E.c1Clear = saved.c1; E.mmClean = saved.mm; }
   }
   const t2s = insn.opsize === 4 ? E.t2Slot(t) : -1;
   if (t2s >= 0) { // (an import stub's jump to a tier-2 function: a tail call, guarded by the slot's value)
@@ -3798,6 +3821,7 @@ HANDLERS[OP.CALL] = (E, insn, b) => {
     c.end(); // slow
   }
   if (lib) { // a library kernel's function (libInlineOf): run inline, the block goes on at the return site
+    prepLibFp(E, lib);
     const slow = c.block();
     emitLibRun(E, lib, slow, insn.next);
     c.br(done);
@@ -3815,7 +3839,7 @@ HANDLERS[OP.CALL] = (E, insn, b) => {
   if (globalThis.ORTHROS_SITE_PROF) { c.set(L_TV); E.siteProf(insn.addr, t.t === OT.MEM && t.base < 0 && t.index < 0 ? 'icallAbs' : 'icall'); c.get(L_TV); }
   E.exitToStack();
   if (api || lib) c.end(); // done: the block continues after the call
-  if (lib) E.lz = null; // (the flags the kernel left: in the lazy locals, their kind known at run time only)
+  if (lib) { E.lz = null; E.fcmp = null; finishLibFp(E, lib); } // (the flags the kernel left: in the lazy locals, their kind known at run time only)
 };
 /**
  * An indirect CALL / JMP whose target (L_T4) turns out to be an API thunk with a WASM fast path (opts.apiInline): the

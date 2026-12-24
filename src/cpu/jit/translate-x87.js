@@ -39,17 +39,19 @@ const YL2XP1_TINY = 2 ** -1000, TWO_600 = 2 ** 600, TWO_M600 = 2 ** -600;
 function slot(E, i) { return E.stLocal(i) - L_ST0; }
 /** ST(i) is held as an exact float in its f32 shadow (Emitter.f32Mask) */
 function isF32(E, i) { return ((E.f32Mask >> slot(E, i)) & 1) === 1; }
+/** ST(i) came from a raw FLD m32 (never passed through f64 promotion or f32 arithmetic: may still hold an unquieted sNaN) */
+function isF32Raw(E, i) { return ((E.f32RawMask >> slot(E, i)) & 1) === 1; }
 /** push ST(i) (f64) */
 function loadST(E, i) { const k = slot(E, i); if ((E.f32Mask >> k) & 1) E.c.get(L_S32 + k).f64promote(); else E.c.get(L_ST0 + k); }
 /**
  * the f64 local of ST(i), about to be written with an f64 value (the f32 shadow no longer holds it; nothing known of its
  * significand: the handler marks it narrow afterwards when it is, see narrow)
  */
-function stW(E, i) { const k = slot(E, i); E.f32Mask &= ~(1 << k); E.g24Mask &= ~(1 << k); E.rngMask &= ~(1 << k); return L_ST0 + k; }
+function stW(E, i) { const k = slot(E, i); E.f32Mask &= ~(1 << k); E.f32RawMask &= ~(1 << k); E.g24Mask &= ~(1 << k); E.rngMask &= ~(1 << k); return L_ST0 + k; }
 /** ST(i) back in its f64 local (before code that writes the f64 local conditionally) */
-function toF64(E, i) { const k = slot(E, i); if ((E.f32Mask >> k) & 1) { E.c.get(L_S32 + k).f64promote().set(L_ST0 + k); E.f32Mask &= ~(1 << k); } }
+function toF64(E, i) { const k = slot(E, i); if ((E.f32Mask >> k) & 1) { E.c.get(L_S32 + k).f64promote().set(L_ST0 + k); E.f32Mask &= ~(1 << k); E.f32RawMask &= ~(1 << k); } }
 /** f32 on the stack (an exact float) -> ST(i) held in the f32 shadow, marked valid (and narrow) */
-function storeST32Stack(E, i) { const k = slot(E, i); E.c.set(L_S32 + k); E.f32Mask |= 1 << k; E.g24Mask |= 1 << k; E.rngMask |= 1 << k; rngs(E)[k] = RNG_F32; tagValid(E, i); }
+function storeST32Stack(E, i, raw = false) { const k = slot(E, i); E.c.set(L_S32 + k); E.f32Mask |= 1 << k; if (raw) E.f32RawMask |= 1 << k; else E.f32RawMask &= ~(1 << k); E.g24Mask |= 1 << k; E.rngMask |= 1 << k; rngs(E)[k] = RNG_F32; tagValid(E, i); }
 /**
  * Narrow values (Emitter.g24Mask, bit k for local L_ST0+k): ST(i) is known, at this point of the block, to hold a value
  * whose significand fits in 24 bits — every finite f64 whose 29 low significand bits are clear, any exponent — or a
@@ -577,26 +579,72 @@ function compareEflags(E, quiet = false) {
   c.get(L_EFLAGS).i32(F.PF).and(); const u = c.hint(false).if_(); unorderedIE(E, quiet); c.end(); void u; // (PF: unordered)
 }
 
+// ---- Exact 16-bit FILD m32 lookback and batched f32Mode safe-exponent run guard
+const SAFE_INT_LOOKBACK_OPS = new Set([OP.MOV, OP.LEA, OP.ADD, OP.SUB, OP.SHL, OP.SHR, OP.SAR, OP.AND, OP.OR, OP.XOR, OP.CMP, OP.TEST, OP.INC, OP.DEC, OP.IMUL, OP.MOVZX, OP.MOVSX, OP.FLD, OP.FILD, OP.FST, OP.FSTP, OP.FMUL, OP.FMULP, OP.FADD, OP.FADDP, OP.FSUB, OP.FSUBP, OP.FSUBR, OP.FSUBRP, OP.FXCH, OP.FCHS, OP.FABS, OP.FNOP]);
+/**
+ * True when `FILD m32` at `b.insns[idx]` loads a stack slot `[esp/ebp+disp]` just written from a register proven
+ * in [-32768, 65535] (e.g. `MOVZX r, m16 ; MOV [esp+d], r ; FILD 4B[esp+d]`), so the integer is exact in f32
+ * (narrow 16-bit bounds) without promoting through f64.
+ */
+function isFild16(b, idx, o) {
+  if (!b || o.t !== OT.MEM || o.size !== 4 || (o.base !== 4 && o.base !== 5) || o.index >= 0 || o.seg === 4 || o.seg === 5) return false;
+  const insns = b.insns;
+  let reg = -1, storeAt = -1;
+  for (let k = idx - 1; k >= 0 && k >= idx - 6; k--) {
+    const ins = insns[k];
+    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op)) return false;
+    const d0 = ins.ops[0];
+    if (ins.op === OP.MOV && d0?.t === OT.MEM && d0.size === 4 && d0.base === o.base && d0.index < 0 && d0.disp === o.disp && ins.ops[1]?.t === OT.REG && ins.ops[1].size === 4) {
+      reg = ins.ops[1].r; storeAt = k; break;
+    }
+    if (d0?.t === OT.MEM) return false; // unknown memory write may alias [base+disp]
+    if (d0?.t === OT.REG && d0.r === o.base && ins.op !== OP.CMP && ins.op !== OP.TEST) return false;
+  }
+  if (reg < 0) return false;
+  for (let k = storeAt - 1; k >= 0 && k >= storeAt - 6; k--) {
+    const ins = insns[k];
+    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op)) return false;
+    const d0 = ins.ops[0], d1 = ins.ops[1];
+    if (d0?.t === OT.REG && d0.r === reg && ins.op !== OP.CMP && ins.op !== OP.TEST) {
+      if ((ins.op === OP.MOVZX || ins.op === OP.MOVSX) && d1 && d1.size <= 2) return true;
+      if (ins.op === OP.XOR && d1?.t === OT.REG && d1.r === reg) return true;
+      if (ins.op === OP.AND && d1?.t === OT.IMM && (d1.v >>> 0) <= 0xffff) return true;
+      return false;
+    }
+  }
+  return false;
+}
+
 // ---- loads / stores
 HANDLERS[OP.FLD] = (E, insn) => {
   const o = insn.ops[0];
   // m80: inline conversion (fpmath-f80.js, the interpreter's readF80 bit for bit)
   if (o.t === OT.MEM && o.size === 10) { E.eaTo(o); emitF80Load(E.c, L_TA, 0, F80_LOAD); push(E); storeSTStack(E, 0); return; }
   // 24-bit mode: a float operand (or a register held as one) stays a float
-  if (f32Mode(E) && !f32Off('m32', insn.addr) && o.t === OT.MEM && o.size === 4) { E.c.f32load(E.eaOff(o), 0); push(E); storeST32Stack(E, 0); return; }
-  if (o.t === OT.ST && isF32(E, o.r)) { E.c.get(L_S32 + slot(E, o.r)); push(E); storeST32Stack(E, 0); return; }
+  if (f32Mode(E) && !f32Off('m32', insn.addr) && o.t === OT.MEM && o.size === 4) { E.c.f32load(E.eaOff(o), 0); push(E); storeST32Stack(E, 0, true); return; }
+  if (o.t === OT.ST && isF32(E, o.r)) { const raw = isF32Raw(E, o.r); E.c.get(L_S32 + slot(E, o.r)); push(E); storeST32Stack(E, 0, raw); return; }
   const nw = o.t === OT.ST ? narrow(E, o.r) : o.t === OT.MEM && o.size === 4; // (see narrow)
   const rng = o.t === OT.ST ? rngOf(E, o.r) : nw ? RNG_F32 : RNG_UNK;
   loadFpOperand(E, o); // value on the WASM stack survives the rotation of the locals
   push(E); storeSTStack(E, 0); setNarrow(E, 0, nw, rng);
 };
-HANDLERS[OP.FILD] = (E, insn) => { const sz = insn.ops[0].size; loadIntOperand(E, insn.ops[0]); push(E); storeSTStack(E, 0); setNarrow(E, 0, sz === 2, (sz * 8) << 16); };
+HANDLERS[OP.FILD] = (E, insn, b) => {
+  const o = insn.ops[0], sz = o.size;
+  const is16 = sz === 2 || (sz === 4 && isFild16(b, E.insnIdx - 1, o));
+  if (f32Mode(E) && !f32Off('m32', insn.addr) && is16) {
+    const off = E.eaOff(o);
+    if (sz === 2) E.c.i32load16s(off).f32convert_i32_s();
+    else E.c.i32load(off, 0).f32convert_i32_s();
+    push(E); storeST32Stack(E, 0, false); return;
+  }
+  loadIntOperand(E, o); push(E); storeSTStack(E, 0); setNarrow(E, 0, is16, (is16 ? 16 : sz * 8) << 16);
+};
 /** scratch locals of the inline m80 conversions (fpmath-f80.js) */
 const F80_LOAD = { m: L_I64A, se: L_T4, e: L_T5, r: L_F64A }, F80_STORE = { b: L_I64A, exp: L_T4, sg: L_T5 };
 function fstore(E, insn, doPop) {
   const c = E.c; const o = insn.ops[0];
   if (o.t === OT.ST) {
-    if (isF32(E, 0)) { c.get(L_S32 + slot(E, 0)); storeST32Stack(E, o.r); } else { const nw = narrow(E, 0), rng = rngOf(E, 0); loadST(E, 0); storeSTStack(E, o.r); setNarrow(E, o.r, nw, rng); }
+    if (isF32(E, 0)) { const raw = isF32Raw(E, 0); c.get(L_S32 + slot(E, 0)); storeST32Stack(E, o.r, raw); } else { const nw = narrow(E, 0), rng = rngOf(E, 0); loadST(E, 0); storeSTStack(E, o.r); setNarrow(E, o.r, nw, rng); }
     if (doPop) pop(E);
     return;
   }
@@ -609,7 +657,8 @@ function fstore(E, insn, doPop) {
   }
   const { off, addr } = E.storeAddrLater(o); // (a store addressed by ESP alone: its displacement in the memarg)
   if (o.size === 4 && isF32(E, 0)) {
-    addr(); c.get(L_S32 + slot(E, 0)).f32store(off, 0); // an exact float: no rounding in any mode
+    // an exact float: no rounding in any mode; raw FLD m32 values quiet any signaling NaN to match the interpreter
+    addr(); c.get(L_S32 + slot(E, 0)); if (isF32Raw(E, 0)) c.f64promote().f32demote(); c.f32store(off, 0);
   } else if (o.size === 4) {
     loadST(E, 0); c.set(L_F64A);
     // nearest: f32.demote (IEEE, exact); directed rounding: a value that is already a float (every 24-bit precision
@@ -634,17 +683,22 @@ HANDLERS[OP.FSTP] = (E, insn) => fstore(E, insn, true);
 function istore(E, insn, doPop, trunc) {
   const c = E.c; const o = insn.ops[0];
   E.eaTo(o);
-  loadST(E, 0); roundRC(E, trunc); c.set(L_F64A);
+  const isTrunc = trunc || (E.fpcStatic !== null && (E.fpcStatic >> 10) === 3);
+  loadST(E, 0);
+  if (!isTrunc) roundRC(E, false);
+  c.set(L_F64A);
   if (o.size === 8) {
     // out of range / NaN -> 0x8000000000000000 and IE (the interpreter's storeInt; PE of an inexact value is not raised);
-    // the in-range test hinted likely: the IE update stays out of line
+    // at +-2^63 every f64 is already an integer (ULP >= 1024), so raw bounds match truncated bounds identically
     c.get(L_F64A).f64c(-9223372036854775808).f64ge().get(L_F64A).f64c(9223372036854775808).f64lt().and();
     const i = c.hint(true).if_(T.i64); c.get(L_F64A).i64trunc_sat_f64_s(); c.else_(); raise(E, 0); c.i64(-0x8000000000000000n); c.end(); void i;
     c.set(L_I64A); c.get(L_TA).get(L_I64A).i64store(0, 0);
   } else {
     const lim = o.size === 4 ? 2147483648 : 32768;
     const indef = o.size === 4 ? -2147483648 : -32768;
-    c.get(L_F64A).f64c(-lim).f64ge().get(L_F64A).f64c(lim).f64lt().and();
+    // Truncating mode: i32.trunc_sat_f64_s already truncates toward zero; raw x in (-lim - 1, lim) iff trunc(x) in [-lim, lim).
+    if (isTrunc) c.get(L_F64A).f64c(-lim - 1).f64gt().get(L_F64A).f64c(lim).f64lt().and();
+    else c.get(L_F64A).f64c(-lim).f64ge().get(L_F64A).f64c(lim).f64lt().and();
     const i = c.hint(true).if_(T.i32); c.get(L_F64A).i32trunc_sat_f64_s(); c.else_(); raise(E, 0); c.i32(indef); c.end(); void i;
     c.set(L_TV); c.get(L_TA).get(L_TV); if (o.size === 4) c.i32store(0, 0); else c.i32store16(0);
   }
@@ -705,18 +759,33 @@ function arithF32(E, insn, op) {
   c.get(x).get(y); F32_OP[op === 5 || op === 7 ? op - 1 : op](c); c.set(L_F32C);
   if (E.x87Fast) return;
   const done = c.block();
-  // exponent field in [1, 254] (a normal float): the bits shifted left by one (the sign out) are in [2^24, 255 * 2^24) —
-  // `lea -0x1000000(, x, 2) ; cmp ; jb` after the move from the XMM register, where the field extracted by a shift and a
-  // mask then tested (exponent - 1 < 254) took two more instructions on every arithmetic instruction's hot path
-  c.get(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0x01000000).sub().i32(0xfe000000 | 0).lt_u().hint(true).br_if(done);
+  const isAddSub = op === 0 || op === 4 || op === 5;
+  if (isAddSub) {
+    // Exact add/sub of two f32 values: every finite result (including +-0 and subnormals, which are exact multiples of
+    // 2^-149 with < 23 bits) is bit-identical to x87 24-bit RN-even; only exp == 255 (Inf/NaN/overflow) needs cold path.
+    c.get(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0xff000000 | 0).lt_u().hint(true).br_if(done);
+  } else {
+    // normal float strictly above 2^-126 (|r| > 2^-126, exp < 255): (bits << 1) in [0x01000002, 0xfefffffe].
+    // Excludes |r| == 2^-126 (0x01000000), which in f32 can result from rounding up a product/quotient just under
+    // 2^-126 (e.g. 0x20000000 * 0x1fffffff = 2^-126 - 2^-150, exact in x87 24-bit without subnormal rounding).
+    c.get(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0x01000001).sub().i32(0xfdffffff | 0).lt_u().hint(true).br_if(done);
+  }
   E.count(PF.x87ColdEntry);
   if (!coldCall(E)) { emitArithF32Cold(c, cold32(E), op, done); E.stepExit(insn); c.end(); return; }
-  // an exact zero (emitArithF32Cold's first test; float compares: the result's bits as an integer, shared with the
-  // exponent test above, would stay live past it — one more register copy on the hot path)
-  c.get(L_F32C).f32c(0).f32eq();
-  if (op === 1) c.get(L_F32A).f32c(0).f32eq().get(L_F32B).f32c(0).f32eq().or().and();
-  else if (op >= 6) c.get(x).f32c(0).f32eq().get(y).f32abs().f32c(Infinity).f32eq().or().and();
-  c.br_if(done);
+  // an exact zero (not needed for add/sub where zeros pass on the hot path): test L_F32C as float so TurboFan does not
+  // hoist `L_F32C << 1` onto the hot path, and branch directly on operand zero/Inf bits in cold code
+  if (!isAddSub) {
+    c.get(L_F32C).f32c(0).f32eq();
+    const z = c.if_();
+    if (op === 1) {
+      c.get(L_F32A).i32reinterpret_f32().i32(1).shl().eqz().br_if(done);
+      c.get(L_F32B).i32reinterpret_f32().i32(1).shl().eqz().br_if(done);
+    } else if (op >= 6) {
+      c.get(x).i32reinterpret_f32().i32(1).shl().eqz().br_if(done);
+      c.get(y).i32reinterpret_f32().i32(1).shl().i32(0xff000000 | 0).eq().br_if(done);
+    }
+    c.end(); void z;
+  }
   E.count(PF.x87ColdCall);
   swOut(E);
   c.get(L_STATE).get(L_F32A).get(L_F32B).get(L_F32C).i32(op).call(IMP_X87_ARITHF32);
@@ -735,24 +804,36 @@ function arithF32(E, insn, op) {
  * from the error of the f64 operation) and a NaN are the x87RoundF32 kernel's (emitRoundF32Rare); anything else (a
  * result outside the float range) is left to the interpreter as in arithF32.
  */
-function roundF32(E, insn, op) {
+function roundF32(E, insn, op, narrowOps = false) {
   const c = E.c;
   if (E.x87Fast) { c.f32demote().set(L_F32C); return; }
   c.set(L_F64C);
   E.count(PF.x87Arith);
   const done = c.block();
   const cold = c.block();
-  c.get(L_F64C).i64reinterpret_f64().tee(L_I64A).wrap().i32(0x1fffffff).and().i32(0x10000000).eq().hint(false).br_if(cold);
-  pushFloatRangeTest(c, L_I64A).ge_u().hint(false).br_if(cold);
-  c.get(L_F64C).f32demote().set(L_F32C);
-  c.br(done);
-  c.end(); // cold
-  E.count(PF.x87ColdEntry);
-  c.get(L_F64C).f32demote().set(L_F32C);
-  c.get(L_I64A).i64(1n).i64shl().i64eqz().br_if(done); // zero: exact
-  pushFloatRangeTest(c, L_I64A).lt_u();
-  c.get(L_F64A).f32demote().f64promote().get(L_F64A).f64eq().and();
-  c.get(L_F64B).f32demote().f64promote().get(L_F64B).f64eq().and().br_if(done);
+  if (narrowOps) {
+    // Narrow 24-bit operands: f64 (53 >= 2*24 + 2) has no double rounding for +, -, *, /; demoted exp in [2, 254]
+    // guarantees |s| > 2^-126 and < 2^128 - 2^103 (strictly normal f32), skipping vmovq and the midpoint test entirely.
+    c.get(L_F64C).f32demote().tee(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0x02000000).sub().i32(0xfd000000 | 0).lt_u().hint(true).br_if(done);
+    c.br(cold);
+    c.end(); // cold
+    E.count(PF.x87ColdEntry);
+    c.get(L_F64C).i64reinterpret_f64().set(L_I64A);
+    c.get(L_I64A).i64(1n).i64shl().i64eqz().br_if(done); // zero: exact
+    pushFloatRangeTest(c, L_I64A).lt_u().br_if(done); // exp == 1 normal range: exact since narrowOps
+  } else {
+    c.get(L_F64C).i64reinterpret_f64().tee(L_I64A).wrap().i32(0x1fffffff).and().i32(0x10000000).eq().hint(false).br_if(cold);
+    pushFloatRangeTest(c, L_I64A).ge_u().hint(false).br_if(cold);
+    c.get(L_F64C).f32demote().set(L_F32C);
+    c.br(done);
+    c.end(); // cold
+    E.count(PF.x87ColdEntry);
+    c.get(L_F64C).f32demote().set(L_F32C);
+    c.get(L_I64A).i64(1n).i64shl().i64eqz().br_if(done); // zero: exact
+    pushFloatRangeTest(c, L_I64A).lt_u();
+    c.get(L_F64A).f32demote().f64promote().get(L_F64A).f64eq().and();
+    c.get(L_F64B).f32demote().f64promote().get(L_F64B).f64eq().and().br_if(done);
+  }
   if (coldCall(E)) { E.count(PF.x87ColdCall); swOut(E); c.get(L_STATE).get(L_F64A).get(L_F64B).get(L_F64C).i32(op).call(IMP_X87_ROUNDF32); swIn(E); settleF32(E, insn, done); }
   else { emitRoundF32Rare(c, cold64(E), op, done); E.stepExit(insn); }
   c.end(); // done
@@ -800,7 +881,7 @@ function arith(op, doPop, integer) {
       case 6: c.get(L_F64A).get(L_F64B).f64div(); break;
       default: c.get(L_F64B).get(L_F64A).f64div(); break;
     }
-    if (f32Mode(E) && !f32Off('round')) { roundF32(E, insn, op); c.get(L_F32C); storeST32Stack(E, dst); }
+    if (f32Mode(E) && !f32Off('round')) { roundF32(E, insn, op, narrowOps); c.get(L_F32C); storeST32Stack(E, dst); }
     else {
       const noNaN = roundPCExcludesNaN(E);
       // (truncating, narrow operands whose bounds keep every f64 result normal: no exponent test, see rngOf)
@@ -881,8 +962,8 @@ HANDLERS[OP.FXAM] = (E) => {
 HANDLERS[OP.FTST] = (E) => { const c = E.c; loadST(E, 0); c.set(L_F64A); c.f64c(0).set(L_F64B); compareCC(E); };
 
 // ---- unary / stack
-HANDLERS[OP.FCHS] = (E) => { if (isF32(E, 0)) { E.c.get(L_S32 + slot(E, 0)).f32neg(); storeST32Stack(E, 0); } else { const nw = narrow(E, 0), rng = rngOf(E, 0); loadST(E, 0); E.c.f64neg(); storeSTStack(E, 0); setNarrow(E, 0, nw, rng); } };
-HANDLERS[OP.FABS] = (E) => { if (isF32(E, 0)) { E.c.get(L_S32 + slot(E, 0)).f32abs(); storeST32Stack(E, 0); } else { const nw = narrow(E, 0), rng = rngOf(E, 0); loadST(E, 0); E.c.f64abs(); storeSTStack(E, 0); setNarrow(E, 0, nw, rng); } };
+HANDLERS[OP.FCHS] = (E) => { if (isF32(E, 0)) { const raw = isF32Raw(E, 0); E.c.get(L_S32 + slot(E, 0)).f32neg(); storeST32Stack(E, 0, raw); } else { const nw = narrow(E, 0), rng = rngOf(E, 0); loadST(E, 0); E.c.f64neg(); storeSTStack(E, 0); setNarrow(E, 0, nw, rng); } };
+HANDLERS[OP.FABS] = (E) => { if (isF32(E, 0)) { const raw = isF32Raw(E, 0); E.c.get(L_S32 + slot(E, 0)).f32abs(); storeST32Stack(E, 0, raw); } else { const nw = narrow(E, 0), rng = rngOf(E, 0); loadST(E, 0); E.c.f64abs(); storeSTStack(E, 0); setNarrow(E, 0, nw, rng); } };
 // FSQRT of a negative operand is an invalid arithmetic operand (IE, the indefinite); a NaN operand
 // follows the x87 rule (nanOutcome, D034) like the transcendentals; sqrt(-0) = -0
 HANDLERS[OP.FSQRT] = (E, insn) => {
@@ -1094,6 +1175,8 @@ HANDLERS[OP.FXCH] = (E, insn) => {
   if (ma || mb) {
     c.get(L_S32 + ka).get(L_S32 + kb).set(L_S32 + ka).set(L_S32 + kb);
     E.f32Mask = (E.f32Mask & ~((1 << ka) | (1 << kb))) | (ma << kb) | (mb << ka);
+    const ra = (E.f32RawMask >> ka) & 1, rb = (E.f32RawMask >> kb) & 1;
+    E.f32RawMask = (E.f32RawMask & ~((1 << ka) | (1 << kb))) | (ra << kb) | (rb << ka);
   }
   const na = (E.g24Mask >> ka) & 1, nb = (E.g24Mask >> kb) & 1; // (narrow values move with them too, their bounds as well)
   E.g24Mask = (E.g24Mask & ~((1 << ka) | (1 << kb))) | (na << kb) | (nb << ka);

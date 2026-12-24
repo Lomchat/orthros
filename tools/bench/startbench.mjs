@@ -21,7 +21,7 @@ import { loadGameCatalog } from '../../src/server/game-catalog.js';
 import { decode, fmtInsn } from '../../src/cpu/decoder.js';
 import { listRegion } from '../../src/cpu/jit/listing.js';
 import { PROF_OPS_BASE, NOCHAIN_PROF, SITE_PROF, T2_PROF, T2_PROF_NAMES } from '../../src/cpu/jit/translate.js';
-import { FAST_PROF, FAST_NAMES } from '../../src/cpu/jit/runtime.js';
+import { FAST_PROF, FAST_PROF_SLOTS, FAST_NAMES } from '../../src/cpu/jit/runtime.js';
 import { jitMix, jitShape, stackSlotMix } from './jit-mix.mjs';
 import { NodeScenario } from './node-scenario.mjs';
 import { installNodeGfx, programsLine } from './node-gfx.mjs';
@@ -141,25 +141,58 @@ const bgThreads = bgWanted ? await import('node:worker_threads') : null;
 /** a background translator for VM `v` (the process at start, and with --child each child process: its own worker) */
 const attachBg = (v) => {
   const { Worker, MessageChannel, receiveMessageOnPort } = bgThreads;
-  const ch = new MessageChannel();
-  const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
-    workerData.port.on('message', (m) => handleMessage(m, (r) => workerData.port.postMessage(r)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
-  w.unref();
-  v.jit.attachBackground({ postMessage: (m) => ch.port1.postMessage(m) });
+  const spawnBg = () => {
+    const ch = new MessageChannel();
+    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
+      workerData.port.on('message', (m) => handleMessage(m, (r) => workerData.port.postMessage(r)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+    w.unref();
+    return ch.port1;
+  };
+  const port = spawnBg();
+  const coldPort = globalThis.ORTHROS_BG_WORKERS !== 1 && globalThis.ORTHROS_BG_WORKERS !== '1' ? spawnBg() : null;
+  v.jit.attachBackground({ postMessage: (m) => port.postMessage(m) }, null, coldPort ? { postMessage: (m) => coldPort.postMessage(m) } : null);
   v.jit.coldTier = args.includes('--cold');
-  let regionPos = 0, regionMods = -1, modMap = null;
+  let regionPos = 0, regionMods = -1, modMap = null, lastPhaseAt = 0, lastPhaseFrames = 0, lastPhaseDraws = 0;
+  const ready = [];
   const sliceEnd = v.sliceEnd.bind(v);
   v.sliceEnd = (t, o) => {
+    for (let m; (m = receiveMessageOnPort(port)); ) {
+      if (m.message?.type === 'warm-stats') { if (v.jit?.bg) v.jit.bg.warm.main = m.message.warm; continue; }
+      ready.push(m.message);
+    }
+    if (coldPort) for (let m; (m = receiveMessageOnPort(coldPort)); ) {
+      if (m.message?.type === 'warm-stats') { if (v.jit?.bg) v.jit.bg.warm.cold = m.message.warm; continue; }
+      ready.unshift(m.message); // urgent cold & consolidated first
+    }
+    if (ready.length) {
+      const unlimited = globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0';
+      const t0 = performance.now();
+      while (ready.length) {
+        v.jit.bgInstall(ready.shift());
+        if (!unlimited && performance.now() - t0 >= 3) break;
+      }
+    }
+    if (v.jit.coldQueue.length) v.jit.flushCold();
+    const now = performance.now();
+    if (now - lastPhaseAt >= 500 && v.jit?.bg) {
+      lastPhaseAt = now;
+      const d = v.d3dDevice;
+      if (!d || d.frames === 0) v.jit.bgPhase(0);
+      else {
+        const df = d.frames - lastPhaseFrames, dd = d.draws - lastPhaseDraws;
+        lastPhaseFrames = d.frames; lastPhaseDraws = d.draws;
+        v.jit.bgPhase(df > 0 && dd / df >= 120 ? 2 : 1);
+      }
+    }
     if (learnedRegions && v.proc) {
       if (regionMods !== v.proc.moduleList.length) { regionMods = v.proc.moduleList.length; modMap = new Map(v.proc.moduleList.map((x) => [x.name.toLowerCase(), x])); regionPos = 0; }
-      while (v.jit.bgPending() < 2 && regionPos < learnedRegions.length) {
+      const coldBlocked = !coldPort && v.jit.bgColdPending() > 0;
+      while (!coldBlocked && v.jit.bgPrewarmPending() < 2 && ready.length < 4 && regionPos < learnedRegions.length) {
         const list = [];
         while (list.length < 48 && regionPos < learnedRegions.length) { const [m, rva, fpc] = learnedRegions[regionPos++]; const mod = modMap.get(m); if (mod && rva < mod.size) list.push([mod.base + rva, fpc]); }
         if (list.length) v.jit.bgPrewarm(list);
       }
     }
-    if (v.jit.coldQueue.length) v.jit.flushCold();
-    for (let m; (m = receiveMessageOnPort(ch.port1)); ) v.jit.bgInstall(m.message);
     return sliceEnd(t, o);
   };
 };
@@ -250,7 +283,7 @@ const report = (why) => {
   if (args.includes('--jit-profile') && vm.jit) { for (const t of vm.proc?.threads ?? []) vm.jit.harvest(t.cpu.b4); console.log(`[jitprof] ${Object.entries(vm.jit.stats.prof ?? {}).filter(([, v]) => v).map(([k, v]) => `${k} ${(v / 1e6).toFixed(1)}M`).join(', ')}; chained ${(vm.jit.stats.chained / 1e6).toFixed(1)}M; unchained (thunk, stop, budget, miss) ${[0, 1, 2, 3].map((k) => (vm.mem.read32(PROF_OPS_BASE + NOCHAIN_PROF + 4 * k) / 1e6).toFixed(1) + 'M').join(' ')}; API calls ${(vm.apiCalls / 1e6).toFixed(1)}M`);
     // (the fast-path API calls the dispatcher ran in WASM, per API)
     const u32 = vm.mem.u32, base = FAST_PROF >>> 2, names = Object.entries(FAST_NAMES).reduce((a, [k, v]) => { a[v] ??= k.replace(/^[a-z0-9]+\.dll!/, ''); return a; }, { 16: 'deferred COM' });
-    const per = []; for (let i = 0; i < 32; i++) if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]);
+    const per = []; for (let i = 0; i < FAST_PROF_SLOTS; i++) if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]);
     console.log(`[jitprof] fast API calls: ${per.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${(n / 1e6).toFixed(2)}M`).join(', ')}`); }
   if (globalThis.ORTHROS_SITE_PROF) siteReport();
   if (apiHist) console.log(`[api] ${[...apiHist].sort((a, b) => b[1] - a[1]).slice(0, Number(process.env.API_HIST_N || 25)).map(([k, v]) => `${k} ${(v / 1e6).toFixed(2)}M`).join(', ')}`);
@@ -264,7 +297,7 @@ const report = (why) => {
   for (const t of vm.proc?.threads ?? []) if (t.pollIdle) { const s = t.pollIdle; console.log(`[pollidle] t${t.id}: ${s.parks} waits (${s.longParks} long), polling ended ${s.ends} times (${s.cut} right after a wait), wait overshoot ${s.over.toFixed(2)} ms, interval min ${s.ivs.length ? Math.min(...s.ivs).toFixed(2) : '-'} of [${s.ivs.map((x) => x.toFixed(1)).join(' ')}] ms, spins near the expected end ${s.near}, ends after it ${s.late} (by ${(s.lateMs / Math.max(1, s.late)).toFixed(2)} ms), streaks broken by guest work ${s.loose}, no wait for a ready thread of its priority ${s.busy ?? 0}${s.hist ? `, guest instructions between calls (log2 histogram) ${s.hist.map((n, i) => n ? `2^${i}:${n}` : '').filter(Boolean).join(' ')}` : ''}`); }
   for (const l of vm.peekReport()) console.log(l);
   // (--bg: the background translator's work — the learned regions translated ahead, as the page's "regions:" line)
-  for (const v of vm.group?.vms ?? [vm]) if (v.jit?.bg) { const b = v.jit.bg; console.log(`[bg] ${v.proc?.exe?.name ?? '?'}: ${b.sent} sent, ${b.installed} installed, ${b.rejected} dropped, ${b.covered} skipped; ${Math.round(b.bgMs)} ms there (${Math.round(b.translateMs)} translating, ${Math.round(b.compileMs)} compiling); misses here ${v.jit.stats.misses}, ${v.jit.stats.regions} regions translated here in ${Math.round(v.jit.stats.translateMs)} ms`); }
+  for (const v of vm.group?.vms ?? [vm]) if (v.jit?.bg) { const b = v.jit.bg, wm = (b.warm?.main?.warmed ?? 0) + (b.warm?.cold?.warmed ?? 0), wc = (b.warm?.main?.consol ?? 0) + (b.warm?.cold?.consol ?? 0), wms = Math.round((b.warm?.main?.ms ?? 0) + (b.warm?.cold?.ms ?? 0)); console.log(`[bg] ${v.proc?.exe?.name ?? '?'}: ${b.sent} sent, ${b.installed} installed, ${b.rejected} dropped, ${b.covered} skipped; ${Math.round(b.bgMs)} ms there (${Math.round(b.translateMs)} translating, ${Math.round(b.compileMs)} compiling${wm ? `, ${wm} warmed (${wc} consol) in ${wms} ms` : ''}); misses here ${v.jit.stats.misses}, ${v.jit.stats.regions} regions translated here in ${Math.round(v.jit.stats.translateMs)} ms`); }
   console.log(`${why}: wall ${wall.toFixed(1)} s, CPU ${cpu.toFixed(1)} s, ~${minsns.toFixed(0)} M guest instructions (${(minsns / cpu).toFixed(0)} MIPS per CPU second), ${vm.jit?.stats.regions ?? 0} regions, translation ${(vm.jit?.stats.translateMs ?? 0).toFixed(0)} ms`);
 };
 // --stall <ms>:<n>[:<from>]: the process stops <ms> ms (Atomics.wait) at one budget slice end in <n> (xorshift, seed
@@ -286,13 +319,13 @@ const apiHist = args.includes('--api-hist') ? new Map() : null;
 if (apiHist) for (const [k, n] of [['tickCount', 'GetTickCount (all paths)'], ['mmTime', 'timeGetTime (all paths)']]) { const f = vm.timerRes[k].bind(vm.timerRes); vm.timerRes[k] = (t) => { apiHist.set(n, (apiHist.get(n) ?? 0) + 1); return f(t); }; }
 // (with a scenario: each phase's API calls dispatched to JavaScript and, with --jit-profile, the dispatcher's WASM fast
 // paths, per frame — [apiphase] lines, the most frequent first)
-let apiHistLast = new Map(), fastLast = new Uint32Array(32);
+let apiHistLast = new Map(), fastLast = new Uint32Array(FAST_PROF_SLOTS);
 const apiPhase = (label, frames) => {
   const f = Math.max(1, frames), d = [];
   for (const [k, v] of apiHist) { const x = v - (apiHistLast.get(k) ?? 0); if (x) d.push([k, x]); }
   apiHistLast = new Map(apiHist);
   const u32 = vm.mem.u32, b = FAST_PROF >>> 2, names = Object.entries(FAST_NAMES).reduce((a, [k, v]) => { a[v] ??= k.replace(/^[a-z0-9]+\.dll!/, ''); return a; }, { 16: 'deferred COM' }), fd = [];
-  for (let i = 0; i < 32; i++) { const x = u32[b + i] - fastLast[i]; fastLast[i] = u32[b + i]; if (x) fd.push([names[i] ?? i, x]); }
+  for (let i = 0; i < FAST_PROF_SLOTS; i++) { const x = u32[b + i] - fastLast[i]; fastLast[i] = u32[b + i]; if (x) fd.push([names[i] ?? i, x]); }
   console.log(`[apiphase] ${label} per frame (${frames} frames): JS ${d.sort((a, c) => c[1] - a[1]).slice(0, Number(process.env.API_HIST_N || 25)).map(([k, v]) => `${k} ${(v / f).toFixed(1)}`).join(', ')}; fast ${fd.sort((a, c) => c[1] - a[1]).map(([k, v]) => `${k} ${(v / f).toFixed(1)}`).join(', ')}`);
 };
 // --stall-report <ms>: while no frame has been presented for that long (a loading screen's frozen frame), once a second

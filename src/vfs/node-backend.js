@@ -69,7 +69,7 @@ export class NodeBackend {
     try {
       const flags = write ? (fs.existsSync(hp) ? (opts.truncate ? 'w+' : 'r+') : 'w+') : 'r';
       const fd = fs.openSync(hp, flags);
-      return new NodeFile(fd, write);
+      return new NodeFile(fd, write, this.readOnly);
     } catch { return null; }
   }
 
@@ -103,10 +103,35 @@ export class NodeBackend {
   }
 }
 
+const NODE_READ_BUF = 65536;
+
 class NodeFile {
-  constructor(fd, write) { this.fd = fd; this.writable = write; }
-  size() { return fs.fstatSync(this.fd).size; }
+  constructor(fd, write, immutable = false) {
+    this.fd = fd; this.writable = write; this.immutable = immutable && !write;
+    this.rbuf = null; this.roff = 0; this.rlen = 0; this.fsize = -1;
+  }
+  size() {
+    if (this.immutable && this.fsize >= 0) return this.fsize;
+    const s = fs.fstatSync(this.fd).size;
+    if (this.immutable) this.fsize = s;
+    return s;
+  }
   read(off, len, into) {
+    if (this.immutable && len > 0 && len <= NODE_READ_BUF) {
+      if (this.rbuf && off >= this.roff && off + len <= this.roff + this.rlen) {
+        const s = off - this.roff;
+        if (into && into.length >= len) { into.set(this.rbuf.subarray(s, s + len)); return into.subarray(0, len); }
+        return this.rbuf.slice(s, s + len);
+      }
+      if (len <= (NODE_READ_BUF >>> 1)) {
+        const rb = this.rbuf ?? (this.rbuf = new Uint8Array(NODE_READ_BUF));
+        const n = fs.readSync(this.fd, rb, 0, NODE_READ_BUF, off);
+        this.roff = off; this.rlen = n;
+        const got = Math.min(len, n);
+        if (into && into.length >= got) { if (got) into.set(rb.subarray(0, got)); return into.subarray(0, got); }
+        return rb.slice(0, got);
+      }
+    }
     const buf = into && into.length >= len ? into : new Uint8Array(len);
     const n = fs.readSync(this.fd, buf, 0, len, off);
     return n === len ? buf : buf.subarray(0, n);
@@ -116,5 +141,5 @@ class NodeFile {
     return fs.writeSync(this.fd, bytes, 0, bytes.length, off);
   }
   truncate(len) { if (this.writable) fs.ftruncateSync(this.fd, len); }
-  close() { try { fs.closeSync(this.fd); } catch { /* ignore */ } }
+  close() { this.rbuf = null; try { fs.closeSync(this.fd); } catch { /* ignore */ } }
 }

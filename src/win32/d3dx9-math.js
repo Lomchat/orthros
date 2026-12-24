@@ -14,10 +14,11 @@ export function defineD3DXMath(X, mem) {
   const writeM = (a, m) => { for (let i = 0; i < 16; i++) mem.writeF32(a + 4 * i, m[i]); return a; };
   const readV = (a, n) => { const v = new Float64Array(n); for (let i = 0; i < n; i++) v[i] = mem.readF32(a + 4 * i); return v; };
   const writeV = (a, v) => { for (let i = 0; i < v.length; i++) mem.writeF32(a + 4 * i, v[i]); return a; };
-  const mul = (a, b) => { const r = new Float64Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[i * 4 + k] * b[k * 4 + j]; r[i * 4 + j] = s; } return r; };
+  const mul = (a, b) => { const r = new Float64Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = a[i * 4] * b[j]; for (let k = 1; k < 4; k++) s += a[i * 4 + k] * b[k * 4 + j]; r[i * 4 + j] = s; } return r; };
   const ident = () => { const m = new Float64Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; };
   const transform4 = (v, m) => { const r = new Float64Array(4); for (let j = 0; j < 4; j++) r[j] = v[0] * m[j] + v[1] * m[4 + j] + v[2] * m[8 + j] + v[3] * m[12 + j]; return r; };
-  const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return l ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0]; };
+  // (inputs are f32, so v[i]^2 never overflows or underflows in f64; matches fast-d3dx.js bit for bit)
+  const norm3 = (v) => { const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0]; };
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   /** inverse and determinant of a general 4x4 (cofactors), null when singular */

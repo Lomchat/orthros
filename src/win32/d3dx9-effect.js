@@ -5,7 +5,7 @@
 import { snapClass, cacheKey } from '../core/snapshot.js';
 import { parseEffect, describeEffect, PT, PC, STATES, isSamplerType, isTextureType } from './d3dx9-fxparse.js';
 import { shaderInfo, expressionInfo, compilePreshader, RSET } from './d3dx9-preshader.js';
-import { DEFER_HANDLE_BYTES, COMMIT_LIST, COMMIT_LIST_WORDS, SHADOW_RS, SHADOW_TSS, SHADOW_SAMP, SHADOW_TEX, PARAM_DESC_SLOTS, PARAM_DESC_ENTRY, FX_SLOTS, FX_SLOT_BYTES, FX_OWNER } from '../cpu/jit/runtime.js';
+import { DEFER_HANDLE_BYTES, COMMIT_LIST, COMMIT_LIST_WORDS, COMMIT_EXT_OFF, COMMIT_EXT_MAGIC, SHADOW_RS, SHADOW_TSS, SHADOW_SAMP, SHADOW_TEX, SHADOW_FVF, SHADOW_LIGHTON, SHADOW_LIGHTS, SHADOW_XFORM, XFORM_WORDS, xformSlot, PARAM_DESC_SLOTS, PARAM_DESC_ENTRY, FX_SLOTS, FX_SLOT_BYTES, FX_OWNER, FX_SHADOW_PTR, FX_SHADOW_HANDLES, FX_SHADOW_BYTES } from '../cpu/jit/runtime.js';
 import { apiOpt } from '../core/api-opt.js';
 
 // Caches compiled from an effect's data, kept on its nodes (passes, sampler parameters, shaders, expressions): rebuilt
@@ -88,7 +88,7 @@ export function defineEffects(X, vm, h) {
   const gstr = (fx, s) => { let a = fx.strAddrs.get(s); if (a === undefined) { a = fx.proc.processHeap.alloc(s.length + 1); mem.writeCString(a, s); fx.strAddrs.set(s, a); } return a; };
   /** an effect's guest object; +12 holds its handle block (runtime.js DEFER_HANDLE: setters given a handle are queued by the JIT) */
   // (the object's +12: its handle block, which names the object back — runtime.js FX_OWNER — for the JIT's fast paths)
-  const createEffect = (c, fx) => { const p = com.create(c.proc, 'ID3DXEffect', fx); mem.write32(p + 12, fx.handleBlock); mem.write32(fx.handleBlock + FX_OWNER, p); return p; };
+  const createEffect = (c, fx) => { const p = com.create(c.proc, 'ID3DXEffect', fx); mem.write32(p + 12, fx.handleBlock); mem.write32(fx.handleBlock + FX_OWNER, p); if (fx.fxShadow) { mem.write32(fx.fxShadow, p); mem.write32(fx.handleBlock + FX_SHADOW_PTR, fx.fxShadow); } return p; };
 
   class Effect {
     constructor(c, dev, parsed, flags) {
@@ -102,6 +102,31 @@ export function defineEffects(X, vm, h) {
       mem.fill(this.handleBlock, FX_SLOTS + FX_SLOT_BYTES, 0);
       this.nextHandle = 0;
       this.params = parsed.params.map((p, i) => this.buildParam(p.type, p.value, p.annotations, `${i}`, null, p.flags));
+      // Issued-value & texture shadow for WASM filtering and REFS_SET tracking (runtime.js FX_SHADOW_PTR; ORTHROS_FX_SHADOW=0 disables).
+      this.fxShadow = 0; this.valShadow = 0;
+      const fxShFlag = globalThis.ORTHROS_FX_SHADOW ?? globalThis.process?.env?.ORTHROS_FX_SHADOW;
+      if (fxShFlag !== 0 && fxShFlag !== '0') {
+        let totalWords = 0;
+        for (const p of this.params) if (p.words) totalWords += p.words.length;
+        this.fxShadow = c.proc.processHeap.alloc(FX_SHADOW_BYTES);
+        mem.fill(this.fxShadow, FX_SHADOW_BYTES, 0);
+        if (totalWords > 0) {
+          this.valShadow = c.proc.processHeap.alloc(4 * totalWords);
+          const u32m = mem.u32; let off = 0;
+          const assignOff = (n, base) => {
+            n.shadowOff = base;
+            if (n.elements.length) { const step = n.type.bytes; for (let e = 0; e < n.elements.length; e++) assignOff(n.elements[e], base + e * step); }
+            else if (n.members.length) { let o = base; for (const m of n.members) { assignOff(m, o); o += m.type.bytes * Math.max(1, m.type.elements); } }
+          };
+          for (const p of this.params) {
+            if (!p.words) continue;
+            assignOff(p, off);
+            const dst = (this.valShadow + off) >>> 2;
+            for (let i = 0; i < p.words.length; i++) u32m[dst + i] = p.words[i];
+            off += 4 * p.words.length;
+          }
+        }
+      }
       this.byName = new Map(this.params.map((p) => [p.name, p]));
       // (techniques and passes, as parameter nodes, with every field they get later: see buildParam)
       this.techniques = parsed.techniques.map((t, ti) => ({ kind: 'technique', name: t.name, handle: 0, touched: null, restoreList: 0, restoreShadow: 0, restoreVals: null, annotations: t.annotations.map((a, k) => this.buildParam(a.type, a.value, [], `t${ti}a${k}`)),
@@ -113,7 +138,7 @@ export function defineEffects(X, vm, h) {
       this.saved = null; this.pass = null; this.stateManager = 0; this.recording = null; this.blocks = new Map(); this.blockWarned = false; // (parameter blocks by handle; noBlock)
       // (filled at first use; declared here so that every effect object has one shape: the per-call methods read them)
       this.comObject = null; this.devImpl = null; this.devObj = null; this.fastCtx = null; this.devFns = null; this.vsRegsRaw = undefined; this.psRegsRaw = undefined;
-      this.paramShaders = null; this.missing = null; this.unknownOps = null; this.commitBlock = 0; this.commitPublished = null; this.commitShadow = 0; this.noRestore = 0;
+      this.paramShaders = null; this.missing = null; this.unknownOps = null; this.commitBlock = 0; this.commitPublished = null; this.commitShadow = 0; this.commitFxShadow = 0; this.noRestore = 0;
     }
     handleOf(node) {
       if (!node.handle) {
@@ -121,6 +146,18 @@ export function defineEffects(X, vm, h) {
         node.handle = this.handleBlock + 4 * k; this.handles.set(node.handle, node); this.handleNodes[k] = node;
         mem.write32(node.handle, node.kind === 'technique' ? node.passes.length : 0); // (runtime.js DEFER_TECH: a technique's pass count)
         const e = this.descEntry(node.handle); if (mem.read32(e) === node.handle) mem.write32(e, 0); // (a handle given again: its old description gone)
+        if (this.fxShadow && k < FX_SHADOW_HANDLES) {
+          const se = this.fxShadow + 16 + 8 * k;
+          if (node.kind === 'param' && node.obj && isTextureType(node.type.type) && !node.elements.length) {
+            mem.write32(se, ((node.obj.ptr >>> 0) | 1) >>> 0); mem.write32(se + 4, 0);
+          } else if (node.kind === 'param' && node.words !== null && node.shadowOff >= 0 && this.valShadow && node.words.length <= 0xfff) {
+            const el = node.elements[0] ?? node;
+            const okMat = el.type.rows <= 4 && el.type.cols <= 4 && Math.max(1, el.type.rows) * Math.max(1, el.type.cols) <= el.words.length;
+            const rows = okMat ? Math.max(1, el.type.rows) : 0, cols = okMat ? Math.max(1, el.type.cols) : 0;
+            mem.write32(se, (this.valShadow + node.shadowOff) >>> 0);
+            mem.write32(se + 4, (node.words.length | ((node.leaf & 0xf) << 12) | (rows << 16) | (cols << 20)) >>> 0);
+          } else { mem.write32(se, 0); mem.write32(se + 4, 0); }
+        }
       }
       return node.handle;
     }
@@ -132,7 +169,7 @@ export function defineEffects(X, vm, h) {
      * and the bindings read nodes of every parameter at the same sites, which stay monomorphic with one shape for all.
      */
     buildParam(type, value, annotations, path, parent = null, flags = 0, words = null) {
-      const node = { kind: 'param', name: type.name, semantic: type.semantic, type, leaf: leafTypeOf(type), flags, parent, handle: 0, version: 0, annotations: [], elements: [], members: [], words: null, obj: null, samplerStates: null,
+      const node = { kind: 'param', name: type.name, semantic: type.semantic, type, leaf: leafTypeOf(type), flags, parent, handle: 0, version: 0, shadowOff: -1, annotations: [], elements: [], members: [], words: null, obj: null, samplerStates: null,
         samplerOps: null, samplerConst: false, samplerTexOps: null, samplerSeen: null };
       const count = Math.max(1, type.elements);
       if (type.cls === PC.OBJECT) {
@@ -210,13 +247,21 @@ export function defineEffects(X, vm, h) {
     GetAnnotationByName(c) { const name = c.arg(2) ? mem.readCString(c.arg(2), 256) : ''; const a = this.annotationsOf(c.arg(1)).find((x) => x.name === name); return a ? this.handleOf(a) : 0; }
 
     // ---- values
-    touched(n) { if (this.recording) this.recording.add(n); for (let p = n; p !== null; p = p.parent) p.version++; }
+    rearmShadow() { if (this.fxShadow && !this.recording && this.comObject) mem.write32(this.fxShadow, this.comObject.ptr); }
+    syncValShadow(n, off = 0, len = -1) {
+      if (!this.valShadow || n.words === null || n.shadowOff < 0) return;
+      const w = n.words, base = (this.valShadow + n.shadowOff) >>> 2, u32m = mem.u32;
+      const end = len < 0 ? w.length : Math.min(w.length, off + len);
+      if (end - off > 16) u32m.set(off === 0 && end === w.length ? w : w.subarray(off, end), base + off);
+      else for (let i = off; i < end; i++) u32m[base + i] = w[i];
+    }
+    touched(n, off = 0, len = -1) { if (this.recording) this.recording.add(n); if (n.words !== null) this.syncValShadow(n, off, len); for (let p = n; p !== null; p = p.parent) p.version++; }
     /**
      * A numeric parameter written (`ch`: a word changed): its version moves only on a real change — games set most
      * parameters again with the values they hold (three writes in four in BFME2 play), and an unmoved version spares
      * the shader bindings and the preshaders reading it (dbg:ORTHROS_API_OPT_OFF=1: moved at every write, as before).
      */
-    wrote(n, ch) { if (ch || apiOpt.fxRef) this.touched(n); else if (this.recording) this.recording.add(n); }
+    wrote(n, ch, off = 0, len = -1) { this.rearmShadow(); if (ch || apiOpt.fxRef) this.touched(n, off, len); else if (this.recording) this.recording.add(n); }
     /** set `count` scalars of a numeric parameter from numbers */
     setNums(n, nums) { if (!n?.words) return D3DERR_INVALIDCALL; const t = this.leafType(n), cnt = Math.min(nums.length, n.words.length); let ch = false; for (let i = 0; i < cnt; i++) { const w = numToWord(t, nums[i]); if (n.words[i] !== w) { n.words[i] = w; ch = true; } } this.wrote(n, ch); return D3D_OK; }
     /** setNums of one number (SetBool / SetInt / SetFloat: no array per call) */
@@ -303,6 +348,14 @@ export function defineEffects(X, vm, h) {
         const oo = old ? com.objectAt(old) : null;
         if (oo) com.release(oo);
       }
+      if (this.fxShadow && n.handle) {
+        const k = (n.handle - this.handleBlock) >>> 2;
+        if (k < FX_SHADOW_HANDLES) {
+          const valid = ptr === 0 || ((ptr & 3) === 0 && com.objectAt(ptr) !== null);
+          mem.write32(this.fxShadow + 16 + 8 * k, valid ? (((ptr >>> 0) | 1) >>> 0) : 0);
+        }
+      }
+      this.rearmShadow();
       this.touched(n);
       return D3D_OK;
     }
@@ -314,9 +367,10 @@ export function defineEffects(X, vm, h) {
     SetArrayRange() { return D3D_OK; }
     SetRawValue(c) {
       const n = this.param(c.arg(1)), src = c.arg(2), off = c.arg(3), bytes = c.arg(4); if (!n?.words || !src) return D3DERR_INVALIDCALL;
+      const offW = off >>> 2, cnt = Math.min(bytes >>> 2, Math.max(0, n.words.length - offW));
       let ch = false;
-      for (let i = 0; i < bytes >>> 2 && (off >>> 2) + i < n.words.length; i++) { const x = mem.read32(src + 4 * i), k = (off >>> 2) + i; if (n.words[k] !== x) { n.words[k] = x; ch = true; } }
-      this.wrote(n, ch);
+      for (let i = 0; i < cnt; i++) { const x = mem.read32(src + 4 * i), k = offW + i; if (n.words[k] !== x) { n.words[k] = x; ch = true; } }
+      this.wrote(n, ch, offW, cnt);
     }
 
     // ---- techniques and passes
@@ -332,7 +386,7 @@ export function defineEffects(X, vm, h) {
     // (with a state manager, the calls the JIT would queue go to JavaScript at once: +12 cleared, see runtime.js DEFER_OBJ)
     SetStateManager(c) { const m = c.arg(1); if (m && com.objectAt(m)) com.addRef(com.objectAt(m)); this.stateManager = m; mem.write32(c.arg(0) + 12, m ? 0 : this.handleBlock); if (m) vm.log('gfx', `d3dx effect: state manager set (guest object 0x${m.toString(16)})`); }
     GetStateManager(c) { if (c.arg(1)) mem.write32(c.arg(1), this.stateManager); }
-    BeginParameterBlock() { this.recording = new Set(); }
+    BeginParameterBlock() { this.recording = new Set(); if (this.handleBlock) mem.write32(this.handleBlock + FX_SHADOW_PTR, 0); }
     /**
      * A parameter block: per parameter recorded, its words (numbers) or object, and (ver) the version of its top-level
      * parameter when its words last equalled the block's — recorded, or applied since: any write changing a word of the
@@ -340,6 +394,7 @@ export function defineEffects(X, vm, h) {
      */
     EndParameterBlock() {
       if (!this.recording) return 0;
+      if (this.handleBlock && this.fxShadow) mem.write32(this.handleBlock + FX_SHADOW_PTR, this.fxShadow);
       // (the handle: the address of an allocation of the block's own, as D3DX's — no two live blocks share one, and
       // DeleteParameterBlock gives it back. Handles drawn from a ring of 90 gave a long-lived block's handle to a
       // later block: an application recording some blocks again every frame — BFME2 does for the materials whose
@@ -391,10 +446,10 @@ export function defineEffects(X, vm, h) {
       mem.write32(this.handleBlock + FX_SLOTS + 4, this.restoreList(c, t, this.saved !== null)); // (for a queued End: runtime.js DEFER_END)
       return D3D_OK;
     }
-    BeginPass(c) { const ps = this.technique?.passes[c.arg(1)]; if (!ps) return D3DERR_INVALIDCALL; this.pass = ps; this.apply(c, ps, false); this.publishCommit(c, ps); if (globalThis.ORTHROS_FX_BURST && (vm.fxPasses = (vm.fxPasses ?? 0) + 1) === globalThis.ORTHROS_FX_BURST) vm.startApiBurst(c.thread, 3000); }
-    CommitChanges(c) { if (this.pass) this.apply(c, this.pass, true); }
-    EndPass() { this.pass = null; }
-    End(c) { if (this.saved) this.restore(c, this.saved); this.saved = null; this.pass = null; mem.write32(this.handleBlock + FX_SLOTS + 4, 0); }
+    BeginPass(c) { const ps = this.technique?.passes[c.arg(1)]; if (!ps) return D3DERR_INVALIDCALL; this.rearmShadow(); this.pass = ps; this.apply(c, ps, false); this.publishCommit(c, ps); if (globalThis.ORTHROS_FX_BURST && (vm.fxPasses = (vm.fxPasses ?? 0) + 1) === globalThis.ORTHROS_FX_BURST) vm.startApiBurst(c.thread, 3000); }
+    CommitChanges(c) { this.rearmShadow(); if (this.pass) this.apply(c, this.pass, true); }
+    EndPass() { this.pass = null; if (this.comObject?.ptr) mem.write32(this.comObject.ptr + COMMIT_LIST, 0); }
+    End(c) { this.rearmShadow(); if (this.saved) this.restore(c, this.saved); this.saved = null; this.pass = null; mem.write32(this.handleBlock + FX_SLOTS + 4, 0); if (this.comObject?.ptr) mem.write32(this.comObject.ptr + COMMIT_LIST, 0); }
     destroy() {
       for (const p of this.allParams()) if (p.obj?.ptr && isTextureType(p.type.type) && com.objectAt(p.obj.ptr)) com.release(com.objectAt(p.obj.ptr));
       for (const sh of this.shaders.values()) if (sh.ptr && com.objectAt(sh.ptr)) com.release(com.objectAt(sh.ptr));
@@ -403,7 +458,9 @@ export function defineEffects(X, vm, h) {
       // object's words pointing at them are cleared by Com.dispose, and the handle block no longer names it — FX_OWNER —
       // so a pointer kept after the Release, even with those words left in place, never reaches them on the fast path)
       const heap = this.proc.processHeap;
-      if (this.handleBlock) mem.write32(this.handleBlock + FX_OWNER, 0);
+      if (this.handleBlock) { mem.write32(this.handleBlock + FX_OWNER, 0); mem.write32(this.handleBlock + FX_SHADOW_PTR, 0); }
+      if (this.fxShadow) { mem.write32(this.fxShadow, 0); heap.free_(this.fxShadow); this.fxShadow = 0; }
+      if (this.valShadow) { heap.free_(this.valShadow); this.valShadow = 0; }
       for (const t of this.techniques) if (t.restoreList) { heap.free_(t.restoreList); t.restoreList = 0; t.restoreShadow = 0; }
       if (this.commitBlock) { heap.free_(this.commitBlock); this.commitBlock = 0; }
       if (this.noRestore) { heap.free_(this.noRestore); this.noRestore = 0; }
@@ -854,9 +911,9 @@ export function defineEffects(X, vm, h) {
               : (c, d) => { if (d === null || r >= 16 || d.samplers?.[r]?.get(idx) !== v0) this.call(c, M.SetSamplerState, 3, r, idx, v0); };
             touches = { samp: [r, idx] }; break;
           }
-          case 'fvf': f = (c) => this.call(c, M.SetFVF, 1, word()); break;
+          case 'fvf': f = (c) => this.call(c, M.SetFVF, 1, word()); touches = { fvf: true }; break;
           case 'npatch': f = (c) => this.call(c, M.SetNPatchMode, 1, word()); break;
-          case 'lightenable': f = (c) => this.call(c, M.LightEnable, 2, s.index, word()); break;
+          case 'lightenable': f = (c) => this.call(c, M.LightEnable, 2, s.index, word()); touches = { lightOn: s.index }; break;
           case 'vs': case 'ps': {
             const vsState = cls === 'vs', setId = vsState ? M.SetVertexShader : M.SetPixelShader, fixed = this.exprs.has(key) ? null : this.stateShader(ps, k);
             touches = fixed ? { shader: fixed } : { shaderState: k }; // (picked by an expression: one of its array's, see commitEntries)
@@ -870,9 +927,9 @@ export function defineEffects(X, vm, h) {
             };
             break;
           }
-          case 'texture': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; f = (c) => this.call(c, M.SetTexture, 2, s.index, tn?.obj?.ptr ?? 0); touches = { tex: s.index }; break; }
+          case 'texture': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; f = (c) => this.call(c, M.SetTexture, 2, s.index, tn?.obj?.ptr ?? 0); touches = { tex: s.index, node: tn }; break; }
           case 'sampler': { const ref = this.refs.get(key); const sn = ref ? this.lookup(ref, null) : null; if (sn) { f = (c) => this.bindSampler(c, sn, s.index); touches = { sampler: [sn, s.index] }; } break; }
-          case 'transform': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; f = (c) => { const src = tn ? tn.words : s.value; if (!src) return; const p = this.scratch(c, 2048); for (let i = 0; i < 16; i++) mem.write32(p + 4 * i, src[i] ?? (i % 5 === 0 ? 0x3f800000 : 0)); this.call(c, M.SetTransform, 2, idx + (idx === 256 || idx === 16 ? s.index : 0), p); }; break; }
+          case 'transform': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; const st = idx + (idx === 256 || idx === 16 ? s.index : 0); f = (c) => { const src = tn ? tn.words : s.value; if (!src) return; const p = this.scratch(c, 2048); for (let i = 0; i < 16; i++) mem.write32(p + 4 * i, src[i] ?? (i % 5 === 0 ? 0x3f800000 : 0)); this.call(c, M.SetTransform, 2, st, p); }; touches = { xform: st }; break; }
           case 'const': {
             const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null;
             const vs = idx.startsWith('vs'), set = idx.includes('b') ? RSET.BOOL : idx.includes('i') ? RSET.INT4 : RSET.FLOAT4;
@@ -940,13 +997,19 @@ export function defineEffects(X, vm, h) {
      * expression, an effect without a device shadow).
      */
     commitEntries(ps) {
-      if (ps.commitEntries !== undefined) return ps.commitEntries;
+      if (ps.commitInfo !== undefined) return ps.commitInfo;
       const out = new Set();
+      const texMap = new Map(); // reg -> paramNode | null (deterministic texture bindings for exact REFS_SET/SHADOW_TEX)
+      let texDynamic = false;
       const rs = (i) => { if (i >= 0 && i < 256) out.add(SHADOW_RS + i); };
       const tss = (st, t) => { if (st >= 0 && st < 8 && t >= 0 && t < 40) out.add(SHADOW_TSS + 40 * st + t); };
       const samp = (r, t) => { if (r >= 0 && r < 16 && t >= 0 && t < 16) out.add(SHADOW_SAMP + 16 * r + t); };
-      const tex = (st) => { if (st >= 0 && st < 16) out.add(SHADOW_TEX + st); }; // (a texture bound: runtime.js DEFER_F_TEX)
-      const sampler = (n, reg) => { for (const o of this.samplerOpsOf(n)) if (o.tex === undefined) samp(reg, o.type); else tex(reg); };
+      const tex = (st, node, dyn) => {
+        if (st >= 0 && st < 16) out.add(SHADOW_TEX + st);
+        if (dyn || st < 0 || st >= 16 || texMap.has(st)) texDynamic = true;
+        else texMap.set(st, node ?? null);
+      };
+      const sampler = (n, reg, dyn) => { for (const o of this.samplerOpsOf(n)) if (o.tex === undefined) samp(reg, o.type); else tex(reg, o.tex, dyn); };
       let any = false;
       for (const o of this.opsOf(ps)) {
         if (!o.dyn) continue;
@@ -956,12 +1019,15 @@ export function defineEffects(X, vm, h) {
         if (t.rs !== undefined) rs(t.rs);
         else if (t.tss) tss(t.tss[0], t.tss[1]);
         else if (t.samp) samp(t.samp[0], t.samp[1]);
-        else if (t.sampler) sampler(t.sampler[0], t.sampler[1]);
-        else if (t.tex !== undefined) tex(t.tex);
-        else if (t.shader) for (const x of t.shader.samplers ?? []) sampler(x.n, x.reg);
-        else if (t.shaderState !== undefined) { for (const sh of this.stateShaderCandidates(ps, t.shaderState)) for (const x of sh.samplers ?? []) sampler(x.n, x.reg); }
+        else if (t.fvf) out.add(SHADOW_FVF);
+        else if (t.lightOn !== undefined) { if (t.lightOn >= 0 && t.lightOn < SHADOW_LIGHTS) out.add(SHADOW_LIGHTON + t.lightOn); }
+        else if (t.xform !== undefined) { const sl = xformSlot(t.xform); if (sl >= 0) for (let i = 0; i < XFORM_WORDS; i++) out.add(SHADOW_XFORM + sl * XFORM_WORDS + i); }
+        else if (t.sampler) sampler(t.sampler[0], t.sampler[1], false);
+        else if (t.tex !== undefined) tex(t.tex, t.node, false);
+        else if (t.shader) for (const x of t.shader.samplers ?? []) sampler(x.n, x.reg, false);
+        else if (t.shaderState !== undefined) { for (const sh of this.stateShaderCandidates(ps, t.shaderState)) for (const x of sh.samplers ?? []) sampler(x.n, x.reg, true); }
       }
-      return (ps.commitEntries = any ? null : Uint32Array.from(out));
+      return (ps.commitInfo = any ? null : { entries: Uint32Array.from(out), texDynamic, texList: texDynamic ? null : [...texMap.entries()] });
     }
     /** the commit list of the pass now begun, where the effect's guest object points at +20 (runtime.js COMMIT_LIST) */
     publishCommit(c, ps) {
@@ -971,12 +1037,39 @@ export function defineEffects(X, vm, h) {
       const shadow = dev?.shadow ?? 0;
       // (the block holds this pass's list already — the same pass begun again on the same device shadow: nothing to
       // write; only this function writes the block)
-      if (this.commitPublished === ps && this.commitShadow === shadow && !apiOpt.off) { mem.write32(self + COMMIT_LIST, list); return; }
-      this.commitPublished = ps; this.commitShadow = shadow;
-      const e = shadow ? this.commitEntries(ps) : null;
+      if (this.commitPublished === ps && this.commitShadow === shadow && this.commitFxShadow === this.fxShadow && !apiOpt.off) { mem.write32(self + COMMIT_LIST, list); return; }
+      this.commitPublished = ps; this.commitShadow = shadow; this.commitFxShadow = this.fxShadow;
+      const info = shadow ? this.commitEntries(ps) : null;
+      const e = info?.entries ?? null;
       mem.write32(list, shadow);
-      if (!e || e.length > COMMIT_LIST_WORDS - 2) mem.write32(list + 4, 0xffffffff);
-      else { mem.write32(list + 4, e.length); for (let i = 0; i < e.length; i++) mem.write32(list + 8 + 4 * i, e[i]); }
+      if (!e || e.length > (COMMIT_EXT_OFF >>> 2) - 2) {
+        mem.write32(list + 4, 0xffffffff);
+        mem.write32(list + COMMIT_EXT_OFF, 0);
+      } else {
+        mem.write32(list + 4, e.length);
+        for (let i = 0; i < e.length; i++) mem.write32(list + 8 + 4 * i, e[i]);
+        mem.write32(list + COMMIT_EXT_OFF, COMMIT_EXT_MAGIC);
+        let pairs = null;
+        if (!info.texDynamic && info.texList && info.texList.length <= 16) {
+          pairs = [];
+          for (const [reg, node] of info.texList) {
+            if (!node) { pairs.push([reg, 0]); continue; }
+            if (!this.fxShadow || node.kind !== 'param' || !node.obj || !isTextureType(node.type.type) || node.elements.length) { pairs = null; break; }
+            const h = this.handleOf(node), k = (h - this.handleBlock) >>> 2;
+            if (k >= FX_SHADOW_HANDLES) { pairs = null; break; }
+            pairs.push([reg, (this.fxShadow + 16 + 8 * k) >>> 0]);
+          }
+        }
+        if (pairs === null) {
+          mem.write32(list + COMMIT_EXT_OFF + 4, 0xffffffff);
+        } else {
+          mem.write32(list + COMMIT_EXT_OFF + 4, pairs.length);
+          for (let i = 0; i < pairs.length; i++) {
+            mem.write32(list + COMMIT_EXT_OFF + 8 + 8 * i, pairs[i][0]);
+            mem.write32(list + COMMIT_EXT_OFF + 12 + 8 * i, pairs[i][1]);
+          }
+        }
+      }
       mem.write32(self + COMMIT_LIST, list);
     }
     apply(c, ps, commit) {
