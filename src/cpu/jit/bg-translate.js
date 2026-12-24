@@ -80,10 +80,12 @@ function relocateVisits(list, h) {
   return { patch, visits: visits.length ? visits : undefined };
 }
 
-function translateBatch(items, over) {
-  const codes = [], names = [], out = [];
-  let hits = 0, emitMs = 0;
-  for (const it of items) {
+/** Translate `b`'s items (batch: { items, over, i: the next one, codes, names, out, hits, emitMs }), up to `n` of them now; true once all are. */
+function translateSome(b, n = Infinity) {
+  const { items, over, codes, names, out } = b;
+  let { hits, emitMs } = b;
+  for (const end = Math.min(items.length, b.i + n); b.i < end; b.i++) {
+    const it = items[b.i];
     const r = { eip: it.eip, fnIdx: it.fnIdx, fpc: it.fpc, k: -1 };
     out.push(r);
     if (covered.has(it.eip) && covered.get(it.eip) !== it.eip) { r.covered = true; continue; }
@@ -131,7 +133,8 @@ function translateBatch(items, over) {
       if (useCache) remember(it.eip, mode, found);
     } catch { /* undecodable: left to the emulator */ }
   }
-  return { codes, names, out, hits, emitMs };
+  b.hits = hits; b.emitMs = emitMs;
+  return b.i >= items.length;
 }
 
 /** A translation into the cache (see translateBatch); false when not kept. */
@@ -299,9 +302,12 @@ function compileHere(module, n) {
   for (let k = 0; k < n; k++) { try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (the trap after the prologue: compiled) */ } }
 }
 
-function batch(m, reply) {
+const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0 });
+/** A batch message answered: `b`: begun already (urgentFirst), else all of it here. */
+function batch(m, reply, b = newBatch(m)) {
   const t0 = lastBatchAt = performance.now();
-  const { codes, names, out, hits, emitMs } = translateBatch(m.items, m.over ?? null);
+  translateSome(b);
+  const { codes, names, out, hits, emitMs } = b;
   const t1 = performance.now();
   let module = null;
   if (codes.length) {
@@ -315,7 +321,7 @@ function batch(m, reply) {
   if (cache && cache.stats.added && t2 - (cache.flushedAt ?? 0) > 5000) { cache.flush(); cache.flushedAt = performance.now(); }
   armIdle();
   const packed = packBatch(out);
-  reply({ type: 'batch', id: m.id, module, packed, ms: t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null }, [packed.head.buffer, packed.words.buffer, packed.snap.buffer]);
+  reply({ type: 'batch', id: m.id, module, packed, ms: b.ms + t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null }, [packed.head.buffer, packed.words.buffer, packed.snap.buffer]);
 }
 
 /** A message from the emulator's worker; the answer (if any) goes through `reply(message, transfer)` (tests call this directly). */
@@ -338,4 +344,34 @@ export function handleMessage(m, reply) {
   if (m.type !== 'batch' || !mem) return;
   if (cacheReady) cacheReady.then(() => batch(m, reply)); else batch(m, reply);
 }
-if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) globalThis.onmessage = (e) => handleMessage(e.data, (r, transfer = []) => globalThis.postMessage(r, transfer));
+/** regions of a learned batch translated between two looks at what the game waits for */
+const PIECE = 4;
+/**
+ * The translator's message loop: a batch the game waits for (`urgent`: the cold tier's entries, interpreted meanwhile)
+ * goes before the learned ones queued before it, even one begun (translated PIECE regions at a time); every other
+ * message at once. `later(f)`: f called once the messages already arrived were delivered.
+ */
+export function urgentFirst(reply, later) {
+  const urgent = [], learned = [];
+  let armed = false;
+  const arm = () => { if (!armed && (urgent.length || learned.length)) { armed = true; later(step); } };
+  let begun = null; // (learned[0]'s)
+  const step = () => {
+    armed = false;
+    if (cacheReady) { cacheReady.then(arm); return; }
+    if (urgent.length) batch(urgent.shift(), reply);
+    else if (mem) {
+      const t0 = performance.now(), b = begun ??= newBatch(learned[0]), done = translateSome(b, PIECE);
+      b.ms += performance.now() - t0;
+      if (done) { begun = null; batch(learned.shift(), reply, b); }
+    }
+    arm();
+  };
+  return (m) => { if (m.type !== 'batch') { handleMessage(m, reply); return; } (m.urgent ? urgent : learned).push(m); arm(); };
+}
+if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) {
+  const ch = new MessageChannel(); let next = null;
+  ch.port1.onmessage = () => next();
+  const onMessage = urgentFirst((r, transfer = []) => globalThis.postMessage(r, transfer), (f) => { next = f; ch.port2.postMessage(0); });
+  globalThis.onmessage = (e) => onMessage(e.data);
+}

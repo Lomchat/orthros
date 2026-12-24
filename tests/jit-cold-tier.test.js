@@ -65,7 +65,7 @@ test('x87 code run by the cold tier gives the translated code\'s results; its en
   const sent = b.jit.flushCold();
   assert.equal(sent, b.jit.stats.coldEntries);
   for (const r of b.replies) b.jit.bgInstall(r);
-  assert.equal(b.jit.bg.installed, sent);
+  assert.equal(b.jit.bg.installed + b.jit.bg.covered, sent); // (a callee in its caller's region: covered)
   // a second run of the same code: the installed regions, no interpretation
   const steps = b.jit.stats.coldSteps;
   b.cpu.eip = CODE; b.cpu.esp = DATA + 0x8000; b.cpu.esi = DATA; b.cpu.edi = OUT; b.cpu.ebx = CW;
@@ -74,13 +74,23 @@ test('x87 code run by the cold tier gives the translated code\'s results; its en
   assert.equal(b.jit.stats.misses, 1);
 });
 
-test('a hot loop is translated on the spot once its entry has run COLD_LIMIT instructions', () => {
+test('a hot loop is translated on the spot once its entry has run COLD_LIMIT_ASKED instructions without an answer', () => {
   // mov ecx, 100000; L: add eax, ecx; dec ecx; jnz L; hlt
   const s = setup(hex('b9a0860100 01c8 49 75fb f4'));
   assert.equal(runAll(s), EXIT.HALT);
   assert.equal(s.cpu.eax >>> 0, (100000 * 100001 / 2) >>> 0);
   assert.ok(s.jit.stats.coldHot >= 1 && s.jit.stats.misses >= 1, JSON.stringify(s.jit.stats));
-  assert.ok(s.jit.stats.coldSteps < 5000, 'interpreted a bounded number of instructions');
+  assert.ok(s.jit.stats.coldSteps < 20000, 'interpreted a bounded number of instructions');
+});
+
+test('a hot loop whose translation comes in between two slices is not translated on the spot', () => {
+  const s = setup(hex('b9a0860100 01c8 49 75fb f4'));
+  let r, slices = 0;
+  do { r = s.jit.run({ maxInsns: 1e6 }); slices++; s.jit.coldDue(); for (const m of s.replies.splice(0)) s.jit.bgInstall(m); } while (r === EXIT.TIMESLICE);
+  assert.equal(r, EXIT.HALT);
+  assert.equal(s.cpu.eax >>> 0, (100000 * 100001 / 2) >>> 0);
+  assert.equal(s.jit.stats.misses, 0, 'nothing translated here'); assert.equal(s.jit.stats.coldEntries, 1, 'one entry asked for');
+  assert.ok(slices <= 3 && s.jit.stats.coldSteps < 3200, `${slices} slices, ${s.jit.stats.coldSteps} instructions interpreted`);
 });
 
 test('a store into a page holding translated code is not interpreted: the translation is dropped (SMC)', () => {

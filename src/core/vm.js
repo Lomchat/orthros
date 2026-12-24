@@ -321,6 +321,8 @@ export class Vm {
           // (a file read went to the network during this call: the host's event loop completes it, back to it soon)
           // (not for a read the data worker completes in shared memory — readsPolled: wakeBlocked sees it here)
           if (untilMs !== Infinity && this.readsInFlight > (this.readsPolled ?? 0) && t1 - tStart >= this.readSliceMs) return RUN_RUNNING;
+          // (code met before its translation, asked of the background translators: their answers come through the event loop too)
+          if (untilMs !== Infinity && this.jit?.coldDue() && t1 - tStart >= this.readSliceMs) return RUN_RUNNING;
           t0 = t1;
           continue;
         }

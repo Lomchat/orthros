@@ -146,8 +146,9 @@ const attachBg = (v) => {
   const channels = [];
   for (let i = 0; i < Number(opt('translators') ?? 1); i++) { // (--translators <n>: several, as the page has on a machine with threads to spare — translator-pool.js)
     const ch = new MessageChannel(); channels.push(ch);
-    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
-      workerData.port.on('message', (m) => handleMessage(m, (r, t = []) => workerData.port.postMessage(r, t)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage, urgentFirst } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
+      const reply = (r, t = []) => workerData.port.postMessage(r, t);
+      workerData.port.on('message', ${args.includes('--fifo')} ? (m) => handleMessage(m, reply) : urgentFirst(reply, setImmediate));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
     w.unref();
   }
   v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)));
@@ -315,6 +316,15 @@ const report = (why) => {
       const mod = vm.proc.moduleByAddr(eip), ph = scenario?.results.find((x) => t + performance.timeOrigin <= x.endMs)?.label ?? 'end';
       const b = by.get(ph) ?? [0, 0]; by.set(ph, b); b[0]++; if (!mod || !known.has(`${mod.name.toLowerCase()}:${eip - mod.base}`)) b[1]++;
     }
+    // (what the unknown ones are: after a call, or else; and how long the answers to the cold tier took)
+    const u8 = vm.mem.u8, kinds = {};
+    for (const [eip] of vm.jit.learned ?? []) {
+      const mod = vm.proc.moduleByAddr(eip); if (mod && known.has(`${mod.name.toLowerCase()}:${eip - mod.base}`)) continue;
+      const k = u8[eip - 5] === 0xe8 ? 'after call rel' : u8[eip - 6] === 0xff && u8[eip - 5] === 0x15 ? 'after call [imm]' : (u8[eip - 2] === 0xff && (u8[eip - 1] & 0x38) === 0x10) || (u8[eip - 3] === 0xff && (u8[eip - 2] & 0x38) === 0x10) ? 'after call reg/mem' : vm.jit.blockMap.has(eip) ? (vm.jit.byEntry.has(eip) ? 'a region entry' : 'a block of a region') : 'other';
+      kinds[k] = (kinds[k] ?? 0) + 1;
+    }
+    const lat = (vm.jit.bg.lat ?? []).sort((a, b) => a - b);
+    console.log(`[misses] not in the list: ${JSON.stringify(kinds)}; answers: ${lat.length}, ms p10 ${lat[Math.floor(lat.length * 0.1)]?.toFixed(1)} p50 ${lat[lat.length >> 1]?.toFixed(1)} p90 ${lat[Math.floor(lat.length * 0.9)]?.toFixed(1)}`);
     console.log(`[misses] ${[...by].map(([ph, [n, u]]) => `${ph} ${n} (${u} not in the learned list)`).join(', ')}`);
   }
   // (--bg: the background translator's work — the learned regions translated ahead, as the page's "regions:" line)

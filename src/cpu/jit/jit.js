@@ -25,6 +25,12 @@ const CONSOLIDATE_EVERY = 128;
  * (code that turns out hot); until then its translation is asked of the background worker.
  */
 const COLD_LIMIT = 1500;
+/**
+ * ... and until then while its translation is on its way (asked of a background worker, not answered): translating here
+ * costs milliseconds of the game thread (3 ms a region measured on a restored machine: the translator itself is cold in
+ * this worker), the answer usually comes sooner. Each COLD_LIMIT instructions the thread's slice ends: the answers come in.
+ */
+const COLD_LIMIT_ASKED = 16000;
 /** decodes the cold tier keeps (~0.4 KB each): code runs there until its translation comes, seldom again */
 const COLD_DECODES = 0x6000;
 const COLD_CONTINUE = -1, COLD_TRANSLATE = -2;
@@ -91,7 +97,8 @@ export class Jit {
     this.heat = null; this.visitSlots = new VisitSlots();
     const rh = globalThis.process?.env?.ORTHROS_JIT_RANDOM_HEAT;
     if (rh) { const k = Number(rh) | 0; const hot = (a) => ((Math.imul((a ^ k) >>> 0, 0x9e3779b1) >>> 29) & 3) !== 0; this.heat = { get: (a) => (hot(a) ? VISITED : 0), has: hot }; }
-    this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.cold = new Map(); this.coldDecodes = new Map(); this.coldRaw = null; this.coldQueue = [];
+    this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.coldLimitAsked = opts.coldLimitAsked ?? globalThis.ORTHROS_COLD_ASKED ?? COLD_LIMIT_ASKED; this.coldFrom = new Map(); // (coldFrom: addresses in an entry's region, where its interpretation went on from -> the entry)
+    this.cold = new Map(); this.coldDecodes = new Map(); this.coldRaw = null; this.coldQueue = [];
     this.table = new WebAssembly.Table({ initial: 4096, element: 'anyfunc' });
     this.shared = typeof SharedArrayBuffer !== 'undefined' && mem.memory.buffer instanceof SharedArrayBuffer; // (see bg-translate.js)
     const rtModule = new WebAssembly.Module(buildRuntime({ profile: !!opts.profile, shared: this.shared, countChains: opts.countChains, tailCalls: supportsReturnCall() }));
@@ -622,7 +629,7 @@ export class Jit {
    * equal the ones translated.
    */
   attachBackground(port, cache = null) {
-    this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), nextId: 1, inflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
+    this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
     port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
     if (this.heat instanceof RangeHeat) port.postMessage({ type: 'heat', pairs: this.heat.pairs() }); // (the heat known so far)
@@ -638,9 +645,10 @@ export class Jit {
   }
   /**
    * Ask the background worker for regions [eip, x87 mode (null: generic)] not translated yet; table indexes are
-   * reserved now (an answer that is not installed leaves its index unused). Returns how many were sent.
+   * reserved now (an answer that is not installed leaves its index unused). `urgent`: the game runs them now (cold
+   * tier): before the learned ones waiting there. Returns how many were sent.
    */
-  bgPrewarm(list) {
+  bgPrewarm(list, urgent = false) {
     const bg = this.bg; if (!bg) return 0;
     const items = [];
     for (const [eip0, fpc] of list) {
@@ -650,19 +658,20 @@ export class Jit {
       if (this.libKernel(eip)) continue; // (a library kernel's entry)
       let mode = this.opts.fpuSpecialize === false || this.genericFpu.has(eip) ? null : this.learnedMode(fpc);
       if (mode !== null && mode !== undefined && this.genericTop.has(eip)) mode &= 0xf00;
+      bg.asked.add(eip);
       items.push({ eip, fpc: mode === null ? null : fpc, mode, fnIdx: this.reserveFn() }); // (fpc: as learned, for the reports below)
     }
     if (!items.length) return 0;
-    if (bg.shards === 1) this.bgSend(items, 0);
-    else for (let s = 0; s < bg.shards; s++) { const l = items.filter((it) => shardOf(it.eip, bg.shards) === s); if (l.length) this.bgSend(l, s); }
+    if (bg.shards === 1) this.bgSend(items, 0, urgent);
+    else for (let s = 0; s < bg.shards; s++) { const l = items.filter((it) => shardOf(it.eip, bg.shards) === s); if (l.length) this.bgSend(l, s, urgent); }
     return items.length;
   }
   /** A batch to translator `shard`. */
-  bgSend(items, shard) {
+  bgSend(items, shard, urgent) {
     const bg = this.bg, id = bg.nextId++;
-    bg.inflight.set(id, shard); bg.load[shard]++; bg.sent += items.length;
+    bg.inflight.set(id, urgent ? shard | 0x100 : shard); bg.load[shard]++; if (urgent) { bg.urgent++; (bg.sentAt ??= new Map()).set(id, performance.now()); } bg.sent += items.length;
     (bg.epochOf ??= new Map()).set(id, this.abEpoch ?? 0); // (translated under the options of now: see switchOpts)
-    bg.port.postMessage({ type: 'batch', id, items, over: this.abOpts }, shard); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
+    bg.port.postMessage({ type: 'batch', id, items, urgent, over: this.abOpts }, shard); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
   }
   /** The cache's statistics of translator `shard`: bg.cache is their sum (one translator: its own). */
   bgCacheStats(st, shard = 0) {
@@ -681,7 +690,8 @@ export class Jit {
   bgInstallNow(m) {
     const bg = this.bg; if (!bg || !bg.inflight.has(m.id)) return;
     if (m.packed) m.items = unpackBatch(m.packed);
-    const shard = bg.inflight.get(m.id); bg.inflight.delete(m.id); bg.load[shard]--;
+    for (const it of m.items) bg.asked.delete(it.eip);
+    const flight = bg.inflight.get(m.id), shard = flight & 0xff; bg.inflight.delete(m.id); bg.load[shard]--; if (flight & 0x100) { bg.urgent--; (bg.lat ??= []).push(performance.now() - bg.sentAt.get(m.id)); }
     bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) this.bgCacheStats(m.cache, shard);
     const epoch = bg.epochOf?.get(m.id) ?? 0; bg.epochOf?.delete(m.id);
     // (a batch not installed as a whole: none of its regions covers its blocks for the worker any more)
@@ -980,7 +990,11 @@ export class Jit {
   runColdNow(eip) {
     const cpu = this.cpu, m = this.mem, interp = this.interp, b4 = cpu.b4, cold = this.cold;
     interp.cpu = cpu; // (before coldSafe: its operand addresses are this thread's — not the last one the interpreter ran)
-    let n = cold.get(eip);
+    let n = cold.get(eip), entry = eip;
+    if (n === undefined) { // (going on from where an entry's interpretation stopped: still that entry, not one more to ask for)
+      const from = this.coldFrom.get(eip);
+      if (from !== undefined && !this.blockMap.has(from)) { entry = from; n = cold.get(from) ?? 0; } // (translated since, and this is not in its region: an entry of its own)
+    }
     if (n === undefined) {
       if (this.coldSafe(eip) === null) return COLD_TRANSLATE; // (nothing to ask of the background worker: translated here)
       if (cold.size >= 0x40000) cold.clear();
@@ -989,8 +1003,12 @@ export class Jit {
       this.coldQueue.push([eip, fpc]);
       this.noteMiss(eip, fpc, performance.now());
       this.stats.coldEntries = (this.stats.coldEntries ?? 0) + 1;
-    } else if (n >= this.coldLimit) { cold.delete(eip); this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
+    }
     const budget = m.i32[b4 + ST.ICOUNT / 4], stopAt = m.u32[b4 + ST.STOP_AT / 4];
+    // (on its way; not in a call from the emulator, which runs to its end without the event loop: no answer comes in)
+    const asked = stopAt === 0xffffffff && (this.bg.asked.has(entry) || (this.coldQueue.length > 0 && this.coldQueue.some((q) => q[0] === entry)));
+    if (n >= (asked ? this.coldLimitAsked : this.coldLimit)) { cold.delete(entry); this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
+    const lim = n < this.coldLimit ? this.coldLimit : n + this.coldLimit; // (this time)
     let k = 0, s = EXIT.NONE, d = null; // (d: the decode of the instruction just run)
     for (;;) {
       const a = cpu.eip >>> 0;
@@ -1001,18 +1019,25 @@ export class Jit {
       cpu.exit = EXIT.NONE;
       s = interp.stepDecoded(insn); k++;
       if (s !== EXIT.NONE) break;
-      if (k >= budget || n + k >= this.coldLimit) break;
+      if (k >= budget) break;
       // (after a transfer: translated code, a thunk or the stop address end the interpretation; a fall-through into a
       // translated block goes on interpreting, as exact)
       const e = cpu.eip >>> 0;
-      if (e !== insn.next && (e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e))) break;
+      if (e !== insn.next && (n + k >= lim || insn.op === OP.CALL || insn.op === OP.RET || e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e))) break;
     }
-    cold.set(eip, n + k);
+    cold.set(entry, n + k);
+    if (s === EXIT.NONE && d !== null) {
+      if (this.coldFrom.size >= 0x10000) this.coldFrom.clear();
+      // (where a call comes back to is in the caller's region; the callee is an entry, asked for now — not once the
+      // caller's translation runs and meets it)
+      if (d.insn.op === OP.CALL) this.coldFrom.set(d.insn.next, entry);
+      else if (k >= budget || n + k >= lim) { const e = cpu.eip >>> 0; if (d.insn.op !== OP.RET && !cold.has(e)) this.coldFrom.set(e, entry); }
+    }
     m.i32[b4 + ST.ICOUNT / 4] = budget - k;
     this.stats.coldSteps = (this.stats.coldSteps ?? 0) + k;
     if (s !== EXIT.NONE) { this.lastFault = interp.lastFault; return s; }
     if (k === 0) return COLD_TRANSLATE; // (the first instruction is not for the cold tier)
-    if (k >= budget) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
+    if (k >= budget || (asked && n + k >= lim)) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
     return COLD_CONTINUE;
   }
   /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null. */
@@ -1052,13 +1077,15 @@ export class Jit {
     if (d.push) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return false; }
     return true;
   }
+  /** Between two slices: the cold tier's entries sent; true while answers to them are due (the event loop is to run soon). */
+  coldDue() { if (this.bg === null) return false; if (this.coldQueue.length > 0) this.flushCold(); return this.bg.urgent > 0; }
   /** The cold tier's entries since the last call to the background worker (the worker calls this between slices). */
   flushCold() {
     const q = this.coldQueue;
     if (!q.length || !this.bg) return 0;
     this.coldQueue = [];
     let sent = 0;
-    for (let i = 0; i < q.length; i += 48) sent += this.bgPrewarm(q.slice(i, i + 48));
+    for (let i = 0; i < q.length; i += 48) sent += this.bgPrewarm(q.slice(i, i + 48), true);
     this.stats.coldRequests = (this.stats.coldRequests ?? 0) + sent;
     return sent;
   }
