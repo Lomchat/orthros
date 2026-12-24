@@ -240,6 +240,39 @@ mounting them.
   2026-10-23: RotWK 2.02 +21 MiB of pieces for its own files (from 2.01) and +159 MiB for BFME II 1.06's (from 1.09),
   BFME II 1.09 +79 MiB (from 1.06), BFME 1.08 +225 MiB (from 1.03 and the original release).
 
+### The translator follows the game (2026-12-25)
+
+After a restored machine (docs/snapshot.md: its translated code is not kept) the background translator began again at
+the head of the learned list — what the game's start needed, behind it by then — while the game thread translated what
+it met itself. Measured from machines kept at the start of a map's load (startbench `--snap`, `--miss-report`): the
+entries met were 7 000 / 14 000 / 40 000 places (p10 / p50 / p90, RotWK) ahead of the translator. Now:
+
+- **`src/cpu/jit/region-feed.js`** (`RegionFeed`): the entries met before their translation (`Jit.missed`) say where in
+  the learned order the game is; the next batches come from there on, then from the order's start. Offline, on the
+  recorded demand of three games: −35 to −45 % misses at the same translator speed; neighbours in address instead of
+  in time were worse.
+- **`src/cpu/jit/translator-pool.js`** (`TranslatorPool`): three translators from 12 hardware threads on, two from 6,
+  else one (`?dbg=ORTHROS_TRANSLATORS=n`). An address always belongs to the same one (its covered blocks, its OPFS cache
+  file `<manifest>~<n>.bin`, the first keeps the former name; the 256 MB bound is shared).
+- **The cold tier** (`Jit.runColdNow`): a callee met is asked for at once (it was once its caller's translation had come
+  back and run); the address after a call belongs to the caller's entry (it was an entry of its own: 60 % of what was asked,
+  mostly thrown away as covered); code whose translation is on its way goes on being interpreted up to 16 000
+  instructions (`COLD_LIMIT_ASKED`; 1 500 before a translation on the game thread, ~3 ms each on a restored machine),
+  its slice ended every 1 500 so that the answer comes in; the VM returns to the event loop after 2 ms while answers are
+  due (`Jit.coldDue`, as for file reads); a batch of the cold tier passes the learned ones, even one begun
+  (`urgentFirst` in bg-translate.js). Median answer: 37 → 16 ms.
+
+Game thread, translation + interpretation (startbench `--cold`, real clock, arms at once, server load 35-60):
+
+| from a kept machine | before | feed | 3 translators | both | + cold tier |
+|---|---|---|---|---|---|
+| RotWK, map load + loading screen | 8.8 s | 7.2 s | 6.2 s | 4.6 s | **2.6 s** |
+| AotR, the same | 13.0 s | 10.3 s | 7.8 s | 6.5 s | **2.6 s** |
+| BFME1, map load | 7.8 s | | | | **2.3 s** |
+
+BFME1's whole load 24.7 → 19.6 s, AotR's load and loading screen 46.4 → 25.0 s (single runs). What it does not change:
+play, once the learned regions are in. `--feed-in-order` and `--translators 1` are the former behaviour in startbench.
+
 ### Why RotWK 2.02 and BFME II waited for data in the bench suite of 2026-10-23 (measured the same day)
 
 The live baseline's first launches (`--suite all`, fresh browser) waited 1.5 / 4.3 / 1.7 s for game data in RotWK's
