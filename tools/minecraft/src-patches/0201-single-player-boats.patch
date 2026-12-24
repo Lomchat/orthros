@@ -1,0 +1,3042 @@
+diff --git a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+index ed52180..c9e96ff 100644
+--- a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
++++ b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+@@ -12,10 +12,30 @@ index 1385194a652ac379bc1081be8a20447e02aaebd8..deecc6b93944880a2c53392318d5d6b6
+  
+  export type { SimulationGoal, Controller, OnGoalReachFunction }from "./simulators";
+ diff --git a/src/physics/engines/boatPhysics.ts b/src/physics/engines/boatPhysics.ts
+-index 587dd23e74e4408db7464a9f1d99b39e1343969f..c65ed32a0c4805f58a3cd8144b9f9563b2f1ceb5 100644
++index 587dd23e74e4408db7464a9f1d99b39e1343969f..d824a3829888c0296b9e6e0264aedc90d7896df8 100644
+ --- a/src/physics/engines/boatPhysics.ts
+ +++ b/src/physics/engines/boatPhysics.ts
+-@@ -45,6 +45,25 @@ export class BoatPhysics extends EntityPhysics {
++@@ -6,7 +6,7 @@ import { EPhysicsCtx } from "../settings/entityPhysicsCtx";
++ import { BoatPhysicsSettings, resolveBoatSettings } from "../settings/boatSettings";
++ import { BoatState, BoatStatus } from "../states/boatState";
++ import { IEntityState } from "../states";
++-import { EntityPhysics } from "./entityPhysics";
+++import { drivenVehicleColliders, EntityPhysics } from "./entityPhysics";
++ 
++ type PhysicsWorld = {
++   getBlock(pos: Vec3): Block | null | undefined;
++@@ -20,6 +20,10 @@ export class BoatPhysics extends EntityPhysics {
++     this.boatSettings = resolveBoatSettings(mcData);
++   }
++ 
+++  protected vehicleColliders(queryBB: AABB, world: any): AABB[] {
+++    return drivenVehicleColliders(queryBB, world);
+++  }
+++
++   simulate(simCtx: EPhysicsCtx, world: PhysicsWorld): IEntityState {
++     if (!(simCtx.state instanceof BoatState)) {
++       return super.simulate(simCtx, world);
++@@ -45,6 +49,25 @@ export class BoatPhysics extends EntityPhysics {
+      return state;
+    }
+  
+@@ -41,7 +61,7 @@ index 587dd23e74e4408db7464a9f1d99b39e1343969f..c65ed32a0c4805f58a3cd8144b9f9563
+    private getBoatBB(simCtx: EPhysicsCtx, state: BoatState): AABB {
+      return this.getEntityBB(simCtx, state.pos);
+    }
+-@@ -238,13 +257,13 @@ export class BoatPhysics extends EntityPhysics {
++@@ -238,13 +261,13 @@ export class BoatPhysics extends EntityPhysics {
+              if (block.name === "lily_pad") continue;
+              const shapes = block.shapes;
+              if (!shapes?.length) continue;
+@@ -62,6 +82,68 @@ index 587dd23e74e4408db7464a9f1d99b39e1343969f..c65ed32a0c4805f58a3cd8144b9f9563
+              }
+            }
+          }
++@@ -254,15 +277,24 @@ export class BoatPhysics extends EntityPhysics {
++     return count > 0 ? frictionSum / count : 0;
++   }
++ 
+++  /** (Orthros) before 1.13 water that flows is another block, its level in its metadata as the still one's */
+++  private isPlainWater(block: Block): boolean {
+++    return block.type === this.waterId || block.name === "flowing_water";
+++  }
+++
+++  private levelOf(block: Block): number {
+++    return Number(block.getProperties().level ?? block.metadata ?? 0);
+++  }
+++
++   private isWaterBlock(block: Block | null | undefined): block is Block {
++     if (!block) return false;
++-    return block.type === this.waterId || this.waterLike.has(block.type) || !!block.getProperties().waterlogged;
+++    return this.isPlainWater(block) || this.waterLike.has(block.type) || !!block.getProperties().waterlogged;
++   }
++ 
++   private isSameFluid(block: Block, other: Block | null | undefined): boolean {
++     if (!other) return false;
++-    if (block.type === this.waterId) {
++-      return other.type === this.waterId || !!other.getProperties().waterlogged || this.waterLike.has(other.type);
+++    if (this.isPlainWater(block)) {
+++      return this.isPlainWater(other) || !!other.getProperties().waterlogged || this.waterLike.has(other.type);
++     }
++     if (block.getProperties().waterlogged) {
++       return this.isWaterBlock(other);
++@@ -276,8 +308,8 @@ export class BoatPhysics extends EntityPhysics {
++   private isSourceWater(block: Block): boolean {
++     if (block.getProperties().waterlogged) return true;
++     if (this.waterLike.has(block.type)) return true;
++-    if (block.type !== this.waterId) return false;
++-    return Number(block.getProperties().level) === 0;
+++    if (!this.isPlainWater(block)) return false;
+++    return this.levelOf(block) === 0;
++   }
++ 
++   private getFluidHeight(block: Block, world: PhysicsWorld, pos: Vec3): number {
++@@ -285,7 +317,11 @@ export class BoatPhysics extends EntityPhysics {
++     if (this.isSameFluid(block, above)) {
++       return 1;
++     }
++-    if (block.getProperties().waterlogged || this.waterLike.has(block.type) || block.type === this.waterId) {
+++    if (this.isPlainWater(block)) {
+++      const level = this.levelOf(block);
+++      return (level >= 8 ? 8 : 8 - level) / 9;
+++    }
+++    if (block.getProperties().waterlogged || this.waterLike.has(block.type)) {
++       return 1 - this.getLiquidHeightPcent(block);
++     }
++     return 0;
++@@ -313,7 +349,8 @@ export class BoatPhysics extends EntityPhysics {
++       const useCollisionGuard = this.supportFeature("boatWaterEntryCollisionGuard");
++       const targetPos = { x: state.pos.x, y: targetY, z: state.pos.z };
++       const targetBB = this.getEntityBB(simCtx, targetPos);
++-      const hasSolidCollision = this.getSurroundingBBs(targetBB, world).some((solidBB) =>
+++      // (Level.noCollision: neither blocks nor what a boat cannot go through)
+++      const hasSolidCollision = [...this.vehicleColliders(targetBB, world), ...this.getSurroundingBBs(targetBB, world)].some((solidBB) =>
++         this.hasSolidCollision(targetBB, solidBB),
++       );
++       const canReposition = !useCollisionGuard || !hasSolidCollision;
+ diff --git a/src/physics/engines/botcraft.ts b/src/physics/engines/botcraft.ts
+ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..b9c5935538713b70cdbc69a907a4707e67cd299e 100644
+ --- a/src/physics/engines/botcraft.ts
+@@ -1657,10 +1739,54 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..b9c5935538713b70cdbc69a907a4707e
+              if (aabb.collides(bb1)) {
+                const distance = aabb.getCenter().distanceTo(bb1.getCenter());
+ diff --git a/src/physics/engines/entityPhysics.ts b/src/physics/engines/entityPhysics.ts
+-index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4bdf511474 100644
++index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..1bca06c9ed886d0e14ce4bcb3d1492c211dd4fc5 100644
+ --- a/src/physics/engines/entityPhysics.ts
+ +++ b/src/physics/engines/entityPhysics.ts
+-@@ -65,6 +65,9 @@ export class EntityPhysics implements IPhysics {
++@@ -21,6 +21,43 @@ import { PlayerState } from "../states";
++ type CheapEffectNames = keyof ReturnType<typeof getStatusEffectNamesForVersion>;
++ type CheapEnchantmentNames = keyof ReturnType<typeof getEnchantmentNamesForVersion>;
++ 
+++/** (Orthros) VoxelShape.collide's tolerance: boxes less than this into each other touch */
+++const TOUCHING = 1e-7;
+++
+++/**
+++ * (Orthros) An entity's box in a vehicle's way. Its sides lie anywhere, not on a block's sixteenths: what comes to it stops
+++ * a rounding short of or past them, and still touches it as VoxelShape.collideX has it.
+++ */
+++class EntityBox extends AABB {
+++  private stops(by: AABB, axis: "X" | "Y" | "Z", offset: number): number {
+++    for (const other of ["X", "Y", "Z"] as const) {
+++      if (other !== axis && !(this[`min${other}`] < by[`max${other}`] - TOUCHING && this[`max${other}`] > by[`min${other}`] + TOUCHING)) return offset;
+++    }
+++    if (Math.abs(offset) < TOUCHING) return 0;
+++    const gap = offset > 0 ? this[`min${axis}`] - by[`max${axis}`] : this[`max${axis}`] - by[`min${axis}`];
+++    if (offset > 0) return gap >= -TOUCHING ? Math.min(offset, gap) : offset;
+++    return gap <= TOUCHING ? Math.max(offset, gap) : offset;
+++  }
+++
+++  computeOffsetX(by: AABB, offset: number): number {
+++    return this.stops(by, "X", offset);
+++  }
+++
+++  computeOffsetY(by: AABB, offset: number): number {
+++    return this.stops(by, "Y", offset);
+++  }
+++
+++  computeOffsetZ(by: AABB, offset: number): number {
+++    return this.stops(by, "Z", offset);
+++  }
+++}
+++
+++/** (Orthros) The entities in the way of the vehicle the player drives, as mineflayer's physics world tells them (the client's entityCollisions.ts) */
+++export function drivenVehicleColliders(queryBB: AABB, world: any): AABB[] {
+++  const boxes: Array<Pick<AABB, "minX" | "minY" | "minZ" | "maxX" | "maxY" | "maxZ">> | undefined = world.getVehicleCollisions?.(queryBB);
+++  return boxes?.map((b) => new EntityBox(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ)) ?? [];
+++}
+++
++ /**
++  * Looking at this code, it's too specified towards players.
++  *
++@@ -65,6 +102,9 @@ export class EntityPhysics implements IPhysics {
+      // 1.13+
+      if (blocksByName.blue_ice) this.blockSlipperiness[blocksByName.blue_ice.id] = 0.989;
+  
+@@ -1670,7 +1796,7 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4b
+      this.soulsandId = blocksByName.soul_sand.id;
+      this.honeyblockId = blocksByName.honey_block ? blocksByName.honey_block.id : -1; // 1.15+
+      this.webId = blocksByName.cobweb ? blocksByName.cobweb.id : blocksByName.web.id;
+-@@ -117,7 +120,7 @@ export class EntityPhysics implements IPhysics {
++@@ -117,7 +157,7 @@ export class EntityPhysics implements IPhysics {
+    }
+  
+    getUnderlyingBlockBBs(queryBB: AABB, world: any /*prismarine-world*/): AABB[] {
+@@ -1679,7 +1805,7 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4b
+      const cursor = new Vec3(0, Math.floor(queryBB.minY) - 0.251, 0);
+      for (cursor.z = Math.floor(queryBB.minZ); cursor.z <= Math.floor(queryBB.maxZ); cursor.z++) {
+        for (cursor.x = Math.floor(queryBB.minX); cursor.x <= Math.floor(queryBB.maxX); cursor.x++) {
+-@@ -136,7 +139,7 @@ export class EntityPhysics implements IPhysics {
++@@ -136,7 +176,7 @@ export class EntityPhysics implements IPhysics {
+    }
+  
+    getSurroundingBBs(queryBB: AABB, world: any /*prismarine-world*/): AABB[] {
+@@ -1688,7 +1814,23 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4b
+      const cursor = new Vec3(0, 0, 0);
+      for (cursor.y = Math.floor(queryBB.minY) - 1; cursor.y <= Math.floor(queryBB.maxY); cursor.y++) {
+        for (cursor.z = Math.floor(queryBB.minZ); cursor.z <= Math.floor(queryBB.maxZ); cursor.z++) {
+-@@ -168,6 +171,14 @@ export class EntityPhysics implements IPhysics {
++@@ -156,6 +196,15 @@ export class EntityPhysics implements IPhysics {
++     return surroundingBBs;
++   }
++ 
+++  /**
+++   * (Orthros) Level.getEntityCollisions for the vehicle the player drives: the boxes of the entities it cannot go through
+++   * (drivenVehicleColliders, asked by BoatPhysics and HorsePhysics). None here: this class also moves each item, orb, lit TNT
+++   * and falling block around the player, in the same world, every tick.
+++   */
+++  protected vehicleColliders(queryBB: AABB, world: any): AABB[] {
+++    return [];
+++  }
+++
++   adjustPositionHeight(entity: EPhysicsCtx, pos: Vec3, world: any /*prismarine-world*/) {
++     const playerBB = this.getEntityBB(entity, pos);
++     const queryBB = playerBB.clone().extend(0, -1, 0);
++@@ -168,6 +217,14 @@ export class EntityPhysics implements IPhysics {
+      pos.y += dy;
+    }
+  
+@@ -1703,7 +1845,25 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4b
+    moveEntity(entity: EPhysicsCtx, dx: number, dy: number, dz: number, world: any /*prismarine-world*/) {
+      if (!this.shouldMoveEntity(entity)) {
+        entity.velocity.set(0, 0, 0);
+-@@ -356,12 +367,17 @@ export class EntityPhysics implements IPhysics {
++@@ -224,7 +281,7 @@ export class EntityPhysics implements IPhysics {
++ 
++     let playerBB = this.getEntityBB(entity, pos);
++     const queryBB = playerBB.clone().extend(dx, dy, dz);
++-    const surroundingBBs = this.getSurroundingBBs(queryBB, world);
+++    const surroundingBBs = [...this.vehicleColliders(queryBB, world), ...this.getSurroundingBBs(queryBB, world)];
++     const oldBB = playerBB.clone();
++ 
++     for (const blockBB of surroundingBBs) {
++@@ -251,7 +308,7 @@ export class EntityPhysics implements IPhysics {
++ 
++       dy = entity.stepHeight;
++       const queryBB = oldBB.clone().extend(oldVelX, dy, oldVelZ);
++-      const surroundingBBs = this.getSurroundingBBs(queryBB, world);
+++      const surroundingBBs = [...this.vehicleColliders(queryBB, world), ...this.getSurroundingBBs(queryBB, world)];
++ 
++       const BB1 = oldBB.clone();
++       const BB2 = oldBB.clone();
++@@ -356,12 +413,17 @@ export class EntityPhysics implements IPhysics {
+              else if (block.type === this.bubblecolumnId) {
+                const down = !block.metadata;
+                const aboveBlock = world.getBlock(cursor.offset(0, 1, 0));
+@@ -1727,7 +1887,7 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4b
+                }
+              }
+            }
+-@@ -461,7 +477,7 @@ export class EntityPhysics implements IPhysics {
++@@ -461,7 +523,7 @@ export class EntityPhysics implements IPhysics {
+    }
+  
+    getWaterInBB(bb: AABB, world: any /*prismarine-world*/) {
+@@ -1737,19 +1897,20 @@ index 0697a09ccf3e82467091b8fe2307a5eba0a6c20f..f7336cdcafbf570a92836c856f994a4b
+      for (cursor.y = Math.floor(bb.minY); cursor.y <= Math.floor(bb.maxY); cursor.y++) {
+        for (cursor.z = Math.floor(bb.minZ); cursor.z <= Math.floor(bb.maxZ); cursor.z++) {
+ diff --git a/src/physics/engines/horsePhysics.ts b/src/physics/engines/horsePhysics.ts
+-index 10672567f9c2bd7adeafeaddca4b350b91d53044..5d49f1fa92d176114a6dccb2bae917902db900af 100644
++index 10672567f9c2bd7adeafeaddca4b350b91d53044..708d21537fb6b8d71a99d4c9f68ec9a050311bf3 100644
+ --- a/src/physics/engines/horsePhysics.ts
+ +++ b/src/physics/engines/horsePhysics.ts
+-@@ -3,7 +3,7 @@ import md from "minecraft-data";
++@@ -3,28 +3,73 @@ import md from "minecraft-data";
+  import { Block } from "prismarine-block";
+  import { Vec3 } from "vec3";
+  import { EPhysicsCtx } from "../settings/entityPhysicsCtx";
+ -import { HorseState } from "../states/horseState";
+ +import { DASH_COOLDOWN_TICKS, HorseState } from "../states/horseState";
+  import { IEntityState } from "../states";
+- import { EntityPhysics } from "./entityPhysics";
++-import { EntityPhysics } from "./entityPhysics";
+++import { drivenVehicleColliders, EntityPhysics } from "./entityPhysics";
+  
+-@@ -11,20 +11,61 @@ type PhysicsWorld = {
++ type PhysicsWorld = {
+    getBlock(pos: Vec3): Block | null | undefined;
+  };
+  
+@@ -1813,10 +1974,14 @@ index 10672567f9c2bd7adeafeaddca4b350b91d53044..5d49f1fa92d176114a6dccb2bae91790
+ +        .map((name) => mcData.blocksByName[name]?.id)
+ +        .filter((id): id is number => id != null),
+ +    );
+++  }
+++
+++  protected vehicleColliders(queryBB: AABB, world: any): AABB[] {
+++    return drivenVehicleColliders(queryBB, world);
+    }
+  
+    simulate(simCtx: EPhysicsCtx, world: PhysicsWorld): IEntityState {
+-@@ -39,29 +80,408 @@ export class HorsePhysics extends EntityPhysics {
++@@ -39,29 +84,408 @@ export class HorsePhysics extends EntityPhysics {
+      }
+  
+      state.worldReady = true;
+@@ -2238,7 +2403,7 @@ index 10672567f9c2bd7adeafeaddca4b350b91d53044..5d49f1fa92d176114a6dccb2bae91790
+    private getHorseBB(simCtx: EPhysicsCtx, state: HorseState): AABB {
+      return this.getEntityBB(simCtx, state.pos);
+    }
+-@@ -75,23 +495,17 @@ export class HorsePhysics extends EntityPhysics {
++@@ -75,23 +499,17 @@ export class HorsePhysics extends EntityPhysics {
+      maxZ: number;
+    } {
+      const bb = this.getHorseBB(simCtx, state);
+@@ -2270,7 +2435,7 @@ index 10672567f9c2bd7adeafeaddca4b350b91d53044..5d49f1fa92d176114a6dccb2bae91790
+      };
+    }
+  
+-@@ -111,119 +525,75 @@ export class HorsePhysics extends EntityPhysics {
++@@ -111,119 +529,75 @@ export class HorsePhysics extends EntityPhysics {
+      return true;
+    }
+  
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index e941d4d..a40192d 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -14448,7 +14448,7 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..8accc956202004d8775a7772a509b040
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..facb3b42a79bd07aa1a6ca5af170c8bca8d74045 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..b70897d33b917fcdee90663709b6b1023d2324a3 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -4,6 +4,7 @@ exports.entity = exports.server = exports.defOf = void 0;
+@@ -14735,8 +14735,8 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..facb3b42a79bd07aa1a6ca5af170c8bc
+ +            if (e.vehicleKind) {
+ +                if (source?.type === 'mob' && serv.gameRule?.('mob_griefing') === false)
+ +                    continue;
+-+                // (Entity.getEyeY: 0.85 of its height, in floats as the share seen)
+-+                const to = e.position.offset(0, Math.fround(e.size.y * Math.fround(0.85)), 0).minus(pos);
+++                // (Entity.getEyeY: 0.85 of its height by default, in floats as the share seen)
+++                const to = e.position.offset(0, e.eyeHeight ?? Math.fround(e.size.y * Math.fround(0.85)), 0).minus(pos);
+ +                const length = to.norm();
+ +                if (length === 0)
+ +                    continue;
+@@ -14867,7 +14867,18 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..facb3b42a79bd07aa1a6ca5af170c8bc
+              }
+          }
+      };
+-@@ -229,16 +530,20 @@ const server = function (serv, options) {
++@@ -208,7 +509,9 @@ const server = function (serv, options) {
++     const face = (mob, dx, dz, force = false) => {
++         if (Math.abs(dx) < 1e-3 && Math.abs(dz) < 1e-3)
++             return;
++-        const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+++        let yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+++        if (mob.vehicle)
+++            yaw = serv.vehicles?.riderYaw(mob, yaw) ?? yaw;
++         const last = mob.sentYaw;
++         if (!force && last !== undefined && Math.abs(((yaw - last + 540) % 360) - 180) < 8)
++             return;
++@@ -229,16 +532,20 @@ const server = function (serv, options) {
+          mob._writeOthersNearby('entity_status', { entityId: mob.id, entityStatus: 3 });
+          const def = (0, exports.defOf)(mob.name);
+          const lootingless = killer?.type === 'player';
+@@ -14892,7 +14903,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..facb3b42a79bd07aa1a6ca5af170c8bc
+          }
+          serv.emit('mobDied', mob, killer);
+          mob.setTimeout(() => { if (serv.entities[mob.id])
+-@@ -339,7 +644,7 @@ const server = function (serv, options) {
++@@ -339,7 +646,7 @@ const server = function (serv, options) {
+                          mob.dead = true;
+                          mob.ai = undefined;
+                          mob.destroy();
+@@ -14901,7 +14912,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..facb3b42a79bd07aa1a6ca5af170c8bc
+                      }
+                  }
+                  else {
+-@@ -428,6 +733,9 @@ const server = function (serv, options) {
++@@ -428,6 +735,9 @@ const server = function (serv, options) {
+                  continue;
+              if (mob.stunUntil && now < mob.stunUntil)
+                  continue;
+@@ -14911,7 +14922,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..facb3b42a79bd07aa1a6ca5af170c8bc
+              try {
+                  tickMob(mob, now);
+              }
+-@@ -435,10 +743,21 @@ const server = function (serv, options) {
++@@ -435,10 +745,21 @@ const server = function (serv, options) {
+                  serv.warn?.('mob ai: ' + e.stack);
+              }
+          }
+@@ -15754,10 +15765,18 @@ index 9cffd1492928969734cf4cfe8dd2edef48581ffc..d499beb8e32c93db7a140cb181a17a2b
+          'onItemUse': (name: string, handler: (data: {
+              item: Item;
+ diff --git a/dist/lib/modules/placeBlock.js b/dist/lib/modules/placeBlock.js
+-index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec923377024c9eefd4 100644
++index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..a9dcdc27b62ba47d89df59b7114fd1f486d886b6 100644
+ --- a/dist/lib/modules/placeBlock.js
+ +++ b/dist/lib/modules/placeBlock.js
+-@@ -145,24 +145,12 @@ const server = (serv, { version }) => {
++@@ -1,6 +1,7 @@
++ "use strict";
++ Object.defineProperty(exports, "__esModule", { value: true });
++ exports.player = exports.server = void 0;
+++const { wrapDegrees } = require("../vehicles/mth");
++ const vec3_1 = require("vec3");
++ const materialToSound = {
++     undefined: 'stone',
++@@ -145,24 +146,12 @@ const server = (serv, { version }) => {
+                  const newBlock = serv.PrismarineBlock.fromProperties(block.type, props, block.biome.id);
+                  player.setBlock(block.position, newBlock.stateId);
+              };
+@@ -15786,7 +15805,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
+          });
+      }
+  };
+-@@ -170,37 +158,71 @@ exports.server = server;
++@@ -170,37 +159,74 @@ exports.server = server;
+  const player = function (player, serv, { version }) {
+      const mcData = serv.mcData;
+      const blocks = mcData.blocks;
+@@ -15820,6 +15839,9 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
+ +        }
+ +    });
+ +    const placeBlock = async ({ direction, location, cursorX, cursorY, cursorZ, hand = 0 }) => {
+++        // (Orthros) before 1.9 an item used in the air is this packet, on no face (C08PacketPlayerBlockPlacement: 255)
+++        if (direction === -1 || direction === 255)
+++            return useItem({ hand });
+ +        // (Orthros) the off hand places its block too, as the game's server does (ServerPlayerGameMode.useItemOn with the
+ +        // hand's item): the client sends it when the main hand's use passed
+ +        const offhand = hand === 1;
+@@ -15871,7 +15893,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
+          if (placedPosition.equals(player.position.floored()))
+              return;
+          const dx = player.position.x - (placedPosition.x + 0.5);
+-@@ -213,7 +235,7 @@ const player = function (player, serv, { version }) {
++@@ -213,7 +239,7 @@ const player = function (player, serv, { version }) {
+              half = 'top';
+          else if (direction === 1)
+              half = 'bottom';
+@@ -15880,7 +15902,7 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
+              item: heldItem,
+              angle,
+              direction,
+-@@ -239,26 +261,37 @@ const player = function (player, serv, { version }) {
++@@ -239,26 +265,37 @@ const player = function (player, serv, { version }) {
+          }
+          player.emit('blockPlaced', blocks[id]);
+          const sound = 'dig.' + soundGroupOf(blocks[id]);
+@@ -15928,7 +15950,16 @@ index 936997fb35f7a6d662cc5b260eafdb5ce4dd1eec..13beca3e1ccb05ad941e4cec92337702
+          // the click carries the look direction (1.21.2+): it can arrive before the look packet of the same tick, buckets / pearls aim with it
+          if (typeof rotation?.x === 'number' && typeof rotation?.y === 'number') {
+              const toByte = (f) => { let b = Math.floor((f % 360) * 256 / 360); if (b < -128)
+-@@ -273,9 +306,10 @@ const player = function (player, serv, { version }) {
++@@ -267,15 +304,19 @@ const player = function (player, serv, { version }) {
++                 b -= 256; return b; };
++             player.yaw = toByte(rotation.x);
++             player.pitch = toByte(rotation.y);
+++            // (Orthros) and as the game keeps it, floats (handleUseItem: absRotateTo): where a boat is put
+++            player.lookYaw = Math.fround(wrapDegrees(Math.fround(rotation.x)));
+++            player.lookPitch = Math.fround(wrapDegrees(Math.fround(rotation.y)));
++         }
++         const heldItem = player.inventory.slots[hand === 0 ? 36 + player.heldItemSlot : 45];
++         if (!heldItem || heldItem.type === -1)
+              return;
+          const handler = serv.itemUseHandlers.get(heldItem.type);
+          if (handler) {
+@@ -17719,10 +17750,10 @@ index bda5e489da9470b68281331686ac936614156c31..ae58f327a71c916842564ab7b63b9619
+      }
+  }
+ diff --git a/dist/lib/modules/redstone.js b/dist/lib/modules/redstone.js
+-index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..690e87c7eb43a8e68ff051b7d90135cd129c9ce5 100644
++index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..3c668b54e01c92c66c6620a9ef28d5f9e647cfed 100644
+ --- a/dist/lib/modules/redstone.js
+ +++ b/dist/lib/modules/redstone.js
+-@@ -1,421 +1,720 @@
++@@ -1,421 +1,722 @@
+  "use strict";
+ +// (Orthros) Redstone as the game runs it (1.21.4, Space Squid's version): the engine (redstone/engine.js: Level.setBlock,
+ +// neighbour and shape updates, scheduled ticks, block events, signals) and the blocks' behaviours (redstone/blocks.js;
+@@ -17734,6 +17765,7 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..690e87c7eb43a8e68ff051b7d90135cd
+  Object.defineProperty(exports, "__esModule", { value: true });
+ -exports.server = void 0;
+ +exports.player = exports.server = void 0;
+++const { wrapDegrees } = require("../vehicles/mth");
+  const vec3_1 = require("vec3");
+ -const server = function (serv, { version }) {
+ +const commandBlocks_1 = require("./commandBlocks");
+@@ -18773,8 +18805,9 @@ index 9e4d0bb38f705980d5b5af9d6797e8977c18e4fd..690e87c7eb43a8e68ff051b7d90135cd
+ +    // (the player's look as the game keeps it — floats, degrees —: the facing of what the player places, a rider's push)
+ +    const look = ({ yaw, pitch }) => {
+ +        if (typeof yaw === 'number') {
+-+            player.lookYaw = yaw;
+-+            player.lookPitch = pitch;
+++            // (handleMovePlayer: Mth.wrapDegrees)
+++            player.lookYaw = Math.fround(wrapDegrees(Math.fround(yaw)));
+++            player.lookPitch = Math.fround(wrapDegrees(Math.fround(pitch)));
+ +        }
+ +    };
+ +    player._client.on('look', look);
+@@ -21021,7 +21054,7 @@ index 75386c263323afad52b8d7f5b8fecf6da7438bf9..721bf6cf6d2866b310dba2b743598ce5
+  };
+  exports.server = server;
+ diff --git a/dist/lib/modules/tp.js b/dist/lib/modules/tp.js
+-index e8906acb06182467743b45ee5bc5ebf9010153b8..f8c292433b67c67d3684b8c17ececc218eec900d 100644
++index e8906acb06182467743b45ee5bc5ebf9010153b8..751b1d540a0c1faa7cccec1080e8b7569c51388f 100644
+ --- a/dist/lib/modules/tp.js
+ +++ b/dist/lib/modules/tp.js
+ @@ -1,60 +1,113 @@
+@@ -21123,10 +21156,10 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..f8c292433b67c67d3684b8c17ececc21
+ -                        z += 0.5 * (Math.sign(z) || 1);
+ -                    e.teleport(new vec3_1.Vec3(x, y, z));
+ -                }
+-+            e.teleport(at);
+++            e.teleport(at, { yRot: Math.fround(wrap(yaw)), xRot: Math.fround(pitchOf(pitch)) });
+ +            if (elsewhere)
+ +                e.updateAndSpawn();
+-+            Object.assign(e, { yRot: Math.fround(wrap(yaw)), xRot: Math.fround(pitchOf(pitch)), onGround: true });
+++            e.onGround = true;
+ +            e.motion.y = 0;
+ +            return;
+ +        }
+@@ -21367,17 +21400,18 @@ index 6ae32d4737fec6fa805b257fd78122a9afb80c4c..cd641063fa80936a72bbff8e647e5df1
+      entity.teleport = (pos) => {
+ diff --git a/dist/lib/modules/vehicles.js b/dist/lib/modules/vehicles.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a147a3db6d
++index 0000000000000000000000000000000000000000..478a7d4de2eee5955ac6b5240413980b2b94823b
+ --- /dev/null
+ +++ b/dist/lib/modules/vehicles.js
+-@@ -0,0 +1,606 @@
++@@ -0,0 +1,735 @@
+ +"use strict";
+-+// (Orthros) Vehicles in Space Squid: the minecarts and riding, as the vanilla 1.21.4 server has them — what a cart does on
+-+// the rails (vehicles/minecart.js, over vehicles/physics.js: Entity.move), who rides it (vehicles/riding.js), what the
+++// (Orthros) Vehicles in Space Squid: the minecarts, the boats and riding, as the vanilla 1.21.4 server has them — what a
+++// cart does on the rails (vehicles/minecart.js, over vehicles/physics.js: Entity.move), a boat on the water (vehicles/boat.js),
+++// who rides it (vehicles/riding.js) and drives it (vehicles/driven.js), what the
+ +// players are told (vehicles/tracker.js: ServerEntity) and what is saved (vehicles/saved.js) —, put in the server's tick
+ +// (redstone/engine.js: after the block events, before the block entities, as ServerLevel.tick) and under the players'
+ +// packets, the items, the dispensers and /summon. serv.vehicles: docs/browser-ports.md "Single player minecarts" has what a
+-+// new kind of cart, a boat or a mount plugs into.
+++// new kind of cart or a mount plugs into.
+ +// The versions whose redstone Space Squid does not play have the rails alone (redstone/railsOnly.js) under the same carts.
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.player = exports.entity = exports.server = void 0;
+@@ -21390,12 +21424,13 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +const { ownIndex } = require("../entityData");
+ +const { gameOf } = require("../commands/game");
+ +const fallDamage_1 = require("../fallDamage");
+++const { outlineOf } = require("../vehicles/outlines");
+ +/** the data every vehicle has (VehicleEntity, AbstractMinecart): name → [default, the type's name, its place after Entity's own] */
+ +const HURT = { hurtTime: [0, 'int', 0], hurtDir: [1, 'int', 1], damage: [0, 'float', 2] };
+ +const DISPLAY = { displayState: [0, 'int', 3], displayOffset: [6, 'int', 4], customDisplay: [false, 'boolean', 5] };
+ +/** (from 1.21.5 the block or none: no flag) */
+ +const DISPLAY_1_21_5 = { displayState: [0, 'optional_block_state', 3], displayOffset: [6, 'int', 4] };
+-+const SHARED = { customName: [undefined, 'optional_component', 2], nameVisible: [false, 'boolean', 3], silent: [false, 'boolean', 4], noGravity: [false, 'boolean', 5] };
+++const SHARED = { flags: [0, 'byte', 0], customName: [undefined, 'optional_component', 2], nameVisible: [false, 'boolean', 3], silent: [false, 'boolean', 4], noGravity: [false, 'boolean', 5] };
+ +const server = function (serv, options) {
+ +    const { mcData } = serv;
+ +    const { version } = mcData;
+@@ -21413,8 +21448,23 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +            const inside = engine.behavior(state)?.entityInside;
+ +            if (inside)
+ +                inside(L, state, at.set(x, y, z).clone(), e);
+-+        }
+++        },
+++        breakBlock: (L, x, y, z) => breakBlock(L, x, y, z, true)
+ +    });
+++    /** Level.destroyBlock: its breaking told, what it leaves (the versions without the redstone's blocks: by minecraft-data) */
+++    const breakBlock = (L, x, y, z, drops) => {
+++        const pos = new vec3_1.Vec3(x, y, z);
+++        if (L.destroyBlock)
+++            return L.destroyBlock(pos, drops);
+++        const block = serv.PrismarineBlock.fromStateId(L.getBlockState(pos), 0);
+++        void serv.setBlock(L.world, pos, 0);
+++        for (const drop of drops && serv.gameRule?.('block_drops') !== false ? block.drops ?? [] : []) {
+++            const id = typeof drop === 'number' ? drop : drop?.drop?.id ?? drop?.drop ?? drop?.id;
+++            if (mcData.items[id])
+++                serv.dropItem?.(L.world, pos.offset(0.5, 0.5, 0.5), mcData.items[id].name, 1);
+++        }
+++        return true;
+++    };
+ +    /** out of the world (Entity.setRemoved): off what it rides, its riders off it, told gone; `unloaded`: put away with its
+ +     * chunk or its player, whose data have it (RemovalReason.shouldDestroy false) */
+ +    const remove = (e, { unloaded = false } = {}) => {
+@@ -21430,12 +21480,18 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    const tracker = require("../vehicles/tracker").createTracker(serv, { riding });
+ +    const saved = require("../vehicles/saved").createSaved(serv, { kindOf });
+ +    const transfer = serv.itemTransfer ?? require("../containers/transfer").createTransfer(serv, { facts });
+-+    Object.assign(kinds, require("../vehicles/minecart").KINDS, require("../vehicles/variants").createVariants(serv, { levelOf, physics, transfer }));
+++    const driven = require("../vehicles/driven").createDriven(serv, { levelOf, physics, kindOf });
+++    const variants = require("../vehicles/variants").createVariants(serv, { levelOf, physics, transfer });
+++    Object.assign(kinds, require("../vehicles/minecart").KINDS, variants.kinds);
+ +    for (const kind of Object.values(kinds)) {
+ +        kind.dismountLocation ??= minecarts.dismountLocation;
+ +        kind.seat ??= minecarts.seat;
+ +        kind.statistic ??= 'minecart_one_cm';
+++        kind.tickOwn = minecarts.tick;
+++        kind.push = minecarts.push;
+ +    }
+++    const boats = (version['<']('1.9') ? require("../vehicles/oldBoat").createOldBoat : require("../vehicles/boat").createBoats)(serv, { levelOf, physics, riding, remove, pushApart: minecarts.pushApart, container: variants.container });
+++    Object.assign(kinds, boats.kinds);
+ +    /** the vehicles of every world */
+ +    const carts = new Set();
+ +    // ------------------------------------------------------------------------------------------ the data the clients have
+@@ -21443,12 +21499,13 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    const DATA = { ...HURT, ...(version['>=']('1.21.5') ? DISPLAY_1_21_5 : DISPLAY) };
+ +    /** the index of a vehicle's own data: after Entity's */
+ +    const base = old ? 17 : ownIndex(mcData);
+++    const commonOf = (e) => (e.isMinecart ? DATA : HURT);
+ +    /** its kind's own, after them (in 1.8 a furnace's fire has the 16) */
+-+    const kindBase = base + Object.keys(DATA).length;
+++    const kindBaseOf = (e) => (old && 'lit' in (kindOf(e).data ?? {}) ? 16 : base + Object.keys(commonOf(e)).length);
+ +    /** the entries of its data: those named, else those that are not the default (SynchedEntityData.getNonDefaultValues) */
+ +    const metadataEntries = (e, names) => {
+ +        const out = [];
+-+        for (const [all, first] of [[SHARED, 0], [DATA, base], [kindOf(e).data ?? {}, old && 'lit' in (kindOf(e).data ?? {}) ? 16 : kindBase]]) {
+++        for (const [all, first] of [[SHARED, 0], [commonOf(e), base], [kindOf(e).data ?? {}, kindBaseOf(e)]]) {
+ +            for (const [name, [byDefault, type, index]] of Object.entries(all)) {
+ +                const value = e[name];
+ +                if (names ? !names.has(name) : value === byDefault)
+@@ -21464,44 +21521,50 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    };
+ +    // ------------------------------------------------------------------------------------------ a vehicle made
+ +    const legacyNames = { commandblock_minecart: 'command_block_minecart' };
+-+    for (const [kind, { legacy }] of Object.entries(kinds))
+-+        legacyNames[legacy] = kind;
+-+    /** a kind by its entity id, today's or the versions' before 1.13 and 1.11 (commandblock_minecart, MinecartChest…) */
+-+    const kindOfId = (id) => {
+++    for (const [kind, { legacy, boat }] of Object.entries(kinds))
+++        if (!boat)
+++            legacyNames[legacy] = kind;
+++    /** a kind by its entity id, today's or the versions' before 1.13 and 1.11 (commandblock_minecart, MinecartChest…);
+++     * before 1.21.2 a boat's by its NBT (its Type) */
+++    const kindOfId = (id, nbt) => {
+ +        const name = String(id ?? '').replace(/^minecraft:/, '');
+-+        return kinds[name] ? name : legacyNames[name];
+++        return boats.kindOfId(name, nbt) ?? (kinds[name] && !(kinds[name].type && kinds[name].type !== name) ? name : legacyNames[name]);
+ +    };
+ +    const isKind = (name) => !!kindOfId(name);
+ +    /** the kinds by the ids /summon takes (this version's: vehicles/saved.js idOf, in lower case before 1.11) */
+ +    const summonedIds = {};
+ +    for (const vehicleKind of Object.keys(kinds))
+-+        summonedIds[gameOf(serv).ns(gameOf(serv).snake(saved.idOf({ vehicleKind })))] = vehicleKind;
+++        summonedIds[gameOf(serv).ns(gameOf(serv).snake(saved.idOf({ vehicleKind })))] ??= vehicleKind;
+ +    /** its type in spawn_entity: before 1.14 one for all the carts, their objectData which */
+ +    const typed = version['>=']('1.14');
+ +    const typeIdOf = (kind) => {
+-+        const names = typed ? [kind] : ['minecart', 'MinecartRideable'];
+++        const { type, boat } = kinds[kind] ?? {};
+++        const names = typed ? [type ?? kind] : boat ? ['boat', 'Boat'] : ['minecart', 'MinecartRideable'];
+ +        const all = mcData.entitiesArray.filter((e) => names.includes(e.name));
+ +        return (all.find((e) => e.type === 'object') ?? all[0])?.id;
+ +    };
+ +    /** a vehicle in the world (Entity's constructor, setInitialPos, ServerLevel.addFreshEntity): `nbt` its saved form,
+-+     * `customName` as saved.js has it */
+-+    const spawn = (kind, world, position, { nbt, customName } = {}) => {
+++     * `customName` as saved.js has it, `yRot` the way it is turned whatever its form says */
+++    const spawn = (kind, world, position, { nbt, customName, yRot } = {}) => {
+ +        kind = String(kind).replace(/^minecraft:/, '');
+++        // (`boat` and its Type: a /summon's before 1.21.2)
+++        if (kinds[kind]?.boat && nbt?.Type)
+++            kind = kindOfId(kinds[kind].type, nbt) ?? kind;
+ +        const type = typeIdOf(kind);
+ +        if (type === undefined || !kinds[kind])
+ +            return undefined;
+ +        const e = serv.initEntity('object', type, world, new vec3_1.Vec3(position.x, position.y, position.z));
+ +        const entry = mcData.entities[type];
+-+        const size = [f(entry?.width ?? 0.98), f(entry?.height ?? 0.7)];
+++        const size = kinds[kind].size ?? [f(entry?.width ?? 0.98), f(entry?.height ?? 0.7)];
+ +        Object.assign(e, {
+ +            name: kind, vehicleKind: kind, isMinecart: kind.endsWith('minecart'), uuid: uuid_1345_1.v4(), removed: false,
+ +            motion: { x: 0, y: 0, z: 0 }, yRot: 0, xRot: 0, onGround: false, fallDistance: 0, fireTicks: -1, wasTouchingWater: false, firstTick: true,
+ +            flipped: false, invulnerable: false, dimensions: size, size: new vec3_1.Vec3(size[0], size[1], size[0]),
+-+            age: 0, passengers: [], vehicle: null, health: undefined, viewDistance: 128, deathTime: undefined, pickupTime: undefined,
+++            age: 0, passengers: [], vehicle: null, health: undefined, viewDistance: kinds[kind].viewDistance ?? 128, deathTime: undefined, pickupTime: undefined,
+ +            // (its physics is its own: entities.js leaves it)
+ +            customMotion: true, gravity: undefined
+ +        });
+-+        for (const all of [SHARED, DATA, kindOf(e).data ?? {}])
+++        for (const all of [SHARED, commonOf(e), kindOf(e).data ?? {}])
+ +            for (const [name, [value]] of Object.entries(all))
+ +                e[name] = value;
+ +        kindOf(e).init?.(e);
+@@ -21537,12 +21600,14 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +            for (const rider of e.passengers)
+ +                hurtByFall(rider, distance, multiplier);
+ +        };
+-+        e.teleport = (to) => teleport(e, to);
+++        e.teleport = (to, look) => teleport(e, to, look);
+ +        e.displayName = () => saved.displayName(e);
+ +        if (customName)
+ +            e.customName = customName;
+ +        if (nbt)
+ +            saved.load(e, nbt);
+++        if (yRot !== undefined)
+++            e.yRot = yRot;
+ +        // (the block its kind shows is the clients' own; only another one is told)
+ +        if (e.display) {
+ +            e.displayState = e.display.state;
+@@ -21551,7 +21616,7 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +        }
+ +        e.metadata = metadataEntries(e);
+ +        // (SynchedEntityData: what is set as it is made is told again with its first changes)
+-+        for (const all of [SHARED, DATA, kindOf(e).data ?? {}])
+++        for (const all of [SHARED, commonOf(e), kindOf(e).data ?? {}])
+ +            for (const [name, [value]] of Object.entries(all))
+ +                if (e[name] !== value)
+ +                    (e.dirtyMetadata ??= new Set()).add(name);
+@@ -21575,16 +21640,38 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +        if (damage > 0)
+ +            serv.hurt(rider, damage, { cause: 'fall', knockback: 0 });
+ +    };
+-+    /** Entity.teleportTo: a vehicle placed elsewhere with its riders (ServerPlayer's told their place) */
+-+    const teleport = (e, to) => {
+++    /** Entity.teleportTo: a vehicle placed elsewhere (turned as `look`, else as it is) with its riders (ServerPlayer's told
+++     * their place) */
+++    const teleport = (e, to, { yRot = e.yRot, xRot = e.xRot } = {}) => {
+ +        if (e.vehicle)
+ +            riding.stopRiding(e, { stay: true });
+++        const kept = yRot === e.yRot && xRot === e.xRot;
+++        Object.assign(e, { yRot, xRot });
+ +        e.position = new vec3_1.Vec3(to.x, to.y, to.z);
+ +        for (const rider of e.passengers) {
+ +            riding.positionRider(e, rider);
+ +            if (rider.type === 'player')
+ +                riding.sendPlace(rider);
+ +        }
+++        // Entity.sendTeleportTransitionToRidingPlayers: its place told to who rides it at once. Its driver's client takes no
+++        // other packet's (sync_entity_position), and would move it back where it was
+++        const { x, y, z } = e.position, driver = kindOf(e).controller?.(e);
+++        for (const rider of riding.indirectPassengers(e)) {
+++            if (rider.type !== 'player')
+++                continue;
+++            if (rider === driver)
+++                driven.placed(rider);
+++            if (serv.mcData.version['>=']('1.21.2')) {
+++                const relative = rider === driver && kept;
+++                rider._client.write('entity_teleport', {
+++                    entityId: e.id, x, y, z, dx: 0, dy: 0, dz: 0, yaw: relative ? 0 : yRot, pitch: relative ? 0 : xRot,
+++                    flags: { x: false, y: false, z: false, yaw: relative, pitch: relative, dx: false, dy: false, dz: false, yawDelta: false }, onGround: !!e.onGround
+++                });
+++            }
+++            // (before 1.21.2 the game told nobody, and the driver's client had it back: told as a move of its refused)
+++            else if (rider === driver)
+++                driven.sendBack(rider, e);
+++        }
+ +    };
+ +    // ------------------------------------------------------------------------------------------ any entity gone
+ +    let destroyEntity = serv.destroyEntity;
+@@ -21618,7 +21705,7 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +            if (c.world !== e.world || Math.abs(c.position.x - p.x) > 9 || Math.abs(c.position.z - p.z) > 9 || c === e.vehicle)
+ +                continue;
+ +            if (physics.intersects(physics.boxOf(c), physics.boxOf(e)))
+-+                minecarts.push(c, e);
+++                kindOf(c).push(c, e);
+ +        }
+ +    };
+ +    /** a rider's own tick (Entity.rideTick), before it is put on its seat: a mob's push, a cart's whole tick */
+@@ -21627,7 +21714,7 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +            pushCarts(e);
+ +        else if (e.vehicleKind) {
+ +            Object.assign(e.motion, { x: 0, y: 0, z: 0 });
+-+            minecarts.tick(levelOf(e.world), e);
+++            kindOf(e).tickOwn(levelOf(e.world), e);
+ +        }
+ +    };
+ +    const ticks = (e) => serv.isSimulated(e) && !physics.touchesUnloaded(levelOf(e.world), e);
+@@ -21639,6 +21726,7 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +            if (player.world !== L.world || !player.inWorld)
+ +                continue;
+ +            pushCarts(player);
+++            driven.endTick(player);
+ +            serv.containers.closeInvalid(player);
+ +        }
+ +    };
+@@ -21658,7 +21746,7 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +            if (!e.vehicleKind || e.vehicle || e.removed || !ticks(e))
+ +                continue;
+ +            try {
+-+                minecarts.tick(L, e);
+++                kindOf(e).tickOwn(L, e);
+ +                if (!e.removed)
+ +                    riding.tickPassengers(e);
+ +            }
+@@ -21702,12 +21790,12 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +        });
+ +    };
+ +    /** EntityType.createDefaultStackConfig: the item's name, its entity_data (`minecart{…}` in creative hands) */
+-+    const spawnFromItem = (world, x, y, z, item, player) => {
+++    const spawnFromItem = (world, x, y, z, item, player, yRot) => {
+ +        const kind = itemKinds()[item.name];
+ +        const data = item.componentMap?.get?.('entity_data')?.data ?? item.nbt?.value?.EntityTag;
+ +        const id = data?.value?.id?.value;
+-+        const nbt = data?.value && (id === undefined || kindOfId(id) === kind) && (!kinds[kind].opOnlyData || player?.op) ? data.value : undefined;
+-+        const e = spawn(kind, world, { x, y, z }, { customName: saved.nameOfItem(item), nbt });
+++        const nbt = data?.value && (id === undefined || kinds[kindOfId(id)]?.type === kinds[kind].type && (kinds[kind].type || kindOfId(id) === kind)) && (!kinds[kind].opOnlyData || player?.op) ? data.value : undefined;
+++        const e = spawn(kind, world, { x, y, z }, { customName: saved.nameOfItem(item), nbt, yRot });
+ +        return e;
+ +    };
+ +    /** MinecartItem.useOn: on a rail, half a block up on a slope */
+@@ -21727,15 +21815,75 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +        return true;
+ +    };
+ +    serv.itemUseOnHandlers ??= new Map();
+++    /** BoatItem.use: on the water, the ice or the ground the player looks at, turned as the player is, where there is room */
+++    const useBoat = ({ player, item, slot }) => {
+++        if (player.gameMode === 3 || player.dead)
+++            return;
+++        const kind = kinds[itemKinds()[item.name]];
+++        const L = levelOf(player.world), [width] = kind.size;
+++        const yaw = player.lookYaw ?? 0, pitch = player.lookPitch ?? 0;
+++        const rad = f(Math.PI / 180), across = cos(f(pitch * rad));
+++        const look = [f(sin(f(-yaw * rad)) * across), -sin(f(pitch * rad)), f(cos(f(-yaw * rad)) * across)];
+++        const p = player.position, eye = [p.x, p.y + f(physics.eyeOf(player)), p.z];
+++        // (Player.blockInteractionRange; 5 blocks before 1.20.5)
+++        const reach = version['<']('1.20.5') || player.gameMode === 1 ? 5 : 4.5;
+++        const hit = physics.clip(eye, eye.map((v, i) => v + look[i] * reach), (x, y, z) => {
+++            const block = physics.at(L, x, y, z), { fluid } = block, boxes = outlineOf(block);
+++            return fluid ? [...boxes, [0, 0, 0, 1, physics.fluidHeight(L, x, y, z, fluid.kind), 1]] : boxes;
+++        });
+++        // (nor from within something one can pick: another boat, a cart)
+++        const around = physics.inflate(physics.expand(physics.boxOf(player), ...look.map((v) => v * 5)), 1, 1, 1);
+++        if (!hit || physics.entitiesIn(player.world, around, player, (e) => (e.vehicleKind || e.type === 'mob' || e.type === 'player') && !physics.isSpectator(e))
+++            .some((e) => { const b = physics.boxOf(e); return eye.every((v, i) => v >= b[i] && v < b[i + 3]); }))
+++            return;
+++        let [x, y, z] = hit, yRot = f(yaw % 360);
+++        if (old) {
+++            // (1.8: over the middle of the block — of the one under a snow layer —, along an axis)
+++            const [bx, by, bz] = hit.map((v, i) => Math.floor(v + (look[i] > 0 ? 1e-7 : -1e-7)));
+++            [x, y, z] = [bx + 0.5, by + (physics.at(L, bx, by, bz).name === 'snow_layer' ? 0 : 1), bz + 0.5];
+++            yRot = ((Math.floor(yaw * 4 / 360 + 0.5) & 3) - 1) * 90;
+++        }
+++        const box = physics.boxAt(kind.size, x, y, z);
+++        if (!physics.noCollision(L, undefined, old ? physics.inflate(box, -0.1, -0.1, -0.1) : box))
+++            return;
+++        const e = spawnFromItem(player.world, x, y, z, item, player, yRot);
+++        if (!e)
+++            return;
+++        player.awardStat?.('used', item.name);
+++        if (player.gameMode !== 1) {
+++            item.count--;
+++            player.inventory.updateSlot(slot === 45 ? 45 : 36 + slot, item.count > 0 ? item : null);
+++        }
+++    };
+ +    serv.once('pluginsReady', () => {
+-+        for (const item of Object.keys(itemKinds()))
+-+            if (mcData.itemsByName[item])
+-+                serv.itemUseOnHandlers.set(mcData.itemsByName[item].id, useMinecartOn);
+++        for (const [item, kind] of Object.entries(itemKinds()))
+++            if (mcData.itemsByName[item]) {
+++                if (kinds[kind].boat)
+++                    serv.onItemUse(item, useBoat);
+++                else
+++                    serv.itemUseOnHandlers.set(mcData.itemsByName[item].id, useMinecartOn);
+++            }
+ +    });
+++    /** BoatDispenseItemBehavior: in the water in front, or on the one under; false where there is none (thrown out) */
+++    const dispenseBoat = (L, pos, facing, front, item) => {
+++        const { DX, DY, DZ, DIR } = engine.dirs;
+++        const { size: [width] } = kinds[itemKinds()[item.name]];
+++        const water = (p) => physics.at(L, p.x, p.y, p.z).fluid?.kind === 'water';
+++        const up = water(front) ? 1 : physics.at(L, front.x, front.y, front.z).air && water(engine.rel(front, DIR.DOWN)) ? 0 : undefined;
+++        if (up === undefined)
+++            return false;
+++        const far = version['>=']('1.19.3') ? 0.5625 + width / 2 : 1.125;
+++        // (Direction.toYRot: a dispenser facing up or down as one facing east)
+++        const yRot = { [DIR.SOUTH]: 0, [DIR.WEST]: 90, [DIR.NORTH]: 180 }[facing] ?? 270;
+++        return !!spawnFromItem(L.world, pos.x + 0.5 + DX[facing] * far, pos.y + 0.5 + DY[facing] * 1.125 + up, pos.z + 0.5 + DZ[facing] * far, (0, itemStacks_1.copyItem)(serv.PrismarineItem, item, 1), undefined, yRot);
+++    };
+ +    /** MinecartDispenseItemBehavior: on the rail in front, or the one under it; false where there is none (thrown out) */
+ +    const dispense = (L, pos, facing, front, item) => {
+-+        if (!itemKinds()[item.name])
+++        const kind = itemKinds()[item.name];
+++        if (!kind)
+ +            return undefined;
+++        if (kinds[kind].boat)
+++            return dispenseBoat(L, pos, facing, front, item);
+ +        const { DX, DY, DZ, DIR } = engine.dirs;
+ +        const here = facts(L.getBlockState(front));
+ +        let up;
+@@ -21806,7 +21954,7 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    const toNbt = (e) => saved.toNbt(e, passengersToNbt(e));
+ +    /** a saved vehicle back in the world with its riders; those Space Squid does not play kept as they were read */
+ +    const fromNbt = (world, nbt) => {
+-+        const kind = kindOfId(nbt.id?.value);
+++        const kind = kindOfId(nbt.id?.value, nbt);
+ +        const [x, y, z] = nbt.Pos?.value?.value ?? [];
+ +        if (!kind || ![x, y, z].every(Number.isFinite))
+ +            return undefined;
+@@ -21897,10 +22045,14 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    serv.vehicles = {
+ +        kinds, engine, riding, physics, tracker, spawn, remove, putAway, tick, sendChanges, interact, attack, dispense, itemOf, dropAt, isKind,
+ +        summonedIds: Object.keys(summonedIds), kindOfSummoned: (id) => summonedIds[id], idOf: saved.idOf,
+-+        startRiding: riding.startRiding, stopRiding: riding.stopRiding, toNbt, fromNbt, rootVehicleOf, loadRootVehicle, playerLeaves,
+++        startRiding: riding.startRiding, stopRiding: riding.stopRiding, driven, breakBlock, toNbt, fromNbt, rootVehicleOf, loadRootVehicle, playerLeaves,
+ +        /** the carts whose box meets this one (a detector rail's) */
+ +        minecartsIn: (world, box) => [...carts].filter((c) => c.isMinecart && c.world === world && !c.removed && physics.intersects(physics.boxOf(c), box)),
+ +        nameOf: saved.displayName,
+++        /** how far a mob may turn on what it rides (AbstractBoat.clampRotation) */
+++        riderYaw: (e, yaw) => kindOf(e.vehicle)?.riderYaw?.(e.vehicle, yaw) ?? yaw,
+++        /** ServerboundPlayerCommandPacket.OPEN_INVENTORY: what is ridden opened (HasCustomInventoryScreen) */
+++        openInventory: (player) => (player.vehicle && kindOf(player.vehicle)?.openInventory?.(player.vehicle, player)),
+ +        /** HopperBlockEntity.getEntityContainer: one of the carts with a container whose box meets this one, any of them */
+ +        containerIn(world, box) {
+ +            const found = [...carts].filter((c) => c.world === world && !c.removed && kindOf(c).container && physics.intersects(physics.boxOf(c), box));
+@@ -21927,6 +22079,8 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    const { vehicles } = serv;
+ +    if (!vehicles)
+ +        return;
+++    // (IntegratedServer.isSingleplayerOwner: the first to come into a world is the one whose page it is in)
+++    serv.worldOwner ??= player.username;
+ +    player._client.on('use_entity', ({ target, mouse, hand = 0, sneaking } = {}) => {
+ +        const e = serv.entities[target];
+ +        if (!e?.vehicleKind)
+@@ -21947,11 +22101,19 @@ index 0000000000000000000000000000000000000000..e6e1a57681bc6a446f9fdd05ef2003a1
+ +    // the keys a rider holds: player_input (1.21.2+), steer_vehicle before (its flags: 1 jumps, 2 gets off)
+ +    player._client.on('player_input', ({ inputs } = {}) => { player.vehicleInput = inputs; });
+ +    player._client.on('steer_vehicle', ({ sideways = 0, forward = 0, jump = 0 } = {}) => {
+-+        player.vehicleInput = { left: sideways > 0, right: sideways < 0, forward: forward > 0, backward: forward < 0 };
+++        player.vehicleInput = { left: sideways > 0, right: sideways < 0, forward: forward > 0, backward: forward < 0, aside: sideways, ahead: forward };
+ +        const flags = typeof jump === 'number' ? jump : (jump?.jump ? 1 : 0) | (jump?.unmount ? 2 : 0);
+ +        if (player.vehicle)
+ +            player.crouching = (flags & 2) !== 0;
+ +    });
+++    // what the client of a vehicle's driver says of it (vehicles/driven.js); its inventory opened with the inventory key
+++    player._client.on('vehicle_move', (packet) => vehicles.driven.handleMove(player, packet));
+++    player._client.on('teleport_confirm', ({ teleportId }) => vehicles.driven.confirmed(player, teleportId));
+++    player._client.on('steer_boat', (packet) => vehicles.driven.handlePaddles(player, packet));
+++    player._client.on('entity_action', ({ actionId } = {}) => {
+++        if (actionId === 'open_inventory')
+++            vehicles.openInventory(player);
+++    });
+ +    // (its vehicle told of a change of game mode: ServerPlayer.setGameMode)
+ +    player.on('asap', () => {
+ +        const { setGameMode, teleport, changeWorld, sleepIn } = player;
+@@ -28743,10 +28905,10 @@ index 0000000000000000000000000000000000000000..52efe33fd3c066c9fc1542db4ef8762f
+ +}
+ diff --git a/dist/lib/vehicles/blocks.js b/dist/lib/vehicles/blocks.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..0930fd5f0ad12133a68fd195c73946569bbfb95f
++index 0000000000000000000000000000000000000000..a1b5cd1b47a875c0dfa28114239782c9f3d4c727
+ --- /dev/null
+ +++ b/dist/lib/vehicles/blocks.js
+-@@ -0,0 +1,66 @@
++@@ -0,0 +1,69 @@
+ +"use strict";
+ +// (Orthros) What a vehicle or its riders meet of a block (its state's collision boxes, fluid, rail, how it slows what is on
+ +// it), for every version Space Squid plays: from the redstone tables where they are the version's (redstone/states.js),
+@@ -28762,12 +28924,14 @@ index 0000000000000000000000000000000000000000..0930fd5f0ad12133a68fd195c7394656
+ +const RAILS = { rail: 'rail', golden_rail: 'powered_rail', powered_rail: 'powered_rail', detector_rail: 'detector_rail', activator_rail: 'activator_rail' };
+ +/** the full cubes that do not conduct redstone (their isRedstoneConductor: never): for the versions without tables */
+ +const NOT_CONDUCTORS = /glass|leaves|glowstone|sea_lantern|redstone_block|observer|piston|beacon|^tnt$|_lamp$|spawner|shulker/;
+++/** Block.getFriction: 0.6 for the others (BlockBehaviour.Properties.friction) */
+++const FRICTION = { ice: f(0.98), packed_ice: f(0.98), frosted_ice: f(0.98), blue_ice: f(0.989), slime_block: f(0.8), slime: f(0.8) };
+ +/** the water the game puts in these whatever their state says (their getFluidState) */
+ +const IN_WATER = new Set(['bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass']);
+ +/** BlockTags.CLIMBABLE */
+ +const CLIMBABLE = /^(ladder|vine|scaffolding|(weeping|twisting|cave)_vines(_plant)?)$/;
+ +const isFull = (b) => b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 1 && b[4] === 1 && b[5] === 1;
+-+/** facts(state): { name, properties, boxes, fluid, rail, conductor, speed, climbable, sturdy } */
+++/** facts(state): { name, properties, boxes, fluid, rail, conductor, speed, friction, climbable, sturdy } */
+ +function createBlockFacts(serv, tables) {
+ +    const flat = serv.supportFeature('theFlattening');
+ +    const known = new Map();
+@@ -28801,6 +28965,7 @@ index 0000000000000000000000000000000000000000..0930fd5f0ad12133a68fd195c7394656
+ +            conductor: tables ? tables.isConductor(state) : full && !NOT_CONDUCTORS.test(name),
+ +            /** the block's speed factor (Block.getSpeedFactor) */
+ +            speed: name === 'soul_sand' || name === 'honey_block' ? f(0.4) : 1,
+++            friction: FRICTION[name] ?? f(0.6),
+ +            climbable: CLIMBABLE.test(name),
+ +            openTrapdoor: name.endsWith('trapdoor') && (properties.open === true || properties.open === 'true'),
+ +            air: name === 'air' || name === 'cave_air' || name === 'void_air'
+@@ -28813,6 +28978,460 @@ index 0000000000000000000000000000000000000000..0930fd5f0ad12133a68fd195c7394656
+ +        return facts;
+ +    };
+ +}
++diff --git a/dist/lib/vehicles/boat.js b/dist/lib/vehicles/boat.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..fe140446b238456cff56dc79ed153aa59476ef96
++--- /dev/null
+++++ b/dist/lib/vehicles/boat.js
++@@ -0,0 +1,448 @@
+++"use strict";
+++// (Orthros) The boats and the rafts, with or without a chest, as the game's AbstractBoat, Boat, Raft and AbstractChestBoat
+++// (1.21.4) and VehicleEntity: afloat, under water, on each ground by its friction, in the air, over a bubble column; pushed
+++// by the entities and the boats around, mobs that get in; its two seats (one beside a chest), the place a rider gets off at,
+++// the paddles' sounds. The server moves a boat no player drives; its driver's client moves the others (vehicles/driven.js).
+++// One kind for each item (the kinds of vehicles/minecart.js, whose top says what a kind has): from 1.21.2 its own entity
+++// type, before one type `boat` (and `chest_boat`) with its wood in its data. Before 1.9 a boat is another thing
+++// (vehicles/oldBoat.js).
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.createBoats = createBoats;
+++const { f, sin, cos, wrapDegrees, clamp } = require("./mth");
+++/** Boat.Type's order, its number in the data before 1.21.2 (cherry wood came before others in 1.19.4) */
+++const WOODS = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'cherry', 'dark_oak', 'mangrove', 'bamboo'];
+++/** AbstractBoat.Status */
+++const IN_WATER = 1, UNDER_WATER = 2, UNDER_FLOWING_WATER = 3, ON_LAND = 4, IN_AIR = 5;
+++const isUnder = (status) => status === UNDER_WATER || status === UNDER_FLOWING_WATER;
+++const SIZE = [f(1.375), f(0.5625)];
+++const [WIDTH, HEIGHT] = SIZE;
+++const TIME_TO_EJECT = 60, BUBBLE_TIME = 60;
+++const PADDLE_SPEED = f(Math.PI / 8), PADDLE_SOUND = f(Math.PI / 4), TURN = f(Math.PI * 2);
+++const RADIANS = f(Math.PI / 180);
+++/** AbstractFish and its like, which no boat takes in (WaterAnimal; squids and dolphins too before 1.21.2) */
+++const FISH = /^(cod|salmon|pufferfish|tropical_fish|tadpole)$/;
+++const FISH_BEFORE = /^(cod|salmon|pufferfish|tropical_fish|tadpole|squid|glow_squid|dolphin)$/i;
+++/** Animal, in the versions whose data do not say it */
+++const ANIMAL = /^(cow|mooshroom|mushroom_cow|pig|sheep|chicken|rabbit|horse|donkey|mule|skeleton_horse|zombie_horse|llama|trader_llama|wolf|ocelot|cat|parrot|polar_bear|turtle|fox|panda|bee|strider|hoglin)$/i;
+++function createBoats(serv, { levelOf, physics, riding, remove, pushApart, container }) {
+++    const { mcData } = serv;
+++    const { version } = mcData;
+++    const { boxOf, boxAt, inflate, entitiesIn, isPushable, isSpectator, setPos, move, fluidHeight, at } = physics;
+++    const since = (v) => version['>='](v);
+++    const own = since('1.21.2');
+++    // (its place in the water taken only where there is room: from 1.21)
+++    const LOOKS_FOR_ROOM = since('1.21');
+++    const GRAVITY = since('1.20.5') ? 0.04 : f(0.04);
+++    const fish = own ? FISH : FISH_BEFORE;
+++    const woods = WOODS.filter((w) => w !== 'cherry' || since('1.19.4'));
+++    const isPlayer = (e) => e?.type === 'player';
+++    const isLiving = (e) => e?.type === 'player' || e?.type === 'mob';
+++    const isAnimal = (e) => {
+++        const type = mcData.entitiesByName[e.name]?.type;
+++        return type === 'animal' || (type !== 'animal' && !since('1.19.4') && ANIMAL.test(e.name));
+++    };
+++    /** AbstractBoat.getControllingPassenger: its first rider */
+++    const driverOf = (b) => (isLiving(b.passengers[0]) ? b.passengers[0] : undefined);
+++    const seatsOf = (b) => (b.chest ? 1 : 2);
+++    // ------------------------------------------------------------------------------------------ where it is
+++    /** the blocks from the box's sides, from one height to another: `visit` until it answers something */
+++    const over = (b, y0, y1, visit) => {
+++        for (let x = Math.floor(b[0]); x < Math.ceil(b[3]); x++)
+++            for (let y = y0; y < y1; y++)
+++                for (let z = Math.floor(b[2]); z < Math.ceil(b[5]); z++) {
+++                    const found = visit(x, y, z);
+++                    if (found)
+++                        return found;
+++                }
+++        return undefined;
+++    };
+++    /** AbstractBoat.isUnderwater: its top under water, in a source or in a current */
+++    const underwater = (L, box) => {
+++        const top = box[4] + 0.001;
+++        let under;
+++        return over(box, Math.floor(box[4]), Math.ceil(top), (x, y, z) => {
+++            const height = fluidHeight(L, x, y, z, 'water');
+++            if (!(height && top < f(y + height)))
+++                return undefined;
+++            const { fluid } = at(L, x, y, z);
+++            if (fluid.falling || fluid.height < f(8 / 9))
+++                return UNDER_FLOWING_WATER;
+++            under = UNDER_WATER;
+++            return undefined;
+++        }) ?? under;
+++    };
+++    /** AbstractBoat.checkInWater: its bottom in the water, whose level it keeps */
+++    const inWater = (L, b, box) => {
+++        let inside = false;
+++        b.waterLevel = -Number.MAX_VALUE;
+++        over(box, Math.floor(box[1]), Math.ceil(box[1] + 0.001), (x, y, z) => {
+++            const height = fluidHeight(L, x, y, z, 'water');
+++            if (height) {
+++                const top = f(y + height);
+++                b.waterLevel = Math.max(top, b.waterLevel);
+++                inside ||= box[1] < top;
+++            }
+++        });
+++        return inside;
+++    };
+++    /** AbstractBoat.getGroundFriction: the mean of the blocks under it (NaN: none) */
+++    const groundFriction = (L, box) => {
+++        const under = [box[0], box[1] - 0.001, box[2], box[3], box[1], box[5]];
+++        const [x0, y0, z0] = [0, 1, 2].map((i) => Math.floor(under[i]) - 1), [x1, y1, z1] = [3, 4, 5].map((i) => Math.ceil(under[i]) + 1);
+++        let sum = 0, n = 0;
+++        // (Shapes.joinIsNotEmpty: what they have in common is more than 1e-7 deep)
+++        const E = 1e-7;
+++        for (let x = x0; x < x1; x++) {
+++            for (let z = z0; z < z1; z++) {
+++                const edges = (x === x0 || x === x1 - 1 ? 1 : 0) + (z === z0 || z === z1 - 1 ? 1 : 0);
+++                if (edges === 2)
+++                    continue;
+++                for (let y = y0; y < y1; y++) {
+++                    if (edges && (y === y0 || y === y1 - 1))
+++                        continue;
+++                    const block = at(L, x, y, z);
+++                    if (!block.boxes.length || block.name === 'lily_pad' || block.name === 'waterlily')
+++                        continue;
+++                    if (block.boxes.some((s) => x + s[0] < under[3] - E && x + s[3] > under[0] + E && y + s[1] < under[4] - E && y + s[4] > under[1] + E && z + s[2] < under[5] - E && z + s[5] > under[2] + E)) {
+++                        sum = f(sum + block.friction);
+++                        n++;
+++                    }
+++                }
+++            }
+++        }
+++        return f(sum / n);
+++    };
+++    /** AbstractBoat.getStatus */
+++    const statusOf = (L, b) => {
+++        const box = boxOf(b);
+++        const under = underwater(L, box);
+++        if (under) {
+++            b.waterLevel = box[4];
+++            return under;
+++        }
+++        if (inWater(L, b, box))
+++            return IN_WATER;
+++        const friction = groundFriction(L, box);
+++        if (!(friction > 0))
+++            return IN_AIR;
+++        b.landFriction = friction;
+++        return ON_LAND;
+++    };
+++    /** AbstractBoat.getWaterLevelAbove: the water's surface over a boat that comes down into it */
+++    const waterLevelAbove = (L, b) => {
+++        const box = boxOf(b);
+++        const end = Math.ceil(box[4] - b.lastYd);
+++        for (let y = Math.floor(box[4]); y < end; y++) {
+++            let height = 0;
+++            const full = over(box, y, y + 1, (x, _, z) => {
+++                height = Math.max(height, fluidHeight(L, x, y, z, 'water'));
+++                return height >= 1;
+++            });
+++            if (!full)
+++                return f(y + height);
+++        }
+++        return end + 1;
+++    };
+++    /** Entity.updateFluidOnEyes, isEyeInFluid(WATER) */
+++    const eyesInWater = (L, b) => {
+++        const eye = b.position.y + HEIGHT - (since('1.20.5') ? 0 : f(0.11111111));
+++        const [x, y, z] = [Math.floor(b.position.x), Math.floor(eye), Math.floor(b.position.z)];
+++        const height = fluidHeight(L, x, y, z, 'water');
+++        return height > 0 && f(y + height) > eye;
+++    };
+++    // ------------------------------------------------------------------------------------------ its tick
+++    /** AbstractBoat.floatBoat: its weight, the water that bears it, what slows it */
+++    const float = (L, b) => {
+++        const m = b.motion;
+++        const { status } = b;
+++        if (b.oldStatus === IN_AIR && status !== IN_AIR && status !== ON_LAND) {
+++            const y = f(waterLevelAbove(L, b) - HEIGHT) + 0.101;
+++            const { x, z } = b.position;
+++            if (!LOOKS_FOR_ROOM || physics.noCollision(L, b, boxAt(SIZE, x, y, z))) {
+++                setPos(b, x, y, z);
+++                m.y = 0;
+++                b.lastYd = 0;
+++            }
+++            b.status = IN_WATER;
+++            return;
+++        }
+++        let fall = b.noGravity ? 0 : -GRAVITY, lift = 0, slow = f(0.05);
+++        if (status === IN_WATER) {
+++            lift = (b.waterLevel - b.position.y) / HEIGHT;
+++            slow = f(0.9);
+++        }
+++        else if (status === UNDER_FLOWING_WATER) {
+++            fall = -7e-4;
+++            slow = f(0.9);
+++        }
+++        else if (status === UNDER_WATER) {
+++            lift = f(0.01);
+++            slow = f(0.45);
+++        }
+++        else if (status === IN_AIR)
+++            slow = f(0.9);
+++        else if (status === ON_LAND)
+++            slow = b.landFriction;
+++        m.x *= slow;
+++        m.y += fall;
+++        m.z *= slow;
+++        if (lift > 0)
+++            m.y = (m.y + lift * (GRAVITY / 0.65)) * 0.75;
+++    };
+++    /** AbstractBoat.checkFallDamage: no fall hurts it nor its riders; before 1.21.2 one of more than 3 blocks on the ground
+++     * broke it into planks and sticks */
+++    const checkFall = (L, b, dy, onGround) => {
+++        b.lastYd = b.motion.y;
+++        if (b.vehicle)
+++            return;
+++        if (onGround) {
+++            if (!own && b.fallDistance > 3 && b.status === ON_LAND) {
+++                b.fallDamage(b.fallDistance, 1);
+++                if (!b.removed)
+++                    shatter(b);
+++            }
+++            b.fallDistance = 0;
+++        }
+++        else if (dy < 0) {
+++            const { x, y, z } = b.position;
+++            if (at(L, Math.floor(x), Math.floor(y) - 1, Math.floor(z)).fluid?.kind !== 'water')
+++                b.fallDistance = f(b.fallDistance - f(dy));
+++        }
+++    };
+++    const shatter = (b) => {
+++        remove(b);
+++        if (serv.gameRule?.('entity_drops') === false)
+++            return;
+++        const { wood } = serv.vehicles.kinds[b.vehicleKind];
+++        for (let i = 0; i < 5; i++) {
+++            const item = serv.vehicles.itemOf(i > 2 ? 'stick' : since('1.13') ? `${wood}_planks` : 'planks');
+++            if (i < 3 && !since('1.13'))
+++                item.metadata = woods.indexOf(wood);
+++            serv.vehicles.dropAt(b, item);
+++        }
+++    };
+++    /** AbstractBoat.tickBubbleColumn: after 60 ticks over a bubble column, sunk without its riders or thrown up */
+++    const tickBubbles = (b) => {
+++        if (!b.overBubbles)
+++            b.setData('bubbleTime', 0);
+++        if (b.bubbleTime > 0) {
+++            b.setData('bubbleTime', b.bubbleTime - 1);
+++            if (b.bubbleTime === 0) {
+++                if (b.bubblesDown) {
+++                    b.motion.y -= 0.7;
+++                    riding.ejectPassengers(b);
+++                }
+++                else
+++                    b.motion.y = b.passengers.some(isPlayer) ? 2.7 : 0.6;
+++            }
+++            b.overBubbles = false;
+++        }
+++    };
+++    /** the paddles' stroke and its sound, in the water or on the ground */
+++    const tickPaddles = (L, b) => {
+++        for (const [i, name] of ['paddleLeft', 'paddleRight'].entries()) {
+++            const at_ = b.paddles[i];
+++            if (!b[name] || !driverOf(b)) {
+++                b.paddles[i] = 0;
+++                continue;
+++            }
+++            const next = f(at_ + PADDLE_SPEED);
+++            if (!b.silent && at_ % TURN <= PADDLE_SOUND && next % TURN >= PADDLE_SOUND) {
+++                const status = statusOf(L, b);
+++                const sound = status === ON_LAND ? 'land' : status === IN_AIR ? undefined : 'water';
+++                if (sound) {
+++                    // (beside it: Entity.getViewVector)
+++                    const side = i === 1 ? 1 : -1, turn = f(-b.yRot * RADIANS);
+++                    L.playSoundAt(null, b.position.offset(-cos(turn) * side, 0, sin(turn) * side), `entity.boat.paddle_${sound}`, 1, f(0.8 + 0.4 * Math.random()), 'neutral');
+++                }
+++            }
+++            b.paddles[i] = next;
+++        }
+++    };
+++    /** AbstractBoat.tick */
+++    const tick = (L, b) => {
+++        const from = b.position;
+++        b.age++;
+++        b.oldStatus = b.status;
+++        b.status = statusOf(L, b);
+++        b.outOfControl = isUnder(b.status) ? b.outOfControl + 1 : 0;
+++        if (b.outOfControl >= TIME_TO_EJECT)
+++            riding.ejectPassengers(b);
+++        if (b.hurtTime > 0)
+++            b.setData('hurtTime', b.hurtTime - 1);
+++        if (b.damage > 0)
+++            b.setData('damage', f(b.damage - 1));
+++        baseTick(L, b);
+++        if (b.removed)
+++            return;
+++        if (isPlayer(b.passengers[0]))
+++            Object.assign(b.motion, { x: 0, y: 0, z: 0 });
+++        else {
+++            b.setData('paddleLeft', false);
+++            b.setData('paddleRight', false);
+++            float(L, b);
+++            const m = b.motion;
+++            move(L, b, m.x, m.y, m.z);
+++        }
+++        // ---- the blocks it went through, its driver's moves first: twice (applyEffectsFromBlocks; before 1.21.2 once by
+++        // its move, once after)
+++        const way = [from, b.position];
+++        physics.applyBlockEffects(L, b, [...b.ways, way]);
+++        b.ways = [];
+++        if (own || !isPlayer(b.passengers[0]))
+++            physics.applyBlockEffects(L, b, [way]);
+++        if (b.removed)
+++            return;
+++        if (since('1.13'))
+++            tickBubbles(b);
+++        if (since('1.9'))
+++            tickPaddles(L, b);
+++        meetEntities(b);
+++    };
+++    /** Entity.baseTick: the fluids, its eyes in the water, its fire, the lava, the void */
+++    const baseTick = (L, b) => {
+++        physics.updateFluids(L, b);
+++        b.eyesInWater = eyesInWater(L, b);
+++        if (b.fireTicks > 0) {
+++            if (b.fireTicks % 20 === 0 && !(!b.firstTick && b.lavaDepth > 0))
+++                b.hurtServer(1, { cause: 'on_fire' });
+++            b.fireTicks--;
+++        }
+++        if (!b.firstTick && b.lavaDepth > 0) {
+++            physics.lavaHurt(b);
+++            b.fallDistance = f(b.fallDistance * 0.5);
+++        }
+++        if (b.position.y < L.minY - 64)
+++            remove(b);
+++        b.setData('flags', b.fireTicks > 0 ? 1 : 0);
+++        b.firstTick = false;
+++    };
+++    // ------------------------------------------------------------------------------------------ what it meets
+++    /** AbstractBoat.push: another boat beside it, anything else that is not above it */
+++    const push = (b, e) => {
+++        const other = boxOf(e), box = boxOf(b);
+++        if (serv.vehicles.kinds[e.vehicleKind]?.boat ? other[1] < box[4] : other[1] <= box[1])
+++            pushApart(b, e);
+++    };
+++    /** the living beings around get in while there is room and no player drives, the rest is pushed */
+++    const meetEntities = (b) => {
+++        const around = entitiesIn(b.world, inflate(boxOf(b), f(0.2), -f(0.01), f(0.2)), b, (e) => !isSpectator(e) && isPushable(e));
+++        if (!around.length)
+++            return;
+++        const takes = !isPlayer(b.passengers[0]);
+++        for (const e of around) {
+++            if (e.passengers?.includes(b))
+++                continue;
+++            if (takes && b.passengers.length < seatsOf(b) && !e.vehicle && e.type === 'mob' && physics.dimensions(e)[0] < WIDTH && !fish.test(e.name) && e.name !== 'creaking')
+++                riding.startRiding(e, b);
+++            else
+++                push(b, e);
+++        }
+++    };
+++    // ------------------------------------------------------------------------------------------ its riders
+++    /** AbstractBoat.getPassengerAttachmentPoint: one in the middle (a little ahead of a chest), two one behind the other */
+++    const seat = (b, rider, index) => {
+++        let ahead = b.chest ? f(0.15) : 0;
+++        if (b.passengers.length > 1)
+++            ahead = f((index === 0 ? f(0.2) : f(-0.6)) + (isAnimal(rider) ? f(0.2) : 0));
+++        const turn = f(-b.yRot * RADIANS);
+++        // (before 1.20.2 getPassengersRidingOffset, whatever its size)
+++        const y = since('1.20.2') ? b.raft ? f(HEIGHT * f(0.8888889)) : f(HEIGHT / 3) : b.raft ? 0.25 : -0.1;
+++        return [ahead * sin(turn), y, ahead * cos(turn)];
+++    };
+++    /** AbstractBoat.clampRotation: a rider looks within 105 degrees of its bow */
+++    const riderYaw = (b, yaw) => {
+++        const turn = f(wrapDegrees(f(yaw - b.yRot)));
+++        return f(yaw + f(clamp(turn, -105, 105) - turn));
+++    };
+++    /** AbstractBoat.getDismountLocationForPassenger: beside it where the rider looks, on the ground there or a block under;
+++     * over the boat where there is water or no room */
+++    const dismountLocation = (b, rider) => {
+++        const L = levelOf(b.world);
+++        const yaw = !since('1.17') ? b.yRot : rider.type === 'player' ? rider.lookYaw ?? 0 : rider.yawDeg ?? rider.yaw ?? 0;
+++        // (Entity.getCollisionHorizontalEscapeVector)
+++        const reach = (f(WIDTH * f(Math.SQRT2)) + riding.posesOf(rider)[0][1][0] + f(1e-5)) / 2;
+++        const dx = -sin(f(yaw * RADIANS)), dz = cos(f(yaw * RADIANS));
+++        const longest = Math.max(Math.abs(dx), Math.abs(dz));
+++        const x = b.position.x + dx * reach / longest, z = b.position.z + dz * reach / longest;
+++        const [bx, by, bz] = [Math.floor(x), Math.floor(boxOf(b)[4]), Math.floor(z)];
+++        if (at(L, bx, by - 1, bz).fluid?.kind === 'water')
+++            return undefined;
+++        const places = [];
+++        for (const y of [by, by - 1]) {
+++            const floor = floorHeight(L, bx, y, bz);
+++            if (floor !== -Infinity && floor < 1)
+++                places.push(y + floor);
+++        }
+++        for (const [, size] of riding.posesOf(rider))
+++            for (const y of places)
+++                if (riding.fits(L, size, x, y, z))
+++                    return b.position.offset(x - b.position.x, y - b.position.y, z - b.position.z);
+++        return undefined;
+++    };
+++    /** BlockGetter.getBlockFloorHeight, a climbable block's own shape as any */
+++    const floorHeight = (L, x, y, z) => {
+++        const top = (by) => { const { boxes } = at(L, x, by, z); return boxes.length ? Math.max(...boxes.map((s) => s[4])) : -Infinity; };
+++        const here = top(y), below = here === -Infinity ? top(y - 1) : 0;
+++        return here !== -Infinity ? here : below >= 1 ? below - 1 : -Infinity;
+++    };
+++    // ------------------------------------------------------------------------------------------ the kinds
+++    const boat = (wood, chest) => {
+++        const raft = wood === 'bamboo';
+++        const name = `${wood}${chest ? '_chest' : ''}_${raft ? 'raft' : 'boat'}`;
+++        // (before 1.13 the oak one is plain `boat`)
+++        const item = wood === 'oak' && !since('1.13') ? 'boat' : name;
+++        const base = chest ? container(27, {}) : {};
+++        const type = own ? 0 : 1;
+++        return [name, {
+++            ...base,
+++            boat: true, item, wood, statistic: 'boat_one_cm', size: SIZE, viewDistance: 160, objectData: 0,
+++            // (its entity type before 1.21.2: its wood is in its data and its NBT)
+++            type: own ? name : chest ? 'chest_boat' : 'boat', legacy: 'Boat',
+++            data: {
+++                ...(own ? {} : { wood: [0, 'int', 0] }), paddleLeft: [false, 'boolean', type], paddleRight: [false, 'boolean', type + 1],
+++                ...(since('1.13') ? { bubbleTime: [0, 'int', type + 2] } : {})
+++            },
+++            init(b) {
+++                base.init?.(b);
+++                Object.assign(b, {
+++                    chest, raft, wood: own ? undefined : woods.indexOf(wood), eyeHeight: HEIGHT, status: undefined, oldStatus: undefined, outOfControl: 0, waterLevel: 0, landFriction: 0, lastYd: 0,
+++                    overBubbles: false, bubblesDown: false, paddles: [0, 0], eyesInWater: false, ways: [], breaksLilyPads: true
+++                });
+++                b.driver = () => driverOf(b);
+++                b.checkFallDamage = (dy, onGround) => checkFall(levelOf(b.world), b, dy, onGround);
+++                b.onAboveBubbleCol = (down) => {
+++                    b.overBubbles = true;
+++                    b.bubblesDown = down;
+++                    if (b.bubbleTime === 0)
+++                        b.setData('bubbleTime', BUBBLE_TIME);
+++                };
+++            },
+++            tickOwn: tick, push, seat, riderYaw, dismountLocation, controller: driverOf,
+++            setPaddles(b, left, right) { b.setData('paddleLeft', left); b.setData('paddleRight', right); },
+++            canAddPassenger: (b) => b.passengers.length < seatsOf(b) && !b.eyesInWater,
+++            /** AbstractBoat.interact, AbstractChestBoat.interact: aboard, else its chest — by sneaking, or when it is full */
+++            interact(b, player, hand) {
+++                if (!player.crouching && b.outOfControl < TIME_TO_EJECT && riding.startRiding(player, b))
+++                    return true;
+++                if (!chest || (!player.crouching && this.canAddPassenger(b)))
+++                    return false;
+++                return base.interact(b, player);
+++            },
+++            /** AbstractChestBoat.openCustomInventoryScreen: the inventory key aboard */
+++            openInventory: chest ? (b, player) => base.interact(b, player) : undefined,
+++            save: (b) => ({ ...base.save?.(b), ...(own ? {} : { Type: { type: 'string', value: wood } }) }),
+++        }];
+++    };
+++    const kinds = Object.fromEntries([...woods, 'pale_oak'].flatMap((wood) => (since('1.19') ? [boat(wood, false), boat(wood, true)] : [boat(wood, false)])).filter(([, { item }]) => mcData.itemsByName[item]));
+++    /** the kind an entity id and its NBT name: `boat` with its Type before 1.21.2, `Boat` before 1.11 */
+++    const kindOfId = (id, nbt) => {
+++        if (own || !/^(boat|chest_boat)$/i.test(id))
+++            return undefined;
+++        const chest = /^chest/.test(id);
+++        const wood = String(nbt?.Type?.value ?? 'oak').replace('minecraft:', '');
+++        const name = (w) => `${w}${chest ? '_chest' : ''}_${w === 'bamboo' ? 'raft' : 'boat'}`;
+++        return kinds[name(wood)] ? name(wood) : kinds[name('oak')] ? name('oak') : undefined;
+++    };
+++    return { kinds, kindOfId };
+++}
+ diff --git a/dist/lib/vehicles/commandCart.js b/dist/lib/vehicles/commandCart.js
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..21898dc247146c662f6a480c2851a649fd1a13e0
+@@ -28925,6 +29544,100 @@ index 0000000000000000000000000000000000000000..21898dc247146c662f6a480c2851a649
+ +        }
+ +    };
+ +}
++diff --git a/dist/lib/vehicles/driven.js b/dist/lib/vehicles/driven.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..84251fbb74ffb88ce479080dbb3ba69cffda62ec
++--- /dev/null
+++++ b/dist/lib/vehicles/driven.js
++@@ -0,0 +1,88 @@
+++"use strict";
+++// (Orthros) A vehicle its rider's client moves, as the game's ServerGamePacketListenerImpl has it (1.21.4): each move the
+++// client sends (vehicle_move) is made again by the server — Entity.move, against the blocks and what a vehicle cannot enter —
+++// and taken as it was sent unless it ends elsewhere or in something, then sent back (handleMoveVehicle); its paddles
+++// (handlePaddleBoat). For any kind that says who drives it: controller(vehicle), its rider or undefined.
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.createDriven = createDriven;
+++const { f, wrapDegrees, clamp } = require("./mth");
+++function createDriven(serv, { levelOf, physics, kindOf }) {
+++    const byClient = serv.mcData.version['>=']('1.21.2');
+++    const rootOf = (player) => (player.vehicle ? physics.rootOf(player) : undefined);
+++    /** the vehicle this player drives (Player.getControlledVehicle) */
+++    const drivenBy = (player) => {
+++        const { vehicle } = player;
+++        return vehicle && kindOf(vehicle)?.controller?.(vehicle) === player ? vehicle : undefined;
+++    };
+++    /** ServerGamePacketListenerImpl.tick: where the vehicle a player drives is at the end of each tick, which its next moves
+++     * are counted from */
+++    const endTick = (player) => {
+++        const root = rootOf(player);
+++        const drives = root?.vehicleKind && kindOf(root).controller?.(root) === player;
+++        player.driven = drives ? { vehicle: root, first: root.position, last: root.position } : undefined;
+++    };
+++    /** the server's place of a vehicle for its driver (ClientboundMoveVehiclePacket) */
+++    const sendBack = (player, v) => {
+++        const { x, y, z } = v.position;
+++        player._client.write('vehicle_move', { x, y, z, yaw: v.yRot, pitch: v.xRot });
+++    };
+++    /** ServerGamePacketListenerImpl.teleport of who drives (its place just told): its moves on their way are from where it was,
+++     * none is taken until its client has confirmed that place (updateAwaitingTeleport), a second at most */
+++    const placed = (player) => {
+++        player.driven = undefined;
+++        player.awaitsPlace = { teleportId: player.lastTeleportId, until: serv.tickCount + 20 };
+++    };
+++    const confirmed = (player, teleportId) => {
+++        if (player.awaitsPlace?.teleportId === teleportId)
+++            player.awaitsPlace = undefined;
+++    };
+++    /** handleMoveVehicle */
+++    const handleMove = (player, { x, y, z, yaw, pitch, onGround }) => {
+++        if (![x, y, z, yaw, pitch].every(Number.isFinite) || player.pendingTeleport || player.awaitsPlace?.until > serv.tickCount)
+++            return;
+++        const { driven } = player, v = rootOf(player);
+++        // (one it has driven since the last tick at least)
+++        if (!driven || driven.vehicle !== v || v.removed || kindOf(v).controller(v) !== player)
+++            return;
+++        const L = levelOf(v.world);
+++        const from = v.position;
+++        x = clamp(x, -3e7, 3e7);
+++        y = clamp(y, -2e7, 2e7);
+++        z = clamp(z, -3e7, 3e7);
+++        const { first, last } = driven, m = v.motion;
+++        const far = (x - first.x) ** 2 + (y - first.y) ** 2 + (z - first.z) ** 2;
+++        // ("moved too quickly!": not the one whose world it is)
+++        if (far - (m.x * m.x + m.y * m.y + m.z * m.z) > 100 && serv.worldOwner !== player.username)
+++            return sendBack(player, v);
+++        const free = () => physics.noCollision(L, v, physics.inflate(physics.boxOf(v), -0.0625, -0.0625, -0.0625));
+++        const wasFree = free();
+++        // (Entity.isControlledByClient: from 1.21.2 its fall is counted by its client's ground, below)
+++        physics.move(L, v, x - last.x, y - last.y, z - last.z, { fall: !byClient });
+++        if (v.removed)
+++            return;
+++        // ("moved wrongly!": its height is not looked at, as in the game)
+++        const wrong = (x - v.position.x) ** 2 + (z - v.position.z) ** 2 > 0.0625;
+++        physics.setPos(v, x, y, z);
+++        v.yRot = f(wrapDegrees(f(yaw)));
+++        v.xRot = f(wrapDegrees(f(pitch)));
+++        if (wasFree && (wrong || !free())) {
+++            physics.setPos(v, from.x, from.y, from.z);
+++            return sendBack(player, v);
+++        }
+++        (v.ways ??= []).push([from, v.position]);
+++        if (byClient) {
+++            v.onGround = !!onGround;
+++            physics.checkSupport(L, v, x - from.x, z - from.z);
+++            if (!physics.touchesUnloaded(L, v))
+++                v.checkFallDamage?.(y - from.y, v.onGround);
+++        }
+++        driven.last = v.position;
+++    };
+++    /** handlePaddleBoat */
+++    const handlePaddles = (player, { leftPaddle, rightPaddle }) => {
+++        const v = drivenBy(player);
+++        if (v)
+++            kindOf(v).setPaddles?.(v, !!leftPaddle, !!rightPaddle);
+++    };
+++    return { drivenBy, endTick, sendBack, placed, confirmed, handleMove, handlePaddles };
+++}
+ diff --git a/dist/lib/vehicles/entityTables.json b/dist/lib/vehicles/entityTables.json
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..684d4accd48710404db079c22ddc1bc994537972
+@@ -28934,18 +29647,18 @@ index 0000000000000000000000000000000000000000..684d4accd48710404db079c22ddc1bc9
+ +{"vehicle":{"allay":-0.03999999910593033,"bogged":0.699999988079071,"drowned":0.699999988079071,"evoker":0.6000000238418579,"ghast":-0.5,"giant":3.75,"husk":0.699999988079071,"illusioner":0.6000000238418579,"phantom":0.125,"piglin":0.699999988079071,"piglin_brute":0.699999988079071,"pillager":0.6000000238418579,"skeleton":0.699999988079071,"stray":0.699999988079071,"vex":-0.03999999910593033,"vindicator":0.6000000238418579,"wither_skeleton":0.875,"zombie":0.699999988079071,"zombie_villager":0.699999988079071,"zombified_piglin":0.699999988079071},"passenger":{"cat":[[0,0.512499988079071,0]],"chest_minecart":[[0,0.1875,0]],"chicken":[[0,0.7,-0.1]],"command_block_minecart":[[0,0.1875,0]],"cow":[[0,1.368749976158142,0]],"donkey":[[0,1.1124999523162842,0]],"drowned":[[0,2.012500047683716,0]],"elder_guardian":[[0,2.3506250381469727,0]],"ender_dragon":[[0,3,0]],"enderman":[[0,2.8062500953674316,0]],"endermite":[[0,0.23749999701976776,0]],"evoker":[[0,2,0]],"fox":[[0,0.6375,-0.25]],"frog":[[0,0.375,-0.25]],"furnace_minecart":[[0,0.1875,0]],"ghast":[[0,4.0625,0]],"goat":[[0,1.1124999523162842,0]],"guardian":[[0,0.9750000238418579,0]],"hoglin":[[0,1.493749976158142,0]],"hopper_minecart":[[0,0.1875,0]],"horse":[[0,1.443750023841858,0]],"husk":[[0,2.075000047683716,0]],"illusioner":[[0,2,0]],"llama":[[0,1.37,-0.3]],"minecart":[[0,0.1875,0]],"mooshroom":[[0,1.368749976158142,0]],"mule":[[0,1.212499976158142,0]],"ocelot":[[0,0.637499988079071,0]],"parrot":[[0,0.4625000059604645,0]],"phantom":[[0,0.3375000059604645,0]],"pig":[[0,0.8687499761581421,0]],"piglin":[[0,2.012500047683716,0]],"piglin_brute":[[0,2.012500047683716,0]],"pillager":[[0,2,0]],"ravager":[[0,2.2625,-0.0625]],"sheep":[[0,1.2374999523162842,0]],"silverfish":[[0,0.23749999701976776,0]],"skeleton_horse":[[0,1.318750023841858,0]],"sniffer":[[0,2.09375,0]],"spawner_minecart":[[0,0.1875,0]],"spider":[[0,0.7649999856948853,0]],"tnt_minecart":[[0,0.1875,0]],"trader_llama":[[0,1.37,-0.3]],"turtle":[[0,0.55625,-0.25]],"vex":[[0,0.737500011920929,0]],"vindicator":[[0,2,0]],"warden":[[0,3.1500000953674316,0]],"witch":[[0,2.262500047683716,0]],"wolf":[[0,0.81875,-0.0625]],"zoglin":[[0,1.493749976158142,0]],"zombie":[[0,2.012500047683716,0]],"zombie_horse":[[0,1.318750023841858,0]],"zombie_villager":[[0,2.125,0]],"zombified_piglin":[[0,2,0]]},"fall":{"allay":0,"bat":0,"bee":0,"blaze":0,"breeze":0,"camel":[6,0.5],"cat":0,"chicken":0,"donkey":[6,0.5],"fox":[5,1],"ghast":0,"horse":[6,0.5],"iron_golem":0,"llama":[6,0.5],"magma_cube":0,"mule":[6,0.5],"ocelot":0,"parrot":0,"phantom":0,"shulker":0,"skeleton_horse":[6,0.5],"snow_golem":0,"trader_llama":[6,0.5],"wither":0,"zombie_horse":[6,0.5]}}
+ diff --git a/dist/lib/vehicles/minecart.js b/dist/lib/vehicles/minecart.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ac258a1a99b8c96416cef3e237793ffca9331559
++index 0000000000000000000000000000000000000000..8274ca54e487dfb5bbd37d6fa9f5437631bdfd44
+ --- /dev/null
+ +++ b/dist/lib/vehicles/minecart.js
+-@@ -0,0 +1,458 @@
++@@ -0,0 +1,462 @@
+ +"use strict";
+ +// (Orthros) The minecarts, as the game's AbstractMinecart with OldMinecartBehavior (1.21.4 without its minecart_improvements
+ +// experiment) and VehicleEntity: along the rails — straight, curved, sloped, powered (a push, a start against a solid
+ +// block, a brake when off) —, off them, in water; the slowdown empty and ridden, the speed limits, the rotation; pushed by
+ +// the entities and the carts around, mobs picked up, the rider's own push; what activates it (an activator rail), hits and
+ +// breaks it, what it leaves; the place a rider gets off at.
+-+// A kind of minecart (serv.vehicles.kinds[name]: the plain one's KINDS here, the chest, hopper, furnace, TNT, command block
+-+// and spawner ones' in variants.js and commandCart.js) has of its own, all optional:
+++// A kind of vehicle (serv.vehicles.kinds[name]: the plain cart's KINDS here, the chest, hopper, furnace, TNT, command block
+++// and spawner ones' in variants.js and commandCart.js, the boats' in boat.js) has of its own, all optional:
+ +//   item (what it is placed with), drop (what it leaves, `item` by default), block (what it leaves beside a plain cart
+ +//   before 1.19), legacy (its name before 1.11), objectData (its number in spawn_entity before 1.14), rideable, statistic,
+ +//   data ({ name: [default, type, index] }: its entries of the entity's data, after AbstractMinecart's; cart.setData),
+@@ -28959,6 +29672,10 @@ index 0000000000000000000000000000000000000000..ac258a1a99b8c96416cef3e237793ffc
+ +//   destroyed, broken or by /kill: AbstractMinecartContainer.remove, RemovalReason.shouldDestroy), container with
+ +//   containerOf(cart) (a hopper's side of it: containers/transfer.js), analogOutput(cart), save(cart) → NBT fields (undefined:
+ +//   none), load(cart, nbt).
+++// One that is not a minecart, also: type (its entity type, where several kinds have one: a boat's before 1.21.2), size ([width,
+++//   height]), viewDistance, tickOwn(L, vehicle) (its whole tick), push(vehicle, entity) (Entity.push of it), seat, riderYaw,
+++//   canAddPassenger, dismountLocation (riding.js), controller(vehicle) (its rider whose client moves it: driven.js),
+++//   setPaddles(vehicle, left, right), openInventory(vehicle, player) (the inventory key aboard).
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.createMinecarts = createMinecarts;
+ +exports.KINDS = void 0;
+@@ -29330,8 +30047,8 @@ index 0000000000000000000000000000000000000000..ac258a1a99b8c96416cef3e237793ffc
+ +            for (const e of entitiesIn(c.world, box, c, (o) => !isSpectator(o) && isPushable(o))) {
+ +                if (e.type !== 'player' && e.name !== 'iron_golem' && e.name !== 'villager_golem' && !isMinecart(e) && !c.passengers.length && !e.vehicle)
+ +                    riding.startRiding(e, c);
+-+                else if (isMinecart(e))
+-+                    push(e, c);
+++                else if (e.vehicleKind)
+++                    kindOf(e).push(e, c);
+ +                else
+ +                    pushApart(e, c);
+ +            }
+@@ -29488,29 +30205,236 @@ index 0000000000000000000000000000000000000000..b33ba23d857b462b6124991ef2f0a0b7
+ +/** Mth.packDegrees: an angle as the packets have it, a signed byte */
+ +const packDegrees = (degrees) => Math.floor(f(f(f(degrees) * 256) / 360)) << 24 >> 24;
+ +exports.packDegrees = packDegrees;
++diff --git a/dist/lib/vehicles/oldBoat.js b/dist/lib/vehicles/oldBoat.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..d0dcb60d05bbbedeef2729c438f24bcfec21603b
++--- /dev/null
+++++ b/dist/lib/vehicles/oldBoat.js
++@@ -0,0 +1,150 @@
+++"use strict";
+++// (Orthros) The boat of the versions before 1.9 (1.8's EntityBoat, ItemBoat): one kind of oak and one rider, moved by the
+++// server whoever is in it — by its rider's keys along their look —, borne by how much of it is under water, broken into
+++// planks and sticks by a wall at speed or a fall of more than 3 blocks. What a kind has: the top of vehicles/minecart.js.
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.createOldBoat = createOldBoat;
+++const vec3_1 = require("vec3");
+++const { f, wrapDegrees, clamp } = require("./mth");
+++const SIZE = [f(1.5), f(0.6)];
+++const TOP_SPEED = 0.35, SLOW_POWER = 0.07, CRASH_SPEED = 0.2975;
+++function createOldBoat(serv, { levelOf, physics, riding, remove, pushApart }) {
+++    const { at, boxOf, inflate, entitiesIn, move } = physics;
+++    const flatSpeed = (m) => Math.sqrt(m.x * m.x + m.z * m.z);
+++    /** World.isAABBInMaterial(water): a block of water in the box, as high as it is */
+++    const touchesWater = (L, b) => {
+++        for (let x = Math.floor(b[0]); x < Math.ceil(b[3]); x++)
+++            for (let y = Math.floor(b[1]); y < Math.ceil(b[4]); y++)
+++                for (let z = Math.floor(b[2]); z < Math.ceil(b[5]); z++) {
+++                    const { fluid } = at(L, x, y, z);
+++                    if (fluid?.kind === 'water' && (fluid.falling ? y + 1 : y + fluid.height * 9 / 8) >= b[1])
+++                        return true;
+++                }
+++        return false;
+++    };
+++    const shatter = (b) => {
+++        remove(b);
+++        if (serv.gameRule?.('entity_drops') === false)
+++            return;
+++        for (const name of ['planks', 'planks', 'planks', 'stick', 'stick'])
+++            serv.vehicles.dropAt(b, serv.vehicles.itemOf(name));
+++    };
+++    /** EntityBoat.onUpdate */
+++    const tick = (L, b) => {
+++        b.age++;
+++        if (b.hurtTime > 0)
+++            b.setData('hurtTime', b.hurtTime - 1);
+++        if (b.damage > 0)
+++            b.setData('damage', f(b.damage - 1));
+++        physics.updateFluids(L, b);
+++        if (!b.firstTick && b.lavaDepth > 0)
+++            physics.lavaHurt(b);
+++        b.firstTick = false;
+++        if (b.position.y < L.minY - 64)
+++            remove(b);
+++        if (b.removed)
+++            return;
+++        const { x: xo, z: zo } = b.position, m = b.motion;
+++        // ---- how much of it is under water, by fifths
+++        const box = boxOf(b), height = box[4] - box[1];
+++        let under = 0;
+++        for (let i = 0; i < 5; i++)
+++            if (touchesWater(L, [box[0], box[1] + height * i / 5 - 0.125, box[2], box[3], box[1] + height * (i + 1) / 5 - 0.125, box[5]]))
+++                under += 0.2;
+++        const before = flatSpeed(m);
+++        if (under < 1 - 1e-9)
+++            m.y += f(0.04) * (under * 2 - 1);
+++        else {
+++            if (m.y < 0)
+++                m.y /= 2;
+++            m.y += f(0.007);
+++        }
+++        // ---- its rider's keys
+++        const rider = b.passengers[0], { ahead = 0, aside = 0 } = (rider?.type === 'player' && rider.vehicleInput) || {};
+++        if (ahead) {
+++            const turn = f(f(f((rider.lookYaw ?? 0) - f(f(aside) * 90)) * f(Math.PI)) / 180);
+++            m.x += -Math.sin(turn) * b.power * f(ahead) * f(0.05);
+++            m.z += Math.cos(turn) * b.power * f(ahead) * f(0.05);
+++        }
+++        let speed = flatSpeed(m);
+++        if (speed > TOP_SPEED) {
+++            m.x *= TOP_SPEED / speed;
+++            m.z *= TOP_SPEED / speed;
+++            speed = TOP_SPEED;
+++        }
+++        b.power = speed > before && b.power < TOP_SPEED
+++            ? Math.min(b.power + (TOP_SPEED - b.power) / 35, TOP_SPEED) : Math.max(b.power - (b.power - SLOW_POWER) / 35, SLOW_POWER);
+++        // ---- the snow and the lily pads under its four corners
+++        for (let i = 0; i < 4; i++) {
+++            const x = Math.floor(b.position.x + (i % 2 - 0.5) * 0.8), z = Math.floor(b.position.z + ((i >> 1) - 0.5) * 0.8);
+++            for (const y of [Math.floor(b.position.y), Math.floor(b.position.y) + 1]) {
+++                const { name } = at(L, x, y, z);
+++                if (name === 'snow_layer' || name === 'waterlily')
+++                    serv.vehicles.breakBlock(L, x, y, z, name === 'waterlily');
+++            }
+++        }
+++        if (b.onGround) {
+++            m.x *= 0.5;
+++            m.y *= 0.5;
+++            m.z *= 0.5;
+++        }
+++        move(L, b, m.x, m.y, m.z);
+++        physics.applyBlockEffects(L, b);
+++        if (b.removed)
+++            return;
+++        if (b.horizontalCollision && before > CRASH_SPEED)
+++            return shatter(b);
+++        m.x *= f(0.99);
+++        m.y *= f(0.95);
+++        m.z *= f(0.99);
+++        // ---- turned to where it goes, 20 degrees a tick at most
+++        const dx = xo - b.position.x, dz = zo - b.position.z;
+++        const way = dx * dx + dz * dz > 0.001 ? f(Math.atan2(dz, dx) * 180 / Math.PI) : b.yRot;
+++        b.yRot = f((b.yRot + clamp(wrapDegrees(way - b.yRot), -20, 20)) % 360);
+++        for (const e of entitiesIn(b.world, inflate(boxOf(b), f(0.2), 0, f(0.2)), b, (o) => serv.vehicles.kinds[o.vehicleKind]?.boat))
+++            if (!b.passengers.includes(e))
+++                pushApart(e, b);
+++    };
+++    /** EntityLivingBase.dismountEntity: on one of the blocks around its seat with room over it (-1 to 1 along x, -1 to 0 along
+++     * z), else on the last whose block under is whole or water, else over the boat */
+++    const dismount = (b, rider) => {
+++        const L = levelOf(b.world), { x, y, z } = rider.position, box = boxOf(rider);
+++        const whole = (bx, by, bz) => at(L, Math.trunc(bx), by, Math.trunc(bz)).full;
+++        let place;
+++        for (let i = -1; i <= 1; i++) {
+++            for (let j = -1; j < 1; j++) {
+++                if ((!i && !j) || physics.blockBoxes(L, [box[0] + i, box[1] + 1, box[2] + j, box[3] + i, box[4] + 1, box[5] + j]).length)
+++                    continue;
+++                if (whole(x + i, Math.trunc(y), z + j))
+++                    return new vec3_1.Vec3(x + i, y + 1, z + j);
+++                if (whole(x + i, Math.trunc(y) - 1, z + j) || at(L, Math.trunc(x + i), Math.trunc(y) - 1, Math.trunc(z + j)).fluid?.kind === 'water')
+++                    place = new vec3_1.Vec3(x + i, y + 1, z + j);
+++            }
+++        }
+++        return place;
+++    };
+++    const boat = {
+++        boat: true, item: 'boat', type: 'boat', legacy: 'Boat', statistic: 'boat_one_cm', size: SIZE, viewDistance: 80, objectData: 0,
+++        init(b) {
+++            b.power = SLOW_POWER;
+++            b.checkFallDamage = (dy, onGround) => {
+++                if (onGround) {
+++                    if (b.fallDistance > 3) {
+++                        b.fallDamage(b.fallDistance, 1);
+++                        if (!b.removed)
+++                            shatter(b);
+++                    }
+++                    b.fallDistance = 0;
+++                }
+++                else if (dy < 0 && at(levelOf(b.world), Math.floor(b.position.x), Math.floor(b.position.y) - 1, Math.floor(b.position.z)).fluid?.kind !== 'water')
+++                    b.fallDistance = f(b.fallDistance - f(dy));
+++            };
+++        },
+++        tickOwn: tick, push: pushApart,
+++        /** EntityBoat.updateRiderPosition */
+++        seat: (b) => { const turn = b.yRot * Math.PI / 180; return [Math.cos(turn) * 0.4, -0.3, Math.sin(turn) * 0.4]; },
+++        dismountLocation: dismount,
+++        interact: (b, player) => !b.passengers.length && riding.startRiding(player, b)
+++    };
+++    return { kinds: { boat }, kindOfId: (id) => (/^boat$/i.test(id) ? 'boat' : undefined) };
+++}
++diff --git a/dist/lib/vehicles/outlines.js b/dist/lib/vehicles/outlines.js
++new file mode 100644
++index 0000000000000000000000000000000000000000..85d2bb30f42c2f304ab5cc9f2ccb189651dde510
++--- /dev/null
+++++ b/dist/lib/vehicles/outlines.js
++@@ -0,0 +1,42 @@
+++"use strict";
+++// (Orthros) The shape of a block the player's look meets (BlockState.getShape, 1.21.4), where it is not the one things bump
+++// into: what a boat put down over grass, flowers, rails, a plate or a snow layer stands on (BoatItem.use). By the blocks'
+++// classes; what hangs on a wall or changes with its neighbours — vines, buttons, wall signs and torches — is looked through.
+++Object.defineProperty(exports, "__esModule", { value: true });
+++exports.outlineOf = void 0;
+++/** a block's middle, `inset` sixteenths in from its sides, from one height to another */
+++const post = (inset, top, bottom = 0) => [[inset / 16, bottom / 16, inset / 16, 1 - inset / 16, top / 16, 1 - inset / 16]];
+++const WHOLE = post(0, 16);
+++const SHAPES = [
+++    [/^(cobweb|web|soul_sand|mud|sunflower|lilac|rose_bush|peony|tall_grass|large_fern|double_plant|pitcher_plant|kelp_plant|honey_block|powder_snow|sculk_shrieker|end_gateway|nether_portal)$/, WHOLE],
+++    [/_sign$|_banner$|^standing_(sign|banner)$|^twisting_vines_plant$/, post(4, 16), /_wall_|hanging/],
+++    [/^(dandelion|torchflower|poppy|blue_orchid|allium|azure_bluet|.*_tulip|oxeye_daisy|cornflower|wither_rose|lily_of_the_valley|.*_eyeblossom|yellow_flower|red_flower)$/, post(5, 10)],
+++    [/_coral$/, post(2, 15)], [/_coral_fan$/, post(2, 4)], [/_sapling$|^sapling$|^seagrass$/, post(2, 12), /^bamboo/],
+++    [/^(short_grass|grass|tallgrass|fern|dead_?bush|warped_roots|crimson_roots|small_dripleaf)$/, post(2, 13)],
+++    [/^(cactus|weeping_vines_plant|cave_vines|cave_vines_plant)$/, post(1, 16)], [/^(redstone_|soul_|unlit_redstone_)?torch$/, post(6, 10)],
+++    [/^(tall_seagrass|sugar_cane|reeds)$/, post(2, 16)], [/^(brown|red)_mushroom$/, post(5, 6)], [/^(warped|crimson)_fungus$/, post(4, 9)],
+++    [/^(soul_)?fire$|^redstone_wire$/, post(0, 1)], [/^kelp$/, post(0, 9)], [/^nether_sprouts$/, post(2, 3)], [/^frogspawn$/, post(0, 1.5)],
+++    [/^weeping_vines$/, post(4, 16, 9)], [/^twisting_vines$/, post(4, 15)], [/^spore_blossom$/, post(2, 16, 13)], [/^hanging_roots$/, post(2, 16, 10)],
+++    [/_pressure_plate$/, post(1, 1)]
+++];
+++const known = new WeakMap();
+++/** outlineOf(facts): its boxes (`facts`: vehicles/blocks.js, one for each state) */
+++const outlineOf = (block) => {
+++    let boxes = known.get(block);
+++    if (!boxes)
+++        known.set(block, boxes = make(block));
+++    return boxes;
+++};
+++exports.outlineOf = outlineOf;
+++const make = ({ name, boxes, rail, properties }) => {
+++    if (rail)
+++        return post(0, rail.slope ? 8 : 2);
+++    if (name === 'snow' && properties.layers !== undefined || name === 'snow_layer')
+++        return post(0, 2 * Number(properties.layers ?? 1));
+++    // (a crop: two sixteenths by its age, as wheat)
+++    if (/^(wheat|carrots|potatoes|beetroots)$/.test(name))
+++        return post(0, Math.min(16, 2 * (Number(properties.age ?? 0) + 1)));
+++    const shape = SHAPES.find(([names, , not]) => names.test(name) && !not?.test(name));
+++    // (a fence's or a wall's, as high as they look)
+++    return shape?.[1] ?? boxes.map((b) => (b[4] > 1 ? [b[0], b[1], b[2], b[3], 1, b[5]] : b));
+++};
+ diff --git a/dist/lib/vehicles/physics.js b/dist/lib/vehicles/physics.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4bac87e55e0
++index 0000000000000000000000000000000000000000..e9a8e7cfbb35ac5d2279247f7425be35827aac82
+ --- /dev/null
+ +++ b/dist/lib/vehicles/physics.js
+-@@ -0,0 +1,586 @@
++@@ -0,0 +1,697 @@
+ +"use strict";
+ +// (Orthros) An entity's own physics as the game's (net.minecraft.world.entity.Entity, 1.21.4), for what Space Squid must
+ +// move exactly as the vanilla server: vehicles. Entity.move and its collisions (Shapes.collide axis by axis, the entities
+ +// it cannot enter among them), the fluids it is in and their current, the blocks it is inside of. Blocks a tick and
+ +// doubles here (`entity.motion`), where Space Squid's own physics (entityPhysics.js) has blocks a second.
+ +// An entity moved here has: position (a Vec3), motion { x, y, z }, onGround, fallDistance, fireTicks, wasTouchingWater,
+-+// firstTick, yRot, removed — and the hooks fallDamage(distance, multiplier), hurtServer(amount, cause).
+++// firstTick, yRot, removed — and the hooks fallDamage(distance, multiplier), hurtServer(amount, cause); of its own, optional:
+++// checkFallDamage(dy, onGround) (Entity.checkFallDamage overridden: a boat's), onAboveBubbleCol(down), breaksLilyPads.
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.createPhysics = createPhysics;
+ +const vec3_1 = require("vec3");
+-+const { f } = require("./mth");
+++const { f, clamp } = require("./mth");
+ +const EPS = 1e-7;
+++/** the pieces of a way shorter than this are not followed block by block (BlockGetter.boxTraverseBlocks) */
+++const SHORT_WAY = f(f(0.99999) * f(0.99999));
+ +/** the block classes that change a landing: Block.fallOn's share of the distance, the bounce of updateEntityMovementAfterFallOn */
+ +const FALL_SHARE = { hay_block: f(0.2), honey_block: f(0.2), slime_block: 0, slime: 0 };
+ +const BOUNCE = { slime_block: 1, slime: 1 };
+ +const HORIZONTAL = [[0, -1, 2], [1, 0, 5], [0, 1, 3], [-1, 0, 4]]; // (Direction.Plane.HORIZONTAL: step x, step z, direction)
+-+function createPhysics(serv, { levelOf, facts, entityInside }) {
+++function createPhysics(serv, { levelOf, facts, entityInside, breakBlock }) {
+ +    const mcData = serv.mcData;
+ +    const tmp = { x: 0, y: 0, z: 0 };
+ +    const at = (L, x, y, z) => { tmp.x = x; tmp.y = y; tmp.z = z; return facts(L.getBlockState(tmp)); };
+@@ -29538,11 +30462,13 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +        const half = f(width / 2);
+ +        return [x - half, y, z - half, x + half, y + height, z + half];
+ +    };
+++    /** Player.getEyeHeight */
+++    const eyeOf = (player) => (player.crouching ? 1.27 : 1.62);
+ +    const boxOf = (e) => boxAt(dimensions(e), e.position.x, e.position.y, e.position.z);
+ +    /** Player.canInteractWithEntity: its box `more` further than the player's reach (3 blocks, 5 in creative) from its eyes */
+ +    const inReach = (player, e, more = 3) => {
+ +        const b = boxOf(e);
+-+        const eye = [player.position.x, player.position.y + (player.crouching ? 1.27 : 1.62), player.position.z];
+++        const eye = [player.position.x, player.position.y + eyeOf(player), player.position.z];
+ +        const d = eye.reduce((n, v, i) => n + (v - Math.max(b[i], Math.min(b[i + 3], v))) ** 2, 0);
+ +        return d < ((player.gameMode === 1 ? 5 : 3) + more) ** 2;
+ +    };
+@@ -29679,44 +30605,59 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +            boxes.push(b);
+ +        return collideWith(box, boxes, x, y, z);
+ +    };
+++    /** CollisionGetter.noCollision of a vehicle's box: no block in it, nor anything it cannot enter (`e`: undefined before
+++     * it is in the world) */
+++    const noCollision = (L, e, box) => !blockBoxes(L, box).length
+++        && !entitiesIn(L.world, inflate(box, EPS, EPS, EPS), e, (o) => !isSpectator(o) && isPushable(o) && !(e && sameVehicle(e, o))).length;
+ +    // ------------------------------------------------------------------------------------------ what sees it
+-+    /** AABB.clip: whether the way from `a` along `d` meets a box before its end */
+-+    const meets = (a, d, b) => {
+++    /** AABB.clip: where the way from `a` along `d` enters a box, undefined where it does not before its end */
+++    const entersAt = (b, a, d) => {
+++        let first = 1;
+ +        for (let i = 0; i < 3; i++) {
+ +            if (Math.abs(d[i]) <= EPS)
+ +                continue;
+ +            const t = ((d[i] > 0 ? b[i] : b[i + 3]) - a[i]) / d[i];
+ +            const j = (i + 1) % 3, k = (i + 2) % 3;
+ +            const p = a[j] + t * d[j], q = a[k] + t * d[k];
+-+            if (t > 0 && t < 1 && b[j] - EPS < p && p < b[j + 3] + EPS && b[k] - EPS < q && q < b[k + 3] + EPS)
+-+                return true;
+++            if (t > 0 && t < first && b[j] - EPS < p && p < b[j + 3] + EPS && b[k] - EPS < q && q < b[k + 3] + EPS)
+++                first = t;
+ +        }
+-+        return false;
+++        return first < 1 ? a.map((v, i) => v + first * d[i]) : undefined;
+ +    };
+-+    /** BlockGetter.clip (ClipContext.Block.COLLIDER, no fluid): whether a block's collision box is on the way from `a` to `b` */
+-+    const isBlocked = (L, a, b) => {
+++    /** BlockGetter.clip: the first place the way from `a` to `b` enters one of the boxes `boxesIn(x, y, z)` gives of each
+++     * block it goes through (VoxelShape.clip: from within one, there and then); undefined: none */
+++    const clip = (a, b, boxesIn) => {
+ +        const d = a.map((v, i) => b[i] - v);
+-+        const inside = a.map((v, i) => v + d[i] * 0.001);
+-+        const at_ = (x, y, z) => at(L, x, y, z).boxes.some((s) => {
+-+            const box = [x + s[0], y + s[1], z + s[2], x + s[3], y + s[4], z + s[5]];
+-+            return [0, 1, 2].every((i) => inside[i] >= box[i] && inside[i] < box[i + 3]) || meets(a, d, box);
+-+        });
+++        const start = a.map((v, i) => v + d[i] * 0.001);
+++        const hit = (x, y, z) => {
+++            let first, nearest = Infinity;
+++            for (const s of boxesIn(x, y, z)) {
+++                const box = [x + s[0], y + s[1], z + s[2], x + s[3], y + s[4], z + s[5]];
+++                const at_ = [0, 1, 2].every((i) => start[i] >= box[i] && start[i] < box[i + 3]) ? start : entersAt(box, a, d);
+++                const far = at_ ? (at_[0] - a[0]) ** 2 + (at_[1] - a[1]) ** 2 + (at_[2] - a[2]) ** 2 : Infinity;
+++                if (far < nearest) {
+++                    first = at_;
+++                    nearest = far;
+++                }
+++            }
+++            return first;
+++        };
+ +        // (traverseBlocks: the blocks the way goes through, one after the other)
+ +        const from = a.map((v, i) => v - EPS * (b[i] - v)), to = b.map((v, i) => v - EPS * (a[i] - v));
+ +        const cell = from.map(Math.floor), way = from.map((v, i) => to[i] - v), step = way.map(Math.sign);
+ +        const each = step.map((s, i) => (s === 0 ? Number.MAX_VALUE : s / way[i]));
+ +        const next = each.map((e, i) => e * (step[i] > 0 ? 1 - (from[i] - cell[i]) : from[i] - cell[i]));
+-+        if (at_(...cell))
+-+            return true;
+-+        while (next.some((n) => n <= 1)) {
+++        let found = hit(...cell);
+++        while (!found && next.some((n) => n <= 1)) {
+ +            const i = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2;
+ +            cell[i] += step[i];
+ +            next[i] += each[i];
+-+            if (at_(...cell))
+-+                return true;
+++            found = hit(...cell);
+ +        }
+-+        return false;
+++        return found;
+ +    };
+++    /** whether a block's collision box is on the way from `a` to `b` (ClipContext.Block.COLLIDER, no fluid) */
+++    const isBlocked = (L, a, b) => !!clip(a, b, (x, y, z) => at(L, x, y, z).boxes);
+ +    /** ServerExplosion.getSeenPercent: the share of an entity's box in sight of `centre` */
+ +    const seenPercent = (world, centre, e) => {
+ +        const L = levelOf(world), b = boxOf(e), c = [centre.x, centre.y, centre.z];
+@@ -29776,7 +30717,7 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +    };
+ +    const setPos = (e, x, y, z) => { e.position = new vec3_1.Vec3(x, y, z); enterSection(e); };
+ +    /** Entity.move(MoverType, movement): the move its collisions allow, its fall, what the block it is on does to it */
+-+    const move = (L, e, x, y, z, { speedFactor } = {}) => {
+++    const move = (L, e, x, y, z, { speedFactor, fall = true } = {}) => {
+ +        const m = e.motion;
+ +        if (e.stuckSpeed) {
+ +            x *= e.stuckSpeed[0];
+@@ -29796,12 +30737,17 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +        const hitX = Math.abs(cx - x) >= f(1e-5), hitZ = Math.abs(cz - z) >= f(1e-5);
+ +        e.horizontalCollision = hitX || hitZ;
+ +        // (worked out by every move of the server's: along a rail, at one height, it is on no ground)
+++        e.verticalCollisionBelow = y !== cy && y < 0;
+ +        e.onGround = y !== cy && y < 0;
+ +        checkSupport(L, e, cx, cz);
+ +        const on = onPos(L, e, f(0.2));
+ +        const ground = at(L, on.x, on.y, on.z);
+ +        // ---- Entity.checkFallDamage
+-+        if (e.onGround) {
+++        if (e.checkFallDamage) {
+++            if (fall)
+++                e.checkFallDamage(cy, e.onGround);
+++        }
+++        else if (e.onGround) {
+ +            if (e.fallDistance > 0) {
+ +                const share = /_bed$|^bed$/.test(ground.name) ? 0.5 : 1;
+ +                const multiplier = FALL_SHARE[ground.name];
+@@ -29856,6 +30802,11 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +    };
+ +    // ------------------------------------------------------------------------------------------ fluids
+ +    const fluidAt = (L, x, y, z) => at(L, x, y, z).fluid;
+++    /** FluidState.getHeight of a kind of fluid in a block: whole with the same above it, 0 without it */
+++    const fluidHeight = (L, x, y, z, kind) => {
+++        const fluid = fluidAt(L, x, y, z);
+++        return fluid?.kind !== kind ? 0 : fluidAt(L, x, y + 1, z)?.kind === kind ? 1 : fluid.height;
+++    };
+ +    /** LevelReader.containsAnyLiquid */
+ +    const hasFluid = (L, b) => {
+ +        for (let x = Math.floor(b[0]); x < Math.ceil(b[3]); x++)
+@@ -29922,7 +30873,7 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +                    const fluid = fluidAt(L, x, y, z);
+ +                    if (fluid?.kind !== kind)
+ +                        continue;
+-+                    const top = f(y + (fluidAt(L, x, y + 1, z)?.kind === kind ? 1 : fluid.height));
+++                    const top = f(y + fluidHeight(L, x, y, z, kind));
+ +                    if (top < y0)
+ +                        continue;
+ +                    depth = Math.max(top - y0, depth ?? 0);
+@@ -29973,18 +30924,21 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +            e.wasTouchingWater = false;
+ +        e.lavaDepth = inFluid(L, e, 'lava', L.dimension === 'nether' ? 0.007 : 0.0023333333333333335) ?? 0;
+ +    };
+-+    /** Entity.doWaterSplashEffect: its sound (the particles are the clients' own) */
+++    /** Entity.doWaterSplashEffect: its sound (the particles are the clients' own), by the motion of who drives it if
+++     * anyone does — a rider's is what its own tick gave it: a mob's fall, nothing for a player */
+ +    const splash = (L, e) => {
+-+        const m = e.motion;
+-+        const volume = Math.min(1, Math.sqrt(m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2) * 0.2);
+++        const driver = e.driver?.();
+++        const m = !driver ? e.motion : { x: 0, y: driver.type === 'player' ? 0 : -0.0784, z: 0 };
+++        const volume = Math.min(1, Math.sqrt(m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2) * (driver ? 0.9 : 0.2));
+ +        if (!e.silent)
+ +            L.playSoundAt(null, e.position, 'entity.generic.splash', volume, 1 + (Math.random() - Math.random()) * 0.4, 'neutral');
+ +    };
+ +    // ------------------------------------------------------------------------------------------ the blocks it is in
+ +    /** Entity.applyEffectsFromBlocks where it stands: the block it is on (Block.stepOn: a slime block slows what does not
+ +     * bounce on it; the others' are for living entities), then each block its box is in (BlockState.entityInside) — the engine's
+-+     * blocks (a detector rail, a plate, a tripwire), cactus, fire, cobweb, powder snow, bubble columns, cauldrons */
+-+    const applyBlockEffects = (L, e) => {
+++     * blocks (a detector rail, a plate, a tripwire), cactus, fire, cobweb, powder snow, bubble columns, cauldrons.
+++     * `ways` ([[from, to], …]: Entity.movementThisTick): the blocks on its way too, where it went a block or more */
+++    const applyBlockEffects = (L, e, ways) => {
+ +        if (e.removed)
+ +            return;
+ +        if (e.onGround) {
+@@ -29994,24 +30948,41 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +                m.z *= 0.4 + dy * 0.2;
+ +            }
+ +        }
+-+        const b = boxOf(e);
+ +        let burning = false;
+-+        for (let z = Math.floor(b[2] + 1e-5); z <= Math.floor(b[5] - 1e-5); z++) {
+-+            for (let y = Math.floor(b[1] + 1e-5); y <= Math.floor(b[4] - 1e-5); y++) {
+-+                for (let x = Math.floor(b[0] + 1e-5); x <= Math.floor(b[3] - 1e-5); x++) {
+-+                    if (e.removed)
+-+                        return;
+-+                    const block = at(L, x, y, z);
+-+                    if (block.air)
+-+                        continue;
+-+                    const { name } = block;
+-+                    if (name === 'fire' || name === 'soul_fire' || block.fluid?.kind === 'lava')
+-+                        burning = true;
+-+                    entityInside(L, block.state, x, y, z, e);
+-+                    insideEffect(L, e, block, x, y, z);
+++        const inside = (x, y, z) => {
+++            if (e.removed)
+++                return;
+++            const block = at(L, x, y, z);
+++            if (block.air)
+++                return;
+++            const { name } = block;
+++            if (name === 'fire' || name === 'soul_fire' || block.fluid?.kind === 'lava')
+++                burning = true;
+++            entityInside(L, block.state, x, y, z, e);
+++            insideEffect(L, e, block, x, y, z);
+++        };
+++        const isShort = ([from, to]) => (to.x - from.x) ** 2 + (to.y - from.y) ** 2 + (to.z - from.z) ** 2 < SHORT_WAY;
+++        if (!ways || (ways.length === 1 && isShort(ways[0])))
+++            blocksOf(boxOf(e), inside);
+++        else {
+++            // (each block once: Entity.visitedBlocks)
+++            const seen = new Set();
+++            const once = (x, y, z) => {
+++                const key = `${x},${y},${z}`;
+++                if (!seen.has(key)) {
+++                    seen.add(key);
+++                    inside(x, y, z);
+ +                }
+++            };
+++            for (const way of ways) {
+++                const [from, to] = way, box = boxAt(dimensions(e), to.x, to.y, to.z);
+++                if (!isShort(way))
+++                    blocksAlong(box, from, to, once);
+++                blocksOf(box, once);
+ +            }
+ +        }
+++        if (e.removed)
+++            return;
+ +        if (!burning && !e.removed && e.fireTicks <= 0)
+ +            e.fireTicks = -1;
+ +        // (the rain puts it out too in the game: nothing else follows from a vehicle's fire, which hurts it only where it is)
+@@ -30019,6 +30990,57 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +            e.fireTicks = -1;
+ +        e.inPowderSnow = false;
+ +    };
+++    /** BlockPos.betweenClosed of a box less 1e-5 on each side */
+++    const blocksOf = (b, visit) => {
+++        for (let z = Math.floor(b[2] + 1e-5); z <= Math.floor(b[5] - 1e-5); z++)
+++            for (let y = Math.floor(b[1] + 1e-5); y <= Math.floor(b[4] - 1e-5); y++)
+++                for (let x = Math.floor(b[0] + 1e-5); x <= Math.floor(b[3] - 1e-5); x++)
+++                    visit(x, y, z);
+++    };
+++    /** BlockGetter.addCollisionsAlongTravel: the blocks a box goes through from one place to another, its lower corner
+++     * followed from block to block — 16 at most */
+++    const blocksAlong = (box, from, to, visit) => {
+++        const E = f(1e-5);
+++        const end = [box[0] + E, box[1] + E, box[2] + E], size = [0, 1, 2].map((i) => box[i + 3] - E - end[i]);
+++        const start = [end[0] - (to.x - from.x), end[1] - (to.y - from.y), end[2] - (to.z - from.z)];
+++        const way = end.map((v, i) => v - start[i]), step = way.map(Math.sign), cell = start.map(Math.floor);
+++        const each = step.map((s, i) => (s === 0 ? Number.MAX_VALUE : s / way[i]));
+++        const next = each.map((v, i) => v * (step[i] > 0 ? 1 - (start[i] - cell[i]) : start[i] - cell[i]));
+++        for (let n = 0; next.some((v) => v <= 1);) {
+++            const i = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2;
+++            cell[i] += step[i];
+++            next[i] += each[i];
+++            if (n++ > 16)
+++                break;
+++            const at = entersAt([...cell, cell[0] + 1, cell[1] + 1, cell[2] + 1], start, way);
+++            if (!at)
+++                continue;
+++            const last = at.map((v, a) => Math.floor(clamp(v, cell[a] + E, cell[a] + 1 - E) + size[a]));
+++            for (let x = cell[0]; x <= last[0]; x++)
+++                for (let y = cell[1]; y <= last[1]; y++)
+++                    for (let z = cell[2]; z <= last[2]; z++)
+++                        visit(x, y, z);
+++        }
+++    };
+++    /** HoneyBlock.isSlidingDown, doSlideMovement, maybeDoSlideEffects: held against its side, down at 0.05 a tick */
+++    const slideOnHoney = (L, e, x, y, z) => {
+++        const m = e.motion, F = f(0.98);
+++        const old = m.y / F + 0.08;
+++        if (e.onGround || e.position.y > y + 0.9375 - 1e-7 || old >= -0.08)
+++            return;
+++        const reach = 0.4375 + f(dimensions(e)[0] / 2);
+++        if (Math.abs(x + 0.5 - e.position.x) + 1e-7 <= reach && Math.abs(z + 0.5 - e.position.z) + 1e-7 <= reach)
+++            return;
+++        const k = old < -0.13 ? -0.05 / old : 1;
+++        m.x *= k;
+++        m.y = (-0.05 - 0.08) * F;
+++        m.z *= k;
+++        e.fallDistance = 0;
+++        if (Math.random() < 0.2 && !e.silent)
+++            L.playSoundAt(null, e.position, 'block.honey_block.slide', 1, 1, 'neutral');
+++        if (Math.random() < 0.2)
+++            e._writeOthersNearby?.('entity_status', { entityId: e.id, entityStatus: 53 });
+++    };
+ +    const insideEffect = (L, e, block, x, y, z) => {
+ +        const m = e.motion;
+ +        switch (block.name) {
+@@ -30045,7 +31067,9 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +                break;
+ +            case 'bubble_column': {
+ +                const down = block.properties.drag === true || block.properties.drag === 'true';
+-+                if (at(L, x, y + 1, z).air)
+++                if (at(L, x, y + 1, z).air && e.onAboveBubbleCol)
+++                    e.onAboveBubbleCol(down);
+++                else if (at(L, x, y + 1, z).air)
+ +                    m.y = down ? Math.max(-0.9, m.y - 0.03) : Math.min(1.8, m.y + 0.1);
+ +                else {
+ +                    m.y = down ? Math.max(-0.3, m.y - 0.03) : Math.min(0.7, m.y + 0.06);
+@@ -30053,6 +31077,14 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +                }
+ +                break;
+ +            }
+++            case 'honey_block':
+++                slideOnHoney(L, e, x, y, z);
+++                break;
+++            case 'lily_pad':
+++            case 'waterlily':
+++                if (e.breaksLilyPads)
+++                    breakBlock(L, x, y, z);
+++                break;
+ +            case 'lava_cauldron':
+ +                if (e.position.y < y + 0.9375 && boxOf(e)[4] > y + 0.25)
+ +                    lavaHurt(e);
+@@ -30076,16 +31108,16 @@ index 0000000000000000000000000000000000000000..51ab9f5cdd169b31de7a4e9dc15df4ba
+ +        return false;
+ +    };
+ +    return {
+-+        at, dimensions, boxAt, boxOf, inReach, intersects, inflate, isPushable, isSpectator, sameVehicle, rootOf, entitiesIn, enterSection, blockBoxes, collideWith, setPos, move,
+-+        blockSpeedFactor, seenPercent, hasFluid, updateFluids, applyBlockEffects, lavaHurt, touchesUnloaded
+++        at, dimensions, boxAt, boxOf, inReach, intersects, inflate, expand, isPushable, isSpectator, sameVehicle, rootOf, entitiesIn, enterSection, blockBoxes, collideWith, setPos, move,
+++        blockSpeedFactor, seenPercent, hasFluid, updateFluids, applyBlockEffects, lavaHurt, touchesUnloaded, clip, noCollision, checkSupport, fluidHeight, eyeOf
+ +    };
+ +}
+ diff --git a/dist/lib/vehicles/riding.js b/dist/lib/vehicles/riding.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..52b9640334bc48aa1b012f6fae15b8ca90c71841
++index 0000000000000000000000000000000000000000..060cf799ee29a68891291e993b4727347bcb4d7d
+ --- /dev/null
+ +++ b/dist/lib/vehicles/riding.js
+-@@ -0,0 +1,275 @@
++@@ -0,0 +1,287 @@
+ +"use strict";
+ +// (Orthros) Riding, as the game's Entity, LivingEntity and ServerPlayer have it (1.21.4), for any vehicle: an entity's
+ +// `vehicle` and `passengers`; getting on (startRiding: not while sneaking, nor within 60 ticks of a dismount but for a
+@@ -30093,8 +31125,9 @@ index 0000000000000000000000000000000000000000..52b9640334bc48aa1b012f6fae15b8ca
+ +// the rider's own — entityTables.json, tools/minecraft/riding-tables.mjs), getting off at the place the game finds
+ +// (getDismountLocationForPassenger, DismountHelper; findFreePosition from a vehicle that is gone), the riders' tick after
+ +// their vehicle's (ServerLevel.tickPassenger). The packets are tracker.js's (set_passengers, then the player who got off
+-+// placed). A vehicle's kind (vehicles/minecart.js KINDS, a boat's or a horse's one day) may have canAddPassenger(vehicle,
+-+// rider), seat(vehicle, rider, index) → [x, y, z], dismountLocation(vehicle, rider) → Vec3, statistic.
+++// placed). A vehicle's kind (vehicles/minecart.js KINDS, vehicles/boat.js) may have canAddPassenger(vehicle,
+++// rider), seat(vehicle, rider, index) → [x, y, z] turned with it, dismountLocation(vehicle, rider) → Vec3 (undefined: on top
+++// of it), riderYaw(vehicle, yaw) (how far one on it may look), statistic.
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.createRiding = createRiding;
+ +const vec3_1 = require("vec3");
+@@ -30146,7 +31179,18 @@ index 0000000000000000000000000000000000000000..52b9640334bc48aa1b012f6fae15b8ca
+ +    const positionRider = (vehicle, rider) => {
+ +        const [x, y, z] = seatOf(vehicle, rider);
+ +        const p = vehicle.position;
+-+        placeRider(rider, p.x + x, p.y + (modern ? y : 0) - attachmentOf(rider), p.z + z);
+++        const kind = kindOf(vehicle);
+++        placeRider(rider, p.x + x, p.y + (modern || kind?.boat ? y : 0) - attachmentOf(rider), p.z + z);
+++        // (AbstractBoat.clampRotation: turned with the boat it is in — a player as the server has it, its client does the same)
+++        if (!kind?.riderYaw)
+++            return;
+++        const yaw = rider.type === 'player' ? rider.lookYaw ?? 0 : rider.yawDeg ?? 0, turned = kind.riderYaw(vehicle, yaw);
+++        if (Math.abs(turned - yaw) <= 0.01)
+++            return;
+++        if (rider.type === 'player')
+++            rider.lookYaw = turned;
+++        else if (rider.type === 'mob')
+++            serv.faceTowards?.(rider, -Math.sin(turned * Math.PI / 180), Math.cos(turned * Math.PI / 180));
+ +    };
+ +    // ------------------------------------------------------------------------------------------ getting on
+ +    const canRide = (rider) => !rider.crouching && serv.tickCount >= (rider.boardingAllowedAt ?? 0);
+@@ -30359,14 +31403,14 @@ index 0000000000000000000000000000000000000000..52b9640334bc48aa1b012f6fae15b8ca
+ +    const indirectPassengers = (vehicle) => vehicle.passengers.flatMap((p) => [p, ...indirectPassengers(p)]);
+ +    /** Entity.hasExactlyOnePlayerPassenger: such a vehicle is saved with its player (RootVehicle), not with its chunk */
+ +    const hasOnePlayer = (vehicle) => indirectPassengers(vehicle).filter((p) => p.type === 'player').length === 1;
+-+    return { startRiding, stopRiding, removeVehicle, ejectPassengers, positionRider, tickPassengers, placeAround, topOf, sendPlace, tellPlace, indirectPassengers, hasOnePlayer };
+++    return { startRiding, stopRiding, removeVehicle, ejectPassengers, positionRider, tickPassengers, placeAround, fits, posesOf, topOf, sendPlace, tellPlace, indirectPassengers, hasOnePlayer };
+ +}
+ diff --git a/dist/lib/vehicles/saved.js b/dist/lib/vehicles/saved.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..a5f5c160d10b25a2eab7c13d79c06fec03811083
++index 0000000000000000000000000000000000000000..8f7e6ad72ee869c4a76f63683820d7d71aabf090
+ --- /dev/null
+ +++ b/dist/lib/vehicles/saved.js
+-@@ -0,0 +1,136 @@
++@@ -0,0 +1,137 @@
+ +"use strict";
+ +// (Orthros) A vehicle in the game's own NBT and back (1.21.4: Entity.saveWithoutId, VehicleEntity, AbstractMinecart's
+ +// addAdditionalSaveData; its kind's own fields by its `save` and `load`): in its chunk's entities (modules/entityStore.js),
+@@ -30388,7 +31432,7 @@ index 0000000000000000000000000000000000000000..a5f5c160d10b25a2eab7c13d79c06fec
+ +    const { version } = serv.mcData;
+ +    const nameAsNbt = version['>=']('1.21.5');
+ +    /** ids by their name before 1.11 (MinecartRideable, MinecartChest…; before 1.13 commandblock_minecart) */
+-+    const idOf = (e) => (version['<']('1.11') ? kindOf(e).legacy : `minecraft:${version['<']('1.13') ? e.vehicleKind.replace('command_block', 'commandblock') : e.vehicleKind}`);
+++    const idOf = (e) => (version['<']('1.11') ? kindOf(e).legacy : `minecraft:${kindOf(e).type ?? (version['<']('1.13') ? e.vehicleKind.replace('command_block', 'commandblock') : e.vehicleKind)}`);
+ +    /** Entity.saveWithoutId and its id: `passengers` the NBT of its riders */
+ +    const toNbt = (e, passengers = []) => {
+ +        const { x, y, z } = e.position;
+@@ -30400,7 +31444,7 @@ index 0000000000000000000000000000000000000000..a5f5c160d10b25a2eab7c13d79c06fec
+ +            Rotation: list('float', [e.yRot, e.xRot]),
+ +            FallDistance: float(e.fallDistance), Fire: short(e.fireTicks), Air: short(300), OnGround: byte(e.onGround), Invulnerable: byte(e.invulnerable),
+ +            PortalCooldown: int(0), ...uuidFields(e.uuid, serv.mcData),
+-+            FlippedRotation: byte(e.flipped), HasTicked: byte(e.firstTick),
+++            ...(e.isMinecart ? { FlippedRotation: byte(e.flipped), HasTicked: byte(e.firstTick) } : {}),
+ +            ...(e.noGravity ? { NoGravity: byte(1) } : {}), ...(e.silent ? { Silent: byte(1) } : {}),
+ +            ...(kindOf(e).save?.(e) ?? {})
+ +        };
+@@ -30431,7 +31475,8 @@ index 0000000000000000000000000000000000000000..a5f5c160d10b25a2eab7c13d79c06fec
+ +        e.noGravity = flagOf(nbt.NoGravity);
+ +        e.silent = flagOf(nbt.Silent);
+ +        e.flipped = flagOf(nbt.FlippedRotation);
+-+        e.firstTick = flagOf(nbt.HasTicked);
+++        if (e.isMinecart)
+++            e.firstTick = flagOf(nbt.HasTicked);
+ +        if (nbt.CustomName)
+ +            e.customName = nbt.CustomName;
+ +        const uuid = uuidIn(nbt);
+@@ -30481,7 +31526,7 @@ index 0000000000000000000000000000000000000000..a5f5c160d10b25a2eab7c13d79c06fec
+ +    /** Entity.getDisplayName: its name, else its type's */
+ +    const displayName = (e) => {
+ +        if (!e.customName)
+-+            return { translate: `entity.minecraft.${e.vehicleKind}` };
+++            return { translate: `entity.minecraft.${kindOf(e).type ?? e.vehicleKind}` };
+ +        const json = e.customName.type === 'string' && !nameAsNbt ? e.customName.value : (0, itemNbt_1.textToJson)(e.customName);
+ +        try {
+ +            const text = JSON.parse(json);
+@@ -30675,10 +31720,10 @@ index 0000000000000000000000000000000000000000..627299e9e6355315c1147820840ca61e
+ +}
+ diff --git a/dist/lib/vehicles/variants.js b/dist/lib/vehicles/variants.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..d3003f4938e47497275462e3dd90eed3ccb92d19
++index 0000000000000000000000000000000000000000..dc02eade0f0174fae097d6be2222496d345ba59f
+ --- /dev/null
+ +++ b/dist/lib/vehicles/variants.js
+-@@ -0,0 +1,313 @@
++@@ -0,0 +1,314 @@
+ +"use strict";
+ +// (Orthros) The minecarts that carry something, as the game has them (1.21.4): with a chest or a hopper
+ +// (AbstractMinecartContainer, ContainerEntity, MinecartChest, MinecartHopper), a furnace (MinecartFurnace), TNT
+@@ -30744,7 +31789,7 @@ index 0000000000000000000000000000000000000000..d3003f4938e47497275462e3dd90eed3
+ +            changed: () => changed(c), stillValid: () => stillValid(c, player)
+ +        });
+ +    };
+-+    /** `size` slots; `block`: what it leaves beside the plain cart before 1.19 */
+++    /** `size` slots (a cart's, a boat's: vehicles/boat.js); `block`: what it leaves beside the plain cart before 1.19 */
+ +    const container = (size, more) => ({
+ +        container: true,
+ +        init(c) { c.slots = new Array(size).fill(null); },
+@@ -30987,10 +32032,11 @@ index 0000000000000000000000000000000000000000..d3003f4938e47497275462e3dd90eed3
+ +        save: (c) => c.spawner,
+ +        load(c, nbt) { c.spawner = (0, spawners_1.readSpawner)(nbt); }
+ +    };
+-+    return {
+++    const kinds = {
+ +        chest_minecart: chest, hopper_minecart: hopper, furnace_minecart: furnace, tnt_minecart: tnt, spawner_minecart: spawner,
+ +        command_block_minecart: require("./commandCart").createCommandCart(serv, { levelOf })
+ +    };
+++    return { kinds, container };
+ +}
+ diff --git a/dist/lib/worldGenerations/nether.js b/dist/lib/worldGenerations/nether.js
+ index 5adf7d19de691d9f1e0abde98e8d9acca2a19b87..8406d5236b05792cb7d4c642448b0fc1c361e483 100644
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index b63b86d..efff54d 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -349,7 +349,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222daecfd601d 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..944064bf3b696333cfbeb037e4c0abd8fbb0a274 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -28,6 +28,13 @@ const animationEvents = {
+@@ -605,15 +605,15 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      if (packet.yaw != null && packet.pitch != null) {
+        entity.yaw = conv.fromNotchianYawByte(packet.yaw)
+        entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
+-@@ -498,13 +592,32 @@ function inject (bot) {
++@@ -498,13 +592,39 @@ function inject (bot) {
+    bot._client.on('entity_teleport', (packet) => {
+      // entity teleport
+      const entity = fetchEntity(packet.entityId)
+ -    if (isLocallyControlledVehicle(entity)) return
+-+    if (isLocallyControlledVehicle(entity)) {
+-+      // ClientPacketListener.handleTeleportEntity applies a teleport to the vehicle the client drives too (1.21.2+: its
+-+      // relative coordinates and rotation flagged); the vehicle's simulation starts again from there
+-+      if (packet.dx === undefined || packet.flags == null) return
+++    const driven = isLocallyControlledVehicle(entity)
+++    if (packet.dx !== undefined && packet.flags != null) {
+++      // ClientPacketListener.handleTeleportEntity from 1.21.2: relative coordinates, motion and rotation flagged (degrees),
+++      // told of a vehicle to who rides it. The one the client drives too, whose simulation starts again from there
+ +      const flags = packet.flags
+ +      const rel = (flag) => flags[flag] === true
+ +      entity.position.set(
+@@ -624,10 +624,17 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+ +      entity.yaw = conv.fromNotchianYaw((rel('yaw') ? conv.toNotchianYaw(entity.yaw) : 0) + packet.yaw)
+ +      entity.pitch = conv.fromNotchianPitch((rel('pitch') ? conv.toNotchianPitch(entity.pitch) : 0) + packet.pitch)
+ +      entity.onGround = !!packet.onGround
+-+      bot.emit('vehicleCorrection', entity, { kind: 'vehicle_move', replaceVelocity: false })
+++      // (its motion too, relative or not: PositionMoveRotation.calculateAbsolute)
+++      entity.velocity.set(
+++        (rel('dx') ? entity.velocity.x : 0) + packet.dx,
+++        (rel('dy') ? entity.velocity.y : 0) + packet.dy,
+++        (rel('dz') ? entity.velocity.z : 0) + packet.dz
+++      )
+++      if (driven) bot.emit('vehicleCorrection', entity, { kind: 'vehicle_move', replaceVelocity: true })
+ +      bot.emit('entityMoved', entity)
+ +      return
+ +    }
+++    if (driven) return
+      if (bot.supportFeature('fixedPointPosition')) {
+        entity.position.set(packet.x / 32, packet.y / 32, packet.z / 32)
+      }
+@@ -639,7 +646,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      entity.yaw = conv.fromNotchianYawByte(packet.yaw)
+      entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
+      bot.emit('entityMoved', entity)
+-@@ -514,32 +627,24 @@ function inject (bot) {
++@@ -514,32 +634,24 @@ function inject (bot) {
+      const vehicle = bot.vehicle
+      if (!vehicle) return
+  
+@@ -689,7 +696,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+        })
+        bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
+        bot.emit('entityMoved', vehicle)
+-@@ -555,10 +660,17 @@ function inject (bot) {
++@@ -555,10 +667,17 @@ function inject (bot) {
+    // 1.21.3 - merges the packets above
+    bot._client.on('sync_entity_position', (packet) => {
+      const entity = fetchEntity(packet.entityId)
+@@ -709,7 +716,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      bot.emit('entityMoved', entity)
+    })
+  
+-@@ -578,7 +690,9 @@ function inject (bot) {
++@@ -578,7 +697,9 @@ function inject (bot) {
+        applyFishingBobberRetractImpulse(entity)
+      }
+  
+@@ -720,7 +727,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+  
+      if (eventName === 'entityHandSwap' && entity.equipment) {
+        [entity.equipment[0], entity.equipment[1]] = [entity.equipment[1], entity.equipment[0]]
+-@@ -597,6 +711,14 @@ function inject (bot) {
++@@ -597,6 +718,14 @@ function inject (bot) {
+    bot._client.on('attach_entity', (packet) => {
+      // attach entity
+      const entity = fetchEntity(packet.entityId)
+@@ -735,7 +742,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      if (packet.vehicleId === -1) {
+        const vehicle = entity.vehicle
+        delete entity.vehicle
+-@@ -608,6 +730,7 @@ function inject (bot) {
++@@ -608,6 +737,7 @@ function inject (bot) {
+    })
+  
+    bot.fireworkRocketDuration = 0
+@@ -743,7 +750,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+    function setElytraFlyingState (entity, elytraFlying) {
+      let startedFlying = false
+      if (elytraFlying) {
+-@@ -637,6 +760,8 @@ function inject (bot) {
++@@ -637,6 +767,8 @@ function inject (bot) {
+      if (bot.fireworkRocketDuration !== 0 && entity.id === bot.entity?.id && !elytraFlying) {
+        bot.fireworkRocketDuration = 0
+        knownFireworks.clear()
+@@ -752,7 +759,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      }
+  
+      if (startedFlying) {
+-@@ -645,17 +770,30 @@ function inject (bot) {
++@@ -645,17 +777,30 @@ function inject (bot) {
+    }
+  
+    const knownFireworks = new Set()
+@@ -787,7 +794,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+  
+    let fireworkEntityName
+    if (bot.supportFeature('fireworkNamePlural')) {
+-@@ -985,6 +1123,8 @@ function inject (bot) {
++@@ -985,6 +1130,8 @@ function inject (bot) {
+  
+    // attaching to a vehicle
+    bot._client.on('attach_entity', (packet) => {
+@@ -796,7 +803,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      const passenger = fetchEntity(packet.entityId)
+      const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
+  
+-@@ -1035,24 +1175,11 @@ function inject (bot) {
++@@ -1035,24 +1182,11 @@ function inject (bot) {
+      bot.emit('mount')
+    }
+  
+@@ -825,7 +832,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+    }
+  
+    function resolvePassengerEntity (passengerId) {
+-@@ -1131,6 +1258,12 @@ function inject (bot) {
++@@ -1131,6 +1265,12 @@ function inject (bot) {
+    })
+  
+    bot.swingArm = swingArm
+@@ -838,7 +845,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+    bot.attack = attack
+    bot.mount = mount
+    bot.dismount = dismount
+-@@ -1154,6 +1287,8 @@ function inject (bot) {
++@@ -1154,6 +1294,8 @@ function inject (bot) {
+    })
+  
+    function swingArm (arm = 'right', showHand = true) {
+@@ -847,7 +854,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+      const hand = arm === 'right' ? 0 : 1
+      const packet = {}
+      if (showHand) packet.hand = hand
+-@@ -1169,13 +1304,13 @@ function inject (bot) {
++@@ -1169,13 +1311,13 @@ function inject (bot) {
+      // arm animation comes before the use_entity packet on 1.8
+      if (bot.supportFeature('armAnimationBeforeUse')) {
+        if (swing) {
+@@ -863,7 +870,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+        }
+      }
+    }
+-@@ -1241,15 +1376,34 @@ function inject (bot) {
++@@ -1241,15 +1383,34 @@ function inject (bot) {
+      }
+    }
+  
+@@ -903,7 +910,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..6ccffc41c294590bd7b974168e2222da
+        } else {
+          bot._client.write('steer_vehicle', {
+            sideways: 0.0,
+-@@ -1292,17 +1446,34 @@ function inject (bot) {
++@@ -1292,17 +1453,34 @@ function inject (bot) {
+      return bot.entities[id] || (bot.entities[id] = new Entity(id))
+    }
+  
+@@ -1118,10 +1125,10 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
+        if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
+          toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+-index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b45a84955 100644
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..aeba43bba0a17ba3e75e948c6385b3f1b3b2d15e 100644
+ --- a/lib/plugins/physics.js
+ +++ b/lib/plugins/physics.js
+-@@ -34,8 +34,10 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
++@@ -34,8 +34,15 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
+  const MIN_DELTA_DIST_SQUARED = 4.0E-8
+  const BOAT_DISMOUNT_YAW_OFFSETS = [0, Math.PI / 8, -Math.PI / 8, Math.PI / 4, -Math.PI / 4]
+  const MAX_BOAT_DISMOUNT_DISTANCE = 2.5
+@@ -1131,10 +1138,15 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+ +// isLocalInstanceAuthoritative for its controlling passenger) from this version on, the first one checked; before, the
+ +// server's position is echoed back as it was.
+ +const LOCAL_VEHICLE_PHYSICS_MIN_VERSION = '1.17.1'
+++// (Orthros) a boat's, the same since 1.9 (EntityBoat rewritten: its driver's client moves it); before, the server moves it by
+++// its rider's keys
+++const LOCAL_BOAT_PHYSICS_MIN_VERSION = '1.9'
+++// (AbstractBoat's size; minecraft-data has 1.8's for the versions before 1.13.2)
+++const BOAT_SIZE = { width: 1.375, height: 0.5625 }
+  const BOAT_CORRECTION_LIMIT = 3
+  const BOAT_CORRECTION_WINDOW_MS = 1000
+  const HORSE_CORRECTION_LIMIT = 3
+-@@ -83,9 +85,53 @@ function isRideableHorseEntity (entity) {
++@@ -83,9 +90,53 @@ function isRideableHorseEntity (entity) {
+    return entity != null && RIDEABLE_HORSE_ENTITY_NAMES.has(entity.name)
+  }
+  
+@@ -1191,7 +1203,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+  }
+  
+  function isServerAuthoritativeMinecart (vehicle) {
+-@@ -471,36 +517,60 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -471,36 +522,64 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      return vehicleRidingOffset + LEGACY_PLAYER_RIDING_OFFSET_Y
+    }
+  
+@@ -1266,7 +1278,11 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+ +      bot.entity.position.set(vehicle.position.x + offset.x, vehicle.position.y + offset.y, vehicle.position.z + offset.z)
+ +    } else if (isRideableHorseEntity(vehicle)) {
+ +      bot.entity.position.set(vehicle.position.x, vehicle.position.y + getHorsePassengerFeetOffsetY(vehicle), vehicle.position.z)
+-+    } else {
+++    } else if (isBoatEntity(vehicle) && !isBoatPhysicsVersion()) {
+++      // (Orthros) EntityBoat.updateRiderPosition, 1.8: 0.4 along its x axis, 0.3 under it
+++      bot.entity.position.set(vehicle.position.x - Math.cos(vehicle.yaw) * 0.4, vehicle.position.y - 0.3 + LEGACY_PLAYER_RIDING_OFFSET_Y,
+++        vehicle.position.z + Math.sin(vehicle.yaw) * 0.4)
+++} else {
+ +      bot.entity.position.set(
+ +        vehicle.position.x,
+ +        vehicle.position.y + (getVehiclePassengerFeetOffsetY(vehicle) ?? (vehicle.height ?? 0)),
+@@ -1276,7 +1292,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+  
+      const vehicleVelocity = vehicle.velocity
+      bot.entity.velocity.set(
+-@@ -611,36 +681,79 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -611,36 +690,79 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      console.warn('[mineflayer] local horse physics unavailable: @nxg-org/mineflayer-physics-util does not export HorsePhysics/HorseState')
+    }
+  
+@@ -1287,7 +1303,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+    function isBoatControllerCandidate () {
+ -    return bot.version === BOAT_PHYSICS_VERSION &&
+ -      bot.vehicle?.name === 'boat' &&
+-+    return isLocalVehiclePhysicsVersion() &&
+++    return isBoatPhysicsVersion() &&
+ +      isBoatEntity(bot.vehicle) &&
+        bot.vehicle.passengers?.[0]?.id === bot.entity.id
+    }
+@@ -1371,7 +1387,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+    }
+  
+    function destroyHorseContext () {
+-@@ -664,6 +777,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -664,6 +786,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      const state = HorseState.CREATE_FROM_ENTITY(horsePhysics, vehicle, ControlStateHandler.COPY_BOT(bot))
+      horseCtx = EPhysicsCtx.FROM_ENTITY_STATE(horsePhysics, state, entityType)
+      horseVehicleId = vehicle.id
+@@ -1379,7 +1395,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      resetHorseCorrectionTracking()
+      pendingHorseCorrection = null
+      pendingHorseJumpRelease = null
+-@@ -672,7 +786,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -672,7 +795,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    function ensureHorseContext () {
+      const vehicle = bot.vehicle
+@@ -1388,7 +1404,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+        destroyHorseContext()
+        return false
+      }
+-@@ -715,15 +829,92 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -715,15 +838,92 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      return true
+    }
+  
+@@ -1485,7 +1501,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+    }
+  
+    function isValidHorseDismountPosition (x, y, z, horse) {
+-@@ -764,54 +955,43 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -764,54 +964,49 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      ensureVehicleRotationDefaults(vehicle)
+  
+@@ -1529,7 +1545,12 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+  
+    function isBoatPhysicsVersion () {
+ -    return bot.version === BOAT_PHYSICS_VERSION
+-+    return isLocalVehiclePhysicsVersion()
+++    return bot.registry.isNewerOrEqualTo(LOCAL_BOAT_PHYSICS_MIN_VERSION)
+++  }
+++
+++  // (Orthros) moved by the server by its rider's keys (steer_vehicle): a minecart, a boat before 1.9
+++  function isServerMoved (vehicle) {
+++    return isServerAuthoritativeMinecart(vehicle) || (isBoatEntity(vehicle) && !isBoatPhysicsVersion())
+    }
+  
+    function canUseLocalBoatPhysics () {
+@@ -1548,21 +1569,25 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      const vehicle = bot.vehicle
+      return !canUseLocalBoatPhysics() &&
+ -      vehicle?.name === 'boat' &&
+++      isBoatPhysicsVersion() &&
+ +      isBoatEntity(vehicle) &&
+        vehicle.passengers?.[0]?.id === bot.entity.id
+    }
+  
+-@@ -836,7 +1016,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -836,8 +1031,11 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    function createBoatContext (vehicle) {
+      ensureVehicleRotationDefaults(vehicle)
+ -    const entityType = bot.registry.entitiesByName.boat
+ +    // (its own type: oak_boat, bamboo_raft…, whose size the simulation's box takes; 'boat' before 1.21.2)
+-+    const entityType = bot.registry.entitiesByName[vehicle.name] ?? bot.registry.entitiesByName.boat
+++    const entityType = { ...(bot.registry.entitiesByName[vehicle.name] ?? bot.registry.entitiesByName.boat), ...BOAT_SIZE }
+      const state = BoatState.CREATE_FROM_ENTITY(boatPhysics, vehicle, ControlStateHandler.COPY_BOT(bot))
+++    state.height = BOAT_SIZE.height
+++    state.halfWidth = BOAT_SIZE.width / 2
+      state.controllingPlayer = true
+      boatCtx = EPhysicsCtx.FROM_ENTITY_STATE(boatPhysics, state, entityType)
+-@@ -848,7 +1029,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     boatVehicleId = vehicle.id
++@@ -848,7 +1046,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    function ensureBoatContext () {
+      const vehicle = bot.vehicle
+@@ -1571,7 +1596,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+        destroyBoatContext()
+        return false
+      }
+-@@ -872,6 +1053,12 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -872,6 +1070,12 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      const correction = pendingBoatCorrection
+      pendingBoatCorrection = null
+  
+@@ -1584,7 +1609,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      if (correction.kind !== 'vehicle_move') {
+        if (BOAT_PHYS_DEBUG) {
+          console.log(`[boat phys] ignoring correction kind=${correction.kind}`)
+-@@ -927,26 +1114,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -927,26 +1131,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      ensureVehicleRotationDefaults(vehicle)
+  
+@@ -1622,7 +1647,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      if (!isBoatController()) return
+  
+      if (BOAT_PHYS_DEBUG) {
+-@@ -964,16 +1149,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -964,16 +1166,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          boatCorrectionCount = 0
+        }
+        boatCorrectionCount++
+@@ -1653,7 +1678,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      if (!isHorseController()) return
+  
+      if (correction.kind === 'vehicle_move') {
+-@@ -982,12 +1178,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -982,12 +1195,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          horseCorrectionWindowStart = now
+          horseCorrectionCount = 0
+        }
+@@ -1671,7 +1696,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      pendingHorseCorrection = correction
+    })
+  
+-@@ -1003,9 +1201,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1003,9 +1218,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      }
+  
+      const oldPos = bot.entity.position.clone()
+@@ -1684,7 +1709,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+        syncEntityWithVehicle()
+      }
+      if (!bot.entity.position.equals(oldPos)) {
+-@@ -1041,6 +1239,22 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1041,6 +1256,22 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      horseCtx.state.updateFromHorseEntity(entity)
+    })
+  
+@@ -1707,7 +1732,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+    bot.on('entityMoved', (entity) => {
+      if (bot.vehicle !== entity) return
+      if (!isServerAuthoritativeMinecart(entity)) return
+-@@ -1055,7 +1269,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1055,7 +1286,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    function tickPhysics (now) {
+      if (bot._client.state !== 'play') return // do nothing outside of the play state (e.g. server transfer configuration phase)
+@@ -1717,7 +1742,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      const timestep = physicsTimestep
+      const onVehicle = bot.vehicle && bot.entity.vehicle
+      const boatController = onVehicle && isBoatController()
+-@@ -1068,18 +1283,15 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1068,18 +1300,15 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        destroyHorseContext()
+      }
+  
+@@ -1743,7 +1768,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+  
+      if (bot.blockAt(bot.entity.position) == null) return
+  
+-@@ -1119,7 +1331,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1119,7 +1348,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+              if (boatCtx.state.worldReady) {
+                boatCtx.state.applyToEntity(bot.vehicle)
+                boatTickPacketsReady = true
+@@ -1754,7 +1779,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+              }
+            }
+  
+-@@ -1134,6 +1348,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1134,6 +1365,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+            syncEntityWithVehicle()
+            clampPassengerYawRelativeToBoat()
+@@ -1763,7 +1788,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+          }
+        } else if (horseController) {
+          if (ensureHorseContext()) {
+-@@ -1145,11 +1361,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1145,11 +1378,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+              if (horseCtx.state.worldReady) {
+                horseCtx.state.applyToEntity(bot.vehicle)
+                horseTickPacketsReady = true
+@@ -1782,7 +1807,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+          }
+        } else if (!onVehicle) {
+          ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
+-@@ -1175,7 +1396,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1175,7 +1413,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        bot.emit('entityPhysicsTick')
+      }
+  
+@@ -1804,7 +1829,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+  
+      // move this afterward to sync inputs.
+      if (bot.physicsEnabled && shouldUsePhysics) {
+-@@ -1298,6 +1532,38 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1298,6 +1549,38 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
+    }
+  
+@@ -1843,7 +1868,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+    function isEntityRemoved () {
+      if (bot.isAlive === true) deadTicks = 0
+      if (bot.isAlive === false && deadTicks <= 20) deadTicks++
+-@@ -1324,43 +1590,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1324,43 +1607,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      // elytra entity_action not to trail behind a movement packet.
+      tryStartPendingElytraFly(isJumpRisingEdge)
+  
+@@ -1901,7 +1926,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+  
+      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
+      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
+-@@ -1377,7 +1625,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1377,7 +1642,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
+  
+@@ -1909,12 +1934,12 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      const onBoat = bot.vehicle?.name === 'boat'
+      const boatController = onVehicle && isBoatController()
+      const horseController = onVehicle && isHorseController()
+-@@ -1419,11 +1666,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1419,11 +1683,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          if (horseTickPacketsReady) {
+            sendControlledHorsePackets()
+          }
+ -      } else if (isServerAuthoritativeMinecart(bot.vehicle)) {
+-+      } else if (isLocalVehiclePhysicsVersion() || isServerAuthoritativeMinecart(bot.vehicle)) {
+++      } else if (isLocalVehiclePhysicsVersion() || isServerMoved(bot.vehicle) || (canUseLocalBoatPhysics() && isBoatEntity(bot.vehicle))) {
+ +        // A passenger of a vehicle it does not drive sends its look and input only (LocalPlayer.tick): before 1.21.2
+ +        // steer_vehicle each tick, since player_input when it changes. The vehicle's position is the server's.
+          sendPacketSteerVehicle()
+@@ -1927,7 +1952,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      }
+  
+      if (lookUpdated) {
+-@@ -1699,13 +1951,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1699,13 +1968,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    }
+  
+    bot.setControlState = (control, state) => {
+@@ -1948,7 +1973,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      if (control === 'jump' && isElytraTakeoffControlActive()) return
+      if (controlState[control] === state) return
+  
+-@@ -1832,8 +2090,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1832,8 +2107,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    function flushReplies () {
+      clearTimeout(replyTimer)
+      replyTimer = null
+@@ -1965,7 +1990,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+    }
+  
+    bot._replyOnNextTick = (reply) => {
+-@@ -1918,10 +2182,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1918,10 +2199,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
+      const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
+      reply.teleport = true
+@@ -1993,7 +2018,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      if (bot.supportFeature('teleportUsesOwnPacket')) {
+        bot._client.write('teleport_confirm', { teleportId })
+      }
+-@@ -1994,7 +2275,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1994,10 +2292,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      respawnReply = null
+    }
+    bot.on('mount', () => {
+@@ -2004,7 +2029,11 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+        isBoatController() ||
+        isHorseController() ||
+        needsLegacyBoatPackets() ||
+-@@ -2043,6 +2327,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+++      isBoatEntity(bot.vehicle) ||
++       isServerAuthoritativeMinecart(bot.vehicle)
++     ) {
++       shouldUsePhysics = true
++@@ -2043,6 +2345,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    bot.on('respawn', () => {
+      bot.entity.yawDegrees = new JavaFloat(0)
+      bot.entity.pitchDegrees = new JavaFloat(0)
+@@ -2013,7 +2042,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..e48955d8d2b0e40a720a36201e36e75b
+      shouldUsePhysics = false
+      forceResetControls()
+      clearPendingElytraFly(new Error('Elytra flight cancelled due to respawn'))
+-@@ -2113,8 +2399,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2113,8 +2417,17 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    bot._horsePhysics = {
+      getCtx () { return horseCtx },
+diff --git a/src/animateTick.ts b/src/animateTick.ts
+index 0885590..cd4e54a 100644
+--- a/src/animateTick.ts
++++ b/src/animateTick.ts
+@@ -4,6 +4,7 @@
+ // (particles/ambient.ts) and their sounds (sounds/blockAmbientSounds.ts) —, so the world is read once for both and a
+ // block's particles and sounds come from the same draw, as in the game. Blocks of chunks not loaded are not drawn.
+ // window.animateTick.stats: its cost, milliseconds of main thread per tick (the listeners' work included).
++import { Vec3 } from 'vec3'
+ import { gameTicks } from './gameClock'
+ import { onBotCreated } from './earlyBotPackets'
+ 
+@@ -30,7 +31,8 @@ const randomInt = (bound: number) => Math.floor(Math.random() * bound)
+ const GRID = 9
+ const columns: any[] = Array.from({ length: GRID * GRID })
+ const columnTicks = new Int32Array(GRID * GRID).fill(-1)
+-const local = { x: 0, y: 0, z: 0 }
++// (1.8's chunks ask a Vec3: its `modulus`)
++const local = new Vec3(0, 0, 0)
+ 
+ const tick = () => {
+   // (Minecraft.tick: animateTick only while the level runs normally — not frozen by /tick freeze: gameClock.ts)
+diff --git a/src/mineflayer/entityCollisions.ts b/src/mineflayer/entityCollisions.ts
+index 9ba5af3..2f212fb 100644
+--- a/src/mineflayer/entityCollisions.ts
++++ b/src/mineflayer/entityCollisions.ts
+@@ -6,6 +6,8 @@
+ // - Pushes: on the client only the local player is pushable (EntitySelector.pushableBy), by every other living entity
+ //   whose box overlaps it (LivingEntity.aiStep's pushEntities: Entity.push) and by a boat it walks into
+ //   (AbstractBoat.tick, AbstractBoat.push), as the teams' collision rules allow.
++// - What the vehicle the player drives cannot go through, which its client simulates (AbstractBoat.canVehicleCollide): the
++//   server refuses each move into one.
+ import type { Bot } from 'mineflayer'
+ import { states } from 'minecraft-protocol'
+ 
+@@ -21,10 +23,13 @@ type EntityLike = {
+   height?: number
+   metadata?: unknown[]
+   isValid?: boolean
++  vehicle?: EntityLike | null
++  passengers?: EntityLike[]
+ }
+ /** What these read of mineflayer's bot (tests give a small one). */
+ export type CollisionBot = Pick<Bot, 'entity' | 'entities' | 'registry'> & {
+   vehicle?: unknown
++  blockAt?: (pos: any, extraInfos?: boolean) => { name: string } | null
+   isSleeping?: boolean
+   health?: number
+   username?: string
+@@ -38,6 +43,14 @@ const DIRECTION_STEPS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0
+ const OPPOSITE_DIRECTION = [1, 0, 3, 2, 5, 4]
+ /** The living entities' kinds in the version data (minecraft-data's entity types). */
+ const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'animal', 'ambient', 'water_creature', 'passive', 'living'])
++/** What minecraft-data calls a mob too in the versions from 1.11 to 1.16.5, as every entity */
++const LIFELESS = /arrow|fireball|firework|orb$|xp_|^item|item_frame|painting|leash_knot|tnt$|falling_block|cloud|fangs|crystal|lightning|spit$|bullet|snowball|egg$|pearl|eye_of_ender|bottle|potion|trident|skull$|bobber/
++/** AbstractHorse and its kinds: pushed by nobody while ridden (AbstractHorse.isPushable) */
++const HORSES = /horse$|^donkey$|^mule$|llama$|^camel/i
++/** The blocks of the climbable tag */
++const CLIMBABLE = /^(ladder|scaffolding)$|vines?(_plant)?$/
++/** Pose.EMERGING, DIGGING: a warden no one pushes */
++const BURROWING = new Set<unknown>([13, 14])
+ /**
+  * Living entities that push no player: armour stands push only minecarts, bats nothing, parrots no player; vexes and
+  * the ender dragon move without physics (noPhysics).
+@@ -53,7 +66,10 @@ const UNSAID_MOVE = 0.003
+ /** Shulker.updatePeekAmount: its lid opens or closes by 0.05 a tick. */
+ const PEEK_STEP_PER_MS = 0.05 / 50
+ 
+-const isBoat = (name: string) => name.endsWith('boat') || name.endsWith('raft')
++// (Boat, MinecartRideable… before 1.11)
++const isBoat = (name: string) => /(boat|raft)$/i.test(name)
++const isMinecart = (name: string) => /minecart/i.test(name)
++const isLiving = (entity: EntityLike) => LIVING_TYPES.has(entity.type ?? '') && !LIFELESS.test(entity.name ?? '') && !isMinecart(entity.name ?? '')
+ 
+ const intersects = (a: Box, b: Box) => {
+   return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY && a.minZ < b.maxZ && a.maxZ > b.minZ
+@@ -76,16 +92,13 @@ const isAlive = (bot: CollisionBot, entity: EntityLike) => {
+   return typeof health !== 'number' || health > 0
+ }
+ 
+-/** The entity's bounding box at its position: its width and height, a baby's halved, a player's by its pose. */
++/** The entity's bounding box at its position: its width and height (a baby's, a slime's… own: entityDimensions.ts), a player's by its pose. */
+ export const entityBox = (bot: CollisionBot, entity: EntityLike): Box => {
+   let width = entity.width ?? 0
+   let height = entity.height ?? 0
+   if (entity.type === 'player') {
+     const pose = metadataOf(bot, entity, 'pose')
+     if (typeof pose === 'number' && PLAYER_POSE_SIZES[pose]) [width, height] = PLAYER_POSE_SIZES[pose]
+-  } else if (metadataOf(bot, entity, 'baby') === true) {
+-    width *= 0.5
+-    height *= 0.5
+   }
+   const { x, y, z } = entity.position
+   return { minX: x - width / 2, minY: y, minZ: z - width / 2, maxX: x + width / 2, maxY: y + height, maxZ: z + width / 2 }
+@@ -161,6 +174,84 @@ export const entityCollisions = (bot: CollisionBot, box: Box, peekOf: (entity: E
+   return boxes
+ }
+ 
++/** AbstractBoat.canVehicleCollide: the box of an entity in the way of a boat (canBeCollidedWith or isPushable), or none */
++const pushableBoxOf = (bot: CollisionBot, entity: EntityLike, peekOf: (entity: EntityLike) => number): Box | undefined => {
++  const name = entity.name ?? ''
++  if (isBoat(name) || isMinecart(name)) return entityBox(bot, entity)
++  // (LivingEntity.isPushable and its overrides)
++  if (!isLiving(entity) || !isAlive(bot, entity) || /^(bat|armor_?stand)$/i.test(name)) return undefined
++  if (HORSES.test(name) && entity.passengers?.length) return undefined
++  if (name === 'creaking' && metadataOf(bot, entity, 'can_move') === false) return undefined
++  if (name === 'warden' && BURROWING.has(metadataOf(bot, entity, 'pose'))) return undefined
++  if (entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3) return undefined
++  if (CLIMBABLE.test(bot.blockAt?.(entity.position, false)?.name ?? '')) return undefined
++  return collisionBoxOf(bot, entity, -Infinity, peekOf) ?? entityBox(bot, entity)
++}
++
++const rootVehicleOf = (entity: EntityLike) => {
++  let root = entity
++  for (let depth = 0; root.vehicle && depth < 8; depth++) root = root.vehicle
++  return root
++}
++
++/**
++ * Where the game's client has the entities: each goes to the place it is told in three ticks (Entity.lerpTo), as the
++ * renderer draws it. Kept while the player drives a vehicle; tick() before the vehicle's.
++ */
++export const entityPlaces = () => {
++  type Place = { x: number, y: number, z: number, to: { x: number, y: number, z: number }, steps: number, tick: number }
++  const places = new WeakMap<EntityLike, Place>()
++  let now = 0
++  return {
++    tick (bot: CollisionBot) {
++      now++
++      for (const entity of Object.values(bot.entities) as unknown as EntityLike[]) {
++        const { x, y, z } = entity.position
++        const place = places.get(entity)
++        if (!place || place.tick !== now - 1) {
++          places.set(entity, { x, y, z, to: { x, y, z }, steps: 0, tick: now })
++          continue
++        }
++        place.tick = now
++        if (place.to.x !== x || place.to.y !== y || place.to.z !== z) {
++          place.to = { x, y, z }
++          place.steps = 3
++        }
++        if (place.steps === 0) continue
++        place.x += (x - place.x) / place.steps
++        place.y += (y - place.y) / place.steps
++        place.z += (z - place.z) / place.steps
++        place.steps--
++      }
++    },
++    of: (entity: EntityLike) => places.get(entity) ?? entity.position,
++  }
++}
++
++/**
++ * Level.getEntityCollisions(the vehicle the player drives, box): what a boat cannot go through (AbstractBoat.canCollideWith);
++ * what another mount cannot is what a player cannot (Entity.canCollideWith). Never who rides it. Each where it is drawn, and
++ * where the server has just told it is: it would refuse a move into it there.
++ */
++export const vehicleCollisions = (bot: CollisionBot, box: Box, peekOf: (entity: EntityLike) => number, placeOf: (entity: EntityLike) => { x: number, y: number, z: number }): Box[] => {
++  const root = rootVehicleOf(bot.entity as unknown as EntityLike)
++  const boat = isBoat(root.name ?? '')
++  const query = inflate(box, 1e-7, 1e-7, 1e-7)
++  const boxes: Box[] = []
++  for (const entity of Object.values(bot.entities) as unknown as EntityLike[]) {
++    if (!entity?.name || Math.abs(entity.position.x - box.minX) > 16 || Math.abs(entity.position.z - box.minZ) > 16 || rootVehicleOf(entity) === root) continue
++    const collider = boat ? pushableBoxOf(bot, entity, peekOf) : collisionBoxOf(bot, entity, -Infinity, peekOf)
++    if (!collider) continue
++    if (intersects(collider, query)) boxes.push(collider)
++    const drawn = placeOf(entity), told = entity.position
++    const [x, y, z] = [drawn.x - told.x, drawn.y - told.y, drawn.z - told.z]
++    if (x === 0 && y === 0 && z === 0) continue
++    const behind = { minX: collider.minX + x, minY: collider.minY + y, minZ: collider.minZ + z, maxX: collider.maxX + x, maxY: collider.maxY + y, maxZ: collider.maxZ + z }
++    if (intersects(behind, query)) boxes.push(behind)
++  }
++  return boxes
++}
++
+ const ruleOf = (team: { collisionRule?: unknown } | undefined) => {
+   return String(team?.collisionRule ?? 'always').replaceAll('_', '').toLowerCase()
+ }
+@@ -199,7 +290,7 @@ export const entityPushes = (bot: CollisionBot): { x: number, z: number } => {
+       // (AbstractBoat.tick: its box widened by 0.2, 0.01 lower; AbstractBoat.push: not a player standing on it)
+       if (!intersects(inflate(boatBox, 0.2, -0.01, 0.2), box) || box.minY > boatBox.minY) continue
+     } else {
+-      if (!LIVING_TYPES.has(entity.type ?? '') || NOT_PUSHING_PLAYERS.has(entity.name)) continue
++      if (!isLiving(entity) || NOT_PUSHING_PLAYERS.has(entity.name)) continue
+       // (a spectator moves without physics)
+       if (entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3) continue
+       // (LivingEntity.push: a sleeping player is not pushed)
+@@ -227,6 +318,12 @@ export const watchEntityCollisions = (bot: typeof __type_bot) => {
+   const { physicsWorld } = bot as any
+   if (physicsWorld) {
+     physicsWorld.getEntityCollisions = (box: Box) => entityCollisions(bot, box, entity => peeks(bot, entity, now()))
++    const places = entityPlaces()
++    physicsWorld.getVehicleCollisions = (box: Box) => vehicleCollisions(bot, box, entity => peeks(bot, entity, now()), places.of)
++    // (before the player's vehicle moves)
++    bot.on('physicsTickBegin' as any, () => {
++      if (bot.vehicle) places.tick(bot)
++    })
+   }
+   // (after the player's move: other entities tick after it, their pushes go into its next move)
+   bot.on('physicsTick', () => {
+diff --git a/src/mineflayer/vehiclePhysics.test.ts b/src/mineflayer/vehiclePhysics.test.ts
+index a4e806c..fcc4f27 100644
+--- a/src/mineflayer/vehiclePhysics.test.ts
++++ b/src/mineflayer/vehiclePhysics.test.ts
+@@ -89,6 +89,35 @@ describe('vehicle physics (26.1)', () => {
+     expect(ice.state.status).toBe(BoatStatus.ON_LAND)
+   })
+ 
++  it('a boat of 1.12.2 paddles as fast and floats, on still water as on water that flows (a block of its own then)', () => {
++    const old = minecraftData('1.12.2')
++    const OldBlock = (prismarineBlock as any)('1.12.2')
++    EPhysicsCtx.loadData(old)
++    try {
++      for (const [name, metadata] of [['water', 0], ['flowing_water', 1]] as const) {
++        const physics = new BoatPhysics(old)
++        const vehicle = { ...entity('oak_boat', new Vec3(0.5, GROUND - 0.2, 0.5)), name: 'boat' }
++        const state = BoatState.CREATE_FROM_ENTITY(physics, vehicle, controls({ forward: true }))
++        state.controllingPlayer = true
++        const ctx = EPhysicsCtx.FROM_ENTITY_STATE(physics, state, { ...old.entitiesByName.boat, width: 1.375, height: 0.5625 } as any)
++        const w = {
++          getBlock (pos: Vec3) {
++            const p = pos.floored()
++            const block = p.y < GROUND ? new OldBlock(old.blocksByName[name].id, 0, metadata) : new OldBlock(0, 0, 0)
++            block.position = p
++            return block
++          },
++        }
++        for (let i = 0; i < 100; i++) physics.simulate(ctx, w)
++        expect(Math.hypot(state.vel.x, state.vel.z)).toBeCloseTo(0.4, 3)
++        expect(state.status).toBe(BoatStatus.IN_WATER)
++        expect(state.pos.y).toBeGreaterThan(GROUND - 0.6)
++      }
++    } finally {
++      EPhysicsCtx.loadData(mcData)
++    }
++  })
++
+   it('a saddled horse walks at its speed attribute (0.225: 0.486 blocks/tick) and its full charged jump clears 3 blocks', () => {
+     const walk = ride('horse', { forward: true }, 60)
+     // (each tick it moves 0.2205 more than the 0.546 it kept: 0.2205 / (1 - 0.546))

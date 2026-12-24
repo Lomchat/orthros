@@ -121,7 +121,10 @@ about the game that let the client behave as it does, no file of the game:
   blocks, `AbstractMinecart`, `OldMinecartBehavior`, `VehicleEntity`, `Entity`'s move and riding, `DismountHelper`,
   `ServerEntity`), and of the carts that carry something (`0193-single-player-minecart-variants.patch`:
   `AbstractMinecartContainer`, `MinecartFurnace`, `MinecartTNT`, `BaseCommandBlock`, `BaseSpawner`, `HopperBlockEntity`), are
-  ported from that server's classes, decompiled;
+  ported from that server's classes, decompiled; so are the rules of its boats (`0201-single-player-boats.patch`: `AbstractBoat`, `BoatItem`,
+  `ServerGamePacketListenerImpl`, `BlockGetter`, and `EntityBoat` and `ItemBoat` of the 1.8.8 server) and of its horses and leads
+  (`0202-single-player-horses.patch`, `0204-single-player-r24-assembly.patch`: `AbstractHorse` and its kinds, `LivingEntity`, `Mob`, their goals and controls, `WalkNodeEvaluator`,
+  `PathFinder`, `Leashable`, `LeashFenceKnotEntity`), without a table taken from the game;
 - what light does in each block state of 1.21.4 (what it gives, what it takes away, the faces light does not cross between two
   blocks that are not whole cubes), read from the 1.21.4 server's classes by `tools/minecraft/light-tables.mjs` with
   `DumpLightTables.java`, checked by `lock.json` `client.lightTables` (Space Squid's dependency patch in
@@ -129,7 +132,8 @@ about the game that let the client behave as it does, no file of the game:
   (`LightEngine`, `BlockLightEngine`, `SkyLightEngine`, `ChunkSkyLightSources`);
 - the animals born with single player's land: each biome's creatures (their weights and groups), how likely a chunk has some, the blocks
   each is born on and the biomes that give a coat, read from the vanilla data packs inside the 1.21.4 and 1.20.4 servers by
-  `tools/minecraft/creature-tables.mjs`, checked by `lock.json` `client.creatureTables` (Space Squid's dependency patch: `dist/lib/creatures/tables.json`);
+  `tools/minecraft/creature-tables.mjs`, checked by `lock.json` `client.creatureTables` (Space Squid's dependency patch in
+  `0203-single-player-creatures.patch`: `dist/lib/creatures/tables.json`);
   the rules of their birth (`NaturalSpawner`, `SpawnPlacements`, `SpawnPlacementTypes`, `NoiseBasedChunkGenerator.spawnOriginalMobs`, each
   animal's own `checkSpawnRules` and `finalizeSpawn`) are ported from the 1.21.4 server's classes, decompiled, and compared with what that
   server makes and with its answers for each block state (`tools/minecraft/squid-creatures-check.mjs --vanilla`, `DumpSpawnStates.java`);
