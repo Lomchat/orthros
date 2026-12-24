@@ -20,10 +20,10 @@ index afccd43..8b35b6d 100644
      const needCustomChannels = singleplayer || options.customChannels === true || (options.customChannels === 'websocket' && parsedServer.isWebSocket)
 diff --git a/src/mineflayer/landReceipts.test.ts b/src/mineflayer/landReceipts.test.ts
 new file mode 100644
-index 0000000..a2cb8d4
+index 0000000..8d63f44
 --- /dev/null
 +++ b/src/mineflayer/landReceipts.test.ts
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,46 @@
 +import MinecraftData from 'minecraft-data'
 +import { createSerializer } from 'minecraft-protocol/src/transforms/serializer'
 +import { expect, test } from 'vitest'
@@ -49,6 +49,8 @@ index 0000000..a2cb8d4
 +  const table = landTable(protocol)!
 +  expect(table).toBeDefined()
 +  expect(table.finish === null).toBe(!protocol.configuration)
++  // (its compression starts with another packet than the one that announces it)
++  expect(table.options).toBe(version === '26.4' ? 6 : null)
 +  const serializer = createSerializer({ state: 'play', isServer: true, version, customPackets: {} } as any)
 +  const params: Record<string, any> = {
 +    unload_chunk: { chunkX: chunk[0], chunkZ: chunk[1] },
@@ -65,15 +67,15 @@ index 0000000..a2cb8d4
 +  // (packed in the chunk's own fields: only its first two are read)
 +  const land = Object.keys(mappings).find(k => mappings[k] === 'map_chunk')!
 +  expect(table.play[Number(land)]).toBe('land')
-+  expect(Object.values(table.play)).toContain(versionHasBatches(protocol) ? 'batch' : 'reset')
++  expect(Object.values(table.play)).toContain(versionHasBatches(protocol) ? 'batch' : 'respawn')
 +})
 +const versionHasBatches = (protocol: any) => 'packet_chunk_batch_finished' in protocol.play.toClient.types
 diff --git a/src/mineflayer/landReceipts.ts b/src/mineflayer/landReceipts.ts
 new file mode 100644
-index 0000000..b9fb470
+index 0000000..21d5824
 --- /dev/null
 +++ b/src/mineflayer/landReceipts.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,110 @@
 +/**
 + * (Orthros) What Orthros' gateway needs to let the answers go before the land (its minecraft-land.js, whose messages these
 + * are): a server that sends no chunk batches — Paper whatever the version, the game's before 1.20.2 — sends its chunks
@@ -100,7 +102,7 @@ index 0000000..b9fb470
 +    case 'chunk_biomes': return 'all'
 +    case 'update_view_position': return starts('varint', 'varint') ? 'centre' : undefined
 +    case 'login':
-+    case 'respawn': return 'reset'
++    case 'respawn': return name
 +    case 'start_configuration': return 'configuration'
 +    case 'chunk_batch_start': return 'batch'
 +    case 'bundle_delimiter': return 'bundle'
@@ -125,8 +127,11 @@ index 0000000..b9fb470
 +    play[Number(id)] = kind === 'block' && oldPlace ? 'oldBlock' : kind
 +  }
 +  if (!NEEDED.every(name => known.has(name))) return
-+  const finish = numbers('configuration').find(([, name]) => name === 'finish_configuration')?.[0]
-+  return { finish: finish === undefined ? null : Number(finish), play }
++  const numberOf = (state: string, packet: string) => {
++    const id = numbers(state).find(([, name]) => name === packet)?.[0]
++    return id === undefined ? null : Number(id)
++  }
++  return { finish: numberOf('configuration', 'finish_configuration'), options: numberOf('login', 'apply_options'), play }
 +}
 +
 +/** a receipt at most every so often once this many bytes came, a while later for fewer: few messages up, while the gateway knows what is on its way */

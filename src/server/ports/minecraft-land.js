@@ -1,12 +1,13 @@
-// The land behind the answers (docs/browser-ports.md, "The land and the answers on a slow link"). A server that sends no
+// The land behind the answers (docs/browser-ports.md, "The answers before the land"). A server that sends no
 // chunk batches — Paper whatever the version, the game's own before 1.20.2 — sends its chunks at its own pace (Paper: 75 a
 // second), whatever the link carries, and all it answers waits behind them. The gateway holds the chunks the page has not
 // had yet, lets everything else through at once, and sends a chunk whenever the link takes one: what is on its way to the
 // page is known from the page's receipts.
 //
 // The page says what it needs (src/mineflayer/landReceipts.ts in the client; text messages, its game's bytes are binary):
-//   land:{"finish": <id>, "play": {"<id>": "<kind>", …}}   before its first byte: the packets, by number in its version
-//     of the game, that say something of the land (KINDS below); `finish`: finish_configuration's (from 1.20.2 on)
+//   land:{"finish": <id>, "options": <id>, "play": {"<id>": "<kind>", …}}   before its first byte: the packets, by number
+//     in its version of the game, that say something of the land (KINDS below); `finish`: finish_configuration's (from
+//     1.20.2 on); `options`: the login's apply_options' (from 26.4 on: it starts the compression the server announced)
 //   got:<bytes>:<ms>                                       what it received since the connection opened, and how long ago
 // A page that says nothing, a server that sends batches (its pace is the page's to ask for: landPace), an encrypted
 // connection: all goes through as it comes.
@@ -30,13 +31,14 @@ const place = {
 /**
  * The kinds of packets: `does`, and where its chunk is said.
  * land: a chunk; light: a chunk's light (it may come before its chunk: 1.14 to 1.17); change: something of a chunk's
- * blocks; unload; centre: the player's chunk; all: everything held goes first (of several chunks at once); reset: the same,
- * and the page has no land any more (another world, the configuration again); batch: this server sends batches; bundle.
+ * blocks; unload; centre: the player's chunk; all: everything held goes first (of several chunks at once); login,
+ * configuration, respawn: the page leaves its world, and what is held of it is dropped (in a respawn, when it is another
+ * world: the server sends the land again); batch: this server sends batches; bundle.
  */
 const KINDS = {
   land: { does: 'land', at: place.xz }, light: { does: 'light', at: place.varints }, unload: { does: 'unload', at: place.zx }, unloadXZ: { does: 'unload', at: place.xz },
   block: { does: 'change', at: place.block }, oldBlock: { does: 'change', at: place.oldBlock }, section: { does: 'change', at: place.section }, chunk: { does: 'change', at: place.xz },
-  centre: { does: 'centre', at: place.varints }, all: { does: 'all' }, reset: { does: 'reset' }, configuration: { does: 'configuration' }, batch: { does: 'batch' }, bundle: { does: 'bundle' },
+  centre: { does: 'centre', at: place.varints }, all: { does: 'all' }, login: { does: 'login' }, respawn: { does: 'respawn' }, configuration: { does: 'configuration' }, batch: { does: 'batch' }, bundle: { does: 'bundle' },
 };
 
 /** A VarInt at `at`: [value (signed, 32 bits), the place after it], or null when it is not whole. */
@@ -64,7 +66,7 @@ const SILENCE_MS = 5000; // no receipt: a chunk now and then all the same
  * messages (true when it was one of these). `bytes`: what is held.
  */
 export function landValve({ send, now = () => performance.now() }) {
-  let state = 'login', table = null, threshold = -1, rest = null, bundle = false, centre = null;
+  let state = 'login', table = null, threshold = -1, announced = -1, rest = null, bundle = false, centre = null, world = null;
   const held = new Map(), has = new Set(); // (the chunks held, and those the page has, by key)
   let bytes = 0;
   // the link
@@ -101,13 +103,13 @@ export function landValve({ send, now = () => performance.now() }) {
   };
 
   /** What a packet's first bytes are, its number read: { id, body }; null when it cannot be read. */
-  const open = (frame, at) => {
+  const open = (frame, at, whole = false) => {
     let body = frame.subarray(at);
     if (threshold >= 0) {
       const size = varint(body, 0); if (!size) return null;
       body = body.subarray(size[1]);
       // (compressed: its first bytes are enough)
-      if (size[0]) { try { body = zlib.inflateSync(body.length > 512 ? body.subarray(0, 512) : body, { finishFlush: zlib.constants.Z_SYNC_FLUSH, chunkSize: 1024 }); } catch { return null; } }
+      if (size[0]) { try { body = zlib.inflateSync(whole || body.length <= 512 ? body : body.subarray(0, 512), { finishFlush: zlib.constants.Z_SYNC_FLUSH, chunkSize: 1024 }); } catch { return null; } }
     }
     const id = varint(body, 0);
     return id ? { id: id[0], body: body.subarray(id[1]) } : null;
@@ -115,12 +117,14 @@ export function landValve({ send, now = () => performance.now() }) {
   /** A packet from the server: true when it is held (or gone), false when it goes now; what must go before it has gone (`before`). */
   const take = (frame, at, before) => {
     if (state === 'configuration' && frame.length > 8) return false; // (finish_configuration says nothing more)
-    const p = open(frame, at);
+    const p = open(frame, at, state === 'login');
     if (!p) { before(); off(); return false; }
     if (state === 'login') {
       if (p.id === 1) { before(); off(); } // (encrypted from here on)
-      else if (p.id === 3) threshold = varint(p.body, 0)?.[0] ?? -1;
-      else if (p.id === 2) state = table.finish === null ? 'play' : 'configuration';
+      else if (p.id === 3) { announced = varint(p.body, 0)?.[0] ?? -1; if (table.options === null) threshold = announced; }
+      // (its options, one byte, and the login's end's last one: 2, the compression)
+      else if (table.options !== null && (p.id === table.options || p.id === 2) && p.body.at(-1) & 2) threshold = announced;
+      if (p.id === 2) state = table.finish === null ? 'play' : 'configuration';
       return false;
     }
     if (state === 'configuration') { if (p.id === table.finish) state = 'play'; return false; }
@@ -128,8 +132,12 @@ export function landValve({ send, now = () => performance.now() }) {
     if (!kind.at) {
       if (kind.does === 'bundle') { bundle = !bundle; return false; }
       before();
-      if (kind.does === 'batch') off(); else flush();
-      if (kind.does === 'reset' || kind.does === 'configuration') { has.clear(); centre = null; bundle = false; }
+      if (kind.does === 'batch') { off(); return false; }
+      // (a world's kind and name begin a respawn, and are in the login as they are there: the same bytes, the same world — or, before
+      // 1.20.2, one that may be: what is held then goes first)
+      if (kind.does !== 'all' && !(kind.does === 'respawn' && world?.includes(p.body.subarray(0, 20)))) { held.clear(); bytes = 0; }
+      flush(); if (kind.does === 'all') return false;
+      has.clear(); centre = null; bundle = false; world = Buffer.from(open(frame, at, true)?.body ?? p.body);
       if (kind.does === 'configuration') state = 'configuration';
       return false;
     }
@@ -193,10 +201,10 @@ export function landValve({ send, now = () => performance.now() }) {
     }
     if (!text.startsWith('land:')) return false;
     try {
-      const { finish = null, play } = JSON.parse(text.slice(5)), byId = [];
-      if (finish !== null && !Number.isInteger(finish)) return true;
+      const { finish = null, options = null, play } = JSON.parse(text.slice(5)), byId = [];
+      if (![finish, options].every((id) => id === null || Number.isInteger(id))) return true;
       for (const [id, kind] of Object.entries(play)) if (/^\d{1,3}$/.test(id) && Object.hasOwn(KINDS, kind)) byId[id] = KINDS[kind];
-      if (state === 'login' && !table) table = { finish, play: byId };
+      if (state === 'login' && !table) table = { finish, options, play: byId };
     } catch { /* not a table: as without one */ }
     return true;
   };

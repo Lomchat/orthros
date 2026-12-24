@@ -5310,14 +5310,70 @@ and the player a relay that reads 256 KB ahead, as Caddy and Cloudflare may; 3 p
 Limits:
 - At 85 KB/s the land beyond the first 49 chunks comes later (all 329: 27 s, 22 before): that is the part of the link left to the
   answers. At 500 KB/s, the first second of an arrival still has answers up to 0.6 s late: the pace is looked for.
-- **FC2M2 (Paper) sends no batches**, whatever the client's version, nor do servers before 1.20.2: 75 chunks a second whatever the
-  link. At 85 KB/s its answers wait 17 s on arrival (median, before and after alike) and 0.7 s in flight; at 500 KB/s, none. The
-  gateway cannot hold them back: reading the server less far ahead (24 KB instead of 4 MB) only moves the queue to the server's
-  side of the socket (one pass at 85 KB/s: 720 → 1068 ms with the old client, no gain with the new one), so its limit is left as
-  it was. Left to do: ask such a server for a shorter view first and widen it as the land comes, or pass answers before the land
-  in the gateway, which must then read each version's packets.
+- A server that sends no batches (FC2M2) is asked for nothing: the next section.
 - Not measured: the real Cloudflare, and a browser (`tools/minecraft/check-worlds.mjs --net 85 --terrain --distance 8` tells the
   answers' time, `answers`, in its THIN line).
+
+### The answers before the land, on a server that sends no batches (FC2M2)
+
+Paper sends no chunk batches, whatever the client's version, nor does the game's own server before 1.20.2: FC2M2 sends 75 chunks a
+second (`player-max-chunk-send-rate`), 473 on an arrival (2.4 MB, 97 % of it land), whatever the link carries. At 85 KB/s an action
+was answered 17 s late on arrival and 0.7 s late in flight, and after two teleports 39 s late; a vanilla 1.16.5 server even dropped
+the player ("Timed out"): its keep-alive waited behind the land.
+
+`src/server/ports/minecraft-land.js` (r25, `landValve`; the client's side is `src-patches/0219-slow-link-any-server.patch`,
+`src/mineflayer/landReceipts.ts`): the gateway holds the chunks the page has not had yet, lets all the rest through at once, and
+sends a chunk, the nearest to the player first, whenever the link takes one.
+- **What is on its way is known from the page's receipts** (text messages `got:<bytes>:<ms>`, one every 15 ms at most): the land
+  may make an answer wait about 100 ms on a full link. Late by more than 150 ms, what is allowed on its way is set to what the link
+  carried in the last second and a half; in time, it grows. A link always full is left to empty every 10 s, for its bare round trip.
+- **The order is the server's**, but for a chunk held and what is said after it of that chunk (its blocks, light, block entities,
+  block events), which follow it. A chunk the page already has is never held, so an acknowledgement never passes a change of a block
+  the player touched. A chunk taken back (`unload_chunk`) or left behind in another world before its turn is never sent. The first
+  9 chunks of an arrival go as they come. An entity may come before its land: the renderer shows none beyond 10 blocks before its
+  chunk is drawn, and its physics wait for it.
+- **The packets are the client's to name**: before its first byte the page tells the numbers of its version's packets
+  (`land:{…}`, made from the version's own `minecraft-data`, each one's first fields checked). No table of versions in the gateway: a
+  version whose packets are not as known has its land as it comes, as has an older client, a server that sends batches (the first
+  `chunk_batch_start`: private worlds keep `landPace`), an encrypted connection. 26.4 starts its compression with a packet of its
+  own (`apply_options`).
+
+| link, FC2M2's copy, 26.3 | an answer on arrival (10 s), median / 95 % | standing | in flight at 11 blocks/s | chunks at 1 / 5 / 20 s | 9 / 49 / all 473 chunks |
+| --- | --- | --- | --- | --- | --- |
+| 85 KB/s | 16903 / 21456 → 205 / 297 ms | 99 / 107 → 129 / 143 ms | 710 / 1321 → 198 / 261 ms | 12 / 72 / 326 → 11 / 67 / 298 | 0.78 / 3.5 / 28.4 → 0.76 / 3.6 / 31.8 s |
+| 200 KB/s | 3315 / 5367 → 214 / 244 ms | 131 / 145 → 97 / 137 ms | 135 / 572 → 134 / 254 ms | 27 / 182 / all → 24 / 176 / all | 0.47 / 1.6 / 12.1 → 0.48 / 1.7 / 12.5 s |
+| 500 KB/s | 168 / 185 → 124 / 164 ms | 121 / 123 → 114 / 131 ms | 129 / 265 → 109 / 224 ms | 44 / 336 / all → 44 / 339 / all | 0.40 / 1.1 / 6.8 → 0.38 / 1.1 / 6.8 s |
+| 4 MB/s | 131 / 141 → 122 / 141 ms | 111 / 115 → 115 / 121 ms | 106 / 154 → 117 / 145 ms | 44 / 336 / all → 41 / 338 / all | 0.40 / 1.1 / 6.8 → 0.40 / 1.1 / 6.8 s |
+
+The bench is the one above (80 ms, TLS, a 256 KB relay, 3 passes alternated, medians, the machine loaded at 26 to 77), 2 ms of the
+page's thread a chunk added. In flight the land goes as far ahead as before (11 chunks). In simulation the answers do not drift over
+ten minutes on a full link (130 / 180 ms) and the land takes 95 % of it; a link that changes between 500 and 85 KB/s is followed.
+Older and newer clients on that server, 85 KB/s, one pass each, on arrival, medians: 26.4 16425 → 219 ms, 26.1 16586 → 215, 1.21.4
+17075 → 211, 1.20.4 16961 → 211, 1.16.5 9133 → 228, 1.12.2 1123 → 168 (the only one timed by one completion at a time). A vanilla
+1.16.5 server at 85 KB/s: dropped 3 times of 3 → 235 / 296 ms, in flight 163 / 233; at 500 KB/s and 4 MB/s as before (82 ms; at 500
+the 95 % of an arrival goes from 86 to 240). A private 26.4 world: as before. Four teleports in a row over a 85 KB/s link, one to the
+Nether, blocks changed near and far meanwhile: 39 s → 0.4 s, and the 473 chunks left are the server's, block for block.
+The gateway's work: 0.5 ms of CPU for a second of flight.
+
+**Asking for a shorter view was tried first and left**: Paper sends a whole ring, or a row, at 75 chunks a second whatever the view.
+At 85 KB/s, one pass each: a view of 6 chunks, 8.5 s on arrival and 0.4 / 1.05 s in flight; of 4, 3.7 s and 0.24 / 0.8 s; the view
+widened ring by ring as the answers allow, 1.6 / 3.5 s on arrival, and in flight a view that falls to 3 chunks for 0.45 / 1.5 s.
+
+What else fills the link there, the land come: a player standing among 60 animals receives 5.9 KB a second (their speeds 1.8, their
+moves 2.4, heads 0.7, sounds 0.8), walking beside them 6.7 and the land's 5.9. Nothing of it is ours to spare: it is what the game's
+own client gets.
+
+FC2M2's own rate can now be raised (`player-max-chunk-send-rate`, with `player-max-chunk-load-rate` a third above; measured on a
+copy, 3 passes, not changed on the live server): at 4 MB/s 49 chunks come in 1.06, 0.55, 0.51 s and all of them in 6.9, 3.4, 2.1 s
+at 75, 150, 300 a second, and the answers at 85 KB/s stay (208 to 220 ms on arrival at 150 and 300). But the page's thread is then taken for 15, 23, 44 ms
+of any 50 on arrival (95 %, at 2.7 ms a chunk): 150 is the most to give. In flight it is 38 ms at any of them, before and after
+alike: Paper sends a new row of chunks at once.
+
+Limits: at 85 KB/s the far land is whole 3.4 s later on arrival (12 %). A teleport to land the server must read first is still
+answered up to 3 s late, by the server itself (the same at 4 MB/s, before and after). Up to 8 MB of land is held for a player, then
+the server waits, as before. Not measured: the real Cloudflare, a browser. Tests: `tests/minecraft-land.test.js` (the world a page is
+left with against the server's, whatever is held; a link in small), `landReceipts.test.ts` (each version's packets as the gateway
+reads them).
 
 ### What flies, and who walks, between the server's updates
 
