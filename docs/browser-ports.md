@@ -6520,7 +6520,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   rider's keys, `steer_vehicle` alone sent: before r24 a boat stood still on every server from 1.8 to 1.17), its size
   1.375 × 0.5625 in the versions whose minecraft-data has 1.8's, water that flows a block of its own before 1.13. In the
   browser's single player: minecarts since r22, boats since r24 ("Single player boats"). What is driven is stopped by
-  entities too since r24 (`EntityPhysics.moveEntity`, the physics world's `getVehicleCollisions`, `entityCollisions.ts`
+  entities too since r24 (`EntityPhysics.moveEntity`, `vehicleColliders` of `BoatPhysics` and `HorsePhysics`, the physics world's `getVehicleCollisions`, `entityCollisions.ts`
   `vehicleCollisions`): a boat or raft by all that can be pushed (`AbstractBoat.canVehicleCollide`: boats, minecarts, living
   entities but bats, armour stands and ridden horses, players but spectators), another mount by what stops a player (boats,
   shulkers); each where it is drawn — three ticks behind, as the game's client has it — and where the server last told it
@@ -11179,7 +11179,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (1.8.8's own `EntityBoat` and
   `ItemBoat`, decompiled; no trace of a 1.8 server compared).
   Cost: nothing without a boat, 0.04 ms a tick for one, 0.24 for ten, 1.7 for fifty (Node); 7.0 KB in brotli in single player's
-  chunk (267.7 KB in r23, 274.7). What stops the boat driven: 0.06 ms of the page a tick with 200 entities around, nothing on foot.
+  chunk (267.7 KB in r23, 274.7). What stops the boat driven: under 0.1 ms of the page a tick with 200 entities around, nothing on foot nor
+  for the items, orbs and lit TNT the client moves by itself (asked by `BoatPhysics` and `HorsePhysics` alone: were `EntityPhysics` to
+  ask, 400 items would take 22 ms a tick for 11, 1000 of them 78 for 15).
   Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min): 20 scenarios whose every tick —
   each boat's place, motion, rotation, ground and riders, each rider's place, the packets of a player nearby — is what a
   vanilla 1.21.4 server did with the same commands, clicks and packets (`squid-boat-traces.json`, recorded by `--vanilla`), to
@@ -11188,7 +11190,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   dispensers, broken, over and under hoppers, driven by its rider's packets — into a wall, too fast, twice a tick, into another boat —, `/tp`ed under its rider, eight places to get off at. Then a boat driven by the client's own
   physics (mineflayer's plugin with `@nxg-org/mineflayer-physics-util` and `entityCollisions.ts`, compiled from the client's sources: `squid-harness.mjs`
   `physics: true`), in 1.21.4 and 1.16.5: through a stack afloat, past a moored boat and a cow it pushes away, its moves taken (130 refused with
-  the blocks alone in its way), then `/tp`ed ten times under its driver; a world left
+  the blocks alone in its way), no such boxes asked for what the client moves by itself, then `/tp`ed ten times under its driver; a world left
   aboard and opened again, a chest boat's window and what it holds after a page closed, two players aboard, the driver leaving, the
   world closed on both, `/tp` and `/kill`; and 1.21.6, 1.21.1, 1.20.4, 1.19.3, 1.16.5, 1.12.2, 1.9.4 and 1.8.8 — put down, afloat,
   driven, saved aboard and in the world, hit, fallen, their packets written and read by each protocol. The two checks of vehicles

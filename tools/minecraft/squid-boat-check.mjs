@@ -662,6 +662,12 @@ async function client() {
     await bot.waitForTicks(20);
     await w.use(mine);
     await until(`${version}: aboard`, () => bot.vehicle?.id === mine.id);
+    // (what the client moves by itself, the item on the water among it, asks for no entity in its way: each would look at them all)
+    let others = false, asked = 0;
+    const { getVehicleCollisions } = bot.physicsWorld;
+    bot.physicsWorld.getVehicleCollisions = (box) => { if (others) asked++; return getVehicleCollisions(box); };
+    bot.prependListener('entityPhysicsTick', () => { others = true; });
+    bot.on('entityPhysicsTick', () => { others = false; });
     let refused = 0;
     const count = () => { refused++; };
     bot._client.on('vehicle_move', count);
@@ -673,6 +679,8 @@ async function client() {
     // (a cow that swims towards it may have one refused, as in the game; with the blocks alone in its way it is each one, 130)
     assert.ok(refused <= 5, `${version}: ${refused} moves refused`);
     bot._client.off('vehicle_move', count);
+    assert.ok(bot.entityPhysics.contexts.size > 0, `${version}: the client moves the item`);
+    assert.equal(asked, 0, `${version}: the vehicle's colliders asked for what it does not drive`);
     for (let i = 0; i < 10; i++) {
       const x = i % 2 ? 40.5 : 5.5;
       await sleep(i * 1.5);

@@ -447,8 +447,10 @@ async function extras() {
 /** what the player was told since: the components, plain */
 const hearing = (bot) => {
   const said = [];
-  bot._client.on('system_chat', (p) => said.push(plain(typeof p.content === 'string' ? JSON.parse(p.content) : p.content)));
-  bot._client.on('chat', (p) => said.push(JSON.parse(p.message)));
+  // (but that he joined, told once he is in the world: it came before the first answer or not)
+  const hear = (line) => { if (line.translate !== 'multiplayer.player.joined') said.push(line); };
+  bot._client.on('system_chat', (p) => hear(plain(typeof p.content === 'string' ? JSON.parse(p.content) : p.content)));
+  bot._client.on('chat', (p) => hear(JSON.parse(p.message)));
   return said;
 };
 
