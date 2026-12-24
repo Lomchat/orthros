@@ -106,7 +106,7 @@ test('library kernels: floor, ceil, fabs, memcmp, memcpy against the interpreter
     const A = machine(img, base, null), B = machine(img, base, { ...jitOpts, libKernels: true }), D = machine(img, base, { ...jitOpts, libKernels: false });
     const data = [B.mod.base + dataSec.rva, B.mod.base + dataSec.rva + dataSec.virtualSize];
     for (const def of LIB_KERNELS) {
-      if (STRING_KINDS.has(def.kind)) continue; // (the C runtime's per-thread data and locale: the test below)
+      if (def.linked || STRING_KINDS.has(def.kind)) continue; // (`linked`: tests/dxt-kernels.test.js; the C runtime's per-thread data and locale: the test below)
       const [, fn] = def.name.split('!');
       const entry = B.mod.exports.get(fn);
       assert.ok(entry !== undefined, fn);
