@@ -693,6 +693,7 @@ export function compilePsPipeline(desc, shared, log = null) {
   }
   let fnLevel = -1, fnLvlPair = -1, fnTrilin = -1, fnPacked2D = -1, fnPackedPair = -1, fnUnpack = -1, fnSample2D = -1, fnSampleR32f = -1, fnSampleR32f4x = -1, fnSampleCube = -1, fnSampleVol = -1;
   const intFFCanPair01 = intFF && desc.stages?.length >= 2 && desc.stages[0]?.bound && desc.stages[1]?.bound && desc.stages[1].colorOp !== TOP.DISABLE;
+  const intFFAliasPair01 = intFFCanPair01 && desc.texAlias?.[1] === 0;
   if (uses2D || usesCube || usesVol) {
     if ((!intFF && !intSM) || usesCube || usesVol) fnUnpack = addUnpackRgba8ToF32(mod);
     if (uses2D) {
@@ -700,7 +701,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       fnTrilin = addSampleLevelTrilinRgba8(mod, fnLevel);
       fnPacked2D = addSample2dRgba8Packed(mod, fnLevel, fnTrilin);
       if (intFFCanPair01 || (usesPair && !intFF)) fnLvlPair = addSampleLevelPairRgba8(mod, fnLevel);
-      if (usesPair && !intFF) fnPackedPair = addSample2dPairRgba8(mod, fnLevel, fnPacked2D, fnLvlPair);
+      if (intFFAliasPair01 || (usesPair && !intFF)) fnPackedPair = addSample2dPairRgba8(mod, fnLevel, fnPacked2D, fnLvlPair);
       if (usesGen2D) fnSample2D = addSample2dF32(mod, fnPacked2D, fnUnpack);
     }
     if (usesCube) fnSampleCube = addSampleCubeF32(mod, fnUnpack);
@@ -1225,7 +1226,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       // ---- 8-bit/16-bit PACKED SIMD FAST PATH (FF or Q15 ps_1_1..1_3 — ZERO float unpack/pack!)
       if (intFF) {
         emitIntFFPixelShader(desc, {
-          c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLvlPair, fnTrilin, fnPacked2D, psRes,
+          c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLvlPair, fnTrilin, fnPacked2D, fnPackedPair, psRes,
         });
       } else {
         emitIntSMPixelShader(desc, {
@@ -1508,8 +1509,9 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
 }
 
 function emitIntFFPixelShader(desc, env) {
-  const { c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLvlPair, fnTrilin, fnPacked2D, psRes } = env;
+  const { c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLvlPair, fnTrilin, fnPacked2D, fnPackedPair, psRes } = env;
   const { difPk, curPk, texPk, tex1Pk, pair01, tfPk, a1Pk, a2Pk, rgbOut, aOut, difConst, stageFast } = psRes;
+  const aliasPair01 = fnPackedPair >= 0 && desc.texAlias?.[1] === 0 && stageFast.length >= 2 && stageFast[0] && stageFast[1];
 
   // Pack diffuse D0 only when not constant-hoisted!
   c.get(difConst).eqz().if_();
@@ -1590,16 +1592,31 @@ function emitIntFFPixelShader(desc, env) {
           c.get(sf.lOff0).get(sf1.lOff0).get(sf.flagsW).get(sf.border).get(sf1.border).get(t0).get(t1).call(fnLvlPair);
           c.set(tex1Pk).set(texPk);
         c.else_();
-          c.get(sf.fm).i32(1).eq().if_(T.v128);
-            c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
-          c.else_(); c.get(sf.fm).i32(2).eq().if_(T.v128);
-            c.get(sf.lOff0).get(sf.lOff1).get(sf.flagsW).get(sf.border).get(sf.fracQ15).get(t0).get(t1).call(fnTrilin);
-          c.else_();
-            c.get(dsPtr).i32(DRAW_PS.STAGES + i * 16).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
-          c.end().end().set(texPk);
+          if (aliasPair01) {
+            c.get(sf.fm).eqz().if_();
+              c.get(dsPtr).i32(DRAW_PS.STAGES).add().get(dsPtr).i32(DRAW_PS.STAGES + 16).add().get(t0).get(t1).call(fnPackedPair);
+              c.set(tex1Pk).set(texPk);
+            c.else_();
+              c.get(sf.fm).i32(1).eq().if_(T.v128);
+                c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
+              c.else_();
+                c.get(sf.lOff0).get(sf.lOff1).get(sf.flagsW).get(sf.border).get(sf.fracQ15).get(t0).get(t1).call(fnTrilin);
+              c.end().set(texPk);
+            c.end();
+          } else {
+            c.get(sf.fm).i32(1).eq().if_(T.v128);
+              c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
+            c.else_(); c.get(sf.fm).i32(2).eq().if_(T.v128);
+              c.get(sf.lOff0).get(sf.lOff1).get(sf.flagsW).get(sf.border).get(sf.fracQ15).get(t0).get(t1).call(fnTrilin);
+            c.else_();
+              c.get(dsPtr).i32(DRAW_PS.STAGES + i * 16).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
+            c.end().end().set(texPk);
+          }
         c.end();
       } else if (i === 1 && pair01 >= 0 && fnLvlPair >= 0) {
-        c.get(pair01).if_();
+        c.get(pair01);
+        if (aliasPair01) c.get(stageFast[0].fm).eqz().or();
+        c.if_();
           c.get(tex1Pk).set(texPk);
         c.else_();
           getVar(tb, 0); c.set(t0);

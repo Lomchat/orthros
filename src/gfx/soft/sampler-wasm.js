@@ -467,13 +467,14 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
   const L = new LocalAlloc(13);
   const tap = L.i32(), lvlA0 = L.i32(), lvlB0 = L.i32(), lvlA1 = L.i32(), lvlB1 = L.i32();
   const w = L.i32(), h = L.i32(), pitch = L.i32(), addr = L.i32(), meta = L.i32(), modeWrap = L.i32();
-  const invN = L.f32(), offF = L.f32(), scaleU = L.f32(), scaleV = L.f32();
-  // Compact v128 register set reused across mip0 -> mip1 (fits x86-64 XMM cleanly!)
-  const fx8 = L.v128(), fy8 = L.v128(), dfx8 = L.v128(), dfy8 = L.v128();
-  const vA = L.v128(), vB = L.v128(), vC = L.v128(), vD = L.v128();
+  const baseA = L.i32(), baseAP = L.i32(), baseB = L.i32(), baseBP = L.i32();
+  const r0 = L.i32(), r1 = L.i32(), r2 = L.i32(), r3 = L.i32();
+  const invN = L.f32(), offF = L.f32(), scaleU = L.f32(), scaleV = L.f32(), stepRed = L.f32();
+  const fx12 = L.v128(), fy12 = L.v128(), dfx12 = L.v128(), dfy12 = L.v128();
+  const wMaskV = L.v128(), hMaskV = L.v128(), pitchV = L.v128();
+  const vA = L.v128(), vB = L.v128(), vC = L.v128(), vD = L.v128(), relOff = L.v128();
   const accALo = L.v128(), accAHi = L.v128(), accBLo = L.v128(), accBHi = L.v128();
-  const pA0 = L.v128(), pB0 = L.v128(), pA1 = L.v128(), pB1 = L.v128();
-  const normV = L.v128(), relOff = L.v128();
+  const pA0 = L.v128(), pB0 = L.v128(), pA1 = L.v128(), pB1 = L.v128(), normV = L.v128();
 
   c.get(0).i32(TD.LEVELS).add().get(5).i32(5).shl().add().tee(lvlA0).i32(32).add().set(lvlA1);
   c.get(1).i32(TD.LEVELS).add().get(5).i32(5).shl().add().tee(lvlB0).i32(32).add().set(lvlB1);
@@ -491,7 +492,7 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
     c.get(vA).get(vB).i8x16narrow_i16x8_u();
   };
 
-  // Emit one mip-level paired aniso pass: fast fused fixed-point loop when HAS_RELAXED_DOT & linear & (WRAP+pad | CLAMP+ready)
+  // Emit one mip-level paired aniso pass: 20.12 i32x4 stepping, hoisted masks/bases, shared wx/wy shuffles & 4 offset extracts!
   const emitMipPass = (la, lb, outA, outB) => {
     const SHUF_LO = [0, 1, 0, 1, 0, 1, 0, 1, 4, 5, 4, 5, 4, 5, 4, 5];
     const SHUF_HI = [8, 9, 8, 9, 8, 9, 8, 9, 12, 13, 12, 13, 12, 13, 12, 13];
@@ -504,67 +505,84 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
         .get(modeWrap).get(2).i32(0x3f).and().i32(0x1b).eq().get(meta).i32(1).and().and().or().and().if_();
         c.get(la).i32load(4).set(w);
         c.get(la).i32load(8).set(h);
-        c.get(la).f32load(16).set(scaleU);
-        c.get(la).f32load(20).set(scaleV);
-        // Start fixed-point 24.8 coordinates: (u + offF*stepU)*w256 - 128, step dfx8 = (stepU*invN)*w256
-        c.fma(() => c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add(), () => c.get(scaleU).f32x4splat(), () => c.f32x4const(-128.0)).set(fx8);
-        c.fma(() => c.get(12).get(10).get(offF).f32mul().f32x4splat().f32x4add(), () => c.get(scaleV).f32x4splat(), () => c.f32x4const(-128.0)).set(fy8);
-        c.get(9).get(invN).f32mul().get(scaleU).f32mul().f32x4splat().set(dfx8);
-        c.get(10).get(invN).f32mul().get(scaleV).f32mul().f32x4splat().set(dfy8);
-        // Norm factor for (127/8)*N -> 127: round(262144 / (127 * N))
+        c.get(la).f32load(16).f32c(16.0).f32mul().set(scaleU); // w * 4096
+        c.get(la).f32load(20).f32c(16.0).f32mul().set(scaleV); // h * 4096
+        c.get(pitch).i32x4splat().set(pitchV);
+        c.get(la).i32load(0).tee(baseA).get(pitch).add().set(baseAP);
+        c.get(lb).i32load(0).tee(baseB).get(pitch).add().set(baseBP);
+
+        // Setup 20.12 fixed-point start & per-tap step (guaranteed overflow-free in both WRAP & CLAMP!)
+        c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add().set(vA);
+        c.get(12).get(10).get(offF).f32mul().f32x4splat().f32x4add().set(vB);
+        c.get(modeWrap).if_();
+          c.get(w).i32(1).sub().i32x4splat().set(wMaskV);
+          c.get(h).i32(1).sub().i32x4splat().set(hMaskV);
+          c.get(vA).get(vA).f32x4floor().f32x4sub().set(vA);
+          c.get(vB).get(vB).f32x4floor().f32x4sub().set(vB);
+          c.fma(() => c.get(vA), () => c.get(scaleU).f32x4splat(), () => c.f32x4const(-2048.0)).i32x4ftrunc_s().set(fx12);
+          c.fma(() => c.get(vB), () => c.get(scaleV).f32x4splat(), () => c.f32x4const(-2048.0)).i32x4ftrunc_s().set(fy12);
+          c.get(9).get(invN).f32mul().tee(stepRed).get(stepRed).f32floor().f32sub().get(scaleU).f32mul().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfx12);
+          c.get(10).get(invN).f32mul().tee(stepRed).get(stepRed).f32floor().f32sub().get(scaleV).f32mul().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfy12);
+        c.else_();
+          c.get(w).i32(1).sub().i32(12).shl().i32(1).sub().i32x4splat().set(wMaskV);
+          c.get(h).i32(1).sub().i32(12).shl().i32(1).sub().i32x4splat().set(hMaskV);
+          c.fma(() => c.get(vA), () => c.get(scaleU).f32x4splat(), () => c.f32x4const(-2048.0))
+            .f32x4clamp(-500000000.0, 500000000.0).i32x4ftrunc_s().set(fx12);
+          c.fma(() => c.get(vB), () => c.get(scaleV).f32x4splat(), () => c.f32x4const(-2048.0))
+            .f32x4clamp(-500000000.0, 500000000.0).i32x4ftrunc_s().set(fy12);
+          c.get(9).get(invN).f32mul().get(scaleU).f32mul().f32c(-60000000.0).f32max().f32c(60000000.0).f32min().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfx12);
+          c.get(10).get(invN).f32mul().get(scaleV).f32mul().f32c(-60000000.0).f32max().f32c(60000000.0).f32min().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfy12);
+        c.end();
+
         c.i32(262144).get(8).i32(127).mul().tee(addr).i32(1).shr_u().add().get(addr).div_u().i16x8splat().set(normV);
         c.i16x8const(0).set(accALo); c.i16x8const(0).set(accAHi);
         c.i16x8const(0).set(accBLo); c.i16x8const(0).set(accBHi);
         c.i32(0).set(tap);
 
         const flp = c.loop();
-          c.get(fx8).i32x4ftrunc_s().set(vA);
-          c.get(fy8).i32x4ftrunc_s().set(vB);
           c.get(modeWrap).if_();
-            c.get(vA).i32(8).i32x4shr_s().get(w).i32(1).sub().i32x4splat().v128and().set(vC);
-            c.get(vB).i32(8).i32x4shr_s().get(h).i32(1).sub().i32x4splat().v128and().set(vD);
+            c.get(fx12).i32(12).i32x4shr_s().get(wMaskV).v128and().set(vC);
+            c.get(fy12).i32(12).i32x4shr_s().get(hMaskV).v128and().set(vD);
+            c.get(fx12).i32(5).i32x4shr_u().i32x4const(127).v128and().set(vA);
+            c.get(fy12).i32(3).i32x4shl().i32x4const(0x7f80).v128and().set(vB);
           c.else_();
-            c.get(vA).i32x4const(0).i32x4max_s().get(w).i32(1).sub().i32(8).shl().i32(1).sub().i32x4splat().i32x4min_s().tee(vA)
-              .i32(8).i32x4shr_s().set(vC);
-            c.get(vB).i32x4const(0).i32x4max_s().get(h).i32(1).sub().i32(8).shl().i32(1).sub().i32x4splat().i32x4min_s().tee(vB)
-              .i32(8).i32x4shr_s().set(vD);
+            c.get(fx12).i32x4const(0).i32x4max_s().get(wMaskV).i32x4min_s().tee(vA).i32(12).i32x4shr_s().set(vC);
+            c.get(fy12).i32x4const(0).i32x4max_s().get(hMaskV).i32x4min_s().tee(vB).i32(12).i32x4shr_s().set(vD);
+            c.get(vA).i32(5).i32x4shr_u().i32x4const(127).v128and().set(vA);
+            c.get(vB).i32(3).i32x4shl().i32x4const(0x7f80).v128and().set(vB);
           c.end();
-          c.get(vD).get(pitch).i32x4splat().i32x4mul().get(vC).i32(2).i32x4shl().i32x4add().set(relOff);
-          // Weights: vA -> wx (packed pairs), vB -> wy (Q15)
-          c.get(vA).i32x4const(0xff).v128and().i32(1).i32x4shr_u().set(vA);
           c.i32x4const(127).get(vA).i32x4sub().get(vA).i32(8).i32x4shl().v128or().set(vA);
-          c.get(vB).i32x4const(0xff).v128and().i32(7).i32x4shl().set(vB);
+          c.get(vD).get(pitchV).i32x4mul().get(vC).i32(2).i32x4shl().i32x4add().set(relOff);
+          // Extract all 4 relative byte offsets ONCE across BOTH textures (4 extracts instead of 16!)
+          c.get(relOff).i32x4extractlane(0).set(r0);
+          c.get(relOff).i32x4extractlane(1).set(r1);
+          c.get(relOff).i32x4extractlane(2).set(r2);
+          c.get(relOff).i32x4extractlane(3).set(r3);
 
-          const fetchAccum = (lvlPtr, accLo, accHi) => {
-            c.get(relOff).get(lvlPtr).v128load32splat(0).i32x4add().set(vC);
-            // Low 2 pixels (lanes 0, 1)
-            c.get(vC).i32x4extractlane(0).tee(addr).v128load64zero(0).set(vD);
-            c.get(vC).i32x4extractlane(1).get(vD).v128load64lane(0, 1).set(vD);
-            c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-              .get(vA).get(vA).i8x16shuffle(SHUF_LO).i16x8relaxed_dot().set(outA); // outA temp holds topLo
-            c.get(vC).i32x4extractlane(0).get(pitch).add().v128load64zero(0).set(vD);
-            c.get(vC).i32x4extractlane(1).get(pitch).add().get(vD).v128load64lane(0, 1).set(vD);
-            c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-              .get(vA).get(vA).i8x16shuffle(SHUF_LO).i16x8relaxed_dot()
-              .get(outA).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_LO).i16x8q15mulr_sat_s()
-              .get(outA).i16x8add().i32(3).i16x8shr_s().get(accLo).i16x8add().set(accLo);
-            // High 2 pixels (lanes 2, 3)
-            c.get(vC).i32x4extractlane(2).v128load64zero(0).set(vD);
-            c.get(vC).i32x4extractlane(3).get(vD).v128load64lane(0, 1).set(vD);
-            c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-              .get(vA).get(vA).i8x16shuffle(SHUF_HI).i16x8relaxed_dot().set(outA);
-            c.get(vC).i32x4extractlane(2).get(pitch).add().v128load64zero(0).set(vD);
-            c.get(vC).i32x4extractlane(3).get(pitch).add().get(vD).v128load64lane(0, 1).set(vD);
-            c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-              .get(vA).get(vA).i8x16shuffle(SHUF_HI).i16x8relaxed_dot()
-              .get(outA).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_HI).i16x8q15mulr_sat_s()
-              .get(outA).i16x8add().i32(3).i16x8shr_s().get(accHi).i16x8add().set(accHi);
+          // Low 2 pixels (lanes 0, 1): compute wxLo / wyLo ONCE and reuse for BOTH A and B!
+          c.get(vA).get(vA).i8x16shuffle(SHUF_LO).set(vC);
+          c.get(vB).get(vB).i8x16shuffle(SHUF_LO).set(vD);
+          const accumPair2 = (bTop, bBot, o0, o1, accReg) => {
+            c.get(bTop).get(o0).add().v128load64zero(0).set(relOff);
+            c.get(bTop).get(o1).add().get(relOff).v128load64lane(0, 1).set(relOff);
+            c.get(relOff).get(relOff).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot().set(outA);
+            c.get(bBot).get(o0).add().v128load64zero(0).set(relOff);
+            c.get(bBot).get(o1).add().get(relOff).v128load64lane(0, 1).set(relOff);
+            c.get(relOff).get(relOff).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot()
+              .get(outA).i16x8sub().get(vD).i16x8q15mulr_sat_s()
+              .get(outA).i16x8add().i32(3).i16x8shr_s().get(accReg).i16x8add().set(accReg);
           };
+          accumPair2(baseA, baseAP, r0, r1, accALo);
+          accumPair2(baseB, baseBP, r0, r1, accBLo);
 
-          fetchAccum(la, accALo, accAHi);
-          fetchAccum(lb, accBLo, accBHi);
-          c.get(fx8).get(dfx8).f32x4add().set(fx8);
-          c.get(fy8).get(dfy8).f32x4add().set(fy8);
+          // High 2 pixels (lanes 2, 3): compute wxHi / wyHi ONCE and reuse for BOTH A and B!
+          c.get(vA).get(vA).i8x16shuffle(SHUF_HI).set(vC);
+          c.get(vB).get(vB).i8x16shuffle(SHUF_HI).set(vD);
+          accumPair2(baseA, baseAP, r2, r3, accAHi);
+          accumPair2(baseB, baseBP, r2, r3, accBHi);
+
+          c.get(fx12).get(dfx12).i32x4add().set(fx12);
+          c.get(fy12).get(dfy12).i32x4add().set(fy12);
           c.get(tap).i32(1).add().tee(tap).get(8).lt_s().br_if(flp);
         c.end();
 
@@ -574,44 +592,44 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
           .i8x16narrow_i16x8_s().i8x16const(0x80).v128xor().set(outB);
       c.else_();
         // Generic fallback (MIRROR/BORDER/NEAREST/non-matching pitch)
-        c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add().set(fx8);
-        c.get(12).get(10).get(offF).f32mul().f32x4splat().f32x4add().set(fy8);
-        c.get(9).get(invN).f32mul().f32x4splat().set(dfx8);
-        c.get(10).get(invN).f32mul().f32x4splat().set(dfy8);
+        c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add().set(fx12);
+        c.get(12).get(10).get(offF).f32mul().f32x4splat().f32x4add().set(fy12);
+        c.get(9).get(invN).f32mul().f32x4splat().set(dfx12);
+        c.get(10).get(invN).f32mul().f32x4splat().set(dfy12);
         c.i32(32768).get(8).i32(1).shr_u().add().get(8).div_u().i16x8splat().set(normV);
         c.i16x8const(0).set(accALo); c.i16x8const(0).set(accAHi);
         c.i16x8const(0).set(accBLo); c.i16x8const(0).set(accBHi);
         c.i32(0).set(tap);
         const glp = c.loop();
-          c.get(la).get(lb).get(2).get(3).get(4).get(fx8).get(fy8).call(fnLvlPair).set(vB).set(vA);
+          c.get(la).get(lb).get(2).get(3).get(4).get(fx12).get(fy12).call(fnLvlPair).set(vB).set(vA);
           c.get(accALo).get(vA).i16x8extend_low_i8x16_u().i16x8add().set(accALo);
           c.get(accAHi).get(vA).i16x8extend_high_i8x16_u().i16x8add().set(accAHi);
           c.get(accBLo).get(vB).i16x8extend_low_i8x16_u().i16x8add().set(accBLo);
           c.get(accBHi).get(vB).i16x8extend_high_i8x16_u().i16x8add().set(accBHi);
-          c.get(fx8).get(dfx8).f32x4add().set(fx8);
-          c.get(fy8).get(dfy8).f32x4add().set(fy8);
+          c.get(fx12).get(dfx12).f32x4add().set(fx12);
+          c.get(fy12).get(dfy12).f32x4add().set(fy12);
           c.get(tap).i32(1).add().tee(tap).get(8).lt_s().br_if(glp);
         c.end();
         c.get(accALo).get(normV).i16x8q15mulr_sat_s().get(accAHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outA);
         c.get(accBLo).get(normV).i16x8q15mulr_sat_s().get(accBHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outB);
       c.end();
     } else {
-      c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add().set(fx8);
-      c.get(12).get(10).get(offF).f32mul().f32x4splat().f32x4add().set(fy8);
-      c.get(9).get(invN).f32mul().f32x4splat().set(dfx8);
-      c.get(10).get(invN).f32mul().f32x4splat().set(dfy8);
+      c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add().set(fx12);
+      c.get(12).get(10).get(offF).f32mul().f32x4splat().f32x4add().set(fy12);
+      c.get(9).get(invN).f32mul().f32x4splat().set(dfx12);
+      c.get(10).get(invN).f32mul().f32x4splat().set(dfy12);
       c.i32(32768).get(8).i32(1).shr_u().add().get(8).div_u().i16x8splat().set(normV);
       c.i16x8const(0).set(accALo); c.i16x8const(0).set(accAHi);
       c.i16x8const(0).set(accBLo); c.i16x8const(0).set(accBHi);
       c.i32(0).set(tap);
       const glp = c.loop();
-        c.get(la).get(lb).get(2).get(3).get(4).get(fx8).get(fy8).call(fnLvlPair).set(vB).set(vA);
+        c.get(la).get(lb).get(2).get(3).get(4).get(fx12).get(fy12).call(fnLvlPair).set(vB).set(vA);
         c.get(accALo).get(vA).i16x8extend_low_i8x16_u().i16x8add().set(accALo);
         c.get(accAHi).get(vA).i16x8extend_high_i8x16_u().i16x8add().set(accAHi);
         c.get(accBLo).get(vB).i16x8extend_low_i8x16_u().i16x8add().set(accBLo);
         c.get(accBHi).get(vB).i16x8extend_high_i8x16_u().i16x8add().set(accBHi);
-        c.get(fx8).get(dfx8).f32x4add().set(fx8);
-        c.get(fy8).get(dfy8).f32x4add().set(fy8);
+        c.get(fx12).get(dfx12).f32x4add().set(fx12);
+        c.get(fy12).get(dfy12).f32x4add().set(fy12);
         c.get(tap).i32(1).add().tee(tap).get(8).lt_s().br_if(glp);
       c.end();
       c.get(accALo).get(normV).i16x8q15mulr_sat_s().get(accAHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outA);
@@ -950,9 +968,11 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
   // Params: 0:desc, 1:lvlFlags, 2:border, 3:l0, 4:useTri, 5:fracI, 6:anisoN, 7:stepU, 8:stepV, 9:u4, 10:v4
   const L = new LocalAlloc(11);
   const tap = L.i32(), lvl0 = L.i32(), lvl1 = L.i32(), w = L.i32(), h = L.i32(), pitch = L.i32();
-  const addr = L.i32(), meta = L.i32(), modeWrap = L.i32();
-  const invN = L.f32(), offF = L.f32(), scaleU = L.f32(), scaleV = L.f32();
-  const fx8 = L.v128(), fy8 = L.v128(), dfx8 = L.v128(), dfy8 = L.v128();
+  const addr = L.i32(), meta = L.i32(), modeWrap = L.i32(), base = L.i32(), baseP = L.i32();
+  const r0 = L.i32(), r1 = L.i32(), r2 = L.i32(), r3 = L.i32();
+  const invN = L.f32(), offF = L.f32(), scaleU = L.f32(), scaleV = L.f32(), stepRed = L.f32();
+  const fx12 = L.v128(), fy12 = L.v128(), dfx12 = L.v128(), dfy12 = L.v128();
+  const wMaskV = L.v128(), hMaskV = L.v128(), pitchV = L.v128();
   const accLo = L.v128(), accHi = L.v128(), p0 = L.v128(), p1 = L.v128(), normV = L.v128();
   const vA = L.v128(), vB = L.v128(), vC = L.v128(), vD = L.v128();
 
@@ -965,19 +985,19 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
   const PAIR = [0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15];
 
   const emitGenericMipPass = (la, outV) => {
-    c.get(9).get(7).get(offF).f32mul().f32x4splat().f32x4add().set(fx8);
-    c.get(10).get(8).get(offF).f32mul().f32x4splat().f32x4add().set(fy8);
-    c.get(7).get(invN).f32mul().f32x4splat().set(dfx8);
-    c.get(8).get(invN).f32mul().f32x4splat().set(dfy8);
+    c.get(9).get(7).get(offF).f32mul().f32x4splat().f32x4add().set(fx12);
+    c.get(10).get(8).get(offF).f32mul().f32x4splat().f32x4add().set(fy12);
+    c.get(7).get(invN).f32mul().f32x4splat().set(dfx12);
+    c.get(8).get(invN).f32mul().f32x4splat().set(dfy12);
     c.i32(32768).get(6).i32(1).shr_u().add().get(6).div_u().i16x8splat().set(normV);
     c.i16x8const(0).set(accLo); c.i16x8const(0).set(accHi);
     c.i32(0).set(tap);
     const glp = c.loop();
-      c.get(la).get(1).get(2).get(fx8).get(fy8).call(fnLevel).set(vA);
+      c.get(la).get(1).get(2).get(fx12).get(fy12).call(fnLevel).set(vA);
       c.get(accLo).get(vA).i16x8extend_low_i8x16_u().i16x8add().set(accLo);
       c.get(accHi).get(vA).i16x8extend_high_i8x16_u().i16x8add().set(accHi);
-      c.get(fx8).get(dfx8).f32x4add().set(fx8);
-      c.get(fy8).get(dfy8).f32x4add().set(fy8);
+      c.get(fx12).get(dfx12).f32x4add().set(fx12);
+      c.get(fy12).get(dfy12).f32x4add().set(fy12);
       c.get(tap).i32(1).add().tee(tap).get(6).lt_s().br_if(glp);
     c.end();
     c.get(accLo).get(normV).i16x8q15mulr_sat_s().get(accHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outV);
@@ -992,59 +1012,77 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
       .and().if_();
       c.get(la).i32load(4).set(w);
       c.get(la).i32load(8).set(h);
-      c.get(la).i32load(12).set(pitch);
-      c.get(la).f32load(16).set(scaleU);
-      c.get(la).f32load(20).set(scaleV);
-      c.fma(() => c.get(9).get(7).get(offF).f32mul().f32x4splat().f32x4add(), () => c.get(scaleU).f32x4splat(), () => c.f32x4const(-128.0)).set(fx8);
-      c.fma(() => c.get(10).get(8).get(offF).f32mul().f32x4splat().f32x4add(), () => c.get(scaleV).f32x4splat(), () => c.f32x4const(-128.0)).set(fy8);
-      c.get(7).get(invN).f32mul().get(scaleU).f32mul().f32x4splat().set(dfx8);
-      c.get(8).get(invN).f32mul().get(scaleV).f32mul().f32x4splat().set(dfy8);
+      c.get(la).i32load(12).tee(pitch).i32x4splat().set(pitchV);
+      c.get(la).i32load(0).tee(base).get(pitch).add().set(baseP);
+      c.get(la).f32load(16).f32c(16.0).f32mul().set(scaleU);
+      c.get(la).f32load(20).f32c(16.0).f32mul().set(scaleV);
+      c.get(9).get(7).get(offF).f32mul().f32x4splat().f32x4add().set(vA);
+      c.get(10).get(8).get(offF).f32mul().f32x4splat().f32x4add().set(vB);
+      c.get(modeWrap).if_();
+        c.get(w).i32(1).sub().i32x4splat().set(wMaskV);
+        c.get(h).i32(1).sub().i32x4splat().set(hMaskV);
+        c.get(vA).get(vA).f32x4floor().f32x4sub().set(vA);
+        c.get(vB).get(vB).f32x4floor().f32x4sub().set(vB);
+        c.fma(() => c.get(vA), () => c.get(scaleU).f32x4splat(), () => c.f32x4const(-2048.0)).i32x4ftrunc_s().set(fx12);
+        c.fma(() => c.get(vB), () => c.get(scaleV).f32x4splat(), () => c.f32x4const(-2048.0)).i32x4ftrunc_s().set(fy12);
+        c.get(7).get(invN).f32mul().tee(stepRed).get(stepRed).f32floor().f32sub().get(scaleU).f32mul().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfx12);
+        c.get(8).get(invN).f32mul().tee(stepRed).get(stepRed).f32floor().f32sub().get(scaleV).f32mul().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfy12);
+      c.else_();
+        c.get(w).i32(1).sub().i32(12).shl().i32(1).sub().i32x4splat().set(wMaskV);
+        c.get(h).i32(1).sub().i32(12).shl().i32(1).sub().i32x4splat().set(hMaskV);
+        c.fma(() => c.get(vA), () => c.get(scaleU).f32x4splat(), () => c.f32x4const(-2048.0))
+          .f32x4clamp(-500000000.0, 500000000.0).i32x4ftrunc_s().set(fx12);
+        c.fma(() => c.get(vB), () => c.get(scaleV).f32x4splat(), () => c.f32x4const(-2048.0))
+          .f32x4clamp(-500000000.0, 500000000.0).i32x4ftrunc_s().set(fy12);
+        c.get(7).get(invN).f32mul().get(scaleU).f32mul().f32c(-60000000.0).f32max().f32c(60000000.0).f32min().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfx12);
+        c.get(8).get(invN).f32mul().get(scaleV).f32mul().f32c(-60000000.0).f32max().f32c(60000000.0).f32min().f32nearest().i32trunc_sat_f32_s().i32x4splat().set(dfy12);
+      c.end();
       c.i32(262144).get(6).i32(127).mul().tee(addr).i32(1).shr_u().add().get(addr).div_u().i16x8splat().set(normV);
       c.i16x8const(0).set(accLo); c.i16x8const(0).set(accHi);
       c.i32(0).set(tap);
 
       const flp = c.loop();
-        c.get(fx8).i32x4ftrunc_s().set(vA);
-        c.get(fy8).i32x4ftrunc_s().set(vB);
         c.get(modeWrap).if_();
-          c.get(vA).i32(8).i32x4shr_s().get(w).i32(1).sub().i32x4splat().v128and().set(vC);
-          c.get(vB).i32(8).i32x4shr_s().get(h).i32(1).sub().i32x4splat().v128and().set(vD);
+          c.get(fx12).i32(12).i32x4shr_s().get(wMaskV).v128and().set(vC);
+          c.get(fy12).i32(12).i32x4shr_s().get(hMaskV).v128and().set(vD);
+          c.get(fx12).i32(5).i32x4shr_u().i32x4const(127).v128and().set(vA);
+          c.get(fy12).i32(3).i32x4shl().i32x4const(0x7f80).v128and().set(vB);
         c.else_();
-          c.get(vA).i32x4const(0).i32x4max_s().get(w).i32(1).sub().i32(8).shl().i32(1).sub().i32x4splat().i32x4min_s().tee(vA)
-            .i32(8).i32x4shr_s().set(vC);
-          c.get(vB).i32x4const(0).i32x4max_s().get(h).i32(1).sub().i32(8).shl().i32(1).sub().i32x4splat().i32x4min_s().tee(vB)
-            .i32(8).i32x4shr_s().set(vD);
+          c.get(fx12).i32x4const(0).i32x4max_s().get(wMaskV).i32x4min_s().tee(vA).i32(12).i32x4shr_s().set(vC);
+          c.get(fy12).i32x4const(0).i32x4max_s().get(hMaskV).i32x4min_s().tee(vB).i32(12).i32x4shr_s().set(vD);
+          c.get(vA).i32(5).i32x4shr_u().i32x4const(127).v128and().set(vA);
+          c.get(vB).i32(3).i32x4shl().i32x4const(0x7f80).v128and().set(vB);
         c.end();
-        c.get(vD).get(pitch).i32x4splat().i32x4mul().get(vC).i32(2).i32x4shl().i32x4add()
-          .get(la).v128load32splat(0).i32x4add().set(vC);
-        c.get(vA).i32x4const(0xff).v128and().i32(1).i32x4shr_u().set(vA);
         c.i32x4const(127).get(vA).i32x4sub().get(vA).i32(8).i32x4shl().v128or().set(vA);
-        c.get(vB).i32x4const(0xff).v128and().i32(7).i32x4shl().set(vB);
-        // Low 2 pixels (lanes 0, 1)
-        c.get(vC).i32x4extractlane(0).v128load64zero(0).set(vD);
-        c.get(vC).i32x4extractlane(1).get(vD).v128load64lane(0, 1).set(vD);
-        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-          .get(vA).get(vA).i8x16shuffle(SHUF_LO).i16x8relaxed_dot().set(outV);
-        c.get(vC).i32x4extractlane(0).get(pitch).add().v128load64zero(0).set(vD);
-        c.get(vC).i32x4extractlane(1).get(pitch).add().get(vD).v128load64lane(0, 1).set(vD);
-        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-          .get(vA).get(vA).i8x16shuffle(SHUF_LO).i16x8relaxed_dot()
+        c.get(vD).get(pitchV).i32x4mul().get(vC).i32(2).i32x4shl().i32x4add().set(vC);
+        c.get(vC).i32x4extractlane(0).set(r0);
+        c.get(vC).i32x4extractlane(1).set(r1);
+        c.get(vC).i32x4extractlane(2).set(r2);
+        c.get(vC).i32x4extractlane(3).set(r3);
+
+        // Low 2 pixels (lanes 0, 1): compute wxLo ONCE!
+        c.get(vA).get(vA).i8x16shuffle(SHUF_LO).set(vC);
+        c.get(base).get(r0).add().v128load64zero(0).set(vD);
+        c.get(base).get(r1).add().get(vD).v128load64lane(0, 1).set(vD);
+        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot().set(outV);
+        c.get(baseP).get(r0).add().v128load64zero(0).set(vD);
+        c.get(baseP).get(r1).add().get(vD).v128load64lane(0, 1).set(vD);
+        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot()
           .get(outV).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_LO).i16x8q15mulr_sat_s()
           .get(outV).i16x8add().i32(3).i16x8shr_s().get(accLo).i16x8add().set(accLo);
-        // High 2 pixels (lanes 2, 3)
-        c.get(vC).i32x4extractlane(2).v128load64zero(0).set(vD);
-        c.get(vC).i32x4extractlane(3).get(vD).v128load64lane(0, 1).set(vD);
-        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-          .get(vA).get(vA).i8x16shuffle(SHUF_HI).i16x8relaxed_dot().set(outV);
-        c.get(vC).i32x4extractlane(2).get(pitch).add().v128load64zero(0).set(vD);
-        c.get(vC).i32x4extractlane(3).get(pitch).add().get(vD).v128load64lane(0, 1).set(vD);
-        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor()
-          .get(vA).get(vA).i8x16shuffle(SHUF_HI).i16x8relaxed_dot()
+        // High 2 pixels (lanes 2, 3): compute wxHi ONCE!
+        c.get(vA).get(vA).i8x16shuffle(SHUF_HI).set(vC);
+        c.get(base).get(r2).add().v128load64zero(0).set(vD);
+        c.get(base).get(r3).add().get(vD).v128load64lane(0, 1).set(vD);
+        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot().set(outV);
+        c.get(baseP).get(r2).add().v128load64zero(0).set(vD);
+        c.get(baseP).get(r3).add().get(vD).v128load64lane(0, 1).set(vD);
+        c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot()
           .get(outV).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_HI).i16x8q15mulr_sat_s()
           .get(outV).i16x8add().i32(3).i16x8shr_s().get(accHi).i16x8add().set(accHi);
 
-        c.get(fx8).get(dfx8).f32x4add().set(fx8);
-        c.get(fy8).get(dfy8).f32x4add().set(fy8);
+        c.get(fx12).get(dfx12).i32x4add().set(fx12);
+        c.get(fy12).get(dfy12).i32x4add().set(fy12);
         c.get(tap).i32(1).add().tee(tap).get(6).lt_s().br_if(flp);
       c.end();
 

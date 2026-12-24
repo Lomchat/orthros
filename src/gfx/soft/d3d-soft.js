@@ -956,7 +956,7 @@ export class SoftDevice {
   // ================================================================
   submitDraw(type, primCount, { indexed, idxPtr, idxIs32, startIdx, baseVertex, streamPtrs, streamStrides, vertCountDirect }) {
     if (primCount <= 0) return;
-    const t0 = performance.now();
+    const t0 = performance.now(), rastBefore = this.stats.rasterMs, cmpBefore = this.stats.compileMs;
     const dev = this.dev;
     const rtSurf = dev.renderTarget ?? dev.backBuffers[0];
     if (!rtSurf) return;
@@ -1113,7 +1113,7 @@ export class SoftDevice {
     }
     this.stats.draws++;
     this.frameDraws++;
-    this.stats.frontendMs += performance.now() - t0;
+    this.stats.frontendMs += Math.max(0, (performance.now() - t0) - (this.stats.rasterMs - rastBefore) - (this.stats.compileMs - cmpBefore));
   }
 
   /** Collect bound vertex buffer stream pointers & strides into reusable scratch arrays (zero per-draw alloc!). */
