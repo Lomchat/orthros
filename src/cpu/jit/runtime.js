@@ -256,14 +256,17 @@ export const FID_SURF_DESC = 29, SURF_DESC_BYTES = 32;
  * replayed by JavaScript (Surface.unlock: LK_PEND set) where the dirty marks happen, in order with the queued calls.
  */
 export const FID_SURF_LOCK = 30, FID_SURF_UNLOCK = 31, SURF_LOCK_BYTES = 64;
+/** IDirect3DDevice8/9::GetTransform on the fast path: reads SHADOW_XFORM when all 16 entries are known and DEFER_QUEUE[8] == 0 */
+export const FID_GET_XFORM = 47;
 export const LK_LOCKED = 1, LK_ARMED = 2, LK_PEND = 4, LK_BLOCKS = 0x100, LK_NONE = -2;
 export const DEFER_SPEC = JIT_SCRATCH_BASE + 0x20000;
 /** +0 bytes used, +4 nonzero when a queued record may change reference counts (DEFER_REFS), +8 nonzero when one may
  * change device states (DEFER_STATES), +12 the bytes of queued surface unlocks (FID_SURF_UNLOCK), records from +16 */
 export const DEFER_QUEUE = JIT_SCRATCH_BASE + 0x60000;
-/** profiling runtime: calls handled by the fast path, u32 per fast API id; at +0x80 a count, at +0x100 a ring of the
+/** profiling runtime: calls handled by the fast path, u32 per fast API id (up to 64 ids); at +0x100 a count, at +0x180 a ring of the
  * last 1024 return addresses (the call sites) */
 export const FAST_PROF = JIT_SCRATCH_BASE + 0xa8100;
+export const FAST_PROF_SLOTS = 64, FAST_PROF_RING_CNT = FAST_PROF + 0x100, FAST_PROF_RING = FAST_PROF + 0x180;
 /** always counted: +0 sets dropped by the issued-state filter, +4 AddRef/Release done by the fast path */
 export const FAST_STATS = FAST_PROF + 0x1200;
 export const DEFER_CAP = 0x3fff0;
@@ -323,7 +326,8 @@ export const FAST = Object.freeze({ GetLastError: 1, SetLastError: 2, TlsGetValu
 export const FAST_NAMES = { 'kernel32.dll!GetLastError': 1, 'kernel32.dll!SetLastError': 2, 'kernel32.dll!TlsGetValue': 3, 'kernel32.dll!FlsGetValue': 3, 'kernel32.dll!TlsSetValue': 4, 'kernel32.dll!FlsSetValue': 4, 'kernel32.dll!EnterCriticalSection': 5, 'kernel32.dll!LeaveCriticalSection': 6, 'kernel32.dll!TryEnterCriticalSection': 7, 'kernel32.dll!InterlockedIncrement': 8, 'kernel32.dll!InterlockedDecrement': 9, 'kernel32.dll!InterlockedExchange': 10, 'kernel32.dll!InterlockedExchangeAdd': 11, 'kernel32.dll!InterlockedCompareExchange': 12, 'kernel32.dll!GetCurrentThreadId': 13, 'kernel32.dll!GetCurrentProcessId': 14, 'kernel32.dll!GetProcessHeap': 15, 'kernel32.dll!WaitForSingleObject': 17, 'kernel32.dll!ReleaseMutex': 18,
   'winmm.dll!timeGetTime': 19, 'kernel32.dll!GetTickCount': 28, 'kernel32.dll!QueryPerformanceCounter': 20, 'com.dll!ID3DXEffect::GetParameterDesc': 27,
   'com.dll!IDirect3DSurface8::GetDesc': 29, 'com.dll!IDirect3DSurface9::GetDesc': 29,
-  'com.dll!IDirect3DSurface8::LockRect': 30, 'com.dll!IDirect3DSurface9::LockRect': 30, 'com.dll!IDirect3DSurface8::UnlockRect': 31, 'com.dll!IDirect3DSurface9::UnlockRect': 31 };
+  'com.dll!IDirect3DSurface8::LockRect': 30, 'com.dll!IDirect3DSurface9::LockRect': 30, 'com.dll!IDirect3DSurface8::UnlockRect': 31, 'com.dll!IDirect3DSurface9::UnlockRect': 31,
+  'com.dll!IDirect3DDevice8::GetTransform': FID_GET_XFORM, 'com.dll!IDirect3DDevice9::GetTransform': FID_GET_XFORM };
 /** the tick count of timeGetTime/GetTickCount at the VM clock's origin (kernel32.js, misc-dlls.js: the same value) */
 export const TICK_BASE = 0x1000000;
 
@@ -506,7 +510,7 @@ export function buildRuntime(opts = {}) {
     const notHandled = c.block();
     // a call re-executed after a parked wait carries a recorded result for its JavaScript handler
     c.get(STATE).i32load(ST.RESUMING).br_if(notHandled);
-    const NF = Math.max(D3DX_FAST_LAST, FID_PARAM_DESC, FID_TICKCOUNT, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK) + 1;
+    const NF = Math.max(D3DX_FAST_LAST, FID_PARAM_DESC, FID_TICKCOUNT, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, FID_GET_XFORM) + 1;
     const labels = new Array(NF);
     for (let i = NF - 1; i >= 0; i--) labels[i] = c.block();
     c.get(FID).br_table(labels, notHandled);
@@ -931,8 +935,39 @@ export function buildRuntime(opts = {}) {
           c.get(FB).get(TM).i32(~LK_LOCKED).and().i32(LK_PEND).or().i32store(0);
           c.get(STATE).i32(0); ret(1); break;
         }
+        case FID_GET_XFORM: { // GetTransform(this, state, pMatrix): read SHADOW_XFORM directly without draining DEFER_QUEUE
+          c.get(A0).i32(0x7fff0000).ge_u().br_if(notHandled);
+          c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(notHandled);
+          c.get(A0).i32load(12).tee(FB).eqz().br_if(notHandled);
+          c.get(FB).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(notHandled);
+          c.get(FB).i32load(SHADOW_OWNER).get(A0).ne().br_if(notHandled);
+          c.get(FB).i32load(0).eqz().br_if(notHandled); // (recording state block or filter off)
+          c.i32(DEFER_QUEUE).i32load(8).br_if(notHandled); // (queued call may have changed unshadowed states)
+          c.get(A2).eqz().get(A2).i32(0x7fff0000 - 64).ge_u().or().br_if(notHandled);
+          // slot = xformSlot(A1) in 0..13 (D3DTS 2..3, 16..23, 256..259)
+          c.get(A1).i32(2).sub().i32(2).lt_u();
+          const v = c.if_(); c.get(A1).i32(2).sub().set(TEB); c.else_();
+          c.get(A1).i32(16).sub().i32(8).lt_u();
+          const t = c.if_(); c.get(A1).i32(14).sub().set(TEB); c.else_();
+          c.get(A1).i32(256).sub().i32(4).lt_u().eqz().br_if(notHandled);
+          c.get(A1).i32(246).sub().set(TEB);
+          c.end(); c.end(); void v; void t;
+          c.get(FB).get(TEB).i32(XFORM_WORDS).mul().i32(SHADOW_XFORM).add().i32(3).shl().add().i32(16).add().set(FE);
+          // Verify all 16 entries are known before writing to A2 (NaN or unset slots fall back to JS cleanly)
+          c.i32(0).set(N);
+          const chk = c.loop();
+          c.get(FE).get(N).i32(3).shl().add().i32load(0).eqz().br_if(notHandled);
+          c.get(N).i32(1).add().tee(N).i32(XFORM_WORDS).lt_u().br_if(chk);
+          c.end(); void chk;
+          c.i32(0).set(N);
+          const cp = c.loop();
+          c.get(A2).get(N).i32(2).shl().add().get(FE).get(N).i32(3).shl().add().i32load(4).i32store(0);
+          c.get(N).i32(1).add().tee(N).i32(XFORM_WORDS).lt_u().br_if(cp);
+          c.end(); void cp;
+          c.get(STATE).i32(0); ret(3); break;
+        }
         default: // pure D3DX math (fast-d3dx.js)
-          if (D3DX_FAST_IDS.has(k)) emitD3dxFast(c, k, { STATE, SP, A0, A1, A2, T: [TM, N, P], F: VP + 1, notHandled, ret });
+          if (D3DX_FAST_IDS.has(k)) emitD3dxFast(c, k, { STATE, SP, A0, A1, A2, T: [TM, N, P, FB, FE], F: VP + 1, notHandled, ret });
           else c.br(notHandled);
           break;
       }
@@ -964,8 +999,8 @@ export function buildRuntime(opts = {}) {
     const handled = c.if_();
     if (opts.profile) {
       c.get(E).i32(2).shl().get(E).i32(2).shl().i32load(FAST_PROF).i32(1).add().i32store(FAST_PROF);
-      c.i32(0).i32load(FAST_PROF + 0x80).tee(PROBE).i32(1023).and().i32(2).shl().get(STATE).i32load(ST.EIP).i32store(FAST_PROF + 0x100);
-      c.i32(0).get(PROBE).i32(1).add().i32store(FAST_PROF + 0x80);
+      c.i32(0).i32load(FAST_PROF_RING_CNT).tee(PROBE).i32(1023).and().i32(2).shl().get(STATE).i32load(ST.EIP).i32store(FAST_PROF_RING);
+      c.i32(0).get(PROBE).i32(1).add().i32store(FAST_PROF_RING_CNT);
     }
     c.get(STATE).i32load(ST.EIP).set(EIP); c.br(L); c.end(); void handled;
     c.end(); void fast;

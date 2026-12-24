@@ -21,7 +21,7 @@ import { loadGameCatalog } from '../../src/server/game-catalog.js';
 import { decode, fmtInsn } from '../../src/cpu/decoder.js';
 import { listRegion } from '../../src/cpu/jit/listing.js';
 import { PROF_OPS_BASE, NOCHAIN_PROF, SITE_PROF, T2_PROF, T2_PROF_NAMES } from '../../src/cpu/jit/translate.js';
-import { FAST_PROF, FAST_NAMES } from '../../src/cpu/jit/runtime.js';
+import { FAST_PROF, FAST_PROF_SLOTS, FAST_NAMES } from '../../src/cpu/jit/runtime.js';
 import { jitMix, jitShape, stackSlotMix } from './jit-mix.mjs';
 import { NodeScenario } from './node-scenario.mjs';
 import { installNodeGfx, programsLine } from './node-gfx.mjs';
@@ -266,7 +266,7 @@ const report = (why) => {
   if (args.includes('--jit-profile') && vm.jit) { for (const t of vm.proc?.threads ?? []) vm.jit.harvest(t.cpu.b4); console.log(`[jitprof] ${Object.entries(vm.jit.stats.prof ?? {}).filter(([, v]) => v).map(([k, v]) => `${k} ${(v / 1e6).toFixed(1)}M`).join(', ')}; chained ${(vm.jit.stats.chained / 1e6).toFixed(1)}M; unchained (thunk, stop, budget, miss) ${[0, 1, 2, 3].map((k) => (vm.mem.read32(PROF_OPS_BASE + NOCHAIN_PROF + 4 * k) / 1e6).toFixed(1) + 'M').join(' ')}; API calls ${(vm.apiCalls / 1e6).toFixed(1)}M`);
     // (the fast-path API calls the dispatcher ran in WASM, per API)
     const u32 = vm.mem.u32, base = FAST_PROF >>> 2, names = Object.entries(FAST_NAMES).reduce((a, [k, v]) => { a[v] ??= k.replace(/^[a-z0-9]+\.dll!/, ''); return a; }, { 16: 'deferred COM' });
-    const per = []; for (let i = 0; i < 32; i++) if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]);
+    const per = []; for (let i = 0; i < FAST_PROF_SLOTS; i++) if (u32[base + i]) per.push([names[i] ?? i, u32[base + i]]);
     console.log(`[jitprof] fast API calls: ${per.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${(n / 1e6).toFixed(2)}M`).join(', ')}`); }
   if (globalThis.ORTHROS_SITE_PROF) siteReport();
   if (apiHist) console.log(`[api] ${[...apiHist].sort((a, b) => b[1] - a[1]).slice(0, Number(process.env.API_HIST_N || 25)).map(([k, v]) => `${k} ${(v / 1e6).toFixed(2)}M`).join(', ')}`);
@@ -302,13 +302,13 @@ const apiHist = args.includes('--api-hist') ? new Map() : null;
 if (apiHist) for (const [k, n] of [['tickCount', 'GetTickCount (all paths)'], ['mmTime', 'timeGetTime (all paths)']]) { const f = vm.timerRes[k].bind(vm.timerRes); vm.timerRes[k] = (t) => { apiHist.set(n, (apiHist.get(n) ?? 0) + 1); return f(t); }; }
 // (with a scenario: each phase's API calls dispatched to JavaScript and, with --jit-profile, the dispatcher's WASM fast
 // paths, per frame — [apiphase] lines, the most frequent first)
-let apiHistLast = new Map(), fastLast = new Uint32Array(32);
+let apiHistLast = new Map(), fastLast = new Uint32Array(FAST_PROF_SLOTS);
 const apiPhase = (label, frames) => {
   const f = Math.max(1, frames), d = [];
   for (const [k, v] of apiHist) { const x = v - (apiHistLast.get(k) ?? 0); if (x) d.push([k, x]); }
   apiHistLast = new Map(apiHist);
   const u32 = vm.mem.u32, b = FAST_PROF >>> 2, names = Object.entries(FAST_NAMES).reduce((a, [k, v]) => { a[v] ??= k.replace(/^[a-z0-9]+\.dll!/, ''); return a; }, { 16: 'deferred COM' }), fd = [];
-  for (let i = 0; i < 32; i++) { const x = u32[b + i] - fastLast[i]; fastLast[i] = u32[b + i]; if (x) fd.push([names[i] ?? i, x]); }
+  for (let i = 0; i < FAST_PROF_SLOTS; i++) { const x = u32[b + i] - fastLast[i]; fastLast[i] = u32[b + i]; if (x) fd.push([names[i] ?? i, x]); }
   console.log(`[apiphase] ${label} per frame (${frames} frames): JS ${d.sort((a, c) => c[1] - a[1]).slice(0, Number(process.env.API_HIST_N || 25)).map(([k, v]) => `${k} ${(v / f).toFixed(1)}`).join(', ')}; fast ${fd.sort((a, c) => c[1] - a[1]).map(([k, v]) => `${k} ${(v / f).toFixed(1)}`).join(', ')}`);
 };
 // --stall-report <ms>: while no frame has been presented for that long (a loading screen's frozen frame), once a second

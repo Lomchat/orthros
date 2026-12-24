@@ -10,8 +10,9 @@ export const D3DX_FAST = Object.freeze({
   D3DXVec3Transform: 35, D3DXVec3TransformCoord: 36, D3DXVec3TransformNormal: 37,
   D3DXVec4Transform: 38, D3DXVec3Cross: 39, D3DXVec3Normalize: 40,
   D3DXMatrixScaling: 41, D3DXMatrixTranslation: 42,
+  D3DXVec3TransformArray: 43, D3DXVec3TransformCoordArray: 44, D3DXVec3TransformNormalArray: 45, D3DXVec4TransformArray: 46,
 });
-export const D3DX_FAST_FIRST = 23, D3DX_FAST_LAST = 42;
+export const D3DX_FAST_FIRST = 23, D3DX_FAST_LAST = 46;
 export const D3DX_FAST_IDS = new Set(Object.values(D3DX_FAST));
 /** f64 locals the emitters use */
 export const D3DX_F64_LOCALS = 48;
@@ -128,13 +129,56 @@ export function emitD3dxFast(c, fid, L) {
       c.set(R + j);
     }
     if (isCoord) {
-      c.get(R + 3).f64c(0).f64ne().eqz(); // (0, -0, or NaN -> 1, matching JS `r[3] || 1`)
+      c.get(R + 3).f64c(0).f64eq().get(R + 3).get(R + 3).f64ne().or(); // (0, -0, or NaN -> 1, matching JS `r[3] || 1`)
       const zeroW = c.if_(); c.f64c(1).set(R + 3); c.end(); void zeroW;
       for (let j = 0; j < 3; j++) c.get(A0).get(R + j).get(R + 3).f64div().f32demote().f32store(4 * j);
     } else {
       for (let j = 0; j < outN; j++) c.get(A0).get(R + j).f32demote().f32store(4 * j);
     }
     c.get(STATE).get(A0); ret(3);
+    return;
+  }
+  if (fid === D3DX_FAST.D3DXVec3TransformArray || fid === D3DX_FAST.D3DXVec3TransformCoordArray || fid === D3DX_FAST.D3DXVec3TransformNormalArray || fid === D3DX_FAST.D3DXVec4TransformArray) {
+    // (out, outStride, v, vStride, m, n): exact mirror of d3dx9-math.js arrayOp
+    const isV4 = fid === D3DX_FAST.D3DXVec4TransformArray, isNorm = fid === D3DX_FAST.D3DXVec3TransformNormalArray, isCoord = fid === D3DX_FAST.D3DXVec3TransformCoordArray;
+    const inN = isV4 ? 4 : 3, outN = isNorm || isCoord ? 3 : 4;
+    const [VS, MP, CNT, OUTP, INP] = T;
+    c.get(SP).i32load(16).set(VS); c.get(SP).i32load(20).set(MP); c.get(SP).i32load(24).set(CNT);
+    guard(MP, 64); // (JS reads M before the loop even when n == 0)
+    c.get(CNT).eqz();
+    const zeroN = c.if_(); c.get(STATE).get(A0); ret(6); c.end(); void zeroN;
+    // Bound count & strides so (n - 1) * stride <= 0x3ffff000 and A + (n - 1) * stride cannot wrap u32.
+    c.get(CNT).i32(0x40000).gt_u().get(A1).i32(4096).gt_u().or().get(VS).i32(4096).gt_u().or().br_if(notHandled);
+    guard(A0, outN * 4); guard(A2, inN * 4);
+    c.get(A0).get(CNT).i32(1).sub().get(A1).mul().add().i32(LIM - outN * 4).ge_u().br_if(notHandled);
+    c.get(A2).get(CNT).i32(1).sub().get(VS).mul().add().i32(LIM - inN * 4).ge_u().br_if(notHandled);
+    const M = F, V = F + 16, R = F + 20;
+    for (let i = 0; i < 16; i++) c.get(MP).f32load(4 * i).f64promote().set(M + i);
+    c.get(A0).set(OUTP); c.get(A2).set(INP);
+    const lp = c.loop();
+    for (let i = 0; i < inN; i++) c.get(INP).f32load(4 * i).f64promote().set(V + i);
+    for (let j = 0; j < 4; j++) {
+      if (isNorm && j === 3) continue;
+      c.get(V).get(M + j).f64mul();
+      c.get(V + 1).get(M + 4 + j).f64mul().f64add();
+      c.get(V + 2).get(M + 8 + j).f64mul().f64add();
+      if (isV4) c.get(V + 3).get(M + 12 + j).f64mul().f64add();
+      else if (!isNorm) c.get(M + 12 + j).f64add();
+      else c.f64c(0).get(M + 12 + j).f64mul().f64add();
+      c.set(R + j);
+    }
+    if (isCoord) {
+      c.get(R + 3).f64c(0).f64eq().get(R + 3).get(R + 3).f64ne().or(); // (0, -0, or NaN -> 1, matching JS `r[3] || 1`)
+      const zeroW = c.if_(); c.f64c(1).set(R + 3); c.end(); void zeroW;
+      for (let j = 0; j < 3; j++) c.get(OUTP).get(R + j).get(R + 3).f64div().f32demote().f32store(4 * j);
+    } else {
+      for (let j = 0; j < outN; j++) c.get(OUTP).get(R + j).f32demote().f32store(4 * j);
+    }
+    c.get(OUTP).get(A1).add().set(OUTP);
+    c.get(INP).get(VS).add().set(INP);
+    c.get(CNT).i32(1).sub().tee(CNT).br_if(lp);
+    c.end(); void lp;
+    c.get(STATE).get(A0); ret(6);
     return;
   }
   if (fid === D3DX_FAST.D3DXVec3Cross) { // (out, v1, v2)
