@@ -254,6 +254,33 @@ test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory wi
       assert.equal(r, ref.r);
       assert.equal(state(m.cpu, m.mem), ref.s);
       assert.ok((wstats?.warmed ?? 0) >= 1, `expected >= 1 warmed function, got ${JSON.stringify(wstats)}`);
+      assert.equal(wstats?.skipped ?? 0, 0, 'trap-free L_BLK=-1 pre-warming must not skip or trap');
+      port.postMessage({ type: 'stop' });
+    }
+    // 3) Default (unset) is off; region starting with wild OOB load (0xffff002c) warms cleanly without trapping when on
+    delete globalThis.ORTHROS_JIT_WARM;
+    {
+      const oob = [0xa1, 0x2c, 0x00, 0xff, 0xff]; // mov eax, [0xffff002c] (would SEGV-crash chrome-headless-shell if executed)
+      for (let i = 0; i < 60; i++) oob.push(0x05, i & 0xff, 0, 0, 0); // add eax, i (push body > 512 B)
+      oob.push(0xc3); // ret
+      const m = machine(Uint8Array.from(oob), regs, true);
+      const jit = new Jit(m.mem, m.interp, { smc: true, bgCompile: true });
+      let wstats = null;
+      const port = { postMessage: (msg) => handleMessage(msg, (rep) => { if (rep.type === 'warm-stats') wstats = rep.warm; }) };
+      jit.attachBackground(port);
+      jit.bgPrewarm([[CODE, null]], true);
+      await new Promise((r) => setTimeout(r, 30));
+      port.postMessage({ type: 'warm-stats' });
+      assert.equal(wstats?.warmed ?? 0, 0, 'unset ORTHROS_JIT_WARM must default to off');
+      port.postMessage({ type: 'stop' });
+
+      globalThis.ORTHROS_JIT_WARM = 1;
+      jit.attachBackground(port);
+      jit.bgPrewarm([[CODE, null]], true);
+      await new Promise((r) => setTimeout(r, 40));
+      port.postMessage({ type: 'warm-stats' });
+      assert.ok((wstats?.warmed ?? 0) >= 1 && (wstats?.skipped ?? 0) === 0, `OOB-entry region must warm trap-free, got ${JSON.stringify(wstats)}`);
+      port.postMessage({ type: 'stop' });
     }
   } finally {
     if (prev === undefined) delete globalThis.ORTHROS_JIT_WARM; else globalThis.ORTHROS_JIT_WARM = prev;

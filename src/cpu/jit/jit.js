@@ -660,7 +660,7 @@ export class Jit {
    */
   attachBackground(port, cache = null, coldPort = null) {
     const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
-    const warm = rawWarm === undefined || rawWarm === '' ? true : !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
+    const warm = rawWarm === 1 || rawWarm === '1' || rawWarm === true || rawWarm === 'true' || rawWarm === 'on';
     this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: { main: null, cold: null } };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
     const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };

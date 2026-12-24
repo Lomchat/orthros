@@ -543,7 +543,14 @@ function drainBgReady(budgetMs) {
   }
   if (bgTranslator && regionQueue) feedBackground();
 }
+function stopBackground(targetVm = vm) {
+  const old = bgTranslator, oldCold = bgColdTranslator;
+  bgTranslator = null; bgColdTranslator = null; bgReadyUrgent = []; bgReady = [];
+  if (old) { targetVm?.jit?.detachBackgroundPort(old); try { old.postMessage({ type: 'stop' }); } catch { /* gone */ } try { old.terminate(); } catch { /* gone */ } }
+  if (oldCold) { targetVm?.jit?.detachBackgroundPort(oldCold); try { oldCold.postMessage({ type: 'stop' }); } catch { /* gone */ } try { oldCold.terminate(); } catch { /* gone */ } }
+}
 function startBackground(v) {
+  stopBackground(v);
   const m = { opts: bgOpts };
   try {
     const url = new URL('../cpu/jit/bg-translate.js', import.meta.url);
@@ -598,11 +605,7 @@ function adoptForeground(v) {
   if (heatSink && v.jit && v.jit.opts.visit === undefined && !v.jit.opts.blockCounts) v.jit.opts.visit = prev.jit?.opts.visit;
   heatModules = 0; bgMods.n = -1; bgDoneLogged = false;
   if (bgTranslator || bgColdTranslator) {
-    const old = bgTranslator, oldCold = bgColdTranslator; bgTranslator = null; bgColdTranslator = null; bgReadyUrgent = []; bgReady = [];
-    if (old) prev.jit?.detachBackgroundPort(old);
-    if (oldCold) prev.jit?.detachBackgroundPort(oldCold);
-    try { old?.terminate(); } catch { /* gone */ }
-    try { oldCold?.terminate(); } catch { /* gone */ }
+    stopBackground(prev);
     if (regionQueue) { for (const e of regionLater) regionQueue.push(e); regionLater = []; regionPos = 0; } // (the entries of its modules: this process's now)
     if (v.jit) startBackground(v);
   }
@@ -898,6 +901,7 @@ function pump() {
   } catch (e) {
     acct.enter(ACCT.host);
     running = false;
+    stopBackground();
     let report = e instanceof GuestCrash ? e.report : String(e.stack || e);
     // (an emulator error: the guest's state with it — threads, recent API calls — for the crash telemetry)
     if (!(e instanceof GuestCrash)) { try { report += '\n\n' + vm.crashReport(vm.current ?? vm.proc.threads[0], 'emulator error'); } catch { /* best effort */ } }
@@ -990,7 +994,7 @@ function pump() {
   host.gfx?.afterSlice?.();
   acct.enter(ACCT.host);
   pumpEndAt = performance.now(); lastPumpReturn = r.state === 'sleep' ? `sleep ${Math.round(r.until - pumpEndAt)}ms` : r.state;
-  if (r.state === 'exited') { running = false; dataLink?.stop(); post({ type: 'exit', code: r.code, report: rootVm.exitReport ?? vm.exitReport ?? null }); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); return; }
+  if (r.state === 'exited') { running = false; stopBackground(); dataLink?.stop(); post({ type: 'exit', code: r.code, report: rootVm.exitReport ?? vm.exitReport ?? null }); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); return; }
   if (r.state === 'sleep') {
     if (r.until - pumpEndAt >= 3) {
       if (hasBgReady()) drainBgReady(Math.min(6, r.until - pumpEndAt - 1));
@@ -1146,7 +1150,7 @@ function renderInThread(recorders, threadBackend) {
   log('gfx', `render: ${recorders.length} device(s) moved to the in-thread backend`);
 }
 
-function stop(reason) { stopped = true; running = false; dataLink?.stop(); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); post({ type: 'exit', code: -1, reason }); }
+function stop(reason) { stopped = true; running = false; stopBackground(); dataLink?.stop(); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); post({ type: 'exit', code: -1, reason }); }
 
 self.onmessage = (e) => {
   const tp = acct.taskStart();
