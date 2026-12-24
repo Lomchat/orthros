@@ -98,6 +98,33 @@ const SCENARIOS = {
     await boat(d, 'g', 25.5, Y + 40, 25.5);
     await d.ticks(50);
   },
+  /** on a lead: tied to a fence as it was saved, near it, pulled, too far (the lead falls), going away, on the ground, in a
+   * current; a player's put on, held at a distance, taken back */
+  async leashed(d) {
+    await tank(d, 0, 0, 30, 12, 2);
+    const fence = async (x, y, z) => { await d.cmd(`setblock ${x} ${y} ${z} oak_fence`); return `leash:[I;${x},${y},${z}]`; };
+    await boat(d, 'a', 4.5, Y + 2, 3.5, `{${await fence(8, Y + 3, 0)}}`);
+    await boat(d, 'b', 10.5, Y + 2, 3.7, `{${await fence(18, Y + 3, 0)}}`);
+    await boat(d, 'c', 6.5, Y + 2, 9.5, `{${await fence(18, Y + 3, 12)}}`);
+    await boat(d, 'e', 20.5, Y + 2, 9.5, `{${await fence(22, Y + 3, 12)},Motion:[0.9d,0.0d,-0.1d]}`, 'birch_chest_boat');
+    await boat(d, 'f', 4.5, Y + 4, 20.5, `{${await fence(12, Y, 20)}}`, 'bamboo_raft');
+    await d.cmd(`fill 19 ${Y} 18 31 ${Y + 1} 22 glass`);
+    await d.cmd(`fill 20 ${Y} 19 30 ${Y + 1} 21 air`);
+    for (let i = 0; i <= 7; i++) await d.cmd(`fill ${20 + i} ${Y} 19 ${20 + i} ${Y} 21 water[level=${i}]`);
+    await boat(d, 'g', 21.2, Y + 1, 20.5, `{${await fence(19, Y + 2, 20)}}`);
+    await d.ticks(80);
+    await d.items('what lies there');
+    await d.stand([8.5, Y, 32.5]);
+    await boat(d, 'h', 8.5, Y, 30.5);
+    await d.ticks(3);
+    await d.interact('h', { item: 'lead', from: [8.5, Y, 32.5] });
+    await d.stand([8.5, Y, 38.5]);
+    await d.ticks(30);
+    await d.stand([14.5, Y, 34.5]);
+    await d.ticks(10);
+    await d.interact('h', { from: [8.5, Y, 35.3] });
+    await d.ticks(10);
+  },
   /** against each other: afloat side by side, one running into another, one over another; a cart into a boat, a boat into it */
   async pushes(d) {
     await tank(d, 0, 0, 20, 12, 2);

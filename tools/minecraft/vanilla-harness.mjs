@@ -103,7 +103,7 @@ export async function squidStage(h, world, options = {}) {
 export async function vanillaStage(h, server, registry) {
   const { Vec3 } = h.req('vec3');
   const run = (c) => server.rcon.run(c);
-  const bot = h.mineflayer.createBot({ host: '127.0.0.1', port: server.port, username: 'Testeur', version: '1.21.4', auth: 'offline', plugins: { physics: false } });
+  const bot = h.mineflayer.createBot({ host: '127.0.0.1', port: server.port, username: 'Testeur', version: '1.21.4', auth: 'offline', plugins: h.STILL });
   bot.lookAt = async () => {};
   const actions = playerActions(bot, Vec3);
   const windowId = openedWindow(bot);

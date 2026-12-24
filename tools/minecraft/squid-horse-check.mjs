@@ -319,10 +319,19 @@ const ACTS = {
     await d.arrive();
     await d.rides(4);
     await d.where('to the Nether', false);
-    await d.cmd(`tp @e[tag=h,limit=1] 8.5 ${Y + 2} 8.5`);
+    await d.cmd(`execute in minecraft:overworld run tp @e[tag=h,limit=1] 8.5 ${Y + 2} 8.5`);
     await d.arrive();
     await d.rides(4);
     await d.where('back', false);
+    // (one tied to a fence, sent to another world: its fence is not there, its lead falls)
+    await d.cmd(`setblock 11 ${Y} 8 oak_fence`);
+    await d.horse('horse', `${TAME},NoAI:1b,leash:[I;11,${Y},8]`);
+    await d.note('tied', {});
+    await d.cmd('execute in minecraft:the_nether run tp @e[tag=h,limit=1] 8.5 200 8.5');
+    await d.cmd('execute in minecraft:the_nether run tp Testeur 8.5 200 10.5');
+    await d.arrive();
+    await d.step(4);
+    await d.led('tied, sent to the Nether');
   },
   /** under the water: a horse throws its rider off, a skeleton horse does not; its jump there */
   async sunk(d) {
@@ -638,6 +647,8 @@ const actor = (bot, rec, on) => {
     departures() { rec.win.departures = true; },
     /** what was told, and where the player is */
     async heard(label) { await on.wait(); notes.push([label, rec.take().join('; '), `the player at ${await on.place()}`]); },
+    /** whether it is led, and the leads on the ground, wherever it is */
+    async led(label) { const nbt = await horse(); notes.push([label, nbt?.leash ? 'led' : 'free', `${(await on.lying()).filter((w) => / lead$/.test(w)).join() || 'no lead'} on the ground`]); },
     async jump(power) { action('start_riding_jump', power); await on.wait(); },
     async inventory() { action('open_inventory'); await on.wait(); },
     async press(slot, mouseButton, mode) { await until('its window open', () => rec.win.id && rec.win.content); c.write('window_click', { windowId: rec.win.id, stateId: rec.win.stateId, slot, mouseButton, mode, changedSlots: [], cursorItem: { itemCount: 0 } }); await on.wait(); },
@@ -649,6 +660,8 @@ async function squidActor(name) {
   const { perform, consoleSource } = h.req('flying-squid/dist/lib/commands/source');
   const stage = await squidStage(h, path.join(scratch, `act-${name}`), { gameMode: 0 });
   const { serv, bot, player, tick, actions, stop, errors } = stage;
+  // (a player as any on the vanilla server, not the one whose world it is: "moved too quickly!")
+  serv.worldOwner = '';
   const rec = recorder(bot, (sound) => sound.data?.soundName ?? '');
   const run = async (c, quiet) => { const r = await stage.cmd(c); if (r?.error && !quiet && !/^commands\.(fill|setblock)\.failed/.test(r.error)) errors.push(`${c}: ${r.error}`); await sleep(0); };
   const tagged = (tag) => Object.values(serv.entities).filter((e) => (e.tags ?? new Set(e.savedNbt?.Tags?.value?.value)).has(tag)).at(-1);
@@ -662,8 +675,9 @@ async function squidActor(name) {
       const replace = /^item replace block (\S+ \S+ \S+) container\.0 with (\S+)/.exec(c);
       if (replace) { const pos = new Vec3(...replace[1].split(' ').map(Number)); const be = await serv.containers.entityAt(player.world, pos, 'dispenser'); serv.containers.writeSlots(be, [stackOf(replace[2], 1)]); return; }
       if (c.startsWith('execute as')) { for (const e of Object.values(serv.entities)) if ((e.tags ?? new Set(e.savedNbt?.Tags?.value?.value)).has('h')) { if (e.livingKind) serv.horses.remove(e, { unloaded: true }); else e.destroy(); } return; }
-      const elsewhere = /^execute in minecraft:the_nether run (.+)/.exec(c);
-      if (elsewhere) { await perform(serv, Object.assign(consoleSource(serv), { world: serv.worlds.nether }), elsewhere[1]); return; }
+      // (by the console, as the vanilla server's: the player's own are for the world they are in)
+      const elsewhere = /^execute in minecraft:(\w+) run (.+)/.exec(c);
+      if (elsewhere) { await perform(serv, Object.assign(consoleSource(serv), { world: elsewhere[1] === 'the_nether' ? serv.worlds.nether : serv.overworld }), elsewhere[2]); return; }
       await run(c, quiet);
     },
     horse: async () => { const e = tagged('h'); return e && !e.removed && !e.dead ? serv.entityToNbt(e) : undefined; },
@@ -1295,7 +1309,10 @@ async function main() {
   if (wanted('saves')) { const { wrong } = await saves(recorded.saves); failures.push(...wrong); process.stderr.write(`saves: ${wrong.length ? 'DIFFER' : 'as vanilla'}\n`); }
   for (const name of Object.keys(ACTS).filter(wanted)) {
     const { d, errors, stop } = await squidActor(name);
-    try { await ACTS[name](d); } finally { await stop(); }
+    // (what comes by chance once in hundreds of ticks — a hurt horse's point of health back — held still, as in the scenarios)
+    const { random } = Math;
+    Math.random = () => 0.99993;
+    try { await ACTS[name](d); } finally { Math.random = random; await stop(); }
     const wrong = noteDifferences(d.notes, recorded.acts[name], name);
     if (errors.length) failures.push(`${name}: ${errors[0]}`);
     failures.push(...wrong);

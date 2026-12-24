@@ -178,5 +178,5 @@ export function loadSquid(tree, { squid, anvil, windows, chunk, worldgen, physic
   }
   // (a file of the server's own: dist/lib/<file>)
   const squidLib = createRequire(squid ? path.join(fs.realpathSync(squid), 'package.json') : req.resolve('flying-squid/package.json'));
-  return { req, source: (file) => compile(path.join(fs.realpathSync(tree), 'src', file)), lib: (file) => squidLib(`./dist/lib/${file}`), states, mineflayer, createMCServer, start };
+  return { req, source: (file) => compile(path.join(fs.realpathSync(tree), 'src', file)), lib: (file) => squidLib(`./dist/lib/${file}`), states, mineflayer, STILL, createMCServer, start };
 }

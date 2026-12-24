@@ -206,13 +206,12 @@ const PARTS = {
     }
     await stop();
     const total = (all) => Object.values(all).reduce((n, v) => n + v, 0);
-    const played = Object.keys(theirs).filter((kind) => kind !== 'donkey' || serv.mobDefs.donkey);
     const list = [...new Set([...Object.keys(theirs), ...Object.keys(ours)])].sort().map((kind) => `${kind} ${ours[kind] ?? 0}/${theirs[kind] ?? 0}`).join(', ');
     const withAnimals = sum.chunks - sum.blank;
     const text = `${sum.chunks} chunks of ${names.length} biomes: ${total(ours)} animals, the game ${total(theirs)}; ${sum.blank} chunks without any in both, ${sum.same} of the ${withAnimals} others the same to the letter (${list})`;
     assert.ok(sum.same >= withAnimals * 0.6, `too few chunks as the game's: ${text}`);
     assert.ok(Math.abs(total(ours) - total(theirs)) <= Math.max(8, total(theirs) * 0.15), `not as many animals as the game: ${text}`);
-    for (const kind of played) if (theirs[kind] >= 12) assert.ok(ours[kind] >= theirs[kind] * 0.6 && ours[kind] <= theirs[kind] * 1.5, `not as many ${kind}: ${text}`);
+    for (const kind of Object.keys(theirs)) if (theirs[kind] >= 12) assert.ok(ours[kind] >= theirs[kind] * 0.6 && ours[kind] <= theirs[kind] * 1.5, `not as many ${kind}: ${text}`);
     return text;
   },
 
@@ -352,7 +351,7 @@ const PARTS = {
     const low = new Set(penned.filter((e) => e.position.y < on + 0.5));
     for (let i = 0; i < 1200 && !up; i++) { await step(serv); up = [...low].filter((e) => e.onGround && Math.abs(e.position.y - on - 1) < 1e-3).length; }
     assert.ok(!low.size || up, 'one goes up a block');
-    [...penned, grown].forEach((e) => e.destroy());
+    [...penned.splice(0), grown].forEach((e) => e.destroy());
     // ---- one grown up in the middle of a step towards the fence, one between two posts of a wall, wider than its sides: neither is put in them
     await cmd(`fill -17 ${on} 14 -11 ${on} 17 air`);
     await cmd(`fill -14 ${on} 18 -13 ${on} 18 cobblestone_wall[east=low,west=low,up=true]`);
@@ -382,6 +381,25 @@ const PARTS = {
     await cmd(`fill 10 ${on + 3} 10 15 ${on + 3} 15 grass_block outline`);
     await cmd(`fill 11 ${on + 3} 11 14 ${on + 3} 14 air`);
     assert.equal(await swims(4), 0, 'out of a pond a block lower than its bank');
+    // ---- water poured in the pen: they swim against the fence, none climbs over it (on a vanilla server none of 24 either)
+    await cmd(`fill -18 ${on} 18 -10 ${on} 18 oak_fence[east=true,west=true]`);
+    for (let x = -17; x <= -11; x++) for (let z = 11; z <= 17; z++) await cmd(`setblock ${x} ${on} ${z} water[level=${Math.abs(x + 14) + Math.abs(z - 14)}]`);
+    for (let i = 0; i < 24; i++) penned.push(await summon(`${['cow', 'sheep', 'pig', 'chicken'][i % 4]} ${-16.5 + (i % 6)} ${on} ${11.5 + (i >> 2)}`));
+    await step(serv, 2400);
+    assert.deepEqual(penned.filter((e) => !e.dead && (e.position.x < -17.4 || e.position.x > -9.6 || e.position.z < 10.6 || e.position.z > 18.4)).map(where), [], 'out of a pen with water in it in two minutes');
+    penned.forEach((e) => e.destroy());
+    // ---- led by a player, one comes; tied to a fence it stays by it
+    await player.teleport(new Vec3(-2.5, on, -14.5));
+    const heifer = await summon(`cow 4.5 ${on} -14.5`);
+    serv.leashes.setLeashedTo(heifer, player);
+    await step(serv, 100);
+    assert.ok(heifer.leash?.holder === player && heifer.position.distanceTo(player.position) < 3.5, `a cow led comes: ${where(heifer)}`);
+    await cmd(`setblock -2 ${on} -18 oak_fence`);
+    assert.ok(serv.leashes.bindPlayerMobs(player, player.world, new Vec3(-2, on, -18)), 'tied');
+    let strayed = 0;
+    for (let i = 0; i < 1200; i++) { await step(serv); strayed = Math.max(strayed, Math.hypot(heifer.position.x + 1.5, heifer.position.z + 17.5)); }
+    assert.ok(heifer.leash?.holder?.isKnot && strayed < 7, `tied, it stays by its fence: ${strayed.toFixed(1)} blocks away at most`);
+    heifer.destroy();
     // ---- hurt, it runs from who hurt it, with its own voice; killed, it leaves what a cow does
     const [cow, ...others] = herd;
     others.forEach((e) => e.destroy());
@@ -434,7 +452,7 @@ const PARTS = {
     serv.hurt(wolf, 1, { source: player, from: player.position, cause: 'player_attack' });
     assert.ok(wolf.ai.state.angryAt === player.id, 'a wolf hit is angry');
     await stop();
-    return 'a stroll out of the water, a pen that holds, a pond left, a run from a blow, a fall, young ones that grow, coats, an angry wolf';
+    return 'a stroll out of the water, a pen that holds, with water in it too, a pond left, a lead, a run from a blow, a fall, young ones that grow, coats, an angry wolf';
   },
 
   /** animals that stand over the borders of chunks, those beside them let go and back: none lifted into the sky */
@@ -595,15 +613,16 @@ const PARTS = {
   async cost() {
     const { serv, player, stop } = await h.start(path.join(scratch, 'cost'), { gameMode: 1, 'max-view-distance': 8, 'view-distance': 8, 'simulation-distance': 8 }, (s) => s.stopTickInterval());
     await until('the land', () => Object.keys(player.loadedChunks).length >= 289, 30000);
-    const timed = async (n = 300) => { const t = process.cpuUsage(); for (let i = 0; i < n; i++) { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await new Promise((r) => setImmediate(r)); } const { user, system } = process.cpuUsage(t); return (user + system) / 1000 / n; };
-    await timed(200);
+    const once = async (n) => { const t = process.cpuUsage(); for (let i = 0; i < n; i++) { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await new Promise((r) => setImmediate(r)); } const { user, system } = process.cpuUsage(t); return (user + system) / 1000 / n; };
+    // (the least of a few: what else the machine does only adds to it)
+    const timed = async () => { await once(100); const all = []; for (let i = 0; i < 6; i++) all.push(await once(60)); return Math.min(...all); };
+    await once(200);
     const none = await timed();
     const cow = mcData.entitiesByName.cow.id;
     for (let i = 0; i < 200; i++) serv.spawnMob(cow, player.world, new Vec3((i % 20) * 12 - 120 + 0.5, 5, Math.floor(i / 20) * 24 - 120 + 0.5));
-    await timed(200);
     const all = await timed();
     await player.teleport(new Vec3(0.5, 150, 0.5));
-    await timed(200);
+    await once(200);
     const asleep = await timed();
     await stop();
     const cost = [all - none, asleep - none].map((ms) => Math.max(0, ms).toFixed(2));
