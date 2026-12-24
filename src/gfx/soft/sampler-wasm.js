@@ -602,20 +602,40 @@ export function addSample2dPairRgba8(mod, fnLevel, fnPacked2D, fnLvlPairOpt = -1
   c.get(px2).get(py2).f32max().set(pMax2);
 
   c.get(maxAniso).i32(1).gt_s().get(pMax2).f32c(1.0).f32gt().and().if_();
-    c.get(px2).get(py2).f32min().f32c(1.0).f32max().set(pMin2);
+    // Exact 2x2 SVD (eigenvalues of J^T*J) anisotropic filtering: handles rotated/sheared ellipses accurately!
+    // dot = dux*duy + dvx*dvy; disc = sqrt((px2-py2)^2 + 4*dot^2); lamMax = 0.5*(px2+py2+disc), lamMin = max(0.5*(px2+py2-disc), 1)
+    c.get(duV).f32x4extractlane(0).get(duV).f32x4extractlane(1).f32mul()
+      .get(dvV).f32x4extractlane(0).get(dvV).f32x4extractlane(1).f32mul().f32add().set(stepU); // stepU holds dot
+    c.get(px2).get(py2).f32sub().tee(stepV).get(stepV).f32mul()
+      .f32c(4.0).get(stepU).get(stepU).f32mul().f32mul().f32add().f32sqrt().set(lod); // lod holds disc
+    c.get(px2).get(py2).f32add().get(lod).f32add().f32c(0.5).f32mul().set(pMax2); // lamMax
+    c.get(px2).get(py2).f32add().get(lod).f32sub().f32c(0.5).f32mul().f32c(1.0).f32max().set(pMin2); // max(lamMin, 1)
     c.get(pMax2).get(pMin2).f32div().f32sqrt().f32ceil().i32trunc_sat_f32_s().tee(anisoN);
     c.get(maxAniso).gt_s().if_(); c.get(maxAniso).set(anisoN); c.end();
     c.get(anisoN).i32(1).lt_s().if_(); c.i32(1).set(anisoN); c.end();
     c.get(anisoN).i32(1).gt_s().if_();
-      c.get(pMax2).get(anisoN).get(anisoN).mul().f32convert_i32_s().f32div().set(pMax2);
+      // Eigenvector of J^T*J for lamMax -> major axis J*v in UV space!
       c.get(px2).get(py2).f32ge().if_();
-        c.get(duV).f32x4extractlane(0).get(w0).f32div().set(stepU);
-        c.get(dvV).f32x4extractlane(0).get(h0).f32div().set(stepV);
+        c.get(pMax2).get(py2).f32sub().set(lod); // vx = lamMax - py2, vy = dot (stepU)
       c.else_();
-        c.get(duV).f32x4extractlane(1).get(w0).f32div().set(stepU);
-        c.get(dvV).f32x4extractlane(1).get(h0).f32div().set(stepV);
+        c.get(stepU).set(lod); // vx = dot
+        c.get(pMax2).get(px2).f32sub().set(stepU); // vy = lamMax - px2
       c.end();
+      // Normalize (vx=lod, vy=stepU)
+      c.get(lod).get(lod).f32mul().get(stepU).get(stepU).f32mul().f32add().f32c(1e-20).f32max().f32sqrt().set(stepV);
+      c.get(lod).get(stepV).f32div().set(lod);       // vx_hat
+      c.get(stepU).get(stepV).f32div().set(stepV);   // vy_hat
+      // Exact EWA tap span: outer taps sit at +-(P_max - P_min)/2 so footprint = (P_max - P_min) + P_min = P_max!
+      // In helper, outer taps sit at +-(N-1)/(2N) * step -> scale = (1 - sqrt(pMin2/pMax2)) * N / (N - 1).
+      c.f32c(1.0).get(pMin2).get(pMax2).f32div().f32sqrt().f32sub().f32c(0.0).f32max()
+        .get(anisoN).f32convert_i32_s().f32mul()
+        .get(anisoN).i32(1).sub().f32convert_i32_s().f32div().set(logF);
+      c.get(duV).f32x4extractlane(0).get(lod).f32mul()
+        .get(duV).f32x4extractlane(1).get(stepV).f32mul().f32add().get(logF).f32mul().get(w0).f32div().set(stepU);
+      c.get(dvV).f32x4extractlane(0).get(lod).f32mul()
+        .get(dvV).f32x4extractlane(1).get(stepV).f32mul().f32add().get(logF).f32mul().get(h0).f32div().set(stepV);
     c.end();
+    c.get(pMin2).get(pMax2).get(maxAniso).get(maxAniso).mul().f32convert_i32_s().f32div().f32max().set(pMax2);
   c.end();
 
   c.get(pMax2).f32c(1e-20).f32max();
@@ -957,20 +977,35 @@ export function addSample2dRgba8Packed(mod, fnLevel, fnTrilin) {
     c.get(px2).get(py2).f32max().set(pMax2);
 
     c.get(maxAniso).i32(1).gt_s().get(pMax2).f32c(1.0).f32gt().and().if_();
-      c.get(px2).get(py2).f32min().f32c(1.0).f32max().set(pMin2);
+      // Exact 2x2 SVD (eigenvalues of J^T*J) anisotropic filtering: handles rotated/sheared ellipses accurately!
+      c.get(duV).f32x4extractlane(0).get(duV).f32x4extractlane(1).f32mul()
+        .get(dvV).f32x4extractlane(0).get(dvV).f32x4extractlane(1).f32mul().f32add().set(stepU);
+      c.get(px2).get(py2).f32sub().tee(stepV).get(stepV).f32mul()
+        .f32c(4.0).get(stepU).get(stepU).f32mul().f32mul().f32add().f32sqrt().set(lod);
+      c.get(px2).get(py2).f32add().get(lod).f32add().f32c(0.5).f32mul().set(pMax2);
+      c.get(px2).get(py2).f32add().get(lod).f32sub().f32c(0.5).f32mul().f32c(1.0).f32max().set(pMin2);
       c.get(pMax2).get(pMin2).f32div().f32sqrt().f32ceil().i32trunc_sat_f32_s().tee(anisoN);
       c.get(maxAniso).gt_s().if_(); c.get(maxAniso).set(anisoN); c.end();
       c.get(anisoN).i32(1).lt_s().if_(); c.i32(1).set(anisoN); c.end();
       c.get(anisoN).i32(1).gt_s().if_();
-        c.get(pMax2).get(anisoN).get(anisoN).mul().f32convert_i32_s().f32div().set(pMax2);
         c.get(px2).get(py2).f32ge().if_();
-          c.get(duV).f32x4extractlane(0).get(w0).f32div().set(stepU);
-          c.get(dvV).f32x4extractlane(0).get(h0).f32div().set(stepV);
+          c.get(pMax2).get(py2).f32sub().set(lod);
         c.else_();
-          c.get(duV).f32x4extractlane(1).get(w0).f32div().set(stepU);
-          c.get(dvV).f32x4extractlane(1).get(h0).f32div().set(stepV);
+          c.get(stepU).set(lod);
+          c.get(pMax2).get(px2).f32sub().set(stepU);
         c.end();
+        c.get(lod).get(lod).f32mul().get(stepU).get(stepU).f32mul().f32add().f32c(1e-20).f32max().f32sqrt().set(stepV);
+        c.get(lod).get(stepV).f32div().set(lod);
+        c.get(stepU).get(stepV).f32div().set(stepV);
+        c.f32c(1.0).get(pMin2).get(pMax2).f32div().f32sqrt().f32sub().f32c(0.0).f32max()
+          .get(anisoN).f32convert_i32_s().f32mul()
+          .get(anisoN).i32(1).sub().f32convert_i32_s().f32div().set(logF);
+        c.get(duV).f32x4extractlane(0).get(lod).f32mul()
+          .get(duV).f32x4extractlane(1).get(stepV).f32mul().f32add().get(logF).f32mul().get(w0).f32div().set(stepU);
+        c.get(dvV).f32x4extractlane(0).get(lod).f32mul()
+          .get(dvV).f32x4extractlane(1).get(stepV).f32mul().f32add().get(logF).f32mul().get(h0).f32div().set(stepV);
       c.end();
+      c.get(pMin2).get(pMax2).get(maxAniso).get(maxAniso).mul().f32convert_i32_s().f32div().f32max().set(pMax2);
     c.end();
 
     c.get(pMax2).f32c(1e-20).f32max();
