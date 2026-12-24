@@ -6936,7 +6936,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   at least). Too early, it acknowledges the finish with the block still there — it came back on screen —, breaks it by
   itself later (`hasDelayedDestroy`), and forgets a second early one meanwhile: a block that stayed. A finish was early when
   a stalled page ran its ticks in a burst (`maxCatchupTicks`: 10), the link's delay changed, the server ran under 20 ticks a
-  second, or the player jumped at the end of the dig (5 times slower in the air). Now:
+  second or hung, or the player jumped at the end of the dig (5 times slower in the air). Now:
   - the block still breaks at the game's tick, and its finish waits for the server's ticks: those it needs, at the length its
     time packets give them (every 20 ticks, by the world's age), and 100 ms for the way — most digs wait for nothing, the
     next dig's start coming 6 ticks after the break anyway. In a burst that start waits behind, 250 ms at most (1 s if the
@@ -6944,14 +6944,21 @@ no account of the game's publisher — single player (an Orthros account's priva
     hole (the server found the player in a block it still had, and put it back), with the ends of ticks between them: 26.4
     drops a client that moves twice in one. Everything else goes only after what waits, sent at once: a use, an attack, a
     click in a container, a drop, a swap, a command, a respawn, the end; a move out of reach or off the ground too;
+  - a server that hangs a moment, or a link, gets a start and its finish at once, whatever time the client left between them.
+    From 1.19 the server acknowledges the start too: that answer overdue when the finish is due (half a tick past the usual
+    round trip, the lower quartile of the last 8; the page's own stalls do not count), the finish waits for it, and what
+    follows behind it, a second at most; the server's ticks then count from there. `digPace(bot).forget()` drops what was
+    measured of those ticks, for who holds the server (a private world's pause menu, during which it sends no time packet);
   - a dug block acknowledged whole stays shown broken as long as the server may break it by itself (1 s, 2.5 at most by its
-    ticks) and comes back only then — at once if the server names it, and at once for the next ones in a place that refused
-    one, until a block breaks there. To 1.18.2, where nothing is acknowledged by number, by the answer to the finish (from
-    1.14.4) or the block's update that follows it;
+    ticks) and comes back only then — at once if the server names it or puts the player back from its place (it gives him back
+    the last position it took: the one he sent next is the move it refused; a teleport, a pearl or a respawn is another
+    position, and brings none back), and at once for the next ones in a place that refused one, until a block breaks there. To
+    1.18.2, where nothing is acknowledged by number, by the answer to the finish (from 1.14.4) or the block's update that
+    follows it;
   - the tool's wear no longer starts a dig over (the game's client does, `isSameItemSameComponents`): the server's word of
     the last block's wear, late, cost the next dig its first ticks. A placed block is no longer shown past the end of its
     stack (the count is the server's, a round trip late: one more was shown, then went), and a dropped item in the way no
-    longer delays the block shown (`Entity.blocksBuilding`).
+    longer delays the block shown (`Entity.blocksBuilding`, by the entity's name: from 1.13 to 1.16 its type is always 'mob').
   Nothing waits in creative, for a block broken at once, nor in this browser's single player (Space Squid takes any finish).
   Measured 2026-12-24 with the client's own code in Node (its modules bundled as they are, mineflayer's physics, the button
   held) on a vanilla 26.4 server, behind a link of its own process, 3 passes alternated before / after, 120 blocks a scenario
@@ -6978,11 +6985,37 @@ no account of the game's publisher — single player (an Orthros account's priva
   dig left and taken again: as before, the client and the server alike at the end. The same on 26.3, 1.21.4, 1.20.4, 1.16.5
   and 1.12.2 clients of FC2M2's copy (Paper, ViaVersion), and on vanilla 1.21.4, 1.16.5 and 1.12.2 servers (1.12.2: 8 of
   40 back before, 0 after). Placed at the end of a stack at 150 ± 60 ms: 5 of 95 went, 0 of 90; over a dropped item, shown in
-  23 ms at p95 (136).
-  Limits: a protected block comes back after 1.1 s the first time (0.1 s before, and for the next ones); the server's own
-  break, and so what the block drops, comes later when the finish waited (figures above); a jump longer than 1 s, or a
-  server under 8 ticks a second, may still be found too early: shown broken meanwhile. `playStats.ts` counts what is seen:
-  `breaks.back` came back on screen, `breaks.late` broken late and never seen back.
+  23 ms at p95 (136); with a 1.16.5 client and server, 8 ms (89).
+  That table is of the finish paced by the clock alone. Where the server hangs (its process stopped now and then), or the
+  link, the review found that wanting: blocks still lost for good, the player put back as often as before. The same day,
+  80 ± 20 ms, 3 passes, a load of 19 to 82: r24, then paced by the clock, then held for the server's answer too (these two
+  alternated):
+
+  | | blocks | seen back | lost for good | the player put back |
+  |---|---|---|---|---|
+  | hangs of 200 to 900 ms, 0.6 to 2 s apart, a wall of dirt | 162 | 22 → 3 → 0 | 6 → 3 → 0 | |
+  | the same, stone | 162 | 27 → 1 → 0 | 0 → 1 → 0 | |
+  | hangs of 1 s, 1.8 s apart, walking into a tunnel | 180 | 51 → 25 → 0 | 1 → 3 → 0 | 34 → 41 → 0 |
+  | of 600 ms at every third block, down under one's feet | 90 | 38 → 4 → 3 | 0 → 0 → 0 | 35 → 36 → 3 |
+  | the link, 300 to 900 ms each way, a wall of dirt | 162 | 17 → 3 → 0 | 4 → 3 → 0 | |
+  | the same, the tunnel | 180 | 26 → 3 → 0 | 0 → 1 → 0 | 20 → 29 → 0 |
+
+  On FC2M2's copy (Paper 26.3), in the tunnel: 18 of 120 blocks back, 1 lost and 25 put-backs paced by the clock alone; 0, 0
+  and 0 held for the answer. Where nothing hangs that wait changes nothing (the same two alternated, 3 passes, 120 blocks a
+  scenario): none back, as many blocks a minute (within 0.4), and the server's break, median / p95 in ms: calm 111/182 →
+  112/186, stalls of 250 ms 278/495 → 265/515, 150 ± 60 ms of latency 190/268 → 187/286, 300 ± 20 ms 337/409 → 337/392, 12
+  ticks a second 218/331 → 218/332, jumps 134/308 → 132/322.
+  Limits: a protected block comes back after 1.1 s the first time (0.1 s before, and for the next ones); under one's feet, with
+  the first put-back, 0.2 s (paced by the clock alone, the player fell in 6 or 7 times in that second). The server's own
+  break, and so what the block drops, comes later when the finish waited (figures above). A jump longer than 1 s, or a server
+  under 8 ticks a second, may still be found too early: shown broken meanwhile (at 5 ticks a second 9 of 120 blocks back, and
+  lost; 63 back and 24 lost of 80 in r24). Of a server that hangs, what no answer tells: the first dig of a session (no usual
+  round trip yet: the 3 put-backs above), a hang that begins between the answer to the start and the finish (the block broken
+  late, a player already in its place put back once), and one longer than the second that all waits: hangs of 2 s in the
+  tunnel, 40 of 180 blocks lost for good, 45 paced by the clock alone. To 1.18.2 nothing is held (no answer by number): down
+  under one's feet on 1.16.5, hangs of 600 ms, 8 of 60 blocks back and 26 put-backs (24 and 28 before a put-back showed the
+  block again). `playStats.ts` counts what is seen: `breaks.back` came back on screen, `breaks.late` broken late and never
+  seen back.
 - **Spectator mode** as the game's (`src-patches/0058-spectator.patch`, 2026-12-11: the client's
   `src/mineflayer/spectatorMenu.ts`, `spectatorLocalServer.ts`, `src/react/SpectatorHotbar.tsx`; checked against
   vanilla's SpectatorGui and SpectatorMenu and the 26.1.2 server's handlers). The spectator menu in the hotbar's place:
