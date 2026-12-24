@@ -6586,7 +6586,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   the air), a landing, the eyes leaving the water or an effect changes the pace and no longer starts the block over —
   mineflayer-mouse timed a dig from its start and restarted it whenever its time changed, so a player jumping or bobbing
   at the water's surface could not mine. The dig starts over only for another block or another held item (the game's
-  `sameDestroyTarget`: the item and its components, not its count); the finish goes at the tick the progress reaches 1,
+  `sameDestroyTarget`: the item and its components, not its count, nor its wear since r25: "Blocks that came back");
+  the finish goes at the tick the progress reaches 1 (since r25 it may wait for the server's ticks),
   the block broken locally then, and the next block waits 5 ticks (`destroyDelay`, counted only while the attack is held
   on a block, so a click soon after a break spends what is left); a block whose first tick is enough breaks at its start
   without that delay (the finish sent too, as before: Space Squid breaks a block on the finish only, a vanilla server
@@ -6615,6 +6616,60 @@ no account of the game's publisher — single player (an Orthros account's priva
   pickaxe in its own 12 ticks, broken by the server 0.25 s after the finish. Not done: no attack while an item is used
   (the game skips startAttack/continueAttack then), the hit sound every 4 ticks and the crack particles each tick of a
   dig (one particle per crack stage), the boat's exemption from the eyes-in-water test.
+- **Blocks that came back** (`src-patches/0211-block-breaking.patch`, r25, 2026-12-24, after the owner's "rollbacks when
+  breaking blocks"; `src/mineflayer/digPacing.ts`, `blockStatePrediction.ts`). What was wrong: the client breaks a block at
+  the game's tick, but the server judges the finish by its own ticks since the start it received
+  (`ServerPlayerGameMode.handleBlockBreakAction`: a tick's progress, by what the player is then, times those ticks + 1, 0.7
+  at least). Too early, it acknowledges the finish with the block still there — it came back on screen —, breaks it by
+  itself later (`hasDelayedDestroy`), and forgets a second early one meanwhile: a block that stayed. A finish was early when
+  a stalled page ran its ticks in a burst (`maxCatchupTicks`: 10), the link's delay changed, the server ran under 20 ticks a
+  second, or the player jumped at the end of the dig (5 times slower in the air). Now:
+  - the block still breaks at the game's tick, and its finish waits for the server's ticks: those it needs, at the length its
+    time packets give them (every 20 ticks, by the world's age), and 100 ms for the way — most digs wait for nothing, the
+    next dig's start coming 6 ticks after the break anyway. In a burst that start waits behind, 250 ms at most (1 s if the
+    server still has another block to break by itself), in order; so do another item taken in hand, and the moves into the
+    hole (the server found the player in a block it still had, and put it back), with the ends of ticks between them: 26.4
+    drops a client that moves twice in one. Everything else goes only after what waits, sent at once: a use, an attack, a
+    click in a container, a drop, a swap, a command, a respawn, the end; a move out of reach or off the ground too;
+  - a dug block acknowledged whole stays shown broken as long as the server may break it by itself (1 s, 2.5 at most by its
+    ticks) and comes back only then — at once if the server names it, and at once for the next ones in a place that refused
+    one, until a block breaks there. To 1.18.2, where nothing is acknowledged by number, by the answer to the finish (from
+    1.14.4) or the block's update that follows it;
+  - the tool's wear no longer starts a dig over (the game's client does, `isSameItemSameComponents`): the server's word of
+    the last block's wear, late, cost the next dig its first ticks. A placed block is no longer shown past the end of its
+    stack (the count is the server's, a round trip late: one more was shown, then went), and a dropped item in the way no
+    longer delays the block shown (`Entity.blocksBuilding`).
+  Nothing waits in creative, for a block broken at once, nor in this browser's single player (Space Squid takes any finish).
+  Measured 2026-12-24 with the client's own code in Node (its modules bundled as they are, mineflayer's physics, the button
+  held) on a vanilla 26.4 server, behind a link of its own process, 3 passes alternated before / after, 120 blocks a scenario
+  (dirt, stone, logs; 2 to 15 ticks each), the machine at a load of 38 to 102. Seen back, before → after, blocks a minute, and
+  the server's break after the client's, median / p95 in ms:
+
+  | 80 ms of latency, but for the far ones | seen back | blocks a minute | the server's break |
+  |---|---|---|---|
+  | calm | 0 → 0 | 90.2 → 90.3 | 114/141 → 121/178 |
+  | a stall of 150 ms between two digs | 8.3 % → 0 | 90.3 → 90.5 | 129/262 → 166/367 |
+  | of 250 ms | 20.8 % → 0 | 88.8 → 89.2 | 141/367 → 280/498 |
+  | of 350 ms | 40.8 % → 0 | 86.0 → 87.2 | 277/529 → 430/662 |
+  | 80 ± 40 ms | 0 → 0 | 90.3 → 90.4 | 113/152 → 124/186 |
+  | 150 ± 60 ms | 0 → 0 | 90.3 → 90.3 | 186/234 → 197/275 |
+  | a server at 12 ticks a second | 20.8 % → 0 | 90.3 → 90.5 | 139/566 → 229/339 |
+  | the same, stalls of 250 ms | 58.3 % → 0 | 87.4 → 89.2 | 373/716 → 458/675 |
+  | a jump at the end of each dig | 33.3 % → 0 | 53.3 → 53.5 | 126/356 → 137/330 |
+  | the same, 150 ± 60 ms | 30.0 % → 0 | 53.0 → 53.5 | 212/440 → 207/365 |
+  | another item in hand after each break, stalls of 250 ms | 20.8 % → 0 | 85.2 → 85.4 | 244/429 → 226/437 |
+
+  None was lost for good after (0 of 1,440), nor in the last pass before (3 of 1,320 in an earlier one: 1 with the tool
+  changed, 2 with a jump). Digging down under one's feet and walking into a tunnel, stalls of 250 ms: 39 of 90 blocks came
+  back and the player was put back 21 times; 0 and 0 after. Sand falling in, water beside, creative, torches, a click a tick, a
+  dig left and taken again: as before, the client and the server alike at the end. The same on 26.3, 1.21.4, 1.20.4, 1.16.5
+  and 1.12.2 clients of FC2M2's copy (Paper, ViaVersion), and on vanilla 1.21.4, 1.16.5 and 1.12.2 servers (1.12.2: 8 of
+  40 back before, 0 after). Placed at the end of a stack at 150 ± 60 ms: 5 of 95 went, 0 of 90; over a dropped item, shown in
+  23 ms at p95 (136).
+  Limits: a protected block comes back after 1.1 s the first time (0.1 s before, and for the next ones); the server's own
+  break, and so what the block drops, comes later when the finish waited (figures above); a jump longer than 1 s, or a
+  server under 8 ticks a second, may still be found too early: shown broken meanwhile. `playStats.ts` counts what is seen:
+  `breaks.back` came back on screen, `breaks.late` broken late and never seen back.
 - **Spectator mode** as the game's (`src-patches/0058-spectator.patch`, 2026-12-11: the client's
   `src/mineflayer/spectatorMenu.ts`, `spectatorLocalServer.ts`, `src/react/SpectatorHotbar.tsx`; checked against
   vanilla's SpectatorGui and SpectatorMenu and the 26.1.2 server's handlers). The spectator menu in the hotbar's place:
@@ -12138,8 +12193,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   `src/playStats.ts`), counts and durations only, no name, place, text nor address:
   - `rtt`: the round trip, by a `ping_request` every 5 s; `tick`: the time between the server's time packets, 1,000 ms when it
     keeps its 20 ticks a second; `ack`: from an action sent (a dig, a use) to the server's acknowledgement;
-  - `breaks` { n, back, backThenGone }: blocks shown broken at once; those the acknowledgement put back; those that went after
-    all within 3 s — the server late, not of another mind; `places` { n, back }: blocks placed or changed, put back;
+  - `breaks` { n, back, backThenGone, late }: blocks shown broken at once; those seen back; those of them that went after
+    all within 3 s — the server late, not of another mind —; those broken late but never seen back; `places` { n, back }:
+    blocks placed or changed, put back;
   - `corrections` { n, far }: the player put back by the server, by 10 blocks at most (further is a teleport);
   - `long`: the page's tasks over 50 ms; `chunks`, `heapMB`, the settings that weigh (`settings`).
   Read them: `node tools/dev/telemetry-report.mjs /var/lib/orthros/telemetry --perf --game minecraft-survie`.

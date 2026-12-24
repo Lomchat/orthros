@@ -755,7 +755,7 @@ export function playSessions(lines, { from = null, to = null, session = null } =
 export const formatPlay = (sessions) => sessions.map((s) => {
   const t = (k) => { const d = s.times[k]; return d ? `${d.p50}/${d.p95}/${d.max}` : '-'; }, share = (n, of) => (of ? `${n} (${(100 * n / of).toFixed(1)} %)` : '0');
   return `  Minecraft ${(s.at ?? '').slice(0, 16).replace('T', ' ')} ${s.session} ${s.kind} ${s.version ?? '?'} (${s.engine ?? '?'}): ms p50/worst p95/max — round trip ${t('rtt')}, server's second ${t('tick')}, an action's answer ${t('ack')}, long tasks ${t('long')} (${s.times.long?.n ?? 0}); `
-    + `${s.breaks.n} blocks broken, ${share(s.breaks.back, s.breaks.n)} came back, ${share(s.breaks.backThenGone, s.breaks.n)} then went; ${s.places.n} placed or used, ${share(s.places.back, s.places.n)} came back; put back ${s.corrections.n} times (${s.corrections.far} blocks at most); ${s.chunks} chunks, ${s.heapMB} MB; ${JSON.stringify(s.settings ?? {})}`;
+    + `${s.breaks.n} blocks broken, ${share(s.breaks.back, s.breaks.n)} came back, ${share(s.breaks.backThenGone, s.breaks.n)} then went, ${share(s.breaks.late ?? 0, s.breaks.n)} broken late unseen; ${s.places.n} placed or used, ${share(s.places.back, s.places.n)} came back; put back ${s.corrections.n} times (${s.corrections.far} blocks at most); ${s.chunks} chunks, ${s.heapMB} MB; ${JSON.stringify(s.settings ?? {})}`;
 }).join('\n');
 
 function main(args) {
