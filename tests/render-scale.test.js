@@ -41,7 +41,11 @@ test('a readback of a scaled back buffer returns the Direct3D size (blitted up f
 });
 
 test('controller: steps down when render-bound, not back up while the next step would be over budget', () => {
-  assert.equal(scaleMode(undefined, false).mode, 'off'); assert.equal(scaleMode('auto', true).mode, 'auto'); assert.equal(scaleMode(0.6, false).s, 0.6);
+  // Full native quality by default on every GPU class; adaptive scaling is opt-in via 'auto'
+  assert.equal(scaleMode(undefined, false).mode, 'off'); assert.equal(scaleMode(undefined, true).mode, 'off');
+  assert.equal(scaleMode(undefined, 'software').mode, 'off'); assert.equal(scaleMode(undefined, 'integrated').mode, 'off');
+  assert.equal(scaleMode('auto', true).mode, 'auto'); assert.equal(scaleMode('auto', 'integrated').mode, 'auto');
+  assert.equal(scaleMode(0.6, false).s, 0.6);
   const c = new ScaleController(), B = 1000 / 30;
   let s = 1, t = 0;
   // 66 ms frames, render 64 ms at scale 1 (pixel-bound: render time ~ pixels)

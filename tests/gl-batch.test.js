@@ -151,6 +151,35 @@ test('drawPrimitiveUP(TRIANGLELIST) accumulates consecutive draws into one uploa
   assert.equal(gfx.stats.batchedDraws, 1);
 });
 
+test('full quality is the default on software GPUs: native scale, full filtering, all shadow maps', () => {
+  const u8 = new Uint8Array(0x10000), mem = { u8, u32: new Uint32Array(u8.buffer) };
+  const smpParams = [];
+  const gl = mockGl({ software: true });
+  gl.getExtension = (n) => (n === 'EXT_texture_filter_anisotropic' ? { TEXTURE_MAX_ANISOTROPY_EXT: 0x84fe } : n === 'EXT_color_buffer_float' ? {} : null);
+  gl.samplerParameteri = (_s, p, v) => smpParams.push([p, v]);
+  gl.samplerParameterf = (_s, p, v) => smpParams.push([p, v]);
+  const { dev, rt } = fakeDevice(mem);
+  const tex = { id: 50, fmt: FMT.A8R8G8B8, width: 4, height: 4, usage: 0, levels: [{ id: 51, width: 4, height: 4, fmt: FMT.A8R8G8B8, mem: 0x4000, pitch: 16, dirty: false, uploaded: true, owner: null }, { id: 52, width: 2, height: 2, fmt: FMT.A8R8G8B8, mem: 0x4100, pitch: 8, dirty: false, uploaded: true, owner: null }] };
+  tex.levels[0].owner = tex; tex.levels[1].owner = tex; tex.levelsClean = true;
+  dev.com.implAt = (p) => (p === 300 ? tex : p === 100 ? { id: 10, mem: 0x1000, length: 4096, dirty: false, dirtyRange: false } : p === 200 ? { id: 11, mem: 0x2000, length: 4096, fmt: FMT.INDEX16, dirty: false, dirtyRange: false } : null);
+  dev.textures[0] = 300;
+  dev.samplers[0].set(6, 3); // MINFILTER = ANISOTROPIC
+  dev.samplers[0].set(7, 2); // MIPFILTER = LINEAR (trilinear)
+  dev.samplers[0].set(10, 8); // MAXANISOTROPY = 8
+  let busy = 0;
+  const gfx = new WebGLDevice(gl, dev, { software: true, busySource: { get busyMs() { return busy; } } });
+  assert.equal(gfx.rscale, 1, 'native render scale by default on software');
+  assert.equal(gfx.targetScale({ id: 99, width: 1024, height: 1024, fmt: FMT.R32F, usage: 1 }), 1, 'shadow map unscaled by default');
+  // Simulate 25 heavy frames (200 ms each): shadow period must remain 1 by default
+  for (let i = 0; i < 25; i++) { busy += 200; gfx.present(); }
+  assert.equal(gfx.swShadowPeriod, 1, 'every shadow map rendered every frame by default');
+  // Draw once and verify trilinear + 8x anisotropy were requested
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 3, 0, 1, 0);
+  assert.ok(smpParams.some(([p, v]) => p === gl.TEXTURE_MIN_FILTER && v === gl.LINEAR_MIPMAP_LINEAR), 'trilinear mip filtering kept by default');
+  assert.ok(smpParams.some(([p, v]) => p === 0x84fe && v === 8), 'anisotropic filtering kept by default');
+  void rt;
+});
+
 test('software rasterizer throttles secondary float targets (shadow maps) only after first render and never the backbuffer', () => {
   const mem = { u8: new Uint8Array(0x10000) };
   const gl = mockGl({ software: true });

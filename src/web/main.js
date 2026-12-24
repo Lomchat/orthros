@@ -315,9 +315,10 @@ async function start(name, language = null) {
   // screen, the harness's runs keeping the resolution their scenarios were written for)
   const screenPx = screenParam(params.get('screen')) ?? [Math.round(screen.width * (devicePixelRatio || 1)), Math.round(screen.height * (devicePixelRatio || 1))];
   const { width: gw, height: gh } = manifest.display;
-  // Cap automatic first-launch resolution by GPU class so integrated/software GPUs never start in 1440p/4K
-  const gpuKind = gpuClass(gpuInfo().renderer);
-  const autoScreenPx = !params.has('screen') && (gpuKind === 'software' || gpuKind === 'integrated')
+  // Full native screen resolution by default on first launch (D127); opt-in GPU-class cap via ?capres=1 or dbg ORTHROS_CAP_AUTO_RES=1
+  const capAutoRes = params.get('capres') === '1' || /(?:^|,)ORTHROS_CAP_AUTO_RES=1(?:,|$)/.test(opts.dbg);
+  const gpuKind = capAutoRes ? gpuClass(gpuInfo().renderer) : null;
+  const autoScreenPx = capAutoRes && !params.has('screen') && (gpuKind === 'software' || gpuKind === 'integrated')
     ? [Math.min(screenPx[0], gpuKind === 'software' ? 1024 : 1920), Math.min(screenPx[1], gpuKind === 'software' ? 768 : 1080)]
     : screenPx;
   opts.displayMode = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? largestMode({ width: gw, height: gh, nominal: [gw, gh], screenSize: autoScreenPx }).join('x') : '';

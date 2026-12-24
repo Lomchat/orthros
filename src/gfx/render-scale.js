@@ -77,10 +77,8 @@ export function resampleRgba(src, w, h, dw, dh) {
  * The mode a value of ORTHROS_RENDER_SCALE asks for: { mode: 'auto' | 'off' | 'fixed', s }.
  * `gpu` may be a boolean (`software` flag, legacy callers/tests) or a gpuClass string
  * ('software' | 'integrated' | 'discrete' | 'unknown').
- * Defaults (v === undefined):
- * - software rasterizer: auto starting immediately at 0.5 (4x fewer pixels from frame 1)
- * - integrated GPU: auto starting at 1 (native sharpness until render time exceeds budget)
- * - discrete / unknown GPU: off (always native 1.0 unless explicitly enabled)
+ * Full native resolution (`off`, scale 1.0) is the default on every GPU. Adaptive scaling is opt-in via
+ * `ORTHROS_RENDER_SCALE=auto` (or a fixed factor in (0, 1]).
  */
 export function scaleMode(v, gpu) {
   if (v === 'off' || v === 0 || v === '0' || v === false) return { mode: 'off', s: 1 };
@@ -88,10 +86,6 @@ export function scaleMode(v, gpu) {
   if (n > 0 && n <= 1) return { mode: 'fixed', s: Math.max(FIXED_MIN, n) };
   const kind = typeof gpu === 'string' ? gpu : gpu ? 'software' : 'discrete';
   if (v === 'auto') return { mode: 'auto', s: kind === 'software' ? 0.5 : 1 };
-  if (v === undefined || v === '') {
-    if (kind === 'software') return { mode: 'auto', s: 0.5 };
-    if (kind === 'integrated') return { mode: 'auto', s: 1 };
-  }
   return { mode: 'off', s: 1 };
 }
 

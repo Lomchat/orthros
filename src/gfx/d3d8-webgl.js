@@ -724,8 +724,9 @@ export class WebGLDevice {
     const bb = dev.backBuffers[0];
     if (!(rt.usage & 1) || (rt.usage & 2) || isDxt(rt.fmt)) return 1;
     if (bb && rt.width === bb.width && rt.height === bb.height && !FLOAT_FORMATS.has(rt.fmt)) return s;
-    // Secondary large render targets (shadow maps, reflection / terrain caches >= 256 px) when scaling down on software/integrated GPUs
-    if ((this.rsc.software || this.rsc.integrated) && globalThis.ORTHROS_SCALE_RT !== 0 && rt.width >= 256 && rt.height >= 256) {
+    // Secondary large render targets (shadow maps, reflection / terrain caches >= 256 px): full native size by default;
+    // opt-in downscaling via ORTHROS_SCALE_RT=1 when render scaling is enabled on software/integrated GPUs.
+    if ((this.rsc.software || this.rsc.integrated) && globalThis.ORTHROS_SCALE_RT === 1 && rt.width >= 256 && rt.height >= 256) {
       if (this.rsc.software && FLOAT_FORMATS.has(rt.fmt)) return Math.max(0.25, Math.round(s * 65) / 100);
       return Math.max(0.4, s);
     }
@@ -737,7 +738,7 @@ export class WebGLDevice {
     if (s === 1 || !(t.usage & 1) || (t.usage & 2) || t.faces || t.depth || !t.levels?.length || isDxt(t.fmt)) return 1;
     const l = t.levels[0], bb = this.dev.backBuffers[0];
     if (bb && l.width === bb.width && l.height === bb.height && !FLOAT_FORMATS.has(t.fmt)) return s;
-    if ((this.rsc.software || this.rsc.integrated) && globalThis.ORTHROS_SCALE_RT !== 0 && l.width >= 256 && l.height >= 256) {
+    if ((this.rsc.software || this.rsc.integrated) && globalThis.ORTHROS_SCALE_RT === 1 && l.width >= 256 && l.height >= 256) {
       if (this.rsc.software && FLOAT_FORMATS.has(t.fmt)) return Math.max(0.25, Math.round(s * 65) / 100);
       return Math.max(0.4, s);
     }
@@ -1186,7 +1187,9 @@ export class WebGLDevice {
       const busyNow = this.rsc.busy?.() ?? 0, dtBusy = Math.max(0, busyNow - this.swLastBusy);
       this.swLastBusy = busyNow;
       if (this.frame > 2 && dtBusy < 2000) this.swAvgRender = this.swAvgRender ? this.swAvgRender * 0.85 + dtBusy * 0.15 : dtBusy;
-      this.swShadowPeriod = !this.glValidate && globalThis.ORTHROS_SW_ALL_SHADOWS !== 1 && this.frame > 15
+      // Full quality default: render every shadow map every frame; opt-in reuse via ORTHROS_SW_SHADOW_SKIP=1 (or ORTHROS_SW_ALL_SHADOWS=0)
+      const swShadowSkip = (globalThis.ORTHROS_SW_SHADOW_SKIP === 1 || globalThis.ORTHROS_SW_ALL_SHADOWS === 0) && globalThis.ORTHROS_SW_ALL_SHADOWS !== 1;
+      this.swShadowPeriod = !this.glValidate && swShadowSkip && this.frame > 15
         ? (this.swAvgRender > 120 ? 3 : this.swAvgRender > 65 ? 2 : 1) : 1;
     }
   }
@@ -2064,7 +2067,9 @@ export class WebGLDevice {
       // the sampler of this stage's last draw when neither its states (the table's version) nor its texture changed
       const stbl = dev.api9 ? dev.samplers[i] : dev.tss[i], sc = this.smpCache ??= [];
       let ce = sc[i];
-      const smpHit = ce !== undefined && ce.tbl === stbl && ce.ver === stbl?.ver && ce.tex === tex && ce.lod === tex.lod && ce.dev === dev && ce.nearest === !!globalThis.ORTHROS_GL_NEAREST && !this.glValidate && !this.noStateCache;
+      // Full quality default: trilinear and anisotropic filtering everywhere; opt-in light filtering on software via ORTHROS_SW_LIGHT_FILTER=1
+      const swLight = this.rsc.software && !this.glValidate && globalThis.ORTHROS_SW_LIGHT_FILTER === 1 && globalThis.ORTHROS_SW_FULL_FILTER !== 1;
+      const smpHit = ce !== undefined && ce.tbl === stbl && ce.ver === stbl?.ver && ce.tex === tex && ce.lod === tex.lod && ce.dev === dev && ce.nearest === !!globalThis.ORTHROS_GL_NEAREST && ce.swLight === swLight && !this.glValidate && !this.noStateCache;
       if (smpHit && !apiOpt.glCheck) {
         if (gs.smp[i] !== ce.smp) { gl.bindSampler(i, ce.smp); gs.smp[i] = ce.smp; }
         continue;
@@ -2077,9 +2082,8 @@ export class WebGLDevice {
         const k = `${au},${av},${aw},${this.samp(i, SAMP.MIPMAPLODBIAS, 0)}`;
         if (!this.approxLogs.has(k)) { this.approxLogs.add(k); this.log(`d3d-webgl: sampler state approximated: address ${au}/${av}/${aw} (4 border, 5 mirror once: clamped) border color ${(this.samp(i, SAMP.BORDERCOLOR, 0) >>> 0).toString(16)}, LOD bias bits 0x${(this.samp(i, SAMP.MIPMAPLODBIAS, 0) >>> 0).toString(16)} (not applied), texture ${tex.width}x${tex.height}`); }
       }
-      const swLight = this.rsc.software && !this.glValidate && globalThis.ORTHROS_SW_FULL_FILTER !== 1;
       const an = !swLight && this.aniso && (min === 3 || mag === 3) ? Math.max(1, Math.min(16, this.samp(i, SAMP.MAXANISOTROPY, 1))) : 1;
-      const effMip = swLight && mip >= 2 ? 1 : mip; // (bilinear mip-nearest halves texture fetches per pixel in SwiftShader)
+      const effMip = swLight && mip >= 2 ? 1 : mip; // (bilinear mip-nearest halves texture fetches per pixel in SwiftShader when opted in)
       // D3DSAMP_MAXMIPLEVEL / IDirect3DBaseTexture::SetLOD (managed textures): the most detailed level sampled (0: the
       // largest) — GL's minimum LOD (mipmapped sampling; the levels below it stay in use)
       const minLod = levels > 1 && effMip ? Math.min(levels - 1, Math.max(this.samp(i, SAMP.MAXMIPLEVEL, 0) >>> 0, tex.lod ?? 0)) : 0;
@@ -2101,8 +2105,8 @@ export class WebGLDevice {
       }
       if (smpHit && smp !== ce.smp) this.cacheMiss(`sampler of stage ${i}`);
       if (gs.smp[i] !== smp) { gl.bindSampler(i, smp); gs.smp[i] = smp; }
-      if (ce === undefined) ce = sc[i] = { tbl: null, ver: -1, tex: null, lod: 0, dev: null, smp: null, nearest: false };
-      ce.tbl = stbl; ce.ver = stbl?.ver; ce.tex = tex; ce.lod = tex.lod; ce.dev = dev; ce.smp = smp; ce.nearest = nearestG;
+      if (ce === undefined) ce = sc[i] = { tbl: null, ver: -1, tex: null, lod: 0, dev: null, smp: null, nearest: false, swLight: false };
+      ce.tbl = stbl; ce.ver = stbl?.ver; ce.tex = tex; ce.lod = tex.lod; ce.dev = dev; ce.smp = smp; ce.nearest = nearestG; ce.swLight = swLight;
     }
     // depth / stencil / blending / color mask / culling: from the render states and the target's orientation only — not
     // looked at again while none of them changed since this device's last draw (the render state table's version) and
