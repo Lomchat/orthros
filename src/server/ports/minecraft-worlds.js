@@ -16,6 +16,7 @@ import zlib from 'node:zlib';
 import { managerRequest } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { ownersOf } from './minecraft.js';
+import { worldLanguage } from './minecraft-world-texts.js';
 import { readWorldUpload, WORLD_IMPORT_MS } from './minecraft-world-upload.js';
 import { creationProperties, ICON_BYTES, isWorldIcon, managementProperties, simulationDistance, worldOptions } from './minecraft-world-options.js';
 
@@ -250,6 +251,9 @@ export const backupFileName = (folder, date = new Date()) => {
 export const propertiesText = (entries) => Object.entries(entries).map(([k, v]) => `${k}=${String(v).replace(/[\\:=#!]/g, (c) => `\\${c}`).replace(/^ /, '\\ ')
   .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}`).join('\n') + '\n';
 
+/** A player who does nothing this long gives their world's place back (the server's own "You have been idle for too long!"). */
+const IDLE_MINUTES = 60;
+
 /**
  * A world's server.properties: the dedicated server as close to the game's own single player as it goes — on
  * 127.0.0.1 only (the gateway is the way in), offline mode (Orthros checks the name), no spawn protection, no flight
@@ -270,7 +274,10 @@ export function serverProperties(world, { port, rconPort, rconPassword, viewDist
     ...creationProperties(world),
     gamemode: world.gameMode === 'creative' ? 'creative' : 'survival', 'force-gamemode': false, hardcore: world.gameMode === 'hardcore',
     difficulty: world.gameMode === 'hardcore' ? 'hard' : world.difficulty ?? 'normal',
-    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 2, 'player-idle-timeout': 0,
+    'spawn-protection': 0, 'allow-flight': true, 'enable-command-block': true, 'op-permission-level': 2, 'player-idle-timeout': IDLE_MINUTES,
+    // (no watchdog: it kills a server whose tick lasts 60 s — a large TNT blast —, where the game's own single player
+    // freezes and goes on; a server that hangs for good is the manager's to stop)
+    'max-tick-time': -1,
     'max-players': 8, 'white-list': true, 'enforce-whitelist': true, 'pause-when-empty-seconds': 60,
     'view-distance': viewDistance, 'simulation-distance': simulationDistance(simulation, viewDistance), motd: motd.slice(0, 59),
   });
@@ -294,16 +301,17 @@ export const runningFit = ({ maxRunning, heapMB, limitMB }) => Math.max(0, Math.
 
 /**
  * A console of the game's server (its RCON protocol: little-endian length, id, type, text, two zero bytes) on
- * `host`:`port`: a promise of { command(text) → promise of its answer, close() }, logged in with `password`.
- * Commands go one at a time; a connection lost fails them, and each one asked after it.
+ * `host`:`port`: a promise of { command(text) → promise of its answer, close(), closed }, logged in with `password`.
+ * Commands go one at a time; one not answered `commandTimeout` ms after it was sent (its own `wait`; the login:
+ * `timeout`) ends the connection; a connection lost fails them, and each one asked after it.
  */
-export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000 }) {
+export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000, commandTimeout = timeout }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port });
     let buf = Buffer.alloc(0), id = 0, waiting = null, chain = Promise.resolve(), ready = false, closed = false;
     const frame = (rid, type, body) => { const b = Buffer.from(body, 'utf8'), out = Buffer.alloc(14 + b.length); out.writeInt32LE(10 + b.length, 0); out.writeInt32LE(rid, 4); out.writeInt32LE(type, 8); b.copy(out, 12); return out; };
     const fail = (error) => { closed = true; const w = waiting; waiting = null; w?.reject(error); if (!ready) reject(error); };
-    socket.setTimeout(timeout, () => { if (waiting) socket.destroy(new Error('rcon: no answer')); });
+    socket.setTimeout(timeout, () => { if (!ready) socket.destroy(new Error('rcon: no answer')); });
     socket.on('error', fail);
     socket.on('close', () => fail(new Error('rcon: closed')));
     socket.on('data', (d) => {
@@ -315,16 +323,18 @@ export function rconClient({ port, password, host = '127.0.0.1', timeout = 10000
         if (w) { if (rid === -1) w.reject(new Error('rcon: refused')); else w.resolve(body); }
       }
     });
-    const send = (type, body) => new Promise((ok, ko) => {
+    const send = (type, body, wait) => new Promise((ok, ko) => {
       if (closed) { ko(new Error('rcon: closed')); return; }
-      waiting = { resolve: ok, reject: ko }; socket.write(frame(++id, type, body));
+      const late = wait === Infinity ? null : setTimeout(() => socket.destroy(new Error('rcon: no answer')), wait);
+      waiting = { resolve: (v) => { clearTimeout(late); ok(v); }, reject: (e) => { clearTimeout(late); ko(e); } }; socket.write(frame(++id, type, body));
     });
     socket.on('connect', () => {
-      send(3, password).then(() => {
+      send(3, password, timeout).then(() => {
         ready = true;
         resolve({
-          command: (cmd) => (chain = chain.catch(() => {}).then(() => send(2, cmd))),
+          command: (cmd, wait = commandTimeout) => (chain = chain.catch(() => {}).then(() => send(2, cmd, wait))),
           close: () => socket.destroy(),
+          get closed() { return closed; },
         });
       }, reject);
     });
@@ -395,16 +405,19 @@ function managerImport(port, params, bytes, signal) {
  *   GET, PUT, DELETE worlds/<id>/icon   its icon (image/png, 64 × 64), as the game keeps one: taken by the client at its
  *                                  first play; its world says the time it was taken (`icon`)
  *   POST   worlds/<id>/simulation { distance }   the player's Simulation Distance, at once while it runs
- *   POST   worlds/<id>/play { simulationDistance }   its server started for the player's name (202, then GET until running), or
- *                                  503 { error: full | memory }, 409 { error: quota } (the account's disk)
- *   POST   worlds/<id>/pause { paused }   the game's pause menu: its ticks frozen (tick freeze) while open — not while it
- *                                  is open to LAN (the game pauses no world others play)
+ *   POST   worlds/<id>/play { simulationDistance, language }   its server started for the player's name (202, then GET until
+ *                                  running), or 503 { error: full | memory }, 409 { error: quota } (the account's disk);
+ *                                  `language`: the client's, for what the world's manager says in the chat
+ *   POST   worlds/<id>/pause { paused, page, n }   the game's pause menu: the world stopped, its player too, while open — not
+ *                                  while it is open to LAN (the game pauses no world others play) —; `page`, `n`: a page's
+ *                                  requests in order
  *   POST   worlds/<id>/save { quit }      saved (save-all); quit: stopped a minute later unless joined again
  *   POST   worlds/<id>/optimize { backup, eraseCache }   the game's Optimize World: every chunk upgraded to the
  *                                  server's version (202, then GET: its `optimize` progress until it is stopped again)
  *   GET    worlds/<id>/export      the world as a zip (the game's own folder; 409 busy while another export of it runs)
  * Changes need the page's origin. `lookup(version, id, owner)`: the owner's running world, { port, player } — the name it
- * was started for, the one its server lets in — (the gateway's question), or null. `followAccounts(gone, versions)`: the
+ * was started for, the one its server lets in — (the gateway's question, its player on their way in: its pause ends, and
+ * no stop is counted any more), or null. `followAccounts(gone, versions)`: the
  * worlds of the accounts merged or deleted. Open to LAN (minecraft-lan.js): `world(version, id, owner)` (the world as the manager tells it,
  * null when it cannot), `publish(version, id, owner, { gameMode, commands })` ([status, answer] of the manager's
  * /worlds/<id>/lan) and `admit(version, id, owner, player)` (a guest let in — its name on the world's whitelist —: { port },
@@ -522,7 +535,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     } else if (id && action === 'play' && req.method === 'POST') {
       const player = playerName();
       if (!player || !WORLD_PLAYER.test(player)) { send(409, { error: 'name' }); return true; }
-      withBody(256, (body) => ask('POST', `/worlds/${id}/play`, { owner, guest, player, simulation: body?.simulationDistance }));
+      withBody(256, (body) => ask('POST', `/worlds/${id}/play`, { owner, guest, player, simulation: body?.simulationDistance, language: worldLanguage(body?.language ?? req.headers['accept-language']) }));
     } else if (id && action === 'simulation' && req.method === 'POST') {
       withBody(256, (body) => ask('POST', `/worlds/${id}/simulation`, { owner, distance: body?.distance }));
     } else if (id && action === 'icon' && req.method === 'DELETE') {
@@ -537,7 +550,7 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     } else if (id && action === 'optimize' && req.method === 'POST') {
       withBody(256, (body) => ask('POST', `/worlds/${id}/optimize`, { owner, guest, backup: body?.backup === true, eraseCache: body?.eraseCache === true }));
     } else if (id && (action === 'pause' || action === 'save') && req.method === 'POST') {
-      withBody(256, (body) => ask('POST', `/worlds/${id}/${action}`, { owner, paused: body?.paused === true, quit: body?.quit === true }));
+      withBody(256, (body) => ask('POST', `/worlds/${id}/${action}`, { owner, paused: body?.paused === true, quit: body?.quit === true, ...(typeof body?.page === 'string' && body.page.length <= 40 && Number.isSafeInteger(body.n) ? { page: body.page, n: body.n } : {}) }));
     } else send(405, { error: 'method' });
     return true;
   };
@@ -546,8 +559,8 @@ export function minecraftWorlds({ getManifest, registry, identify = () => undefi
     const w = getManifest(version)?.minecraft?.worlds;
     if (!w || !owner || !WORLD_ID.test(id)) return null;
     try {
-      const [status, out] = await request(w.control, 'GET', null, `/worlds/${id}?owner=${encodeURIComponent(owner)}`);
-      return status === 200 && out?.world?.state === 'running' && Number.isInteger(out.world.port) ? { port: out.world.port, player: out.world.player ?? null } : null;
+      const [status, out] = await request(w.control, 'POST', { owner }, `/worlds/${id}/join`);
+      return status === 200 && Number.isInteger(out?.port) ? { port: out.port, player: out.player ?? null } : null;
     } catch { return null; }
   };
   const control = (version) => getManifest(version)?.minecraft?.worlds?.control;

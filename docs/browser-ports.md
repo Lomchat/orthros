@@ -6937,17 +6937,18 @@ no account of the game's publisher — single player (an Orthros account's priva
   `ChatListener.tick`, `ClientLevel.tick`/`tickEntities`). One module, `src/gameClock.ts`, keeps the level's
   `TickRateManager` (`set_ticking_state`, `step_tick`; whether the level runs normally — not frozen, or stepping —
   worked out at each client tick, mineflayer's `physicsTickBegin`) and `Minecraft.isPaused` (this browser's world or a
-  private world, not open to LAN, while its pause menu or F3 + Esc is up; `singleplayerPause.ts` reads the same rule),
+  private world, not open to LAN, while its pause menu or F3 + Esc is up; `singleplayerPause.ts` and
+  `serverWorldSession.ts` read the same rule),
   and derives from them the client's tick (`getTickTargetMillis`: the server's tick when it runs normally and is slower
   than 50 ms, else 50 — `/tick rate 40` leaves the client at 20 a second, as the game) and three clocks in ms: the
   interface's (`Hud.tick`: titles and the action bar, the chat lines' fade and the 3 s before a deleted line is
   replaced, the held item's name), stopped while paused; the local player's (its effects' countdown and blend:
-  `playerEffects.ts`, whose own clock it replaces), stopped only while this browser's world is paused — a private
-  world's player keeps ticking under its server's tick freeze, as that server counts —; and wall time less the pauses
+  `playerEffects.ts`, whose own clock it replaces), stopped while the world is — this browser's, or a private one, whose server
+  Orthros holds, the player with it (since r25: "Private worlds", the pause) —; and wall time less the pauses
   (Chat Delay's queue, which also neither flushes nor shows while paused, `ChatListener.tick`). The player's physics
   tick follows the client's tick (moved from `serverState.ts`). The renderer (minecraft-renderer patch:
   `Entities.setTickState` through the backend's methods, `three/entities.ts`) gets the tick, whether the level is frozen
-  and whether this browser's world is paused: an entity frozen as `TickRateManager.isEntityFrozen` says (not a player,
+  and whether the world is paused: an entity frozen as `TickRateManager.isEntityFrozen` says (not a player,
   carrying none, not the local player's vehicle; every one while paused) holds its move and turn (its tweens paused),
   its walk, its idle and keyframe animations, its look, a dropped item's spin and bob and its hurt tint (each entity has
   its own clock, `entityNow`: the frame's time less the time it did not tick); at a slower tick rate they all go slower
@@ -7167,7 +7168,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   `react/GameModeSwitcher.tsx`, the game's own textures and item icons; each F4 the next mode, F3's release applies it,
   Esc closes it without a change and without a pause), F6, Esc (paused without the menu, "Jeu en pause", where the game
   can pause: single player not opened to the network — Space Squid stopped and the player's physics off,
-  `singleplayerPause.ts`, as by the pause menu —, a private world — frozen —; the pause menu elsewhere). The window
+  `singleplayerPause.ts`, as by the pause menu —, a private world — its server held —; the pause menu elsewhere). The window
   losing focus while F3 is held lets go of it (contro-max releases held keys only when the page is hidden): no key is
   then taken as a debug key without F3. L, S, 1-4 and C held: the next bullet; Q is no debug key in 26.1 (it drops,
   and F3's release toggles). Each says what it did as the game does
@@ -11616,13 +11617,26 @@ no account of the game's publisher — single player (an Orthros account's priva
     the room asked again once it is gone) — on the first free port of `ports`, its console (RCON) on that port + 100
     with a new password at each start, both on 127.0.0.1 only. It pauses by itself once nobody is in it
     (`pause-when-empty-seconds=60`) and stops, saved (the console's `stop`), `idleSeconds` without a player, or a minute
-    after its player's "Save and Quit to Title". Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
+    after its player's "Save and Quit to Title". Its player asking for it again — the list's Play, then the client's
+    connection — ends that count, whatever is left of it; one being stopped is started again, the client waiting
+    (until r25 it could be stopped as they came in, 50 to 60 s after leaving it). **Places**: when `maxRunning` worlds
+    run, or memory is short, the world nobody is in for the longest — its player quit it, or it has been empty for a
+    minute since it was ready, however long its start was — is saved and closed for the player who asks (until r25 four worlds
+    left by their players kept a fifth out for five minutes). Should its own player ask for it again while it closes, it has its
+    place back, and the other takes another empty world's or is told that too many are being played; of an account's own
+    worlds, the one asked for last starts. A player who does nothing for an hour is told so by the server and leaves their place
+    (`player-idle-timeout=60`: an hour, since a farm watched from a chair is a way to play; nobody is put out earlier for
+    another player). Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
     `orthros-world.json` (name, settings, owner, last played), the server's files written at each start
     (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`, the ban lists `banned-players.json` and
     `banned-ips.json` empty) and the game's own world folder `world/` —,
     `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups (`tools/backup.sh`). An account
-    keeps `maxWorlds` worlds in `quotaMB`: no world created nor played (409 `quota`) once its worlds fill it, and a
-    world played on past 1.5 × the quota (flights over new land) stopped, saved. The unit's `MemoryMax` must hold
+    keeps `maxWorlds` worlds in `quotaMB`. **Space**: the list shows what its worlds take of it (and the one selected); in
+    the world its player is told in the chat, in the client's language, at 80, 100 and 140 % (a flight writes about 25 MB
+    a minute); past the quota no world is created (409 `quota`), but its worlds are still played; past 1.5 × the quota the
+    one being played is saved and closed, the reason on the player's screen. It opens again all the same — closed then
+    once it has grown by another 5 % of the quota —, so an account always gets back into its world; only past 3 × is it
+    refused (409 `quota`: a world to delete first). The unit's `MemoryMax` must hold
     `maxRunning` × `heapMB` × 1.5 + 512 MB (12G for 6 × 1280 MB): the manager reads its cgroup's limit and starts no more
     JVMs than it holds (`runningFit`; it says so at its start) — over it, the kernel would kill a JVM and its player's
     last minutes. Its control port has no authentication (the unit runs under DynamicUser, its state private; any local
@@ -11672,9 +11686,12 @@ no account of the game's publisher — single player (an Orthros account's priva
     world's start stays short. One copy per state of the world: a start that failed or was given up (its level.dat not
     saved since: the same `DataVersion` and `LastPlayed` as its `upgrade` copy's, recorded in `backups`) makes none
     again; a copy half-written when the manager stopped (`backups/*.part`) is deleted at its next start. The copies are
-    out of the account's quota (its worlds alone are counted for `quota`), in its margin: an upgrade whose copy would
-    take the account's worlds and copies past 1.5 × its quota is refused (409 `room`: "Votre compte n'a plus la place…";
-    the world stays as it was). A world of a newer release than the server's (the manifest's server taken back) is not
+    out of the account's quota (its worlds alone are counted for `quota`), in its margin: when the account's worlds and
+    copies would pass 1.5 × its quota with the new one, its oldest copies are removed first; should that not be enough —
+    a world over 75 % of the quota —, the copy is made all the same, marked `over`, and removed when the world starts a
+    week or more later (until r25 the upgrade was refused, 409 `room`: an account with one large world had no way in). Only
+    a copy the player asks for (Optimize World's) is still refused for want of room, and any when the machine's disk has
+    less than 10 GB left (the world's `error`: `disk`). A world of a newer release than the server's (the manifest's server taken back) is not
     started (409 `newer`, the game's "Rétrograder un monde vers une version antérieure n'est pas pris en charge").
     Select World shows a world's version as the game does (its level.dat's `Version.Name`), an older one in italics, a
     newer one in red (LevelSummary.createInfo); a world never played shows the server's version (it is made at its first
@@ -11728,18 +11745,74 @@ no account of the game's publisher — single player (an Orthros account's priva
     server's `op-permission-level=2`, the game's gameplay commands, none of the dedicated server's own (`/ban`, `/op`,
     `/whitelist`, `/stop`, `/transfer`: the game's LAN world has none of them); the world's difficulty changed in game
     kept (asked of the console before a stop);
-    the pause menu freezes the world's ticks (`tick freeze`, unfrozen when it closes or when nobody is in it), as single
-    player pauses. The player is the account's Minecraft name of the page, the only one on the world's `whitelist.json`
-    (its offline UUID); an account that changes its name keeps its inventory and progress: its files in `world/players/`
-    are moved to the new name's UUID before the start.
+    the pause menu stops the world as single player's does ("The pause", below); no watchdog (`max-tick-time=-1`: the
+    dedicated server kills itself after a tick of 60 s — a 32 × 32 × 32 block of TNT on a busy machine —, where the game
+    freezes and goes on). The player is the account's Minecraft name of the page, the only one on the world's `whitelist.json`
+    (its offline UUID); an account that changes its name keeps all that is theirs ("Another name", below).
+  - **The pause** (`src/server/ports/minecraft-world-hold.js`, the manager's `pause`; the client's side of it and of what
+    follows: `src-patches/0218-private-worlds-service.patch`; since r25). The game's integrated
+    server stops while its menu is open. `tick freeze`, used until then, still ticks the players: one in lava went from 16
+    health points to 0 in 2.5 s with the menu open. Now the server's main thread is held between two ticks: the world is saved
+    (`save-all flush`), then its console is told to read the whitelist again (`whitelist reload`, which runs on that
+    thread) from a named pipe nobody writes to; it waits there until the manager writes the list. Its network threads
+    live on, so the connection stays and a keep-alive under way is answered. A whole stop of the process (SIGSTOP) was
+    tried first: its player was dropped at each resume after 30 s ("Timed out": Netty's read timeout, looked at before
+    what waits in the socket), and a manager that dies would leave it stopped, where a pipe closes with its writer and
+    the server goes on. When it goes on it believes itself late and runs what it missed in a burst (174 ticks measured
+    after 12 s): a `tick sprint 1`, asked by a second console while it is held, starts its clock again. Measured
+    2026-12-24 on 26.4, this machine at a load of 50-90: held 20 to 230 ms after the request, no change of health in 15 s
+    of lava, 1 to 5 ticks from the save to the game going on, after pauses of 1.5, 8, 12 and 40 s, back in 30-50 ms.
+    - One turn at a time, the last wish wins (`page` and `n`, the page's requests in their order: one overtaken on the way
+      does nothing); the client sends one at a time and repeats one that did not arrive.
+    - The connection: the server says nothing while it is held, nor during a tick of a minute. The gateway gives the page a
+      sign every 10 s (`pong:orthros-beat`: Cloudflare closes a WebSocket silent for 100 s, the page ends a connection
+      silent for 30 s), which it answers with a packet the game does nothing with (`pong`: the server's network ends a
+      connection it reads nothing from for 30 s) — as it comes, not by a timer, which a hidden page runs once a minute. The
+      client's own keep-alive timeout (45 s) is off in these worlds (`src/serverWorldSession.ts`), and while paused the
+      player stops: physics, keys, no packet of their ticks.
+    - Paused for 10 minutes (`PAUSE_CLOSE`), or its page gone for a minute, the world is closed and its place given back: its
+      process killed as it is, all of it on the disk since the pause — waking it to save would play ticks more. The
+      client keeps the menu over the world, and "Back to Game" opens the world again and joins it by itself, as after a cut
+      link or a restart of Orthros meanwhile (waited for, a minute). The manager stopped with paused worlds closes them
+      the same way, at once (0.5 s).
+    - An export or a backup of a paused world reads it at once. A world paused while one reads it is held without being
+      saved (nothing is written then); if it has to be closed, it goes on to save, once.
+    - A server that does not come to the pipe, or does not answer once let go, for 5 minutes hangs ("When something goes
+      wrong"); a stop waits 30 s for a pause under way, then has the process end by itself (SIGTERM).
+    - While a pause is taken — 1 to 34 ms, or as long as the tick under way — `whitelist.json` is the pipe. A manager killed
+      just then leaves it so, and whoever opens that file waits for ever: it is removed when the manager starts, when the world
+      stops and before it starts. The releases before r25 do not know of it: **when going back to one**, the manager stopped,
+      `find /var/lib/private/orthros-minecraft -name whitelist.json -type p -delete` before it is started.
+    - Open to LAN: never held, from the request that opens it on, even for a pause that crosses it; opening it ends the pause. What the pause menu's options change (Simulation Distance) is
+      set when it goes on.
+  - **Another name** (`src/server/ports/minecraft-world-player.js`; since r25). The server in offline mode knows a player by
+    a UUID made of their name: another name on the page, a guest's account named, or merged into another, is another
+    player to it. Until r25 only the files of `world/players/` followed: pets and horses kept the old one for owner. Now,
+    before the world's next start, every place that holds the old UUID gets the new one: the entity files (Owner of
+    what is tamed, of projectiles, of a vex; an item's Thrower and Owner; villagers' Gossips; a fox's Trusted; whom a
+    bee, a wolf or a warden is angry at; a zombie villager's healer; leashes, interactions), the chunks' block entities
+    (vaults, trial spawners, heads), `data/` (raids, boss bars) and the player's own files, a shoulder's parrot in them.
+    26.4 writes them all as the UUID's 16 bytes in a row (`UUIDUtil.CODEC`: read in its classes): those bytes are replaced
+    where they are, the length kept. What the game keeps by name — scores, teams — is lost, as in the game. The new files
+    are written whole beside the world, then a journal, then moved in: stopped anywhere, the next start ends it; the files as
+    they were stay in `player-move/old` until the server has started on the new ones. Checked 2026-12-24: a wolf, a cat, a
+    parrot, a horse, an arrow, an item, a villager, a fox, a zombie villager, a bee, a vex, an interaction, a cloud, a head, a
+    vault and a boss bar on the 26.4 server, all the new name's after it, none left of the old one; FC2M2's world copied
+    (1.1 GB, 470 region files, 164,240 chunks): 16.3 s at a load of 55, 4 chunks changed, every other byte the same.
+  - **When something goes wrong** (since r25). A server whose main thread has not answered its console for 5 minutes
+    (`HUNG`; its status is its network's, and answers all the same) is stopped, `error: hung`; one that died, `crashed`;
+    both kept in its `orthros-world.json` (`ended`). The client then says what happened, that the world is kept — as at its last save,
+    five minutes earlier at most —, and offers "Rouvrir ce monde" on the disconnect screen, as after any end of such a
+    session. The manager stopped (each release): the players are told in the chat, 10 s before (`NOTICE`), then on their
+    screen; `systemctl stop` takes that much longer when someone plays.
   - **The Orthros server** (`minecraftWorlds`, `src/server/ports/minecraft-worlds.js`):
     `/api/minecraft/<manifest>/worlds` for a signed-in named account with the game in its library (401 / 403 otherwise):
-    list, create, rename (`PATCH`), delete, play (202 then its state until `running`; 503 `full` or `memory`, 409
-    `quota`, `room`, `newer`, `busy`), pause, save (and quit), optimize, export (the world folder as a zip, one at a
+    list (with `usage`: the bytes its worlds take, and its quota), create, rename (`PATCH`), delete, play (202 then its
+    state until `running`; 503 `full` or `memory`, 409 `quota`, `newer`, `busy`), pause, save (and quit), optimize, export (the world folder as a zip, one at a
     time per world, its saving off while read and on again whatever happens — a download given up stops the zip) — asked
     of the manager on `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a
     time per account. The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world
-    running (asked of the manager), and its token to the same account; the name the client logs in with is the one the
+    running (asked of the manager's `join`, which ends its pause and the count of its stop), and its token to the same account; the name the client logs in with is the one the
     world was started for, or checked as on any server.
   - **The client** (`src-patches/0012-sp-vanilla-server.patch`: `src/orthrosWorlds.ts`,
     `src/react/CreateServerWorld.tsx`, hooks in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`,
@@ -11756,7 +11829,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     screen shows the game's "Preparing spawn area"), then joins it as a server through the gateway; Edit renames, Export
     downloads the zip, Delete asks the game's question. The session is a private world when the address it joined is one
     (`w-<id>.<manifest>`: a Reconnect keeps it, a server or a browser world joined after it in the page is none): then
-    the pause menu freezes it, its last button is "Save and Quit to Title" (the game's label, "The interface"), and
+    the pause menu stops it, its last button is "Save and Quit to Title" (the game's label, "The interface"), and
     leaving it (that button, the death screen's "Title Screen") saves it first. Texts from the game's own en_us / fr_fr
     (26.1.2) where it has them (formatted as the game's: `%%` a percent sign), in the client's language setting. The
     page's loading screen says where single player's worlds are kept. Since the 26.3 server
@@ -11814,7 +11887,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     in its `backups/` (restored by hand, below). Copying a browser world is off meanwhile (`browserImport` false: the
     importer is 26.4's) unless the code is put back too (`git revert`). Checked 2026-12-16 on a scratch manager.
   - **Not there**: the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le
-    dossier des sauvegardes"); a copy is restored by hand, the manager stopped: in the world's folder, its `world/`
+    dossier des sauvegardes"); a copy is restored by hand, the world closed by the manager as for a restic one, the others played on
+    ([backups.md](backups.md), "One player's Minecraft private world": steps 1, 2 and 4): in the world's folder, its `world/`
     moved aside (into `backups/`), the zip extracted there (`bsdtar -xf backups/<date>_world.zip`: its entries are
     `world/…`), then `chown -R --reference=<the world's folder> world backups` — systemd gives the unit's DynamicUser
     state back to it only when the state folder's own owner differs, so files left root's (`unzip` or Python as root;
@@ -12149,7 +12223,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   itself never checks (its `IpBanList` cuts the address at the first colon): the plugin refuses the login with the game's
   message, and its `/pardon-ip` takes IPv6 addresses (the game's stops at the colon).
 - **Names** (`nameRegistry`, `<accounts dir>/minecraft-names.json`): the servers run in offline mode, where a name is
-  anyone's to type, so Orthros keeps who chose which. A player — their Orthros account, else this browser (a guest key,
+  anyone's to type, so Orthros keeps who chose which. A player — their Orthros account, a guest's too, else this browser (a guest key,
   cookie `orthros_mc`, HttpOnly, path `/api`, a year) — has one name, the last they chose: theirs while they keep it,
   nobody else may take it (whatever the case); choosing another frees it (the owner's rule, 2026-12-10). The page fills
   in the account's name on any device. `reserved` names (the servers' operators) only the Orthros account of the same
@@ -12160,8 +12234,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   under the same check; the client follows a transfer only to a server of its version (its address or its `public`
   name and port, from `status`) or one of the player's private worlds, any other host refused with the game's
   "Connection failed while transferring to the server", and the target accepts it only with `accepts-transfers=true`
-  (FC2M2: false). A guest's name moves to their
-  account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a server
+  (FC2M2: false). The names follow the accounts (since r25): a guest account's
+  is that account's, and stays its own on every computer once it is named; a name a browser chose before its player had
+  an account becomes the account's at its next visit; merged into another account, a name goes with it unless that one has
+  one; a deleted account's is free again (`follow`, `purge` at the server's start for those deleted before). A guest account's
+  is kept under its browser's key as before (`owner`), its account beside it (`account`), until it is named: the release before,
+  put back in place, finds its guests' names. `guests: false` keeps a version for accounts. Players who join a server
   directly with a regular game client (its port opened to the internet) are not covered: the owner chose to keep it open
   as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare relays
   the web, not the game's protocol) to the machine, port 25565 open in fleet.toml and in chalco's iptables `INPUT` chain

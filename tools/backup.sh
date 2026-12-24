@@ -25,6 +25,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 FC2M2=${ORTHROS_FC2M2_DIR:-/srv/minecraft_servers/server_pc}
+WORLDS=${ORTHROS_WORLDS_DIR:-/var/lib/private/orthros-minecraft}
 export RESTIC_REPOSITORY=${ORTHROS_RESTIC_REPOSITORY:-$ROOT/backups/restic}
 export RESTIC_PASSWORD_FILE=${ORTHROS_RESTIC_PASSWORD_FILE:-$ROOT/backups/restic-password}
 export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$ROOT/backups/cache}
@@ -35,14 +36,13 @@ HOST=orthros                       # (one name whatever the machine's: the reten
 # tests, agent worktrees) and the backups themselves; the services' state but for caches remade on demand, the frozen
 # builds of the page's code (docs/builds.md: copies of the tree for the sessions in progress, the live one cut again at
 # the server's start — a restored stable pin goes back to auto) and the linked game trees their runners rebuild at each
-# start. A Minecraft private world (orthros-minecraft@) being played is read while its server may write it (it saves
-# every 5 minutes and when it stops): a chunk written during the read may be torn in that snapshot; a stopped world —
-# most of the time — is read whole. FC2M2, the shared Minecraft server (/srv/minecraft_servers/server_pc, minecraft-pc
+# start. The Minecraft private worlds (orthros-minecraft@) are read while their servers are told to write nothing
+# (worlds_hold below), their players playing on. FC2M2, the shared Minecraft server (/srv/minecraft_servers/server_pc, minecraft-pc
 # .service; its settings also in /srv/minecraft_servers' Git repository): its world, settings and plugins, read while the server is told to write nothing
 # (save-off, then save-all flush, through its RCON; save-on again whatever happens — fc2m2_hold below): a whole world in
 # every snapshot, its players never stopped.
 SOURCES=("$ROOT" /var/lib/private/orthros /var/lib/private/orthros-goldsrc /var/lib/orthros-openmw /etc/orthros-openmw.env
-  /var/lib/private/orthros-minecraft
+  "$WORLDS"
   "$FC2M2" /etc/systemd/system/minecraft-pc.service
   /etc/systemd/system/orthros.service /etc/systemd/system/orthros-snapshot-jobs.service
   /etc/systemd/system/orthros-goldsrc@.service /etc/systemd/system/orthros-openmw@.service /etc/systemd/system/orthros-minecraft@.service
@@ -64,9 +64,9 @@ need_repo() { [ -f "$RESTIC_REPOSITORY/config" ] || die "no repository in $RESTI
 # FC2M2's world held still while it is read: the server keeps playing, writes nothing to disk until save-on (what its
 # players do meanwhile is saved then). Skipped when the server is not running (its files are then whole) or its RCON does
 # not answer (the snapshot reads the files as they are, as before). save-on is sent on every way out of the script.
-FC2M2_HELD=0 STAGE=''
-# (every way out of the script — an error, Ctrl-C, systemd's stop — gives FC2M2 its saves back and removes a restore's stage)
-on_exit() { [ "$FC2M2_HELD" = 1 ] && fc2m2_release; [ -n "$STAGE" ] && rm -rf "$STAGE"; return 0; }
+FC2M2_HELD=0 WORLDS_HELD='' STAGE=''
+# (every way out of the script — an error, Ctrl-C, systemd's stop — gives the servers their saves back and removes a restore's stage)
+on_exit() { [ "$FC2M2_HELD" = 1 ] && fc2m2_release; [ -n "$WORLDS_HELD" ] && worlds_release; [ -n "$STAGE" ] && rm -rf "$STAGE"; return 0; }
 trap on_exit EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 fc2m2_hold() {
   [ -x "$FC2M2/rcon.py" ] && systemctl is-active --quiet minecraft-pc || return 0
@@ -82,6 +82,24 @@ fc2m2_release() {
   (cd "$FC2M2" && timeout 20 ./rcon.py save-on >/dev/null 2>&1) || echo "backup: FC2M2's save-on failed: send it by hand (./rcon.py save-on)" >&2
 }
 
+# The Minecraft private worlds held the same way, through their managers (tools/minecraft/worlds.mjs POST /backup, on the
+# loopback port each writes in its state folder's control.json): a manager that does not answer runs no world, or its
+# worlds are read as they are. It gives them their saves back by itself 15 minutes later, should this script be killed.
+worlds_hold() {
+  local file port out
+  for file in "$WORLDS"/*/control.json; do
+    [ -f "$file" ] || continue
+    port=$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["port"]))' "$file" 2>/dev/null) || continue
+    WORLDS_HELD="$WORLDS_HELD $port"
+    out=$(curl -sS -m 40 -X POST -d '{"hold":true}' "http://127.0.0.1:$port/backup" 2>&1) || { echo "backup: the private worlds' manager on $port did not answer ($out)" >&2; continue; }
+    echo "backup: private worlds held still while they are read: $out" >&2
+  done
+}
+worlds_release() {
+  local port ports=$WORLDS_HELD; WORLDS_HELD=''
+  for port in $ports; do curl -sS -m 40 -X POST -d '{"hold":false}' "http://127.0.0.1:$port/backup" >/dev/null 2>&1 || echo "backup: the private worlds' manager on $port did not answer: it gives its worlds their saves back by itself" >&2; done
+}
+
 snapshot() { # <tag> [note]
   local tag=$1 note=${2:-} src args=()
   for src in "${SOURCES[@]}"; do [ -e "$src" ] && args+=("$src"); done
@@ -89,10 +107,11 @@ snapshot() { # <tag> [note]
   args+=(--host "$HOST" --tag "$tag")
   [ -n "$note" ] && args+=(--tag "note:${note//,/;}")
   # (exit 3: some files unreadable — gone while read, say — and the snapshot saved without them)
-  fc2m2_hold
+  fc2m2_hold; worlds_hold
   local rc=0
   nice -n 10 ionice -c 3 restic backup "${args[@]}" || rc=$?
   [ "$FC2M2_HELD" = 1 ] && fc2m2_release
+  worlds_release
   [ $rc = 0 ] && return 0
   [ $rc = 3 ] || return $rc; echo "backup: snapshot saved, some files unreadable (above)" >&2
 }

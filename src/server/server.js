@@ -2078,18 +2078,20 @@ export function createServer(opts = {}) {
   const rooms = roomsApi({ getManifest, identify, ...(opts.roomsRequest ? { request: opts.roomsRequest } : {}) });
   // (the Minecraft ports: the names players chose — kept beside the accounts —, their server's state, their connections)
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
-  const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
+  const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, player: identifyAny, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   // (the resource packs the Minecraft servers send, kept and served by this site: opts.minecraftPacksDir)
   const mcPacks = minecraftPacks({ getManifest, dir: opts.minecraftPacksDir ?? null, ...(opts.minecraftPacksFetch ? { fetchImpl: opts.minecraftPacksFetch } : {}) });
   // (an account's private worlds, a guest's too, on the game's own server: their manager's routes, and the gateway's way to them)
   const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
   // (Open to LAN: a player's world opened to the version's other players — a private world, or one of the browser's own)
-  const mcLan = minecraftLan({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), worlds: mcWorlds, log: (m) => console.log(m) });
+  const mcLan = minecraftLan({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, player: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), worlds: mcWorlds, log: (m) => console.log(m) });
   const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, player: identifyAny, worlds: mcWorlds, lan: mcLan, log: (m) => console.log(m) });
-  // (an account merged into another or deleted: its private worlds follow — those of before this start too)
+  // (an account merged into another or deleted: its names and its private worlds follow — those of before this start too)
   if (accountApi) {
+    const names = () => { for (const { from, into } of accountApi.gone.all()) mcNames.follow(`u:${from}`, into && `u:${into}`); };
+    names(); mcNames.purge((owner) => accountApi.exists(owner.slice(2)));
     const follow = mcWorlds.followAccounts(accountApi.gone, () => [...manifests.keys()], { retryMs: opts.minecraftWorldsRetryMs });
-    accountApi.gone.listen(follow);
+    accountApi.gone.listen(() => { names(); follow(); });
     follow();
   }
   const openmw = openmwProxy({ getManifest, session: accountApi?.namedSession, ownsToken: accountApi?.ownsPortToken });
