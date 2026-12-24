@@ -7,6 +7,7 @@
 // counts them as it shows the emulator's frames, `pace`; a port's from the animation frames that showed its frames).
 // It keeps the clock (visible and hidden time, the phase), runs the host timing probe once
 // (timing-probe.js), and sends a record every 2 minutes of play and one at the end (sendBeacon, else a keepalive fetch).
+import { watchHangs } from './hang-watch.js';
 import { PerfRecorder, SLOW_A } from '../shared/perf-record.js';
 import { GpuProbe } from '../gfx/gpu-probe.js';
 import { runTimingProbe } from './timing-probe.js';
@@ -44,12 +45,16 @@ export function portEvents({ port, state, storage, bench = null, max = 20, send 
   // (a crash's stack deep enough to show who called the faulting function — a fault in malloc is found where the heap
   // was spoiled, far from it —: V8 keeps 10 frames by default)
   if (typeof Error.stackTraceLimit === 'number' && Error.stackTraceLimit < CRASH_FRAMES) Error.stackTraceLimit = CRASH_FRAMES;
+  const record = (event, data) => ({ session: t.session, game: decodeURIComponent(globalThis.location?.pathname.split('/').filter(Boolean)[2] ?? ''), port, event, ...(bench ? { bench } : {}),
+    seconds: Math.round((performance.now() - t.started) / 1000), state: state(), ...data, env: eventEnv(storage.state) });
   const t = { session: crypto.randomUUID().replaceAll('-', '').slice(0, 16), started: performance.now(), sent: 0, ended: false,
     report(event, data = {}) {
       if (t.sent >= max) return; t.sent++;
-      send({ session: t.session, game: decodeURIComponent(globalThis.location?.pathname.split('/').filter(Boolean)[2] ?? ''), port, event, ...(bench ? { bench } : {}),
-        seconds: Math.round((performance.now() - t.started) / 1000), state: state(), ...data, env: eventEnv(storage.state) });
+      send(record(event, data));
     },
+    /** The page watched for a freeze until the session's end (hang-watch.js: a page that answers no more cannot tell it itself);
+     * `info()`: what it is doing, a few fields. */
+    watch(info) { t.unwatch ??= watchHangs({ record: record('hang', {}), info }); },
     /**
      * The engine stopped on an error: its message, its whole stack (the engines' WebAssembly functions are named; each
      * frame's URL cut to its file — the start event names the engine) and the last 30 lines of the page's log.
@@ -59,7 +64,7 @@ export function portEvents({ port, state, storage, bench = null, max = 20, send 
       const stack = error?.stack ? String(error.stack).replace(/\b(?:https?|blob):\S*\/([^/\s)]+)/g, '$1').slice(0, 8000) : null;
       t.report('crash', { message: String(error?.message ?? error).slice(0, 300), crashed, stack, log: logs.slice(-30).map((l) => String(l).slice(0, 200)) });
     },
-    end(data = {}) { if (t.ended) return; t.ended = true; t.report('end', data); } };
+    end(data = {}) { if (t.ended) return; t.ended = true; t.unwatch?.(); t.report('end', data); } };
   return t;
 }
 

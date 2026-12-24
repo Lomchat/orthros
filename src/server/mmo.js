@@ -394,6 +394,7 @@ export function mmoApi({ getManifest, identify = () => undefined, dir = null, lo
     releaseLocks(w, slot, keep ? charId : 0);
     handOver(w, owned, slot);
     if (!w.count) unloadWorld(s.v);
+    tellOnline(s.v);
   };
 
   // ------------------------------------------------------------------------------------------------ sending
@@ -451,7 +452,11 @@ export function mmoApi({ getManifest, identify = () => undefined, dir = null, lo
     const out = new Out().u8(isAdmin(s.user) ? 1 : 0).u8(cfg.maxCharacters).str8(s.user.username).u8(list.length);
     for (const c of list) out.u32(c.id).str8(c.name).str8(c.skin).i32(c.money).u8(c.session ? 1 : 0);
     queue(s, record(S.LOBBY, NOBODY, out.done()));
+    queue(s, onlineRecord(s.v, cfg));
   };
+  /** How many play in the version's world now, and at most: with each LOBBY, and to every connection when it changes. */
+  const onlineRecord = (v, cfg = settingsOf(v.id)) => record(S.ONLINE, NOBODY, Buffer.from([v.world?.count ?? 0, v.world?.cfg.maxPlayers ?? cfg?.maxPlayers ?? 0]));
+  const tellOnline = (v) => { const rec = onlineRecord(v); for (const s of sessions) if (s.v === v && s.hello) queue(s, rec); };
   const result = (s, op, status, id) => queue(s, record(S.CHAR_RESULT, NOBODY, new Out().u8(op).u8(status).u32(id).done()));
   const join = (s, id) => {
     const c = mine(s).find((x) => x.id === id);
@@ -488,6 +493,7 @@ export function mmoApi({ getManifest, identify = () => undefined, dir = null, lo
       queue(s, recordOf(key, r, slot));
     }
     log(`mmo: ${v.id}: ${s.user.username} joined as ${c.name} (slot ${slot}, ${w.count} in the world)`);
+    tellOnline(v);
   };
 
   // ------------------------------------------------------------------------------------------------ records

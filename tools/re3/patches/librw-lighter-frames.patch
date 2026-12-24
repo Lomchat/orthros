@@ -1,0 +1,828 @@
+diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
+index 282f306..097d33e 100644
+--- a/src/gl/gl3device.cpp
++++ b/src/gl/gl3device.cpp
+@@ -258,6 +258,19 @@ static int32 activeTexture;
+ static uint32 boundTexture[MAXNUMSTAGES];
+ 
+ static uint32 currentFramebuffer;
++static uint32 boundVao = ~0u;
++
++// Dynamic 3D scene FBO for adaptive resolution scaling and runtime MSAA switching on WebGL 2.
++static uint32 sceneFbo;
++static uint32 sceneColorRbo;
++static uint32 sceneDepthRbo;
++static int32 sceneW, sceneH, sceneSamples;
++static int32 sceneMaxSamples;
++static GLenum sceneFormat;	// the window's own colour format: a multisampled picture is only resolved into the same
++static bool scenePassActive;
++static float32 sceneTargetScale = 1.0f;
++static int32 sceneTargetSamples = 0;
++static int32 sceneMaxAniso = 0;
+ 
+ static uint32 blendMap[] = {
+ 	GL_ZERO,	// actually invalid
+@@ -511,6 +524,22 @@ bindFramebuffer(uint32 fbo)
+ 	}
+ }
+ 
++void
++bindVertexArray(uint32 vao)
++{
++	if(boundVao != vao){
++		glBindVertexArray(vao);
++		boundVao = vao;
++	}
++}
++
++void
++invalidateVertexArray(uint32 vao)
++{
++	if(boundVao == vao)
++		boundVao = ~0u;
++}
++
+ static GLint filterConvMap_NoMIP[] = {
+ 	0, GL_NEAREST, GL_LINEAR,
+ 	   GL_NEAREST, GL_LINEAR,
+@@ -530,11 +559,18 @@ static GLint addressConvMap[] = {
+ static void
+ setFilterMode(uint32 stage, int32 filter, int32 maxAniso = 1)
+ {
++	if(sceneMaxAniso > 0 && maxAniso > sceneMaxAniso)
++		maxAniso = sceneMaxAniso;
++	if(gl3Caps.maxAnisotropy > 1.0f && maxAniso > (int32)gl3Caps.maxAnisotropy)
++		maxAniso = (int32)gl3Caps.maxAnisotropy;
++	if(maxAniso < 1)
++		maxAniso = 1;
++
++	Raster *raster = rwStateCache.texstage[stage].raster;
+ 	if(rwStateCache.texstage[stage].filter != (Texture::FilterMode)filter){
+ 		rwStateCache.texstage[stage].filter = (Texture::FilterMode)filter;
+-		Raster *raster = rwStateCache.texstage[stage].raster;
+ 		if(raster){
+-			Gl3Raster *natras = PLUGINOFFSET(Gl3Raster, rwStateCache.texstage[stage].raster, nativeRasterOffset);
++			Gl3Raster *natras = PLUGINOFFSET(Gl3Raster, raster, nativeRasterOffset);
+ 			if(natras->filterMode != filter){
+ 				setActiveTexture(stage);
+ 				if(natras->autogenMipmap || natras->numLevels > 1){
+@@ -546,11 +582,14 @@ setFilterMode(uint32 stage, int32 filter, int32 maxAniso = 1)
+ 				}
+ 				natras->filterMode = filter;
+ 			}
+-			if(natras->maxAnisotropy != maxAniso){
+-				setActiveTexture(stage);
+-				glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, (float)maxAniso);
+-				natras->maxAnisotropy = maxAniso;
+-			}
++		}
++	}
++	if(raster && gl3Caps.maxAnisotropy > 1.0f){
++		Gl3Raster *natras = PLUGINOFFSET(Gl3Raster, raster, nativeRasterOffset);
++		if(natras->maxAnisotropy != maxAniso){
++			setActiveTexture(stage);
++			glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, (float)maxAniso);
++			natras->maxAnisotropy = maxAniso;
+ 		}
+ 	}
+ }
+@@ -991,6 +1030,7 @@ resetRenderState(void)
+ 	setGlRenderState(RWGL_STENCILWRITEMASK, 0xFFFFFFFF);
+ 
+ 	activeTexture = -1;
++	boundVao = ~0u;
+ 	for(int i = 0; i < MAXNUMSTAGES; i++){
+ 		setActiveTexture(i);
+ 		bindTexture(whitetex);
+@@ -1067,14 +1107,19 @@ setLights(WorldLights *lightData)
+ 		}
+ 	}
+ 
+-	uniformObject.lightParams[n].type = 0.0f;
+-
+-	setUniform(u_ambLight, &uniformObject.ambLight);
+-	setUniform(u_lightParams, uniformObject.lightParams);
+-	setUniform(u_lightPosition, uniformObject.lightPosition);
+-	setUniform(u_lightDirection, uniformObject.lightDirection);
+-	setUniform(u_lightColor, uniformObject.lightColor);
++	if(n < MAX_LIGHTS)
++		uniformObject.lightParams[n].type = 0.0f;
+ out:
++	setUniform(u_ambLight, &uniformObject.ambLight);
++	if(n > 0){
++		int32 paramCount = n < MAX_LIGHTS ? n + 1 : MAX_LIGHTS;
++		setUniformCount(u_lightParams, uniformObject.lightParams, paramCount);
++		setUniformCount(u_lightPosition, uniformObject.lightPosition, n);
++		setUniformCount(u_lightDirection, uniformObject.lightDirection, n);
++		setUniformCount(u_lightColor, uniformObject.lightColor, n);
++	}else{
++		setUniformCount(u_lightParams, uniformObject.lightParams, 1);
++	}
+ 	objectDirty = 1;
+ 	return bits;
+ }
+@@ -1209,6 +1254,189 @@ flushCache(void)
+ 	flushUniforms();
+ }
+ 
++static void
++destroySceneFbo(void)
++{
++	if(sceneFbo){
++		if(currentFramebuffer == sceneFbo)
++			bindFramebuffer(0);
++		glDeleteFramebuffers(1, &sceneFbo);
++		sceneFbo = 0;
++	}
++	if(sceneColorRbo){
++		glDeleteRenderbuffers(1, &sceneColorRbo);
++		sceneColorRbo = 0;
++	}
++	if(sceneDepthRbo){
++		glDeleteRenderbuffers(1, &sceneDepthRbo);
++		sceneDepthRbo = 0;
++	}
++	sceneW = sceneH = sceneSamples = 0;
++	scenePassActive = false;
++}
++
++void
++setSceneQuality(float32 renderScale, int32 msaaSamples, int32 maxAnisotropy)
++{
++	if(renderScale < 0.5f) renderScale = 0.5f;
++	if(renderScale > 1.0f) renderScale = 1.0f;
++	sceneTargetScale = renderScale;
++	sceneTargetSamples = msaaSamples > 1 ? msaaSamples : 0;
++	sceneMaxAniso = maxAnisotropy;
++}
++
++static bool
++makeSceneFbo(int32 w, int32 h, int32 samples, GLenum format)
++{
++	glGenFramebuffers(1, &sceneFbo);
++	glGenRenderbuffers(1, &sceneColorRbo);
++	glGenRenderbuffers(1, &sceneDepthRbo);
++
++	glBindRenderbuffer(GL_RENDERBUFFER, sceneColorRbo);
++	if(samples > 1)
++		glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, format, w, h);
++	else
++		glRenderbufferStorage(GL_RENDERBUFFER, format, w, h);
++
++	glBindRenderbuffer(GL_RENDERBUFFER, sceneDepthRbo);
++	if(samples > 1)
++		glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, w, h);
++	else
++		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
++	glBindRenderbuffer(GL_RENDERBUFFER, 0);
++
++	bindFramebuffer(sceneFbo);
++	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sceneColorRbo);
++	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sceneDepthRbo);
++
++	if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE){
++		destroySceneFbo();
++		return false;
++	}
++	sceneW = w;
++	sceneH = h;
++	sceneSamples = samples;
++	return true;
++}
++
++// The window's colour format is not told apart by its alpha bits everywhere (a browser may keep an opaque canvas in a
++// buffer with alpha): one pixel resolved, once, says which it takes.
++static bool
++findSceneFormat(int32 w, int32 h, int32 samples)
++{
++	GLint alphaBits = 0;
++	bindFramebuffer(0);
++	glGetIntegerv(GL_ALPHA_BITS, &alphaBits);
++	const GLenum formats[2] = { (GLenum)(alphaBits > 0 ? GL_RGBA8 : GL_RGB8), (GLenum)(alphaBits > 0 ? GL_RGB8 : GL_RGBA8) };
++	for(int32 i = 0; i < 2; i++){
++		if(!makeSceneFbo(w, h, samples, formats[i]))
++			continue;
++		for(int32 n = 0; n < 16 && glGetError() != GL_NO_ERROR; n++);
++		glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
++		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++		glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++		bool ok = glGetError() == GL_NO_ERROR;
++		glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
++		currentFramebuffer = sceneFbo;
++		if(ok){
++			sceneFormat = formats[i];
++			return true;
++		}
++		destroySceneFbo();
++	}
++	return false;
++}
++
++void
++beginScenePass(void)
++{
++	scenePassActive = false;
++	if(gl3Caps.glversion < 30 || glGlobals.window == nil)
++		return;
++
++	int winW = 0, winH = 0;
++#ifdef LIBRW_SDL2
++	SDL_GetWindowSize(glGlobals.window, &winW, &winH);
++#else
++	glfwGetFramebufferSize(glGlobals.window, &winW, &winH);
++#endif
++	if(winW <= 0 || winH <= 0)
++		return;
++
++	bool scaled = sceneTargetScale < 0.999f;
++	int32 wantSamples = 0;
++#ifdef __EMSCRIPTEN__
++	// WebGL 2 prohibits glBlitFramebuffer with scaling from a multisampled FBO, so MSAA is only used at native scale.
++	if(!scaled && sceneTargetSamples > 1 && sceneMaxSamples > 1){
++		wantSamples = sceneTargetSamples;
++		if(wantSamples > sceneMaxSamples)
++			wantSamples = sceneMaxSamples;
++	}
++#endif
++
++	if(!scaled && wantSamples <= 1){
++		if(sceneFbo)
++			destroySceneFbo();
++		return;
++	}
++
++	int32 wantW = scaled ? (int32)(winW * sceneTargetScale + 0.5f) : winW;
++	int32 wantH = scaled ? (int32)(winH * sceneTargetScale + 0.5f) : winH;
++	if(wantW < 320) wantW = winW < 320 ? winW : 320;
++	if(wantH < 240) wantH = winH < 240 ? winH : 240;
++	if(wantW > winW) wantW = winW;
++	if(wantH > winH) wantH = winH;
++
++	if(sceneFbo == 0 || wantW != sceneW || wantH != sceneH || wantSamples != sceneSamples){
++		destroySceneFbo();
++		if(wantSamples > 1 && sceneFormat == 0){
++			if(!findSceneFormat(wantW, wantH, wantSamples)){
++				sceneMaxSamples = 0;	// (neither: drawn straight into the window, without antialiasing)
++				return;
++			}
++		}else if(!makeSceneFbo(wantW, wantH, wantSamples, sceneFormat ? sceneFormat : GL_RGBA8))
++			return;
++	}
++
++	scenePassActive = true;
++}
++
++void
++endScenePass(void)
++{
++	if(!scenePassActive || sceneFbo == 0)
++		return;
++
++	int winW = 0, winH = 0;
++#ifdef LIBRW_SDL2
++	SDL_GetWindowSize(glGlobals.window, &winW, &winH);
++#else
++	glfwGetFramebufferSize(glGlobals.window, &winW, &winH);
++#endif
++	int32 dstW = (sceneSamples > 1) ? sceneW : winW;
++	int32 dstH = (sceneSamples > 1) ? sceneH : winH;
++	GLenum filter = (sceneSamples > 1 || (sceneW == dstW && sceneH == dstH)) ? GL_NEAREST : GL_LINEAR;
++
++	glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
++	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++	glBlitFramebuffer(0, 0, sceneW, sceneH, 0, 0, dstW, dstH, GL_COLOR_BUFFER_BIT, filter);
++	if(gl3Caps.gles && gl3Caps.glversion >= 30){
++		const GLenum disc[] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_STENCIL_ATTACHMENT };
++		glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 2, disc);
++	}
++	glBindFramebuffer(GL_FRAMEBUFFER, 0);
++	currentFramebuffer = 0;
++	scenePassActive = false;
++
++	if(winW > 0 && winH > 0){
++		glViewport(0, 0, winW, winH);
++		glGlobals.presentWidth = winW;
++		glGlobals.presentHeight = winH;
++		glGlobals.presentOffX = 0;
++		glGlobals.presentOffY = 0;
++	}
++}
++
+ static void
+ setFrameBuffer(Camera *cam)
+ {
+@@ -1216,6 +1444,11 @@ setFrameBuffer(Camera *cam)
+ 	Raster *zbuf = cam->zBuffer->parent;
+ 	assert(fbuf);
+ 
++	if(scenePassActive && fbuf->type == Raster::CAMERA){
++		bindFramebuffer(sceneFbo);
++		return;
++	}
++
+ 	Gl3Raster *natfb = PLUGINOFFSET(Gl3Raster, fbuf, nativeRasterOffset);
+ 	Gl3Raster *natzb = PLUGINOFFSET(Gl3Raster, zbuf, nativeRasterOffset);
+ 	assert(fbuf->type == Raster::CAMERA || fbuf->type == Raster::CAMERATEXTURE);
+@@ -1260,11 +1493,16 @@ getFramebufferRect(Raster *frameBuffer)
+ 	Rect r;
+ 	Raster *fb = frameBuffer->parent;
+ 	if(fb->type == Raster::CAMERA){
++		if(scenePassActive && sceneFbo != 0){
++			r.w = sceneW;
++			r.h = sceneH;
++		}else{
+ #ifdef LIBRW_SDL2
+-		SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
++			SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
+ #else
+-		glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
++			glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
+ #endif
++		}
+ 	}else{
+ 		r.w = fb->width;
+ 		r.h = fb->height;
+@@ -1577,10 +1815,11 @@ startSDL2(void)
+ 	mode = &glGlobals.modes[glGlobals.currentMode];
+ 
+ #ifdef __EMSCRIPTEN__
+-	// (one sample is no multisampling, as a desktop GL context makes it; Emscripten's EGL turns any sample count into a
+-	// WebGL context with antialias — 4x MSAA in Chrome —, so only a count above one asks for it)
+-	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, glGlobals.numSamples > 1 ? 1 : 0);
+-	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, glGlobals.numSamples > 1 ? glGlobals.numSamples : 0);
++	// Keep the WebGL 2 canvas framebuffer single-sample: MSAA (4x/2x/OFF) and internal resolution scaling
++	// run on an explicit 3D Scene FBO (beginScenePass/endScenePass) so quality adapts at runtime without
++	// recreating the GL context, while 2D HUD/menus remain crisp and PostFX copies never hit an MSAA target.
++	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
++	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+ #else
+ 	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, glGlobals.numSamples);
+ #endif
+@@ -1894,9 +2133,13 @@ initOpenGL(void)
+ 
+ 	glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAnisotropy);
+ 
++	sceneMaxSamples = 0;
+ 	if(gl3Caps.glversion >= 30){
++		GLint ms = 0;
++		glGetIntegerv(GL_MAX_SAMPLES, &ms);
++		sceneMaxSamples = ms;
+ 		glGenVertexArrays(1, &vao);
+-		glBindVertexArray(vao);
++		bindVertexArray(vao);
+ 	}
+ 
+ #ifdef RW_GL_USE_UBOS
+@@ -1948,6 +2191,7 @@ initOpenGL(void)
+ static int
+ termOpenGL(void)
+ {
++	destroySceneFbo();
+ 	closeIm3D();
+ 	closeIm2D();
+ 
+diff --git a/src/gl/gl3immed.cpp b/src/gl/gl3immed.cpp
+index 9128087..cbce735 100644
+--- a/src/gl/gl3immed.cpp
++++ b/src/gl/gl3immed.cpp
+@@ -22,6 +22,12 @@ uint32 im2DVbo, im2DIbo;
+ #ifdef RW_GL_USE_VAOS
+ uint32 im2DVao;
+ #endif
++static uint32 im2DRingVbo;
++#ifdef RW_GL_USE_VAOS
++static uint32 im2DRingVao;
++#endif
++static int32 im2DRingCursor;
++#define IM2D_RING_VERTS 16384
+ 
+ Shader *im2dOverrideShader;
+ 
+@@ -87,7 +93,17 @@ openIm2D(void)
+ 
+ #ifdef RW_GL_USE_VAOS
+ 	glGenVertexArrays(1, &im2DVao);
+-	glBindVertexArray(im2DVao);
++	bindVertexArray(im2DVao);
++	setAttribPointers(im2dattribDesc, 3);
++#endif
++
++	glGenBuffers(1, &im2DRingVbo);
++	glBindBuffer(GL_ARRAY_BUFFER, im2DRingVbo);
++	glBufferData(GL_ARRAY_BUFFER, IM2D_RING_VERTS*sizeof(Im2DVertex), nil, GL_STREAM_DRAW);
++	im2DRingCursor = 0;
++#ifdef RW_GL_USE_VAOS
++	glGenVertexArrays(1, &im2DRingVao);
++	bindVertexArray(im2DRingVao);
+ 	setAttribPointers(im2dattribDesc, 3);
+ #endif
+ }
+@@ -97,8 +113,12 @@ closeIm2D(void)
+ {
+ 	glDeleteBuffers(1, &im2DIbo);
+ 	glDeleteBuffers(1, &im2DVbo);
++	glDeleteBuffers(1, &im2DRingVbo);
+ #ifdef RW_GL_USE_VAOS
++	invalidateVertexArray(im2DVao);
+ 	glDeleteVertexArrays(1, &im2DVao);
++	invalidateVertexArray(im2DRingVao);
++	glDeleteVertexArrays(1, &im2DRingVao);
+ #endif
+ 	im2dShader->destroy();
+ 	im2dShader = nil;
+@@ -142,12 +162,25 @@ im2DSetXform(void)
+ void
+ im2DRenderPrimitive(PrimitiveType primType, void *vertices, int32 numVertices)
+ {
++	int32 firstVert = 0;
++	if(numVertices > 0 && numVertices <= IM2D_RING_VERTS){
++		if(im2DRingCursor + numVertices > IM2D_RING_VERTS)
++			im2DRingCursor = 0;
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(im2DVao);
++		bindVertexArray(im2DRingVao);
+ #endif
+-
+-	glBindBuffer(GL_ARRAY_BUFFER, im2DVbo);
+-	uploadStream(GL_ARRAY_BUFFER, STARTVERTICES*sizeof(Im2DVertex), numVertices*sizeof(Im2DVertex), vertices);
++		glBindBuffer(GL_ARRAY_BUFFER, im2DRingVbo);
++		glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)im2DRingCursor*sizeof(Im2DVertex),
++		                numVertices*sizeof(Im2DVertex), vertices);
++		firstVert = im2DRingCursor;
++		im2DRingCursor += numVertices;
++	}else{
++#ifdef RW_GL_USE_VAOS
++		bindVertexArray(im2DVao);
++#endif
++		glBindBuffer(GL_ARRAY_BUFFER, im2DVbo);
++		uploadStream(GL_ARRAY_BUFFER, STARTVERTICES*sizeof(Im2DVertex), numVertices*sizeof(Im2DVertex), vertices);
++	}
+ 
+ 	if(im2dOverrideShader)
+ 		im2dOverrideShader->use();
+@@ -160,7 +193,7 @@ im2DRenderPrimitive(PrimitiveType primType, void *vertices, int32 numVertices)
+ 	im2DSetXform();
+ 
+ 	flushCache();
+-	glDrawArrays(primTypeMap[primType], 0, numVertices);
++	glDrawArrays(primTypeMap[primType], firstVert, numVertices);
+ #ifndef RW_GL_USE_VAOS
+ 	disableAttribPointers(im2dattribDesc, 3);
+ #endif
+@@ -172,7 +205,7 @@ im2DRenderIndexedPrimitive(PrimitiveType primType,
+ 	void *indices, int32 numIndices)
+ {
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(im2DVao);
++	bindVertexArray(im2DVao);
+ #endif
+ 
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, im2DIbo);
+@@ -240,7 +273,7 @@ openIm3D(void)
+ 
+ #ifdef RW_GL_USE_VAOS
+ 	glGenVertexArrays(1, &im3DVao);
+-	glBindVertexArray(im3DVao);
++	bindVertexArray(im3DVao);
+ 	setAttribPointers(im3dattribDesc, 4);
+ #endif
+ }
+@@ -251,6 +284,7 @@ closeIm3D(void)
+ 	glDeleteBuffers(1, &im3DIbo);
+ 	glDeleteBuffers(1, &im3DVbo);
+ #ifdef RW_GL_USE_VAOS
++	invalidateVertexArray(im3DVao);
+ 	glDeleteVertexArrays(1, &im3DVao);
+ #endif
+ 	im3dShader->destroy();
+@@ -285,7 +319,7 @@ im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
+ 	// draw's vertices, laid out as 2D ones - a screen position taken for a world one - and their indices past that buffer's
+ 	// end, whose fetches the GPU answers as it likes - zero, or anything in the buffer -: Vice City's far water, a pink
+ 	// sheet on one GPU and a black or olive band on another, its shadows, wakes and skid marks)
+-	glBindVertexArray(im3DVao);
++	bindVertexArray(im3DVao);
+ #endif
+ 
+ 	glBindBuffer(GL_ARRAY_BUFFER, im3DVbo);
+@@ -300,7 +334,7 @@ void
+ im3DRenderPrimitive(PrimitiveType primType)
+ {
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(im3DVao); // (whatever was drawn since im3DTransform)
++	bindVertexArray(im3DVao); // (whatever was drawn since im3DTransform)
+ #endif
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, im3DIbo);
+ 
+@@ -312,7 +346,7 @@ void
+ im3DRenderIndexedPrimitive(PrimitiveType primType, void *indices, int32 numIndices)
+ {
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(im3DVao); // (whatever was drawn since im3DTransform)
++	bindVertexArray(im3DVao); // (whatever was drawn since im3DTransform)
+ #endif
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, im3DIbo);
+ 	uploadStream(GL_ELEMENT_ARRAY_BUFFER, STARTINDICES*2, numIndices*2, indices);
+diff --git a/src/gl/gl3matfx.cpp b/src/gl/gl3matfx.cpp
+index 06b01c1..3fca660 100644
+--- a/src/gl/gl3matfx.cpp
++++ b/src/gl/gl3matfx.cpp
+@@ -129,8 +129,16 @@ matfxEnvRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits, uin
+ 		convColor(envcol, &MatFX::envMapColor);
+ 	setUniform(u_envColor, envcol);
+ 
+-	rw::SetRenderState(VERTEXALPHA, 1);
+-	rw::SetRenderState(SRCBLEND, BLENDONE);
++	// When the surface is completely opaque (pass1.a == 1) and dest blend is INVSRCALPHA (1 - 1 = 0),
++	// blending is a no-op; skipping VERTEXALPHA avoids discard (keeping Early-Z) and the PS2 GS dual-pass draw.
++	bool opaque = !inst->vertexAlpha && m->color.alpha == 0xFF &&
++		(m->texture == nil || m->texture->raster == nil ||
++		 !GETGL3RASTEREXT(m->texture->raster)->hasAlpha) &&
++		rw::GetRenderState(DESTBLEND) == BLENDINVSRCALPHA;
++
++	rw::SetRenderState(VERTEXALPHA, opaque ? 0 : 1);
++	if(!opaque)
++		rw::SetRenderState(SRCBLEND, BLENDONE);
+ 
+ 	if((vsBits & VSLIGHT_MASK) == 0){
+ 		if(getAlphaTest())
+@@ -144,9 +152,13 @@ matfxEnvRender(InstanceDataHeader *header, InstanceData *inst, int32 vsBits, uin
+ 			envShader_fullLight_noAT->use();
+ 	}
+ 
+-	drawInst(header, inst);
++	if(opaque)
++		drawInst_simple(header, inst);
++	else
++		drawInst(header, inst);
+ 
+-	rw::SetRenderState(SRCBLEND, BLENDSRCALPHA);
++	if(!opaque)
++		rw::SetRenderState(SRCBLEND, BLENDSRCALPHA);
+ }
+ 
+ void
+diff --git a/src/gl/gl3pipe.cpp b/src/gl/gl3pipe.cpp
+index b0776ae..859f4e3 100644
+--- a/src/gl/gl3pipe.cpp
++++ b/src/gl/gl3pipe.cpp
+@@ -31,6 +31,7 @@ freeInstanceData(Geometry *geometry)
+ 	glDeleteBuffers(1, &header->ibo);
+ 	glDeleteBuffers(1, &header->vbo);
+ #ifdef RW_GL_USE_VAOS
++	invalidateVertexArray(header->vao);
+ 	glDeleteVertexArrays(1, &header->vao);
+ #endif
+ 	rwFree(header->indexBuffer);
+@@ -90,7 +91,7 @@ instanceMesh(rw::ObjPipeline *rwpipe, Geometry *geo)
+ 
+ #ifdef RW_GL_USE_VAOS
+ 	glGenVertexArrays(1, &header->vao);
+-	glBindVertexArray(header->vao);
++	bindVertexArray(header->vao);
+ #endif
+ 	glGenBuffers(1, &header->ibo);
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, header->ibo);
+@@ -297,7 +298,7 @@ defaultInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
+ 	}
+ 
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(header->vao);
++	bindVertexArray(header->vao);
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, header->ibo);
+ #endif
+ 	glBindBuffer(GL_ARRAY_BUFFER, header->vbo);
+@@ -305,7 +306,7 @@ defaultInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
+ 	             header->vertexBuffer, GL_STATIC_DRAW);
+ #ifdef RW_GL_USE_VAOS
+ 	setAttribPointers(header->attribDesc, header->numAttribs);
+-	glBindVertexArray(0);
++	bindVertexArray(0);
+ #endif
+ }
+ 
+diff --git a/src/gl/gl3render.cpp b/src/gl/gl3render.cpp
+index a02c5c0..df04508 100644
+--- a/src/gl/gl3render.cpp
++++ b/src/gl/gl3render.cpp
+@@ -94,7 +94,7 @@ void
+ setupVertexInput(InstanceDataHeader *header)
+ {
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(header->vao);
++	bindVertexArray(header->vao);
+ #else
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, header->ibo);
+ 	glBindBuffer(GL_ARRAY_BUFFER, header->vbo);
+diff --git a/src/gl/gl3shader.cpp b/src/gl/gl3shader.cpp
+index f361dc8..9bcf526 100644
+--- a/src/gl/gl3shader.cpp
++++ b/src/gl/gl3shader.cpp
+@@ -64,9 +64,11 @@ registerUniform(const char *name, UniformType type, int32 num)
+ 	u->serialNum = 0;
+ 	if(type == UNIFORM_NA){
+ 		u->num = 0;
++		u->uploadCount = 0;
+ 		u->data = nil;
+ 	}else{
+ 		u->num = num;
++		u->uploadCount = num;
+ 		u->data = &uniformData[dataPtr];
+ 		dataPtr += uniformTypesize[type]*num;
+ 		assert(dataPtr <= nelem(uniformData));
+@@ -109,47 +111,56 @@ findBlock(const char *name)
+ }
+ 
+ void
+-setUniform(int32 id, void *data)
++setUniformCount(int32 id, void *data, int32 count)
+ {
+ 	Uniform *u = &uniformRegistry.uniforms[id];
+ 	assert(u->type != UNIFORM_NA);
+-	if(memcmp(u->data, data, uniformTypesize[u->type]*u->num * sizeof(float)) != 0){
+-		memcpy(u->data, data, uniformTypesize[u->type]*u->num * sizeof(float));
+-		//u->dirty = true;
++	if(count < 1)
++		count = 1;
++	if(count > u->num)
++		count = u->num;
++	size_t size = (size_t)uniformTypesize[u->type]*count * sizeof(float);
++	if(count > u->uploadCount || memcmp(u->data, data, size) != 0){
++		memcpy(u->data, data, size);
++		u->uploadCount = count;
+ 		u->serialNum++;
++	}else{
++		u->uploadCount = count;
+ 	}
+ }
+ 
+ void
+-flushUniforms(void)
++setUniform(int32 id, void *data)
+ {
+-	for(int i = 0; i < uniformRegistry.numUniforms; i++){
+-		// this is bad!
+-		if(i >= currentShader->numUniforms){
+-			printf("trying to set uniform %d %s that doesn't exist!\n", i, uniformRegistry.uniforms[i].name);
+-			continue;
+-		}
+-
+-		int32 loc = currentShader->uniformLocations[i];
+-		if(loc == -1)
+-			continue;
++	Uniform *u = &uniformRegistry.uniforms[id];
++	setUniformCount(id, data, u->num);
++}
+ 
++void
++flushUniforms(void)
++{
++	const int32 n = currentShader->numActiveUniforms;
++	const int32 *active = currentShader->activeUniforms;
++	for(int32 k = 0; k < n; k++){
++		int32 i = active[k];
+ 		Uniform *u = &uniformRegistry.uniforms[i];
+-		if(currentShader->serialNums[i] != u->serialNum)
++		if(currentShader->serialNums[i] != u->serialNum){
++			int32 loc = currentShader->uniformLocations[i];
+ 			switch(u->type){
+ 			case UNIFORM_NA:
+ 				break;
+ 			case UNIFORM_VEC4:
+-				glUniform4fv(loc, u->num, (GLfloat*)u->data);
++				glUniform4fv(loc, u->uploadCount, (GLfloat*)u->data);
+ 				break;
+ 			case UNIFORM_IVEC4:
+-				glUniform4iv(loc, u->num, (GLint*)u->data);
++				glUniform4iv(loc, u->uploadCount, (GLint*)u->data);
+ 				break;
+ 			case UNIFORM_MAT4:
+-				glUniformMatrix4fv(loc, u->num, GL_FALSE, (GLfloat*)u->data);
++				glUniformMatrix4fv(loc, u->uploadCount, GL_FALSE, (GLfloat*)u->data);
+ 				break;
+ 			}
+-		currentShader->serialNums[i] = u->serialNum;
++			currentShader->serialNums[i] = u->serialNum;
++		}
+ 	}
+ }
+ 
+@@ -310,10 +321,20 @@ Shader::create(const char **vsrc, const char **fsrc)
+ 	sh->numUniforms = uniformRegistry.numUniforms;
+ 	sh->uniformLocations = rwNewT(GLint, uniformRegistry.numUniforms, MEMDUR_EVENT | ID_DRIVER);
+ 	sh->serialNums = rwNewT(uint32, uniformRegistry.numUniforms, MEMDUR_EVENT | ID_DRIVER);
++	int32 numActive = 0;
+ 	for(i = 0; i < uniformRegistry.numUniforms; i++){
+ 		sh->uniformLocations[i] = glGetUniformLocation(program,
+ 			uniformRegistry.uniforms[i].name);
+ 		sh->serialNums[i] = ~0;	// let's hope this means dirty
++		if(sh->uniformLocations[i] != -1 && uniformRegistry.uniforms[i].type != UNIFORM_NA)
++			numActive++;
++	}
++	sh->numActiveUniforms = numActive;
++	sh->activeUniforms = numActive > 0 ? rwNewT(int32, numActive, MEMDUR_EVENT | ID_DRIVER) : nil;
++	int32 idx = 0;
++	for(i = 0; i < uniformRegistry.numUniforms; i++){
++		if(sh->uniformLocations[i] != -1 && uniformRegistry.uniforms[i].type != UNIFORM_NA)
++			sh->activeUniforms[idx++] = i;
+ 	}
+ 
+ 	// set samplers
+@@ -348,6 +369,7 @@ Shader::destroy(void)
+ 	glDeleteProgram(this->program);
+ 	rwFree(this->uniformLocations);
+ 	rwFree(this->serialNums);
++	rwFree(this->activeUniforms);
+ 	rwFree(this);
+ }
+ 
+diff --git a/src/gl/gl3skin.cpp b/src/gl/gl3skin.cpp
+index 6b69bbd..6e4b118 100644
+--- a/src/gl/gl3skin.cpp
++++ b/src/gl/gl3skin.cpp
+@@ -190,7 +190,7 @@ skinInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
+ 	}
+ 
+ #ifdef RW_GL_USE_VAOS
+-	glBindVertexArray(header->vao);
++	bindVertexArray(header->vao);
+ 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, header->ibo);
+ #endif
+ 	glBindBuffer(GL_ARRAY_BUFFER, header->vbo);
+@@ -198,7 +198,7 @@ skinInstanceCB(Geometry *geo, InstanceDataHeader *header, bool32 reinstance)
+ 	             header->vertexBuffer, GL_STATIC_DRAW);
+ #ifdef RW_GL_USE_VAOS
+ 	setAttribPointers(header->attribDesc, header->numAttribs);
+-	glBindVertexArray(0);
++	bindVertexArray(0);
+ #endif
+ }
+ 
+@@ -245,7 +245,7 @@ uploadSkinMatrices(Atomic *a)
+ 			m++;
+ 		}
+ 	}
+-	setUniform(u_boneMatrices, skinMatrices);
++	setUniformCount(u_boneMatrices, skinMatrices, skin->numBones);
+ }
+ 
+ void
+diff --git a/src/gl/rwgl3.h b/src/gl/rwgl3.h
+index 3275679..ffbfd1a 100644
+--- a/src/gl/rwgl3.h
++++ b/src/gl/rwgl3.h
+@@ -210,6 +210,12 @@ bool32 getAlphaTest(void);
+ 
+ void bindFramebuffer(uint32 fbo);
+ uint32 bindTexture(uint32 texid);
++void bindVertexArray(uint32 vao);
++void invalidateVertexArray(uint32 vao);
++
++void setSceneQuality(float32 renderScale, int32 msaaSamples, int32 maxAnisotropy);
++void beginScenePass(void);
++void endScenePass(void);
+ 
+ void flushCache(void);
+ 
+diff --git a/src/gl/rwgl3shader.h b/src/gl/rwgl3shader.h
+index 890f12b..2298739 100644
+--- a/src/gl/rwgl3shader.h
++++ b/src/gl/rwgl3shader.h
+@@ -24,6 +24,7 @@ struct Uniform
+ 	//bool dirty;
+ 	uint32 serialNum;
+ 	int32 num;
++	int32 uploadCount;
+ 	void *data;
+ };
+ 
+@@ -42,6 +43,7 @@ int32 registerBlock(const char *name);
+ int32 findBlock(const char *name);
+ 
+ void setUniform(int32 id, void *data);
++void setUniformCount(int32 id, void *data, int32 count);
+ void flushUniforms(void);
+ 
+ extern UniformRegistry uniformRegistry;
+@@ -53,6 +55,8 @@ struct Shader
+ 	GLint *uniformLocations;
+ 	uint32 *serialNums;
+ 	int32 numUniforms;	// just to be sure!
++	int32 *activeUniforms;
++	int32 numActiveUniforms;
+ 
+ 	static Shader *create(const char **vsrc, const char **fsrc);
+ //	static Shader *fromFiles(const char *vs, const char *fs);
+diff --git a/src/world.cpp b/src/world.cpp
+index e80b8e3..aa376c4 100644
+--- a/src/world.cpp
++++ b/src/world.cpp
+@@ -190,7 +190,8 @@ World::enumerateLights(Atomic *atomic, WorldLights *lightData)
+ 		// check if spheres are intersecting
+ 		Sphere *atomsphere = atomic->getWorldBoundingSphere();
+ 		V3d dist = sub(l->getFrame()->getLTM()->pos, atomsphere->center);
+-		if(length(dist) < atomsphere->radius + l->radius)
++		float32 sumR = atomsphere->radius + l->radius;
++		if(dot(dist, dist) < sumR*sumR)
+ 			lightData->locals[lightData->numLocals++] = l;
+ 	}
+ }

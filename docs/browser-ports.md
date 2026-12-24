@@ -1421,6 +1421,17 @@ roads served, the city a little busier near the player) on top of `-plus-r47`'s 
 version's files. Checked as built: `freeislands` 22/25 at 0-1 fps (Brooks Town: 2 cars there, none moving in the
 sampled window; the Everglades and the estate none near — the session's four passes 25/25 each), `freesaves` 17/17.
 
+`revc-web-e312f97-plus-r49` adds `revc-orthros-together.patch` and `librw-lighter-frames.patch` on top of `-plus-r48`'s
+(2026-12-24); no change to the version's files. What it holds: riding with another player, positions in step, the others
+on the maps, how many play, the clothes changed in the game only (docs/mmo.md section 17); the inventory as an overlay
+("The inventory" below); the freezes and crashes of the first evening with three players; lighter frames ("Lighter
+frames" below). Checked as built: without a browser, `world-check.mjs` `seats` (three players), `away`, `sync`,
+`overlay`, `clothes`, `quality` and 20 `soak`s; in a browser (SwiftShader, one player of two photographed: the characters'
+page, three places at noon, at night and in the rain, Tab, the teleport's map, a passenger beside the driver, the car
+driven with Tab held, levels 2 to 6) the same picture as `-plus-r48`'s and no WebGL error; `mmo-check.mjs` `freekeys` and
+`inventory`. Not measured on a graphics chip. The first build's radar was drawn zoomed out while Tab was held (the map
+sets the radar's scale: `FrontendMap` keeps it), seen only on a picture.
+
 `revc-orthros-islands.patch` (2026-12-01, not yet a release: after `-plus-r45`'s patches, checked on a fresh copy) adds
 the islands ("The islands": Extended Features' new lands — their zones, names and population from data, their paths'
 joins to the city, the game's boats' nodes their land covers switched off, the saves holding the game's nodes only, the
@@ -2171,15 +2182,15 @@ the game reads none of them.
 
 `vice-city-orthros` ("Grand Theft Auto: Vice City — Orthros Edition", `1.1 · Orthros`, over the Windows card's files
 as reVC's; `"modified": true`: the "Modified" tag on its card and among the library's filters)
-runs the release `revc-web-e312f97-plus-r48` (since 2026-11-30; first `-plus-r1`): the same fork commit as reVC's, built with
+runs the release `revc-web-e312f97-plus-r49` (since 2026-12-24; first `-plus-r1`): the same fork commit as reVC's, built with
 `-DREVC_ORTHROS_EXTRAS=ON` (lock.json: a build's own `cmake`). That option compiles `src/extras/orthros_extras.cpp` in
 and its hooks (all under `ORTHROS_EXTRAS`: the reVC card's build has none of them). Everything is in the game itself:
 the page starts it as any re3 version (no `modes`).
 
 - **Orthros' keys** (`revc-orthros-keys.patch`, 2026-11-30, the owner: "au lieu de cheat codes… sur les touches 1, 2
   et 3 directement", "comme les jeux qui lancent des sorts avec ces touches"): **0** the help, **1** the garage, **2**
-  the dressing, **3** the arsenal, **9** the teleport, **Tab** the inventory, while playing (the story, the free mode,
-  the shared world: everyone's there, none pausing it). A key opens its window and closes it again; another of them
+  the dressing, **3** the arsenal, **9** the teleport, **Tab** the inventory (as long as it is held, since 2026-12-24), while playing (the
+  story, the free mode, the shared world: everyone's there, none pausing it). A key opens its window and closes it again; another of them
   closes the window open and opens its own. They are read by their place on the keyboard, whatever its layout — the
   row of digits above the letters, where an AZERTY's 1 types "&": the browser's `KeyboardEvent.code` (Digit1…), SDL's
   scancode, taken in `sdl2.cpp` before the game's keymap (which reads the character: `SDLK_1` never comes from an
@@ -2229,7 +2240,7 @@ the page starts it as any re3 version (no `modes`).
   `freekeys` (a US keyboard's names).
 - **The help** (0; the `HELP` code until 2026-11-30), titled "HELP" / "AIDE": the game pauses under a list of Orthros'
   keys first ("Orthros' keys" / "Touches d'Orthros": 0 Help, 1 Garage, 2 Dressing, 3 Arsenal, 9 Teleport, Tab
-  Inventory and map — a key's line clicked opens its window), then 62 codes — the game's 61, the original's and reVC's own
+  Inventory and map, held — a key's line clicked opens its window, Tab's aside), then 62 codes — the game's 61, the original's and reVC's own
   (`KANGAROO`, `CARSAREHELI`, `SPIDERCAR`; not its debugging ones), and Orthros' `GODMODE` (below) — by
   kind (weapons and health, police, vehicles, traffic and driving, weather and time, pedestrians, Tommy, other),
   sorted, each with what it does, in English or French as the game (the French accents at the codes the game's French
@@ -2506,56 +2517,35 @@ the page starts it as any re3 version (no `modes`).
   `--scenario freedressing` (alone: paused in the free mode, a pedestrian worn, saved, reloaded, still worn: 240 s, most
   of it the free mode's start). Test commands `dressingmenu`, `dressingpick <model>`, `dressingwear <model>`, alone
   `dressingsave <slot>` (the game saved as the pause menu's "Save Game" does); state key `dressing`.
-- **The inventory**, the **Tab** key while playing (I until 2026-11-30; `src/extras/orthros_inventory.cpp`,
-  `revc-orthros-inventory.patch` after the cards' and DRESSING's patches, 2026-11-29; its map since
-  `revc-orthros-keys.patch`), in the story, the free mode and the shared world: over the game paused as the help's list is (the same list
-  machinery, a `List` that draws itself; in the shared world the game goes on and the player's controls are off while
-  it is open), titled "INVENTORY" / "INVENTAIRE":
-  - at the left the player as he is — the skin he wears (the model in his slot: an outfit, a cheat's character, a
-    shared world's skin), seen from the front in its idle stance, drawn by the skins' module as DRESSING's cards are
-    (`mmo_skins.cpp`: the model and `anim/ped.ifp` read from the game's files, `Skins_ModelState` / `Skins_DrawModel` /
-    `Skins_FreeModels`, over the game's world on a cleared depth buffer) —, its name from the skins' list (Tommy's
-    outfits by the game's own texts, English or French), his health and armour;
-  - at the right a card for each weapon he carries, in the game's order (its weapon slots, the fists first), two
-    columns: the HUD's icon of the weapon (the texture named after its model in its own dictionary, the HUD's fist),
-    its name and kind (`src/extras/orthros_weapons.cpp`, the module of a weapon's name, kind, figures and icon, the
-    arsenal's too — since `revc-orthros-arsenal.patch` the game's own names, ".357", "Uz-1", "Kruger"…, and the
-    arsenal's figures), its ammo and clip (a melee weapon's none; "Empty" for a gun without rounds; the clip of a gun
-    that holds more than one round), its damage, range and rate of fire as bars (the cards' module's, `Cards::DrawBar`)
-    against the best of the game's weapons, read from the game's own data (`data/weapon.dat` as `CWeaponInfo` holds it,
-    the ARSENAL bullet: a shot's damage, a shotgun's pellets counted; the rate a shot each loop of the firing animation
-    or each firing delay when longer, a reload after each clip; the game's data has no accuracy figure for its guns),
-    the one in hand marked "IN HAND";
-  - the card under the mouse (or chosen with the arrows) is lit with the menus' green; a click on it (or Enter) takes
-    its weapon in hand, as the game's own switch does (an attack or aim given up first); its "Drop" / "Jeter" button
-    (or J, or Delete) drops it: out of the inventory — the weapon in hand first changed for the next one with ammo
-    below it (the game's rule when one runs out), else above it, else the fists —, on the ground 1.8 m in front of him
-    (out of reach: the game's pickups are taken within 1.34 m; a wall there: around him as a dead ped's weapons land,
-    `CPed::CreateDeadPedPickupCoors`) as a dead ped's weapons are: a `PICKUP_ONCE_TIMEOUT` pickup of the weapon's model
-    with all its rounds, there 20 s of play, taken again by walking onto it. The fists are not dropped, nor anything in
-    a vehicle (a dead ped's weapons stay in its vehicle too: a line under the cards says so), and an empty gun leaves no
-    pickup (a dead ped's leaves none). Tab, Esc or Backspace close it.
-  - at the right the map of Vice City (`revc-orthros-keys.patch`): the pause menu's whole, in a square as high as the
-    player's picture at most, the player's arrow on it — the teleport's map module (`orthros_map.cpp`,
-    `Map::DrawWhole`: the menu's tiles by `DrawMapTiles`, the menu's "You are here" arrow, its blinking and shadow,
-    sized to the square, without its words) — and under it the name of the place he is in, the game's own (the zone the
-    HUD names) and the game's "You are here" ("Vous êtes ici"). No markers: the teleport's places are the 9 key's.
-    The three panels — the player, the weapons, the map — side by side, centred, the map as wide as the screen leaves
-    it; on a screen too narrow for a map of 180 units (4:3), all of them scaled down together, their fonts too.
-  - Tab (the key's rules: "Orthros' keys" above) is refused while the game holds the player (a cutscene, a fade). The
-    letters typed while the inventory is open stay the cheats' reader's; the inventory closes once a code is taken.
-  - In the shared world it is everyone's: the weapon dropped leaves the character (its account's state saved within a
-    second, as for any change of weapons) and its pickup is the shared world's, as a dead ped's (`OrthrosMmo::
-    PickupCreated`: told to the players within 300 m, up to 9,999 rounds; the first one on it takes it, claimed from
-    its maker). Test commands `inventory` (any player's) and `invgoto` (the player on the last weapon dropped, an
-    administrator's); debug key `inventory` (its cards' and Drop buttons' places, the last drop and its pickup:
-    `live` / `gone`). Checked 2026-11-29 with `tools/re3/mmo-check.mjs`: `--scenario inventory` (two players, `--admins`:
-    A's M4's Drop clicked, the world not paused, the M4 and its rounds 1.8 m in front of A, seen by B, B on it takes
-    them, A's pickup gone; 10/10 in 45-62 s, the inventory's own steps ~20 s after the joins) and `--scenario
-    freeinventory` (alone, the free mode: `THUGSTOOLS`, Tab over the paused game, the skin ready, the pistol's card under
-    the mouse and Enter, J, another weapon in hand, closed, the player on the pickup takes the pistol and its rounds
-    again; 7/7 in 58-85 s, its own steps ~20 s after the free mode's start and fade); photographs in
-    `data/proof/vice-city-inventory-2026-11-29/`; the map: `data/proof/vice-city-keys-2026-11-30/`.
+- **The inventory**, shown while the **Tab** key is held (`src/extras/orthros_inventory.cpp`; a window of cards over the
+  paused game until 2026-12-24, `revc-orthros-inventory.patch`; an overlay since `revc-orthros-together.patch`, the
+  owner: "un overlay mais pas empêcher de bouger… rouler avec la carte ouverte tant qu'on maintient tab"), in the story,
+  the free mode and the shared world alike: the game is never paused nor the player held — he walks, drives, looks around
+  and shoots with it shown —, no click nor turn of the mouse is its own, and it is gone when Tab is let go (or the
+  window loses the keyboard: Alt+Tab). The middle of the screen is left to the game:
+  - at the left, over the radar, a row for each weapon he carries, in the game's order (its weapon slots, the fists
+    first): the HUD's icon (the texture named after its model in its own dictionary, the HUD's fist), its name, its
+    rounds ("Empty" without any; a melee weapon's none). The one in hand — changed with the wheel, as ever — is lit with
+    the menus' green and larger: its kind, its clip, its damage, range and rate of fire as bars (`Cards::DrawBar`,
+    `orthros_weapons.cpp`: the game's own data, `data/weapon.dat` as `CWeaponInfo` holds it) against the best of the
+    game's weapons;
+  - **J** (or Delete) drops the weapon in hand — the only key it takes —: out of the weapons carried, the next one with
+    ammo below it in its place (the game's rule when one runs out), else above it, else the fists, on the ground 1.8 m
+    in front of him (out of reach: the game's pickups are taken within 1.34 m; a wall there: around him as a dead ped's
+    weapons land, `CPed::CreateDeadPedPickupCoors`): a `PICKUP_ONCE_TIMEOUT` pickup of the weapon's model with all its
+    rounds, there 20 s of play, taken again by walking onto it. The fists are not dropped, nor anything in a vehicle,
+    and an empty gun leaves no pickup;
+  - at the right, under the HUD's figures, the map of Vice City seen through a little (`orthros_map.cpp`,
+    `Map::DrawWhole`: the pause menu's tiles, kept once read), the player's arrow on it — the menu's "You are here", its
+    blinking —, the other players of a shared world (docs/mmo.md section 17), and under it the name of the place he is in,
+    the game's own, and how many play;
+  - in the shared world the weapon dropped leaves the character (its account's state saved within a second) and its
+    pickup is the shared world's, as a dead ped's (`OrthrosMmo::PickupCreated`: told to the players within 300 m, up to
+    9,999 rounds; the first one on it takes it, claimed from its maker). Test commands `inventory` (shown or not) and
+    `invgoto` (the player on the last weapon dropped, an administrator's); debug key `inventory` (`open`, `weapons`: [slot,
+    type, rounds, left, top, right, bottom], `map`, the last drop and its pickup: `live` / `gone`). Checked by
+    `world-check.mjs --scenario overlay` (no browser: Tab held, the player walks on, the others on the map) and
+    `mmo-check --scenario inventory,freeinventory,freekeys`.
 - **ARSENAL** (`src/extras/orthros_arsenal.cpp`, `revc-orthros-arsenal.patch`), the 3 key (or its line in the help's
   list clicked; the `ARSENAL` code until 2026-11-30): every weapon one holds —
   33 of the game's: the fists, the rocket launcher's rocket, the remote grenades' detonator (given with them, the first
@@ -3386,6 +3376,50 @@ on. A player on an integrated GPU turns it off in the Graphics menu ("Anti-alias
 believing it on; `MMO_MSAA=1` keeps it): with the default's 4x every SwiftShader page of `tools/re3/mmo-check.mjs` and
 `tools/re3/check.mjs` would draw 4 to 5 times slower (r1 against r2, above), on a server where a page already draws a
 frame every one to ten seconds.
+
+### Lighter frames (Orthros Edition)
+
+Since `-plus-r49` (2026-12-24): the owner's "chrome ne répond plus" players include a laptop with 4 cores, 4 GB and an
+Intel UHD Graphics, at 20-30 fps where the game loads the engine's thread and the chip alike. Two other agents (Charon's
+Helium for the drawing, Neon for the processor) proposed the changes, reviewed and corrected here.
+
+Same picture, less work (`revc-orthros-together.patch`, `librw-lighter-frames.patch`):
+- what is transparent is gathered then sorted once a frame, instead of put in its place in a linked list one by one (two
+  things at the same distance keep the order they came in); coronas found by a hash table, only those in sight looked at,
+  drawn together instead of one call each; the distant lights' models indexed instead of looked for among all of them;
+- the world's moving things walked once; the traffic's choice of models without a division per car; the timer, the
+  angles and the animations' loops bounded;
+- librw: a shader's own uniforms uploaded instead of every one registered, the vertex layouts kept, the 2D's vertices
+  written one after the other in a buffer, an opaque car's reflections drawn without the second pass for transparent ones;
+- the colour filter drawn over the screen by blending, no copy of the screen first (the sniper's sight, the blur and the
+  strong settings keep the copy);
+- long loads give the browser its turn every 50 ms, by a message (a hidden tab's timers run once a second); a file the
+  network refuses is asked for again until it comes, the page alive meanwhile;
+- a machine of 4 GB or less: a smaller block cache and no reading ahead of the sound bank (`src/ports/port-files.js`,
+  `sampman_oal.cpp`): a sound may be silent the first time it is played there.
+
+Measured without a browser (`world-check.mjs --scenario cost`: the engine's instructions a frame at four places of the
+shared world, r48's drawing against this one's): 9 to 33 % less, 17 % on average. WebAssembly SIMD (`-msimd128`): nothing
+gained, not kept.
+
+**The scene in a picture of its own** (`gl3device.cpp` `beginScenePass`, `setSceneQuality`; the engine's
+`AdaptiveBeginScenePass`): the antialiasing is no longer the page's canvas' but a multisampled renderbuffer's, resolved
+into the canvas before the HUD is drawn, so that it can be changed while playing and the scene drawn smaller. A resolve
+needs both in the same colour format, and what a browser gives an opaque canvas is not told by its alpha bits everywhere:
+one pixel is resolved once to know (`findSceneFormat`); neither format taken, the scene is drawn straight into the canvas.
+What is drawn outside the scene (the HUD, the menus, the models turning in the garage's and the dressing's cards) has no
+antialiasing any more.
+
+**The quality follows the machine** (`orthros_render.cpp`, `AdaptiveFrameBegin`): seven levels, 0 the player's own settings,
+then without the second pass of the PS2's transparency and 4x anisotropy; 2x antialiasing, draw distance 2.4; none, 2.0,
+shorter shadows; the scene at 85 %, 75 %, 67 % of the size with the distance at 1.8, 1.5, 1.2. Down when the frame time
+stays over 25 ms for 1.5 s, up when it is good again for 5 s (under 19 ms, or as good as the player's own settings were). A drop is judged by what it gained: a screen or a browser held
+at 30 frames a second, or a processor late with its own work, would lose its picture for nothing — three drops that do not
+gain a tenth of the frame time are undone, and nothing is tried again for a minute, then two, four... A level raised that
+does not hold waits three times as long before the next try. `world-check.mjs --scenario quality` plays the three cases. The player's settings are never written; a picture taken in the
+photo mode is at level 0. Test commands `render adaptive 0|1`, `render quality <0-6|-1>`, `render scale <0.5-1>`, `render
+msaa <samples>`; debug state `render.adaptive`. A comparison of pictures needs `render quality 0`: under SwiftShader the
+level goes down by itself.
 
 ### Mods of Orthros' Edition
 

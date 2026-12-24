@@ -562,6 +562,7 @@ async function start(mode = null) {
   step('game', 'active', '', 0.3); status(S.starting);
   gameData.start(); // (the reads are learned from the engine's start; the learned order loads in the data worker)
   session.state = 'running'; report('start', { engine: r.engine, mode, signedIn: !!shell.account });
+  telemetry.watch(() => ({ state: session.state, frames: perf.started, world: session.world?.joined ?? false, log: logs.at(-1)?.slice(-160) }));
   setTimeout(() => report('audio', audioState()), 60000); // (a minute in: is the game heard?)
   // (the account's copy: a minute after a change at most — CloudSave sends only what changed)
   cloudTimer = setInterval(() => { if (cloud && session.state === 'running') cloud.push(); }, 60000);
