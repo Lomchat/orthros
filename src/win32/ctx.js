@@ -6,8 +6,6 @@ export class Ctx {
   constructor(vm) {
     this.vm = vm;
     this.mem = vm.mem;
-    this.u32 = vm.mem.u32;
-    this.i32 = vm.mem.i32;
     this.proc = vm.proc;
     /** @type {import('./process.js').Thread} */
     this.thread = null;
@@ -27,9 +25,9 @@ export class Ctx {
   }
 
   /** i-th 32-bit stack argument. */
-  arg(i) { const a = (this.sp + 4 + 4 * i) >>> 0; return (a & 3) === 0 && a < 0x7ffffffc ? this.u32[a >>> 2] : this.mem.read32(a); }
+  arg(i) { return this.mem.read32(this.sp + 4 + 4 * i); }
   /** i-th argument as signed int32 */
-  sarg(i) { const a = (this.sp + 4 + 4 * i) >>> 0; return (a & 3) === 0 && a < 0x7ffffffc ? this.i32[a >>> 2] : this.mem.readS32(a); }
+  sarg(i) { return this.mem.readS32(this.sp + 4 + 4 * i); }
   /** i-th argument as a 64-bit value (two slots) */
   arg64(i) { return this.mem.read64(this.sp + 4 + 4 * i); }
   /** i-th argument as f64 (two slots) / f32 (one slot) */

@@ -2119,6 +2119,10 @@ player translates once again after the update; no server, manifest or data chang
     spilling/reloading guest registers or returning to `run()`. `fastD3dx` is split out of `fastApi` (removing 48 `f64`
     locals from `fastApi`), and `SetRenderState` / `SetTextureStageState` / `SetSamplerState` take a zero-loop inline
     fast path in `emitDeferBody`.
+- **FP library kernels (`floor`, `ceil`, `fabs` in `JIT_DEFAULTS.libKernels`)**: `fabs` (~280 B) runs inline directly
+  into cached x87 locals (`L_ST0 + (stShift - 1) & 7`, `L_FTW`, `L_SW`, static `stShift`/`tagSet` update, `f64.abs`),
+  while `floor` and `ceil` run via their out-of-line kernel functions (inlining `round`'s ~1.06 KB x87+SSE2 body
+  bloated L2 I-cache fills and V8 compile time on RotWK). BFME1 `[gfxhash]` bit-identical across 1.58 B D3D words.
 
 ## Measured, not kept
 

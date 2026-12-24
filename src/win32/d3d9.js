@@ -2,10 +2,19 @@
 // memory, device state model) — DX9 vtables, vertex declarations, sampler states, shader objects
 // (vs/ps 1.x–2.x), state blocks, swap chain, queries. Rendering goes through the pluggable
 // backend (`vm.host.gfx`, see gfx/d3d8-webgl.js).
-import { snapKnown, snapClass, cacheKey } from '../core/snapshot.js';
+import { snapKnown, snapClass } from '../core/snapshot.js';
 import { readGuid, writeGuid, S_OK, S_FALSE, E_NOINTERFACE, E_POINTER, E_NOTIMPL, E_OUTOFMEMORY } from './com.js';
 import { d3dCore, FMT, FLOAT_FORMATS, floatFormat, D3D_OK, D3DERR_INVALIDCALL, D3DERR_NOTAVAILABLE, D3DERR_NOTFOUND, D3DERR_MOREDATA, surfacePitch, surfaceBytes, noteState, noteStateId, SAMP_NOTE_GROUPS, tracingResources, readShaderTokens, writeFloatTexels } from './d3d8.js';
-const VS_CONST_U32 = cacheKey('d3d9.vsConstU32'), PS_CONST_U32 = cacheKey('d3d9.psConstU32');
+// Off-object Uint32Array views over device vsConst/psConst (avoids adding Symbol properties to Device9)
+const CONST_U32 = new WeakMap(); // snapshot: cache (Uint32Array view over Float32Array)
+let lastConstF = null, lastConstU = null; // snapshot: cache (1-entry cache for CONST_U32)
+function constU32(f) {
+  if (f === lastConstF) return lastConstU;
+  let u = CONST_U32.get(f);
+  if (!u) CONST_U32.set(f, (u = new Uint32Array(f.buffer, f.byteOffset, f.length)));
+  lastConstF = f; lastConstU = u;
+  return u;
+}
 import { declLayout9, FREQ_INDEXED, FREQ_INSTANCE } from '../gfx/d3d9-shaders.js';
 import { StateTable } from './state-table.js';
 import { acct, C as ACCT } from '../core/frame-acct.js';
@@ -304,9 +313,7 @@ export function registerDirect3D9(api, vm) {
       const o = reg * 4, cnt = n * 4;
       let changed = false;
       if ((p & 3) === 0 && (p >>> 0) + cnt * 4 <= mem.u8.length) {
-        let cu = this[VS_CONST_U32];
-        if (!cu || cu.buffer !== this.vsConst.buffer) cu = this[VS_CONST_U32] = new Uint32Array(this.vsConst.buffer, this.vsConst.byteOffset, this.vsConst.length);
-        const u32 = mem.u32, q = p >>> 2;
+        const cu = constU32(this.vsConst), u32 = mem.u32, q = p >>> 2;
         for (let i = 0; i < cnt; i++) { const w = u32[q + i]; if (cu[o + i] !== w) { cu[o + i] = w; changed = true; } }
       } else {
         for (let i = 0; i < cnt; i++) { const v = mem.readF32(p + 4 * i); if (this.vsConst[o + i] !== v || v !== v) { this.vsConst[o + i] = v; changed = true; } }
@@ -357,9 +364,7 @@ export function registerDirect3D9(api, vm) {
       const o = reg * 4, cnt = n * 4;
       let changed = false;
       if ((p & 3) === 0 && (p >>> 0) + cnt * 4 <= mem.u8.length) {
-        let cu = this[PS_CONST_U32];
-        if (!cu || cu.buffer !== this.psConst.buffer) cu = this[PS_CONST_U32] = new Uint32Array(this.psConst.buffer, this.psConst.byteOffset, this.psConst.length);
-        const u32 = mem.u32, q = p >>> 2;
+        const cu = constU32(this.psConst), u32 = mem.u32, q = p >>> 2;
         for (let i = 0; i < cnt; i++) { const w = u32[q + i]; if (cu[o + i] !== w) { cu[o + i] = w; changed = true; } }
       } else {
         for (let i = 0; i < cnt; i++) { const v = mem.readF32(p + 4 * i); if (this.psConst[o + i] !== v || v !== v) { this.psConst[o + i] = v; changed = true; } }

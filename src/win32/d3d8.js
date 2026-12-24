@@ -4,7 +4,7 @@
 // index buffers) stored in guest memory with Lock/Unlock, and a pluggable backend
 // (`vm.host.gfx`) that receives state changes and draw calls. Without a backend (headless Node)
 // everything is tracked and counted so traces and tests can observe the game's rendering.
-import { snapKnown, snapClass, cacheKey } from '../core/snapshot.js';
+import { snapKnown, snapClass } from '../core/snapshot.js';
 import { readGuid, writeGuid, S_OK, S_FALSE, E_NOINTERFACE, E_POINTER, E_INVALIDARG, E_OUTOFMEMORY } from './com.js';
 import { Surface as GdiSurface } from '../gfx/gdi/surface.js';
 import { makeDC } from './gdi32.js';
@@ -104,7 +104,18 @@ export const texChannels = (fmt) => FLOAT_FORMATS.get(fmt)?.ch ?? 4;
  * fewer than 4 (texChannels: the program reads such a texture through a swizzle)
  */
 export const texKindOf = (t) => { if (!t) return 0; const ch = texChannels(t.fmt); return (t.faces ? 2 : t.depth ? 3 : 1) | (ch < 4 ? ch << 2 : 0); };
-const NOTE_CACHE = cacheKey('d3d.noteCache'), XFORM_CACHE = cacheKey('d3d.xformCache');
+// Off-object caches (adding Symbol properties to Device transitions it out of V8's fast-properties map, hurting all LoadICs)
+const NOTE_CACHES = new WeakMap(); // snapshot: cache (per-device dedup for noteState diagnostics)
+let lastNoteDev = null, lastNoteCache = null; // snapshot: cache (1-entry cache for NOTE_CACHES)
+const XFORM_CACHES = new WeakMap(); // snapshot: cache (rebuilt on demand from dev.transforms)
+let lastXformDev = null, lastXformCache = null; // snapshot: cache (1-entry cache for XFORM_CACHES)
+function xformCacheOf(dev) {
+  if (dev === lastXformDev) return lastXformCache;
+  let c = XFORM_CACHES.get(dev);
+  if (!c) XFORM_CACHES.set(dev, (c = new Array(14).fill(null)));
+  lastXformDev = dev; lastXformCache = c;
+  return c;
+}
 const PROGRAM_RS_LUT = new Uint8Array(256);
 for (const s of PROGRAM_RS) if (s >= 0 && s < 256) PROGRAM_RS_LUT[s] = 1;
 const PROGRAM_TSS_LUT = new Uint8Array(64);
@@ -115,7 +126,13 @@ export const TSS_NOTE_GROUPS = Array.from({ length: 8 }, (_, i) => 'tss' + i), S
 export function noteStateId(dev, gid, s, v) {
   const uv = v >>> 0;
   if ((s >>> 0) < 256 && gid < 30) {
-    const c = dev[NOTE_CACHE] ??= { mask: new Uint32Array(30 * 256), last: new Uint32Array(30 * 256), hasLast: new Uint8Array(30 * 256) };
+    let c;
+    if (dev === lastNoteDev) c = lastNoteCache;
+    else {
+      c = NOTE_CACHES.get(dev);
+      if (!c) NOTE_CACHES.set(dev, (c = { mask: new Uint32Array(30 * 256), last: new Uint32Array(30 * 256), hasLast: new Uint8Array(30 * 256) }));
+      lastNoteDev = dev; lastNoteCache = c;
+    }
     const idx = (gid << 8) | s;
     if (uv < 32) {
       const bit = 1 << uv;
@@ -714,7 +731,7 @@ export function d3dCore(vm) {
       this.tss = Array.from({ length: MAX_STAGES }, (_, i) => new StateTable(40, Object.entries(TSS_DEFAULTS(i)).map(([k, v]) => [+k, v])));
       this.textures = new Array(MAX_STAGES).fill(0);
       this.transforms = new Map(); // state -> Float32Array(16)
-      this[XFORM_CACHE] = null;
+      if (XFORM_CACHES.has(this)) { XFORM_CACHES.delete(this); if (lastXformDev === this) { lastXformDev = null; lastXformCache = null; } }
       this.lights = new Map(); this.lightEnabled = new Set();
       this.material = new Float32Array(17); this.clipPlanes = new Map();
       this.streams = Array.from({ length: MAX_STREAMS }, () => ({ vb: 0, stride: 0 }));
@@ -791,15 +808,17 @@ export function d3dCore(vm) {
     shadowTransform(st) {
       const slot = xformSlot(st);
       const m = this.transforms.get(st);
-      if (slot >= 0 && this[XFORM_CACHE]) {
-        const e = this[XFORM_CACHE][slot];
-        if (e && e.m !== m) this[XFORM_CACHE][slot] = null;
+      if (slot >= 0) {
+        const xc = this === lastXformDev ? lastXformCache : XFORM_CACHES.get(this);
+        if (xc) { const e = xc[slot]; if (e && e.m !== m) xc[slot] = null; }
       }
       if (!this.shadow || slot < 0) return;
       const u32 = mem.u32, base = (this.shadow + 16 + 8 * (SHADOW_XFORM + XFORM_WORDS * slot)) >>> 2;
       if (!m) { for (let i = 0; i < XFORM_WORDS; i++) u32[base + 2 * i] = 0; return; }
-      let mw = this.transformU32?.get(st);
-      if (!mw || mw.buffer !== m.buffer) { mw = new Uint32Array(m.buffer, m.byteOffset, XFORM_WORDS); (this.transformU32 ??= new Map()).set(st, mw); }
+      const xc = xformCacheOf(this);
+      let ce = xc[slot];
+      if (!ce || ce.m !== m) xc[slot] = ce = { m, mw: new Uint32Array(m.buffer, m.byteOffset, XFORM_WORDS) };
+      const mw = ce.mw;
       for (let i = 0; i < XFORM_WORDS; i++) {
         const v = mw[i];
         if (((v & 0x7fffffff) >>> 0) <= 0x7f800000) { u32[base + 2 * i] = 1; u32[base + 2 * i + 1] = v; } else u32[base + 2 * i] = 0;
@@ -940,15 +959,13 @@ export function d3dCore(vm) {
       if (!p) return D3DERR_INVALIDCALL;
       if (this.recording) { const m = new Float32Array(16); for (let i = 0; i < 16; i++) m[i] = mem.readF32(p + 4 * i); SB.rec.transform(this.recording, st, m); return D3D_OK; }
       const slot = xformSlot(st);
-      const xc = slot >= 0 ? (this[XFORM_CACHE] ??= new Array(14).fill(null)) : null;
+      const xc = slot >= 0 ? xformCacheOf(this) : null;
       let ce = xc ? xc[slot] : null;
       let cur, mw;
       if (ce) { cur = ce.m; mw = ce.mw; }
       else {
         cur = this.transforms.get(st);
-        mw = cur ? this.transformU32?.get(st) : undefined;
-        if (cur && (!mw || mw.buffer !== cur.buffer)) { mw = new Uint32Array(cur.buffer, cur.byteOffset, 16); (this.transformU32 ??= new Map()).set(st, mw); }
-        if (cur && xc) xc[slot] = { m: cur, mw };
+        if (cur) { mw = new Uint32Array(cur.buffer, cur.byteOffset, 16); if (xc) xc[slot] = { m: cur, mw }; }
       }
       const aligned = (p & 3) === 0 && (p >>> 0) + 64 <= mem.u8.length, u32 = mem.u32, q = p >>> 2;
       let diffAt = 0;
@@ -968,7 +985,7 @@ export function d3dCore(vm) {
       let m = cur;
       if (!m) {
         m = new Float32Array(16); mw = new Uint32Array(m.buffer, m.byteOffset, 16);
-        this.transforms.set(st, m); (this.transformU32 ??= new Map()).set(st, mw);
+        this.transforms.set(st, m);
         if (xc) xc[slot] = { m, mw };
         diffAt = 0;
       }

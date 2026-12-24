@@ -248,18 +248,20 @@ export function defineEffects(X, vm, h) {
 
     // ---- values
     rearmShadow() { if (this.fxShadow && !this.recording && this.comObject) mem.write32(this.fxShadow, this.comObject.ptr); }
-    syncValShadow(n) {
+    syncValShadow(n, off = 0, len = -1) {
       if (!this.valShadow || n.words === null || n.shadowOff < 0) return;
       const w = n.words, base = (this.valShadow + n.shadowOff) >>> 2, u32m = mem.u32;
-      for (let i = 0; i < w.length; i++) u32m[base + i] = w[i];
+      const end = len < 0 ? w.length : Math.min(w.length, off + len);
+      if (end - off > 16) u32m.set(off === 0 && end === w.length ? w : w.subarray(off, end), base + off);
+      else for (let i = off; i < end; i++) u32m[base + i] = w[i];
     }
-    touched(n) { if (this.recording) this.recording.add(n); if (n.words !== null) this.syncValShadow(n); for (let p = n; p !== null; p = p.parent) p.version++; }
+    touched(n, off = 0, len = -1) { if (this.recording) this.recording.add(n); if (n.words !== null) this.syncValShadow(n, off, len); for (let p = n; p !== null; p = p.parent) p.version++; }
     /**
      * A numeric parameter written (`ch`: a word changed): its version moves only on a real change — games set most
      * parameters again with the values they hold (three writes in four in BFME2 play), and an unmoved version spares
      * the shader bindings and the preshaders reading it (dbg:ORTHROS_API_OPT_OFF=1: moved at every write, as before).
      */
-    wrote(n, ch) { this.rearmShadow(); if (ch || apiOpt.fxRef) this.touched(n); else if (this.recording) this.recording.add(n); }
+    wrote(n, ch, off = 0, len = -1) { this.rearmShadow(); if (ch || apiOpt.fxRef) this.touched(n, off, len); else if (this.recording) this.recording.add(n); }
     /** set `count` scalars of a numeric parameter from numbers */
     setNums(n, nums) { if (!n?.words) return D3DERR_INVALIDCALL; const t = this.leafType(n), cnt = Math.min(nums.length, n.words.length); let ch = false; for (let i = 0; i < cnt; i++) { const w = numToWord(t, nums[i]); if (n.words[i] !== w) { n.words[i] = w; ch = true; } } this.wrote(n, ch); return D3D_OK; }
     /** setNums of one number (SetBool / SetInt / SetFloat: no array per call) */
@@ -365,9 +367,10 @@ export function defineEffects(X, vm, h) {
     SetArrayRange() { return D3D_OK; }
     SetRawValue(c) {
       const n = this.param(c.arg(1)), src = c.arg(2), off = c.arg(3), bytes = c.arg(4); if (!n?.words || !src) return D3DERR_INVALIDCALL;
+      const offW = off >>> 2, cnt = Math.min(bytes >>> 2, Math.max(0, n.words.length - offW));
       let ch = false;
-      for (let i = 0; i < bytes >>> 2 && (off >>> 2) + i < n.words.length; i++) { const x = mem.read32(src + 4 * i), k = (off >>> 2) + i; if (n.words[k] !== x) { n.words[k] = x; ch = true; } }
-      this.wrote(n, ch);
+      for (let i = 0; i < cnt; i++) { const x = mem.read32(src + 4 * i), k = offW + i; if (n.words[k] !== x) { n.words[k] = x; ch = true; } }
+      this.wrote(n, ch, offW, cnt);
     }
 
     // ---- techniques and passes
