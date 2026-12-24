@@ -42,7 +42,7 @@ test('a world\'s server: loopback only, its owner\'s name only, the game\'s sing
   assert.equal(admission({ running: 4, maxRunning: 4, availableMB: 64000, heapMB: 1280 }), 'full');
   assert.equal(admission({ running: 1, maxRunning: 4, availableMB: 17000, heapMB: 1280 }), 'memory');
   assert.equal(admission({ running: 1, maxRunning: 4, availableMB: 30000, heapMB: 1280 }), null);
-  assert.equal(runningFit({ maxRunning: 4, heapMB: 1280, limitMB: 8192 }), 4); assert.equal(runningFit({ maxRunning: 4, heapMB: 1280, limitMB: 7168 }), 3);
+  assert.equal(runningFit({ maxRunning: 6, heapMB: 1280, limitMB: 13312 }), 6); assert.equal(runningFit({ maxRunning: 6, heapMB: 1280, limitMB: 12288 }), 5);
   assert.equal(runningFit({ maxRunning: 4, heapMB: 1280, limitMB: Infinity }), 4);
   assert.equal(freeSlot((p) => p === 25881, 25881, 25882), 25882); assert.equal(freeSlot(() => true, 25881, 25882), null);
   const w = { idleSince: 0 };
@@ -87,7 +87,7 @@ test('the gateway opens a private world to its owner only, running, and its toke
   // (the signed-in account from a header; the manager's answer: world 0123456789ab is u:1's and runs)
   const identify = (req) => (req.headers['x-user'] ? { id: Number(req.headers['x-user']), username: 'n' } : null);
   const worlds = { lookup: async (version, id, owner) => (version === 'mc' && id === '0123456789ab' && owner === 'u:1' ? { port: game.address().port, player: 'Alice' } : null) };
-  const gw = minecraftGateway({ getManifest: (v) => (v === 'mc' ? manifest : null), accept: acceptWebSocket, registry, identify, worlds });
+  const gw = minecraftGateway({ getManifest: (v) => { if (v === 'half') throw new Error('half written'); return v === 'mc' ? manifest : null; }, accept: acceptWebSocket, registry, identify, worlds });
   const server = http.createServer((req, res) => { if (!gw.http(req, res, new URL(req.url, 'http://x'))) { res.writeHead(404); res.end(); } });
   server.on('upgrade', (req, socket) => { if (!gw.handle(req, socket, new URL(req.url, 'http://x'))) socket.destroy(); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -95,6 +95,8 @@ test('the gateway opens a private world to its owner only, running, and its toke
   const base = `http://127.0.0.1:${server.address().port}`;
   const connect = (host, user) => fetch(`${base}/api/vm/net/connect`, { method: 'POST', headers: { Origin: base, ...(user ? { 'X-User': user } : {}) }, body: JSON.stringify({ host, port: 443 }) });
   for (const [host, user] of [['w-0123456789ab.mc:443', null], ['w-0123456789ab.mc:443', '2'], ['w-ffffffffffff.mc:443', '1'], ['w-0123456789ab.other:443', '1']]) assert.equal((await connect(host, user)).status, 403, `${host} ${user}`);
+  // (a manifest read while it is written: that request's failure, not the whole server's)
+  assert.equal((await connect('srv.half:443', '1')).status, 503);
   const granted = await connect('w-0123456789ab.mc:443', '1');
   assert.equal(granted.status, 200);
   const { token, remote } = await granted.json();
@@ -105,6 +107,9 @@ test('the gateway opens a private world to its owner only, running, and its toke
   const ws = await wsConnect(`${base}/api/vm/net/socket?token=${token2}`, base, { 'X-User': '1' });
   try { const back = ws.receive(); ws.send(login('Alice')); assert.deepEqual(await back, login('Alice')); } finally { ws.close(); }
   assert.equal(conns.length, 1);
+  // (the manager still of the release before, which knows no /join — the site restarted first —: the world found all the same)
+  const before = minecraftWorlds({ getManifest: () => manifest, registry, request: async (control, method) => (method === 'POST' ? [404, { error: 'none' }] : [200, { world: { state: 'running', port: 5, player: 'Alice' } }]) });
+  assert.deepEqual(await before.lookup('mc', '0123456789ab', 'u:1'), { port: 5, player: 'Alice' });
 });
 
 test('a browser world upload is bounded and bound to the signed-in library account and its reserved name', async (t) => {

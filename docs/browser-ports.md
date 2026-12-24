@@ -5283,18 +5283,25 @@ Cloudflare, the router), and each answer behind them.
   sends whole chunks and forgets the rest of a tick's: the pace is told by turns (1, then ½…) so that its average is right. A
   server that answers no ping is asked for what the game's own calculation says. (The game's calculation, rightly timed, gives the
   land a seventh of the link: two chunks a second at 85 KB/s, where 14 come.)
+- **The page keeps its own limit**, the game's: that calculation counted the client's work on the chunks too, and kept it to 7 ms a
+  tick. `landPace` times that work alone (from a chunk's `map_chunk` to the page's next task: the column read, every listener) and
+  asks for no more than 7 ms of it a tick, nor more than 4 chunks: what the page does with them later — packed for the renderer,
+  their light, their meshes — is not in that time. For the 49 chunks around the player on arrival, 14 ms and 6 chunks. Of the
+  link's pace and the page's, the slower is told. (The link's alone gave the page of a fast link 8 to 16 chunks at once.)
 - **The messages' bytes with their event** (`patches/net-browserify@0.2.4.patch`): each was a blob read by a `FileReader` of its
   own, a task or more later, and nothing keeps several readers in their order.
 
 And in the gateway (`src/server/ports/minecraft.js`): messages of 4 KB at most, the first of a read 512 bytes, one system call for
-all of a read's.
+all of a read's. Only for a page that asks for them (`pieces=1` in
+its WebSocket's address): one still open on r24 reads each message by a `FileReader` of its own, and would have sixteen times
+as many to keep in order.
 
-| link | an answer in flight, median / 95 % | on arrival, median / 95 % | chunks a second in flight | 9 / 49 chunks after the login | all 329 |
-| --- | --- | --- | --- | --- | --- |
-| 85 KB/s | 917 / 2068 ms → 145 / 298 ms | 1957 / 2573 → 174 / 516 ms | 12.0 → 10.1 | 0.76 / 4.06 → 0.73 / 4.15 s | 22.0 → 27.2 s |
-| 200 KB/s | 125 / 464 → 117 / 184 ms | 741 / 1031 → 124 / 326 ms | 12.9 → 12.9 | 0.34 / 1.83 → 0.31 / 1.77 s | 9.4 → 12.3 s |
-| 500 KB/s | 111 / 150 → 112 / 136 ms | 121 / 151 → 130 / 635 ms | 12.9 → 12.9 | 0.10 / 1.04 → 0.11 / 0.78 s | 4.8 → 5.0 s |
-| 4 MB/s | 108 / 129 → 113 / 134 ms | 118 / 136 → 113 / 130 ms | 12.9 → 12.9 | 0.09 / 1.31 → 0.10 / 0.52 s | 6.0 → 1.7 s |
+| link | an answer in flight, median / 95 % | on arrival, median / 95 % | chunks a second in flight | 9 / 49 chunks after the login | all 329 | land's work on the page in any 50 ms, 95 %: arrival, flight |
+| --- | --- | --- | --- | --- | --- | --- |
+| 85 KB/s | 950 / 2159 ms → 144 / 288 ms | 2063 / 2427 → 166 / 521 ms | 12.0 → 10.2 | 0.75 / 4.18 → 0.72 / 4.31 s | 22.1 → 27.6 s | 11 → 4, 9 → 4 ms |
+| 200 KB/s | 131 / 523 → 114 / 175 ms | 995 / 1113 → 119 / 335 ms | 12.9 → 12.9 | 0.34 / 1.87 → 0.31 / 1.78 s | 9.4 → 12.1 s | 11 → 8, 14 → 7 ms |
+| 500 KB/s | 115 / 202 → 112 / 132 ms | 121 / 441 → 116 / 198 ms | 12.9 → 12.9 | 0.15 / 0.94 → 0.12 / 0.79 s | 4.0 → 5.2 s | 20 → 15, 18 → 13 ms |
+| 4 MB/s | 96 / 113 → 103 / 112 ms | 109 / 112 → 109 / 114 ms | 12.9 → 12.9 | 0.10 / 0.84 → 0.09 / 0.50 s | 3.4 → 3.9 s | 20 → 16, 20 → 15 ms |
 
 On the way between the gateway and the player at 85 KB/s: 261 KB → 35 KB (95 %). The gateway alone, a server sending as fast as it
 can: 410 → 304 MB/s, 2.7 → 3.3 ms of CPU a MB (2.6 ms a second more at 4 MB/s).
@@ -5303,13 +5310,18 @@ The bench: Mojang's 26.4 server, the client's own mineflayer in Node flying at 1
 block struck four times a second, its acknowledgement timed (the server's tick is in it: 25 ms on average); real TCP through two
 network namespaces and `netem` (80 ms there and back, the rate, a router's buffer of about 100 ms), TLS, and between the gateway
 and the player a relay that reads 256 KB ahead, as Caddy and Cloudflare may; 3 passes alternated, medians, the machine loaded at
-64 to 101. Vanilla 1.20.4 and 1.21.4 servers, whose clients send the same answer: 444 / 923 → 144 / 324 ms at 1.21.4 (one pass).
+33 to 86. The bot does with each column what r24's page does, when it does it: every column that waits packed in one task
+(`toJson`), parsed 200 ms later 6 ms at a time (`--real 2`): 2.5 ms of CPU a chunk, the last column of the table. With that work done
+as each chunk comes (`--real 1`), where the pace measures it whole, at 4 MB/s: 9 and 10 ms before, 41 and 32 with the link's pace
+alone, 13 and 12 now; 49 chunks after 1.76, 0.50 and 0.69 s, all 329 after 8.8, 1.8 and 7.1 s. What the bench leaves out: the
+light, the meshes and their upload, the pictures themselves, a real browser. Vanilla 1.20.4 and 1.21.4 servers, whose clients send the same answer: 444 / 923 → 144 / 324 ms at 1.21.4 (one pass).
 26.1, 1.21.4, 1.20.4, 1.16.5 and 1.12.2 clients join and play FC2M2's copy as before. The rule in small, without a server:
 `landPace.test.ts` (the client), `tests/minecraft.test.js` (the messages).
 
 Limits:
-- At 85 KB/s the land beyond the first 49 chunks comes later (all 329: 27 s, 22 before): that is the part of the link left to the
-  answers. At 500 KB/s, the first second of an arrival still has answers up to 0.6 s late: the pace is looked for.
+- The land beyond the first 49 chunks comes later (all 329 at 85 KB/s: 28 s, 22 before; at 4 MB/s 3.9 s, 3.4 before): that is the
+  part of the link left to the answers, and of the page's thread left to the picture. On arrival some answers are still up to
+  0.5 s late at 85 KB/s: the pace is looked for.
 - A server that sends no batches (FC2M2) is asked for nothing: the next section.
 - Not measured: the real Cloudflare, and a browser (`tools/minecraft/check-worlds.mjs --net 85 --terrain --distance 8` tells the
   answers' time, `answers`, in its THIN line).
@@ -5514,16 +5526,21 @@ learns of a session").
 `src-patches/0216-evening-world-and-mobs.patch` (r25). Grass, flowers and bamboo stood in line, each in the middle of its block:
 the game moves each by its place, up to a quarter of a block (`BlockState.getOffset`; the seed `Mth.getSeed(x, 0, z)`). Both meshers
 add it to the vertices they make (the renderer's `mesher-shared/blockOffset.ts`; the WebAssembly mesher only says which faces show
-and their light, `render-from-wasm.ts` makes the vertices: no Rust changed), so do the breaking crack, the outline, the fragments and
-a stalactite's drop; bamboo, dripstone and sulfur spikes collide there too (physics-util's `info/blockOffset.ts`). Nothing at each
+and their light, `render-from-wasm.ts` makes the vertices: no Rust changed), so do the breaking crack, the outline, the fragments,
+a stalactite's drop and a wither rose's smoke; bamboo, dripstone and sulfur spikes collide there too (physics-util's `info/blockOffset.ts`). Nothing at each
 frame; meshing a section of 256 grasses takes as long as before, within the noise. Which blocks: the same in the 1.12.2, 1.16.5,
 1.18.2, 1.20.4, 1.21.4, 26.1 and 26.4 jars. Not moved: a falling stalactite.
 
 What is aimed at is a block's outline (`src/outlineShapes.ts`), no more the union of its collision boxes and a hand-made list: soul
 sand, mud and honey could not be aimed at by their top, fences and walls were half a block too high, most plants and new blocks a
 whole cube. `src/outlineShapes.json` (58 KB, loaded once the world shows) is written from the 26.4 server by
-`tools/minecraft/outline-shapes.mjs`, its states known by their properties, so for 1.13 on; before, the union. Checked in Node: the outline of
-the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision.
+`tools/minecraft/outline-shapes.mjs`, its states known by their properties, so for 1.13 on; before, the union, a flower's moved with
+it (tall grass and double plants are drawn moved but aimed at in the middle: `getBoundingBox` in the 1.12.2 jar). Light blocks and
+scaffolding are whole to who holds one in the main hand only (`EntityCollisionContext`). A hopper's, cauldron's, composter's or
+scaffolding's hollow gives the side clicked when the ray meets it first (`BlockGetter.clipWithInteractionOverride`: a block placed
+sneaking, aimed inside a hopper, goes on top, not beside). Checked in Node: the outline of
+the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision; the side
+of 10,320 random rays on those hollow blocks is the server's but for 4 that graze an edge (1,250 were not before).
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
@@ -6214,7 +6231,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.4", "clientVersion": "26.4", "control": 25580, "ports": [25581, 25588],
-    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8,
+    "maxRunning": 6, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8,
     "browserWorlds": false }
 }
 ```
@@ -7215,7 +7232,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     the top of an upward bubble column got event 72 after the server's 60 ticks and rose 2.8 blocks, no correction;
     two rockets on a glide counted 2, 1.7 block/tick. `check.mjs` on FC2M2 (Paper 26.3): joined, spawned, shown.
   - Since r25 the hands go down while paddling (the renderer's `three/busyHands.ts`) and a boat sways over a column, and rolls
-    when hit (`three/entity/boatRocking.ts`). Not done: its splash there. Only the 26.1 and 26.3 jars were read: the fall's
+    when hit (`three/entity/boatRocking.ts`; still under water only: `boatRenderHints.ts` `boatUnderWater`, where a bubble
+    column, kelp and seagrass are water). Not done: its splash there. Only the 26.1 and 26.3 jars were read: the fall's
     rules for 1.20.5 to 1.21.11 (Slow Falling, the clip) follow those versions' code as known, not checked in their
     jars; the glide's are left as they were before 26.1.
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
@@ -7346,7 +7364,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   browser itself keeps out of full screen (it needs real key presses: `tools/check/escape-check.mjs`).
 - **The Key Binds screen** (laid out as the game's since r25: a header and a footer of 33 interface pixels around
   `KeyBindsList`'s rows — 340 wide, 20 high, the key on a button 75 wide, Reset 50, the categories' names bold and
-  underlined —, Reset Keys and Done 150 wide; its
+  underlined, the client's gamepad column 60 with a gamepad —, Reset Keys, greyed while every key and gamepad button is
+  the default one, and Done 150 wide; its
   frame is the Options pages', `react/guiList.tsx`; before, a Reset button half the screen wide and the two buttons over
   the list. The client settings' Controls tab keeps its own rows.) (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
   `src/vanillaKeys.ts`, `src/react/KeybindingsScreen.tsx`, `src/react/parseKeybindingName.ts`; `src/cinematicCamera.ts`,
@@ -11955,7 +11974,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **The manager** (`tools/minecraft/worlds.mjs`, unit `tools/minecraft/orthros-minecraft@.service`, instance = the
     manifest; its lifecycle shared with GoldSrc's rooms: `src/server/ports/supervisor.js`): a world's server starts when
     its owner plays it — at most `maxRunning` at once, none while the machine's free memory would fall under 16 GB
-    (`heapMB` × 1.5 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
+    (`heapMB` × 1.6 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
     the room asked again once it is gone) — on the first free port of `ports`, its console (RCON) on that port + 100
     with a new password at each start, both on 127.0.0.1 only. It pauses by itself once nobody is in it
     (`pause-when-empty-seconds=60`) and stops, saved (the console's `stop`), `idleSeconds` without a player, or a minute
@@ -11979,7 +11998,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     one being played is saved and closed, the reason on the player's screen. It opens again all the same — closed then
     once it has grown by another 5 % of the quota —, so an account always gets back into its world; only past 3 × is it
     refused (409 `quota`: a world to delete first). The unit's `MemoryMax` must hold
-    `maxRunning` × `heapMB` × 1.5 + 512 MB (12G for 6 × 1280 MB): the manager reads its cgroup's limit and starts no more
+    `maxRunning` × `heapMB` × 1.6 + 512 MB (13G for 6 × 1280 MB: one of them held 1.98 GB under ZGC after a quarter of an hour over new land): the manager reads its cgroup's limit and starts no more
     JVMs than it holds (`runningFit`; it says so at its start) — over it, the kernel would kill a JVM and its player's
     last minutes. Its control port has no authentication (the unit runs under DynamicUser, its state private; any local
     process could reach it). Measured 2026-12-10 (this machine under a load of 20-30, Java 25; a starting world probed
@@ -12011,7 +12030,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     Over 50 ms the game runs slow, and a server under 14 ticks a second refuses blocks dug in time. Now: `CPUQuota=1200%`
     (raising the quota alone brought more land and slower ticks: 27 ms), two threads at most for new land
     (`-Dmax.bg.threads=2`), ZGC in a heap whole from the start (G1 stopped the game for up to 0.22 s, ZGC 0.13 ms; 1.8 GB a world
-    instead of 1.1), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=12G`). Left as they are, measured: the synchronous
+    instead of 1.1, near 2 after a quarter of an hour), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=13G`). Left as they are, measured: the synchronous
     chunk writes (off, they gain nothing: 64 against 58 ms), the view distance (8). Pinned to four cores of its own the server was slower.
     FC2M2 (Paper 26.3, its own repository) got the same the same day: ZGC, 3 GB, 800 %, three threads for new land — two
     players over new land received 2 to 25 chunks a second each, by the machine's load, and now 26 to 34; the collector's
@@ -12125,6 +12144,11 @@ no account of the game's publisher — single player (an Orthros account's priva
       just then leaves it so, and whoever opens that file waits for ever: it is removed when the manager starts, when the world
       stops and before it starts. The releases before r25 do not know of it: **when going back to one**, the manager stopped,
       `find /var/lib/private/orthros-minecraft -name whitelist.json -type p -delete` before it is started.
+    - **Deploying** a release that changes this service and the site: the manager first (`systemctl restart
+      orthros-minecraft@minecraft-survie`), then the site. The site of the release before works with the new manager; the
+      other way round, the site falls back on the old manager's answers (`lookup`), without its pauses and places. Each
+      restart cuts the players of the private worlds, saved. A page left open on r24 keeps its own pause: it gives up after
+      45 s of a held server ("Timed out", nothing lost) until it is reloaded.
     - Open to LAN: never held, from the request that opens it on, even for a pause that crosses it; opening it ends the pause. What the pause menu's options change (Simulation Distance) is
       set when it goes on.
   - **Another name** (`src/server/ports/minecraft-world-player.js`; since r25). The server in offline mode knows a player by

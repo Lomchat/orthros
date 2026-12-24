@@ -1,0 +1,448 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 30bc477..de38e9f 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -4419,10 +4419,10 @@ index 0000000000000000000000000000000000000000..f279b5711ace034bde51e983d108afaf
+ +}
+ diff --git a/src/lib/loadingBudget.test.ts b/src/lib/loadingBudget.test.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ef35d1f7cbe7bcc0f17e9b4f2f1e10f5410dcfcc
++index 0000000000000000000000000000000000000000..a93200030a8d80b4e9be4f46257219560fe036f8
+ --- /dev/null
+ +++ b/src/lib/loadingBudget.test.ts
+-@@ -0,0 +1,46 @@
++@@ -0,0 +1,57 @@
+ +//@ts-nocheck
+ +import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+ +import { LoadingBudget } from './loadingBudget'
+@@ -4460,6 +4460,17 @@ index 0000000000000000000000000000000000000000..ef35d1f7cbe7bcc0f17e9b4f2f1e10f5
+ +  // still: more at a time
+ +  picture('still')
+ +  expect(picture('still')).toBeGreaterThan(6)
+++  // what it takes between two pictures (more waits: a second slice) is told apart: neither of them measures it
+++  budget.picture(clock, 'moving', true)
+++  steps.forEach(run => run())
+++  budget.measured()
+++  const from = clock
+++  vi.advanceTimersByTime(8)
+++  const slice = clock - from
+++  budget.picture(clock, 'moving')
+++  expect(slice).toBeGreaterThan(0)
+++  expect(budget.between).toBeCloseTo(slice)
+++  steps.forEach(run => run())
+ +  // a mesher answering between two pictures finds the allowance used
+ +  const before = done.mesh
+ +  steps[1]()
+@@ -4471,10 +4482,10 @@ index 0000000000000000000000000000000000000000..ef35d1f7cbe7bcc0f17e9b4f2f1e10f5
+ +})
+ diff --git a/src/lib/loadingBudget.ts b/src/lib/loadingBudget.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e9e63de6d
++index 0000000000000000000000000000000000000000..a9e554c347df42823234a115f4b50da917c2ba91
+ --- /dev/null
+ +++ b/src/lib/loadingBudget.ts
+-@@ -0,0 +1,108 @@
++@@ -0,0 +1,118 @@
+ +//@ts-nocheck
+ +/**
+ + * (Orthros) What the world's loading — columns added, their sections' meshes installed — may take of the page's thread between two pictures.
+@@ -4501,6 +4512,10 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+ +  private atOnce = ARRIVING.atOnce
+ +  private gap = 0
+ +  private used = 0
+++  /** of `used`, what the picture measures as its own work (measured) */
+++  private within = 0
+++  /** the page's thread taken by the loading between the last two pictures, which neither of them measures (documentRenderer.ts) */
+++  between = 0
+ +  /** taken since the page last had a turn for its other tasks */
+ +  private slice = 0
+ +  private pictureAt = -Infinity
+@@ -4520,7 +4535,8 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+ +    // (after a pause: one picture's worth of time, not the pause's)
+ +    if (since < NO_PICTURE_MS) this.interval = this.interval * 0.8 + since * 0.2
+ +    this.pictureAt = now
+-+    this.used = 0
+++    this.between = Math.max(0, this.used - this.within)
+++    this.used = this.within = 0
+ +    const { share, least, atOnce } = view === 'arriving' ? ARRIVING : view === 'moving' ? MOVING : STILL
+ +    this.limit = Math.max(least, this.interval * share) * (behind ? BEHIND : 1)
+ +    this.atOnce = atOnce
+@@ -4530,6 +4546,11 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+ +    this.stop()
+ +  }
+ +
+++  /** The picture's own share is done: what is taken from now on is between it and the next. */
+++  measured(): void {
+++    this.within = this.used
+++  }
+++
+ +  /**
+ +   * Does the work of `kind` one item at a time (`next` does one, false when there is none left) while the allowance lasts, and has the rest
+ +   * wait for the next picture. One of each kind is done for each picture whatever it costs; the others only if one like them fits.
+@@ -4538,7 +4559,7 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+ +    let last = now()
+ +    if (last - this.pictureAt >= NO_PICTURE_MS) {
+ +      // (no picture in between: a slice, then the page's other tasks)
+-+      this.used = this.slice = 0
+++      this.used = this.within = this.slice = 0
+ +      this.limit = this.atOnce = ARRIVING.atOnce
+ +    } else if (this.begun.has(kind) && !this.fits(kind)) {
+ +      this.later()
+@@ -13542,7 +13563,7 @@ index 4a5fbc47cbf4d0e3523c8c217d659c2a1192a9b6..0120ae31d4a363e84a8a3374b464b96e
+        // the span is (almost) fully observed
+        covered: seconds * 1000 >= spanMs * 0.9,
+ diff --git a/src/three/adaptiveResolution.test.ts b/src/three/adaptiveResolution.test.ts
+-index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336a9e3473e 100644
++index 883f176e80f4bd4264e2241d21c56da7e3084cea..112b7c446a644bc7e80d53d713776337d8c9cb24 100644
+ --- a/src/three/adaptiveResolution.test.ts
+ +++ b/src/three/adaptiveResolution.test.ts
+ @@ -1,6 +1,6 @@
+@@ -13553,7 +13574,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
+  
+  /** feeds `seconds` of frames at a fixed interval; returns the scale after each change */
+  const run = (ar: AdaptiveResolution, state: { now: number }, seconds: number, intervalMs: number, cpuMs: number, base = 3) => {
+-@@ -77,4 +77,64 @@ describe('AdaptiveResolution', () => {
++@@ -77,4 +77,65 @@ describe('AdaptiveResolution', () => {
+      onDensity1.setStartScale(WEAK_GPU_START_SCALE, 1)
+      expect(onDensity1.scale).toBe(1)
+    })
+@@ -13603,6 +13624,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
+ +    expect(limited.scale).toBe(1)
+ +    expect(mainThreadMs(6, 12)).toBe(6)
+ +    expect(mainThreadMs(6, 25)).toBe(31)
+++    expect(mainThreadMs(6, 12, 8)).toBe(14)
+ +  })
+ +
+ +  it('goes back up when fewer pixels do not help (30 images a second whatever is drawn), and is left there', () => {
+@@ -13619,7 +13641,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
+ +  })
+  })
+ diff --git a/src/three/adaptiveResolution.ts b/src/three/adaptiveResolution.ts
+-index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc329a0805dc 100644
++index 769ab257a94c3e8305004e63edc4566d79f97d0a..536fecf1f4fd0ca745e5e6086adb83449164907d 100644
+ --- a/src/three/adaptiveResolution.ts
+ +++ b/src/three/adaptiveResolution.ts
+ @@ -7,19 +7,29 @@
+@@ -13690,7 +13712,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+  /** under 50 FPS */
+  const STRUGGLING_MEDIAN_MS = 20
+  /** frame budget of 60 Hz plus jitter */
+-@@ -58,6 +78,22 @@ const HEALTHY_FRAME_MS = 18
++@@ -58,6 +78,24 @@ const HEALTHY_FRAME_MS = 18
+  /** a step up that struggles within this time is undone */
+  const FAILED_RAISE_MS = 4000
+  
+@@ -13707,13 +13729,15 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+ + * (Orthros) The main thread's part of a frame: its own work, and what made it start late after the display asked for it (a
+ + * column decoded, events), counted only when longer than a display's frame. A graphics card that is behind makes the browser
+ + * hand out its frames late as well, by less than that: taken for the main thread's, the distance went down before the pixels.
+++ * `loadingMs`: the world's loading between the two frames (loadingBudget.ts), in slices of a few ms that make none late by
+++ * that much; not counted, land that arrived blurred the picture of a card with time to spare.
+ + */
+-+export const mainThreadMs = (workMs: number, lateMs: number) => workMs + (lateMs > DISPLAY_FRAME_MS ? lateMs : 0)
+++export const mainThreadMs = (workMs: number, lateMs: number, loadingMs = 0) => workMs + Math.max(lateMs > DISPLAY_FRAME_MS ? lateMs : 0, loadingMs)
+ +
+  const percentile = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
+  
+  export class AdaptiveResolution {
+-@@ -72,6 +108,16 @@ export class AdaptiveResolution {
++@@ -72,6 +110,16 @@ export class AdaptiveResolution {
+    private scaleBeforeRaise = 1
+    private ceiling = 1
+    private ceilingUntil = -Infinity
+@@ -13730,7 +13754,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+  
+    constructor(options: AdaptiveResolutionOptions = {}) {
+      this.opts = { ...DEFAULTS, ...options }
+-@@ -82,47 +128,77 @@ export class AdaptiveResolution {
++@@ -82,47 +130,77 @@ export class AdaptiveResolution {
+      this.scale = Math.min(1, Math.max(this.floorFor(basePixelRatio), scale))
+    }
+  
+@@ -13822,7 +13846,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+      if (now > this.ceilingUntil) this.ceiling = 1
+  
+      if (struggling) {
+-@@ -130,13 +206,24 @@ export class AdaptiveResolution {
++@@ -130,13 +208,24 @@ export class AdaptiveResolution {
+        // a raise that could not hold: go back and keep that size as the ceiling for a while
+        if (now - this.lastRaiseAt < FAILED_RAISE_MS && this.scaleBeforeRaise < this.scale) {
+          this.ceiling = this.scaleBeforeRaise
+@@ -13849,7 +13873,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+      if (!healthy) {
+        this.healthyWindows = 0
+        return false
+-@@ -145,6 +232,8 @@ export class AdaptiveResolution {
++@@ -145,6 +234,8 @@ export class AdaptiveResolution {
+      if (this.healthyWindows < this.opts.healthyWindowsToRaise || this.scale >= this.ceiling) return false
+      if (now - this.lastChangeAt < this.opts.minChangeIntervalMs) return false
+      this.healthyWindows = 0
+@@ -19462,7 +19486,7 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
+ +  return { positions: positions.slice(0, quads * 12), shades: shades.slice(0, quads * 4), indices }
+  }
+ diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
+-index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d98f6da48e 100644
++index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..658a3fe8f3c522e25a947fa3e119d19c2be1fb80 100644
+ --- a/src/three/documentRenderer.ts
+ +++ b/src/three/documentRenderer.ts
+ @@ -20,8 +20,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
+@@ -19476,7 +19500,16 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+  
+  // ============================================================================
+  // Types (co-located with implementation)
+-@@ -255,6 +255,8 @@ export class DocumentRenderer {
++@@ -241,6 +241,8 @@ export class DocumentRenderer {
++   readonly pacing = new AdaptivePacing()
++   /** render distance the world renderer shows now */
++   pacingViewDistance: (() => number) | undefined
+++  /** (Orthros) what the world's loading took of the page's thread between the last frame and this one; wired with it */
+++  loadingMs: (() => number) | undefined
++   onPacingChange: ((change: AdaptivePacingChange) => void) | undefined
++ 
++   // Size tracking - optimized to only update on resize
++@@ -255,6 +257,8 @@ export class DocumentRenderer {
+    private readonly adaptiveResolution = new AdaptiveResolution()
+    /** weak mobile GPU: adaptive resolution starts below full (see WEAK_GPU_START_SCALE), applied once the device pixel ratio is known */
+    private pendingStartScale: number | undefined
+@@ -19485,7 +19518,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+    private externalDevicePixelRatio: number | undefined
+    private pixelRatioDirty = false
+    /** pixel ratio to apply in the next `sizeUpdated` (see `updatePixelRatio`) */
+-@@ -296,8 +298,9 @@ export class DocumentRenderer {
++@@ -296,8 +300,9 @@ export class DocumentRenderer {
+        const gpuPreference = rendererOptions?.gpuPreference ?? 'default'
+        this.renderer = new THREE.WebGLRenderer({
+          canvas: this.canvas as HTMLCanvasElement,
+@@ -19497,7 +19530,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+          // Plain depth. A logarithmic depth buffer writes gl_FragDepth in every fragment, which turns off early depth rejection and the hidden-surface
+          // removal of tiled mobile GPUs: on a Mali-G57 it cost about 2/3 of the frame rate (7 -> 19 FPS at spawn). Near 0.1 / far 1000 with
+          // 24-bit depth is precise enough for the view distances used (about 2 cm at 200 blocks).
+-@@ -310,7 +313,9 @@ export class DocumentRenderer {
++@@ -310,7 +315,9 @@ export class DocumentRenderer {
+      }
+  
+      this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace
+@@ -19508,7 +19541,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+  
+      if (!externalCanvas) {
+        this.updatePixelRatio()
+-@@ -353,8 +358,16 @@ export class DocumentRenderer {
++@@ -353,8 +360,16 @@ export class DocumentRenderer {
+      }
+  
+      window.addEventListener('resize', handleResize, { passive: true })
+@@ -19525,13 +19558,13 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+    /** pixel ratio at full resolution: the device ratio after the `maxPixelRatio` cap */
+    basePixelRatio(): number {
+      // WebGL1 has issues with high pixel ratio
+-@@ -528,16 +541,27 @@ export class DocumentRenderer {
++@@ -528,16 +543,27 @@ export class DocumentRenderer {
+        // a cap below ~55 paces the frames on purpose (they say nothing about the GPU); a 60 cap (weak GPU default, auto cap) does not
+        const fpsLimit = this.effectiveFpsLimit()
+        const pacedOnPurpose = fpsLimit !== undefined && fpsLimit < 55
+ +      // (Orthros) the main thread's part of the frame (columns decoded, events before it too: the graphics card waits meanwhile)
+ +      const lateMs = rafTime === undefined || this.config.timeoutRendering ? 0 : Math.min(frameInterval, Math.max(0, frameStart - rafTime))
+-+      const mainMs = mainThreadMs(performance.now() - frameStart, lateMs)
+++      const mainMs = mainThreadMs(performance.now() - frameStart, lateMs, this.loadingMs?.())
+ +      const cssPixels = this.currentWidth * this.currentHeight
+        if (this.config.adaptiveResolution && frameInterval > 0 && !pacedOnPurpose && !this.config.timeoutRendering && !pageHidden) {
+ -        if (this.adaptiveResolution.onFrame(frameStart, frameInterval, performance.now() - frameStart, this.basePixelRatio())) {
+@@ -19557,7 +19590,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+          if (change) this.onPacingChange?.(change)
+        }
+  
+-@@ -572,6 +596,11 @@ export class DocumentRenderer {
++@@ -572,6 +598,11 @@ export class DocumentRenderer {
+      this.postRender()
+    }
+  
+@@ -19569,7 +19602,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+    setPaused(paused: boolean): void {
+      this.paused = paused
+    }
+-@@ -586,6 +615,7 @@ export class DocumentRenderer {
++@@ -586,6 +617,7 @@ export class DocumentRenderer {
+        clearTimeout(this.timeoutId)
+      }
+      clearInterval(this.fpsInterval)
+@@ -38429,7 +38462,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
+      if (isClientLightTraceEnabled()) {
+        recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9ac3785956 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..c795cefd6c3ba7c0fc303cead9d329fbf5ca7e72 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -13,8 +13,10 @@ import type { GraphicsBackend, GraphicsInitOptions, DisplayWorldOptions, UpdateC
+@@ -38683,7 +38716,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+        frameTimingCollector?.markFrameStart()
+  
+        if (!displayOptions.inWorldRenderingConfig.paused) {
+-@@ -302,8 +405,17 @@ export const createGraphicsBackendBase = () => {
++@@ -302,8 +405,18 @@ export const createGraphicsBackendBase = () => {
+        pacingDocument.pacing.reset(performance.now())
+        displayOptions.rendererState.world.viewDistanceLimit = 0
+      }
+@@ -38692,6 +38725,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+ +    const startPacing = () => {
+ +      resetPacing()
+ +      pacingDocument.pacingViewDistance = () => pacedRenderer.viewDistance
+++      pacingDocument.loadingMs = () => pacedRenderer.loadingBudget.between
+ +    }
+ +    // (Orthros: once the world is shown, while the kept panorama is drawn in its place)
+ +    if (loadingBackground) {
+@@ -38703,7 +38737,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+      pacingDocument.onPacingChange = change => {
+        displayOptions.rendererState.world.viewDistanceLimit = change.viewDistanceLimit ?? 0
+        console.log(`[adaptive pacing] ${change.reason}`)
+-@@ -328,6 +440,7 @@ export const createGraphicsBackendBase = () => {
++@@ -328,6 +441,7 @@ export const createGraphicsBackendBase = () => {
+        menuBackgroundRenderer.dispose()
+        menuBackgroundRenderer = null
+      }
+@@ -38711,7 +38745,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+  
+      if (documentRenderer) {
+        documentRenderer.dispose()
+-@@ -336,6 +449,10 @@ export const createGraphicsBackendBase = () => {
++@@ -336,6 +450,10 @@ export const createGraphicsBackendBase = () => {
+      if (worldRenderer) {
+        worldRenderer.destroy()
+        worldRenderer = null
+@@ -38722,7 +38756,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+      }
+    }
+  
+-@@ -347,9 +464,17 @@ export const createGraphicsBackendBase = () => {
++@@ -347,9 +465,17 @@ export const createGraphicsBackendBase = () => {
+      startWorld,
+      disconnect,
+      setRendering(rendering) {
+@@ -51394,7 +51428,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+  }
+  
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031182c9acb 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..be818664f222046ab7be57833a06e2415d579a0d 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -52535,17 +52569,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1489,6 +2018,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1489,6 +2018,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+          ? (this.cameraGroupVr.children.find(child => child instanceof THREE.PerspectiveCamera) as THREE.PerspectiveCamera)
+          : this.camera
+      this.applyPendingSectionUpdates()
+ +    // (Orthros) the loading's share of this picture: columns, new sections, sections meshed again
+ +    this.loadingBudget.picture(start, this.loadingView(start), this.isLoadingBehind())
+ +    this.resumeLoading()
+++    this.loadingBudget.measured()
+      const camX = this.cameraWorldPos.x
+      const camY = this.cameraWorldPos.y
+      const camZ = this.cameraWorldPos.z
+-@@ -1526,19 +2058,24 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1526,19 +2059,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+      this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
+      this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
+@@ -52579,7 +52614,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+      if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
+        globalLegacyBlendBuffer.uploadDirtyIndexRange()
+      }
+-@@ -1546,22 +2083,42 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1546,22 +2084,42 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const postEffects = this.syncPostEffectSettings()
+      this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+@@ -52628,7 +52663,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1575,7 +2132,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1575,7 +2133,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.waypoints.render()
+@@ -52637,7 +52672,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+      this.postProcessing.end(this.renderer)
+  
+      for (const onRender of this.onRender) {
+-@@ -1606,9 +2163,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +2164,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -52661,7 +52696,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +2196,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +2197,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -52680,7 +52715,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+      }
+      return info
+    }
+-@@ -1644,43 +2220,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +2221,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -52724,7 +52759,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +2241,71 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +2242,71 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -52796,7 +52831,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1753,6 +2351,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2352,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+    removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
+      super.removeColumn(x, z, opts)
+@@ -52804,7 +52839,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+  
+      this.clearPendingSectionUpdatesForChunk(x, z)
+      this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
+-@@ -1786,23 +2385,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1786,23 +2386,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    worldStop() {
+@@ -52846,7 +52881,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+    }
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+-@@ -1832,7 +2446,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1832,7 +2447,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    handleUserClick(button: 'left' | 'right') {
+diff --git a/src/debugProfiler.ts b/src/debugProfiler.ts
+index 064a333..bd1ef84 100644
+--- a/src/debugProfiler.ts
++++ b/src/debugProfiler.ts
+@@ -176,6 +176,12 @@ const gpuTimer = {
+       this.pending = []
+     }
+     if (!this.ext) return false
++    // (the page's own measure of the card — Orthros' perf-page.js, two seconds in ten — is under way: one such query at a time.
++    // The last figure stays; a query begun all the same never ended, and the figure was 0 % from then on)
++    if (gl.getQuery(this.ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) {
++      this.windowStart = 0
++      return false
++    }
+     const query = gl.createQuery()
+     if (!query) return false
+     gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query)

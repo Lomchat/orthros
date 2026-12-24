@@ -299,10 +299,10 @@ index d5f9979..354e7a7 100644
    position: sticky;
    bottom: 0;
 diff --git a/src/react/KeybindingsScreen.tsx b/src/react/KeybindingsScreen.tsx
-index a27c7f7..01ce535 100644
+index a27c7f7..c37389d 100644
 --- a/src/react/KeybindingsScreen.tsx
 +++ b/src/react/KeybindingsScreen.tsx
-@@ -7,18 +7,24 @@ import { hideModal, miscUiState } from '../globalState'
+@@ -7,22 +7,28 @@ import { hideModal, miscUiState } from '../globalState'
  import { gameLocale, gameText } from '../gameLanguage'
  import { keyboardLayoutReady } from '../keybindNames'
  import { CATEGORY_ENGLISH, KeyCategory, keyConflicts, mappingOfCommand, sameKeys, sortMappings, VanillaKeyMapping } from '../keyMappings'
@@ -327,8 +327,15 @@ index a27c7f7..01ce535 100644
 +// between a header and a footer, rows of 20 pixels, 340 wide — the action's name, its key on a button 75 wide, Reset on
 +// one 50 wide — and Reset Keys, Done under it; inside the client's settings screen, that screen's rows): its key mappings (keyMappings.ts) by category in
  // the game's order, named in the player's language; one key each, the mouse's buttons too — a click on the key, then the
- // key or the mouse button to bind, Escape for none —; a key bound twice in red on both rows, the other actions in its
- // tooltip; Reset per row and Reset Keys. The client's own actions follow, in a section of their own; its gamepad column
+-// key or the mouse button to bind, Escape for none —; a key bound twice in red on both rows, the other actions in its
+-// tooltip; Reset per row and Reset Keys. The client's own actions follow, in a section of their own; its gamepad column
+-// only with a gamepad.
++// key or the mouse button to bind, Escape for none —; a key bound twice in yellow brackets on both rows, the other
++// actions in its tooltip; Reset per row and Reset Keys. The client's own actions follow, in a section of their own; its
++// gamepad column only with a gamepad.
+ 
+ type HandleClick = (group: string, action: string, index: number, type: string | null) => void
+ 
 @@ -304,7 +310,6 @@ export default ({
      return words.every(word => text.includes(word))
    }
@@ -337,7 +344,7 @@ index a27c7f7..01ce535 100644
    const shown = rows.filter(rowMatches)
    const sections: Array<[KeyCategory | 'client', Row[]]> = []
    for (const row of shown) {
-@@ -313,84 +318,166 @@ export default ({
+@@ -313,84 +318,172 @@ export default ({
      else sections.push([row.category, [row]])
    }
  
@@ -351,13 +358,19 @@ index a27c7f7..01ce535 100644
 +    embedded
 +  }
 +  const reset = (row: Row) => resetBinding(row.group, row.action, 'keyboard')
-+  const gamepadButton = (row: Row) => <ButtonWithMatchesAlert
++  // (what Reset Keys would change: a gamepad's button too)
++  const allDefault = Object.entries(commands).every(([group, actions]) => group === 'custom' || Object.entries(actions).every(([action, schema]) => {
++    const override = userConfig[group]?.[action]
++    return (!override?.keys || sameKeys(override.keys, schema.keys)) && (!override?.gamepad || sameKeys(override.gamepad, schema.gamepad))
++  }))
++  const gamepadButton = (row: Row, width?: number) => <ButtonWithMatchesAlert
 +    group={row.group}
 +    action={row.action}
 +    index={0}
 +    inputType="gamepad"
 +    keys={row.defaultKeys}
 +    gamepad={commands[row.group]?.[row.action]?.gamepad}
++    width={width}
 +  />
 +  const custom = <KeybindingsCustom
 +    customCommands={customCommands}
@@ -374,7 +387,7 @@ index a27c7f7..01ce535 100644
 +        conflicts={conflicts}
 +        onReset={reset}
 +        onResetAll={resetAll}
-+        allDefault={rows.every(row => row.isDefault)}
++        allDefault={allDefault}
 +        gamepadButton={gamepadButton}
 +      >
 +        {custom}
@@ -456,7 +469,7 @@ index a27c7f7..01ce535 100644
 +  onReset: (row: Row) => void
 +  onResetAll: () => void
 +  allDefault: boolean
-+  gamepadButton: (row: Row) => React.ReactNode
++  gamepadButton: (row: Row, width: number) => React.ReactNode
 +  /** over the screen (inside it: the screen's own layer would cover it) */
 +  overlay: React.ReactNode
 +  children: React.ReactNode
@@ -498,7 +511,7 @@ index a27c7f7..01ce535 100644
 +            </Button>
 +          </div>
 +          {gamepadShown && <div className='mc-options-widget' style={{ left: gamepadX, top, width: 60 }}>
-+            {gamepadButton(row)}
++            {gamepadButton(row, 60)}
 +          </div>}
 +        </div>
 +      )
@@ -551,15 +564,17 @@ index a27c7f7..01ce535 100644
  }
  
  /**
-  * A row's key as the game shows it (KeyBindsList.KeyEntry): its name, `[ name ]` in red when another action has it too
-  * (the tooltip names them), `> name <` in yellow while the key to bind is awaited.
+- * A row's key as the game shows it (KeyBindsList.KeyEntry): its name, `[ name ]` in red when another action has it too
+- * (the tooltip names them), `> name <` in yellow while the key to bind is awaited.
++ * A row's key as the game shows it (KeyBindsList.KeyEntry): its name, `[ name ]` with yellow brackets when another
++ * action has it too (the tooltip names them), `> name <` in yellow while the key to bind is awaited.
   */
 -const KeyButton = ({ row }: { row: Row }) => {
 +const KeyButton = ({ row, width }: { row: Row, width?: number }) => {
    const { handleClick, conflicts, selected, embedded } = useContext(Context)
    const Component = embedded ? FlatButton : Button
    const names = row.keys.map(key => bindingNameNow(key, gameText)).filter(Boolean)
-@@ -398,18 +485,18 @@ const KeyButton = ({ row }: { row: Row }) => {
+@@ -398,21 +491,21 @@ const KeyButton = ({ row }: { row: Row }) => {
    const others = conflicts.get(row.command)
    const isSelected = selected?.type === 'keyboard' && selected.group === row.group && selected.action === row.action
    const title = others?.length ? gameText('controls.keybinds.duplicateKeybinds', 'This key is also used for:\n%s').replace('%s', others.join(', ')) : undefined
@@ -589,7 +604,34 @@ index a27c7f7..01ce535 100644
 +  return width ? button : <div className={styles['warning-container']}>{button}</div>
  }
  
- /** a custom command's key at its index, or a row's gamepad button: the client's own columns */
+-/** a custom command's key at its index, or a row's gamepad button: the client's own columns */
++/** a custom command's key at its index, or a row's gamepad button: the client's own columns (`width`: the game's button) */
+ export const ButtonWithMatchesAlert = ({
+   group,
+   action,
+@@ -420,7 +513,8 @@ export const ButtonWithMatchesAlert = ({
+   inputType,
+   keys,
+   gamepad,
+-}) => {
++  width,
++}: { group: string, action: string, index: number, inputType: 'keyboard' | 'gamepad', keys?: any, gamepad?: any, width?: number }) => {
+   const { isPS, userConfig, handleClick, conflicts, selected, embedded } = useContext(Context)
+   const KeyButtonComponent = embedded ? FlatButton : Button
+   const type = inputType === 'keyboard' ? 'keys' : 'gamepad'
+@@ -429,6 +523,12 @@ export const ButtonWithMatchesAlert = ({
+   const others = inputType === 'keyboard' && buttonSign ? conflicts.get(`${group}.${action}`) : undefined
+   const isSelected = selected?.group === group && selected?.action === action && selected?.index === index && selected?.type === inputType
+ 
++  if (width) {
++    return <Button noTranslate style={{ width }} data-gamepad-button onClick={() => handleClick(group, action, index, inputType)}>
++      <WidgetText value={buttonSign} width={width}><Keybinding type={inputType} val={buttonSign as AllKeyCodes} isPS={isPS} /></WidgetText>
++    </Button>
++  }
++
+   return <div
+     key={`warning-container-${inputType}-${action}`}
+     className={`${styles['warning-container']}`}
 diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
 index dd4c23b..8ca9107 100644
 --- a/src/react/OptionsScreens.tsx
@@ -1252,7 +1294,7 @@ index 16211de..4e31d4d 100644
    // (a track still downloading for long when a join starts gives way to it — slowLinkStartup.ts —: its download held
 diff --git a/src/sounds/ownSounds.test.ts b/src/sounds/ownSounds.test.ts
 new file mode 100644
-index 0000000..c260311
+index 0000000..2e4c320
 --- /dev/null
 +++ b/src/sounds/ownSounds.test.ts
 @@ -0,0 +1,55 @@
@@ -1275,7 +1317,7 @@ index 0000000..c260311
 +
 +const bundleUse = (version: string) => {
 +  const registry: any = PrismarineRegistry(version)
-+  const bot: any = Object.assign(new EventEmitter(), { registry, _client: new EventEmitter(), entity: { position: new Vec3(0, 64, 0) } })
++  const bot: any = Object.assign(new EventEmitter(), { registry, _client: new EventEmitter(), entity: { position: new Vec3(0, 64, 0) }, entities: {} })
 +  vi.stubGlobal('bot', bot)
 +  const heard: string[] = []
 +  registerEntityEventSounds(key => heard.push(key), {} as any)
