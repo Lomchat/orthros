@@ -12017,6 +12017,19 @@ no account of the game's publisher — single player (an Orthros account's priva
   server" (shown as the game's Multiplayer), whose list shows the version's servers with their state ready to join
   ("The multiplayer screen"). The header follows its
   mouse capture and animation frames; the client's own full screen is the page's ("The game's keys").
+- **What the server learns of a session** (since r25, 2026-12-24: the owner told of lag and of broken blocks that came back,
+  and nothing measured it). The page sends the passive record every game sends (`src/web/perf-page.js` `portPerf`,
+  `runtime: "minecraft"`: frames, their work — the time its animation callbacks took, `callbacks`, for the client asks for its
+  next frame before it draws —, the graphics card's time, the machine), its phase the kind of play (`menu`, `private`, `lan`,
+  `server`), and every 2 minutes and at the end what the client counted (`event: "play"`; `src-patches/0209-play-stats.patch`,
+  `src/playStats.ts`), counts and durations only, no name, place, text nor address:
+  - `rtt`: the round trip, by a `ping_request` every 5 s; `tick`: the time between the server's time packets, 1,000 ms when it
+    keeps its 20 ticks a second; `ack`: from an action sent (a dig, a use) to the server's acknowledgement;
+  - `breaks` { n, back, backThenGone }: blocks shown broken at once; those the acknowledgement put back; those that went after
+    all within 3 s — the server late, not of another mind; `places` { n, back }: blocks placed or changed, put back;
+  - `corrections` { n, far }: the player put back by the server, by 10 blocks at most (further is a teleport);
+  - `long`: the page's tasks over 50 ms; `chunks`, `heapMB`, the settings that weigh (`settings`).
+  Read them: `node tools/dev/telemetry-report.mjs /var/lib/orthros/telemetry --perf --game minecraft-survie`.
 - **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release; `config.json` made from
   the manifest (`clientConfig`: the version's servers as its recommended ones — address `<server id>.<manifest>:443` —;
   none of its authors' public proxies, servers, relays or map provider; players' skins not looked up on playerdb.co and

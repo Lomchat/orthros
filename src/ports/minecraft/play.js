@@ -14,6 +14,7 @@ import { escapeToGame } from '../../web/escape.js';
 import { onAccountChange } from '../../web/account.js';
 import { OWN_BUILD } from '../../shared/build-path.js';
 import { pageStorage } from '../../web/storage-persist.js';
+import { canvasGl, portEvents, portPerf } from '../../web/perf-page.js';
 
 const STRINGS = {
   en: {
@@ -190,7 +191,7 @@ window.orthrosQuit = () => shell?.quit({ ask: false });
 // The browser's storage of this page's origin (storage-persist.js, as every Orthros game's): asked to be persistent by the
 // client when a world kept in this browser opens (src-patches: the client's localWorldSession.ts) — its worlds are
 // never evicted when the disk runs short.
-window.orthrosStorage = pageStorage();
+const storage = window.orthrosStorage = pageStorage();
 // (the client follows its full screen by fullscreenchange on its own document)
 document.addEventListener('fullscreenchange', () => {
   try { frame.contentDocument?.documentElement?.dispatchEvent(new frame.contentWindow.Event('fullscreenchange', { bubbles: true })); } catch { /* not the client's page */ }
@@ -212,6 +213,26 @@ async function ctrlHint(e, doc) {
   try { localStorage.setItem(CTRL_HINT, '1'); } catch { /* optional */ }
 }
 
+// ---------------------------------------------------------------- what the server learns of a session (/api/telemetry)
+// The passive record every game keeps (perf-page.js: frame times, the machine, its graphics card), and what the client
+// counts of its play (src-patches: its playStats.ts — the network's and the server's pace, blocks that came back, the
+// page's stalls), every 2 minutes and at the end. No name, place nor text.
+const telemetry = portEvents({ port: 'minecraft', state: () => session.state, storage, max: 80 });
+let perfRecord = null, playTimer = 0;
+const played = () => { try { return frame.contentWindow?.orthrosPlayStats ?? null; } catch { return null; } };
+function reportPlay() {
+  const stats = played(); if (!stats) return;
+  const kind = stats.phase(), counts = stats.take();
+  if (counts.joins || counts.tick || counts.breaks.n) telemetry.report('play', { engine: man?.minecraft.engine, kind, ...counts });
+}
+function measure(win) {
+  if (perfRecord) return;
+  perfRecord = portPerf({ runtime: 'minecraft', win, storage, game: id, session: telemetry.session, version: man?.minecraft.engine ?? null, callbacks: true,
+    phase: () => played()?.phase() ?? 'menu', draws: () => played()?.frames ?? 0, gl: () => canvasGl(win.document.getElementById('viewer-canvas')) });
+  playTimer = setInterval(reportPlay, 120000);
+  addEventListener('pagehide', () => { clearInterval(playTimer); reportPlay(); perfRecord.end(); }, { capture: true });
+}
+
 /** The client's page loaded: Orthros' keys and Escape rule in it, the mouse and the frames it shows followed. */
 frame.addEventListener('load', () => {
   if (session.state !== 'running') return;
@@ -231,6 +252,7 @@ frame.addEventListener('load', () => {
     win.requestAnimationFrame(tick);
   };
   win.requestAnimationFrame(tick);
+  measure(win);
 });
 
 try {
