@@ -244,6 +244,40 @@ test('StaticGeoPool merges distinct static VBs/IBs and invalidates cleanly on bu
   assert.equal(gfx.staticPool.canPoolVb(vb1, 12), false);
 });
 
+test('ORTHROS_GL_DYN_SLICE orphans small dirty slices of large dynamic buffers and flushes deferred ranges on fallback', () => {
+  const u8 = new Uint8Array(0x40000), mem = { u8 };
+  const gl = mockGl();
+  const subCalls = [];
+  gl.bufferSubData = (_t, off, src, srcOff, len) => subCalls.push([off, len ?? src?.byteLength ?? 0]);
+  const { dev } = fakeDevice(mem);
+  const bigVb = { id: 41, mem: 0x1000, length: 65536, usage: 0x200, dirty: false, dirtyRange: false };
+  const bigIb = { id: 42, mem: 0x18000, length: 32768, usage: 0x200, fmt: FMT.INDEX16, dirty: false, dirtyRange: false };
+  dev.com.implAt = (p) => (p === 100 ? bigVb : p === 200 ? bigIb : null);
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+
+  // Initial full upload populates g.buf
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 6, 0, 2, 0);
+  gfx.flushBatch();
+  subCalls.length = 0; gl.calls.length = 0;
+
+  // Dirty small slice at baseVertex=100 (offset 1200..1272) and index slice [200..206) (bytes 400..412):
+  // both must take orphaned sliceBuf (bufferData, 0 bufferSubData on g.buf!)
+  gfx.bufferUpdated(bigVb, 1200, 72);
+  gfx.bufferUpdated(bigIb, 400, 12);
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 6, 200, 2, 100);
+  gfx.flushBatch();
+  assert.equal(subCalls.length, 0, 'sliced dynamic VB & IB avoided bufferSubData');
+  const de1 = gl.calls.filter((c) => c[0] === 'drawElements');
+  assert.equal(de1.length, 1);
+  assert.equal(de1[0][4], 0, 'sliced IB draw offset rebased to 0');
+
+  // Later draw reading an older range [0..6) outside the current slice must flush deferred [1200..1272) & [400..412) into g.buf
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 6, 0, 2, 0);
+  gfx.flushBatch();
+  assert.deepEqual(subCalls, [[1200, 72], [400, 12]], 'deferred dirty ranges flushed cleanly into g.buf on fallback');
+});
+
 test('TexArray and Auto-Instancing source rewriters preserve static and relative u_vc semantics', () => {
   const ta = buildTexArraySources(
     '#version 300 es\nin vec3 a_pos;\nvoid main() {\n  gl_Position = vec4(a_pos, 1.0);\n}',
@@ -262,7 +296,7 @@ test('TexArray and Auto-Instancing source rewriters preserve static and relative
   const instFf = buildInstFfSources(
     '#version 300 es\nlayout(std140) uniform UboFF { mat4 f_world[4]; mat4 f_view; mat4 f_proj; };\nvoid main() {\n  vec4 posWorld = f_world[0] * vec4(0.0, 0.0, 0.0, 1.0);\n  gl_Position = f_proj * (f_view * posWorld);\n}',
   );
-  assert.ok(instFf && instFf.includes('UboInst') && instFf.includes('_iw0') && !instFf.includes('f_world[0]'));
+  assert.ok(instFf && instFf.includes('uniform vec4 u_inst[') && instFf.includes('_iw0') && !instFf.includes('f_world[0]'));
 });
 
 test('gl-shader-opt prunes varyings, fuses sqrt/pow guard, hoists lazy textureGrad and composes with TexArray', () => {

@@ -13,7 +13,7 @@ import { apiOpt } from '../core/api-opt.js';
 import { GpuProbe } from './gpu-probe.js';
 import { FlickerProbe } from './flicker-probe.js';
 import { RenderScale, glRect, glEdgeX, glEdgeY, scaledSize, scaledLevel, resampleRgba } from './render-scale.js';
-import { StaticGeoPool, TexArrayPool, UBO_INST_VEC4S, buildTexArraySources, buildInstVcSources, buildInstFfSources } from './gl-batch-pools.js';
+import { StaticGeoPool, TexArrayPool, INST_UNIFORM_VEC4S, UBO_INST_VEC4S, buildTexArraySources, buildInstVcSources, buildInstFfSources } from './gl-batch-pools.js';
 import { optimizeProgramSources, canUseZOnlyFs, ZONLY_FS } from './gl-shader-opt.js';
 import { gpuInfo, gpuClass } from '../web/gpu-class.js';
 
@@ -178,18 +178,18 @@ const UBO_VC_DECL = 'layout(std140) uniform UboVC { vec4 u_vc[256]; };';
 const UBO_PC_DECL = 'layout(std140) uniform UboPC { vec4 u_pc[32]; };';
 const uboAvailable = (gl) => ((gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8) && globalThis.ORTHROS_GL_UBO !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0);
 
-/** Rewrite standalone shared/FF uniform declarations in VS/FS GLSL to use UboGlobal (binding 0) and UboFF (binding 1). */
-export function applyUboBlocks(vsSrc, fsSrc) {
+/** Rewrite standalone shared/FF uniform declarations in VS/FS GLSL to use UboGlobal (binding 0), UboFF (binding 1), and optionally UboVC/UboPC (bindings 3/4). */
+export function applyUboBlocks(vsSrc, fsSrc, useConstUbo = true) {
   let vs = vsSrc, fs = fsSrc;
   const vm = vs.indexOf('void main');
   if (vm > 0) {
     let vh = vs.slice(0, vm), vb = vs.slice(vm);
     const isFF = vh.includes('uniform mat4 u_world[4];');
     const usesGlobal = /\b(u_viewport|u_depthRange|u_flipY|u_fog|u_pointSize|u_ambient)\b/.test(vb);
-    const hasVcDecl = /uniform vec4 u_vc\[\d+\];/.test(vh);
+    const hasVcDecl = useConstUbo && /uniform vec4 u_vc\[\d+\];/.test(vh);
     const usesVc = hasVcDecl && /\bu_vc\b/.test(vb);
+    if (useConstUbo) vh = vh.replace(/uniform vec4 u_vc\[\d+\];\s*/g, '');
     vh = vh
-      .replace(/uniform vec4 u_vc\[\d+\];\s*/g, '')
       .replace(/uniform vec4 u_viewport;\s*/g, '')
       .replace(/uniform vec2 u_depthRange;\s*/g, '')
       .replace(/uniform float u_flipY;\s*/g, '')
@@ -234,10 +234,10 @@ export function applyUboBlocks(vsSrc, fsSrc) {
   if (fm > 0) {
     let fh = fs.slice(0, fm), fb = fs.slice(fm);
     const usesGlobal = /\b(u_tfactor|u_fogColor|u_fogParams|u_alphaRef)\b/.test(fb);
-    const hasPcDecl = /uniform vec4 u_pc\[\d+\];/.test(fh);
+    const hasPcDecl = useConstUbo && /uniform vec4 u_pc\[\d+\];/.test(fh);
     const usesPc = hasPcDecl && /\bu_pc\b/.test(fb);
+    if (useConstUbo) fh = fh.replace(/uniform vec4 u_pc\[\d+\];\s*/g, '');
     fh = fh
-      .replace(/uniform vec4 u_pc\[\d+\];\s*/g, '')
       .replace(/uniform vec4 u_tfactor;\s*/g, '')
       .replace(/uniform vec4 u_fogColor;\s*/g, '')
       .replace(/uniform vec4 u_fogParams;\s*/g, '')
@@ -305,6 +305,8 @@ export class WebGLDevice {
     this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     this.multiDraw = gl.getExtension('WEBGL_multi_draw');
     this.hasUbo = (gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8;
+    const maxVVec = (gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) | 0) || 256;
+    this.instMaxVec4s = maxVVec >= 512 ? INST_UNIFORM_VEC4S : 96;
     this.floatExts();
     this.uploadUnit = Math.min(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) || 32, 32) - 1; // (stages and shader samplers use units 0..15; see bindForUpload)
     this.firstVertexConvention();
@@ -527,7 +529,7 @@ export class WebGLDevice {
     for (const n of this.nullTex ?? []) if (n) gl.deleteTexture(n.tex);
     if (this.onesFbo) gl.deleteFramebuffer(this.onesFbo);
     for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb);
-    for (const b of this.buffers.values()) gl.deleteBuffer(b.buf);
+    for (const b of this.buffers.values()) { gl.deleteBuffer(b.buf); if (b.sliceBuf) gl.deleteBuffer(b.sliceBuf); }
     this.dropTargets();
     for (const p of this.programsBySrc.values()) { this.forEachVariant(p, (v) => gl.deleteProgram(v.prog)); gl.deleteProgram(p.prog); }
   }
@@ -541,6 +543,8 @@ export class WebGLDevice {
   bufferUpdated(b, start = 0, size = b.length) {
     if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     this.staticPool?.invalidateBuf(this.gl, b.id, true, b);
+    const g = this.buffers.get(b.id);
+    if (g) g.sliceValid = false;
     const end = Math.min(b.length, start + size);
     if (!b.dirtyRange) { b.dirtyLo = start; b.dirtyHi = end; b.dirtyRange = true; } else { if (start < b.dirtyLo) b.dirtyLo = start; if (end > b.dirtyHi) b.dirtyHi = end; }
     b.dirty = true;
@@ -555,7 +559,7 @@ export class WebGLDevice {
     const gs = this.gs;
     const t = this.textures.get(r.id); if (t) { gl.deleteTexture(t.tex); this.textures.delete(r.id); for (let i = 0; i < gs.tex.length; i++) if (gs.tex[i] === t.tex) gs.tex[i] = null; }
     if (r.glOwner === this) r.glOwner = null; // (glTexture's record on the resource)
-    const b = this.buffers.get(r.id); if (b) { this.dropVaos(r.id); gl.deleteBuffer(b.buf); this.buffers.delete(r.id); }
+    const b = this.buffers.get(r.id); if (b) { this.dropVaos(r.id); gl.deleteBuffer(b.buf); if (b.sliceBuf) { this.dropVaos(b.sliceId); gl.deleteBuffer(b.sliceBuf); } this.buffers.delete(r.id); }
     const levels = r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : []);
     for (const l of levels) { const f = this.fbos.get(l.id); if (f) { this.deleteTarget(f); this.fbos.delete(l.id); if (gs.fbo === f.fbo) gs.fbo = null; } }
     if (this.depths.size) this.dropDepths(levels.map((l) => l.id)); // (a depth surface's storages)
@@ -780,8 +784,9 @@ export class WebGLDevice {
     const gl = this.gl;
     let g = this.buffers.get(b.id);
     const target = kind === 'ib' ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
-    if (!g) { g = { buf: gl.createBuffer(), size: 0 }; this.buffers.set(b.id, g); b.dirty = true; }
-    if (b.dirty) {
+    if (!g) { g = { buf: gl.createBuffer(), size: 0, pendLo: 0x7fffffff, pendHi: 0, sliceBuf: null, sliceId: 0, sliceLo: 0, sliceHi: 0, sliceValid: false }; this.buffers.set(b.id, g); b.dirty = true; }
+    const hasPend = g.pendHi > g.pendLo;
+    if (b.dirty || hasPend) {
       if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
       gl.bindBuffer(target, g.buf);
       if (kind === 'ib' && this.curVao) this.curVao.ib = g.buf; // an element array binding is state of the bound VAO
@@ -791,7 +796,9 @@ export class WebGLDevice {
       const usage = b.usage & 0x200 ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
       if (g.size !== b.length) { this.uploadBufData(target, src, usage, at, b.length); g.size = b.length; this.stats.bufBytes = (this.stats.bufBytes ?? 0) + b.length; }
       else {
-        const s = b.dirtyRange ? b.dirtyLo : 0, e = b.dirtyRange ? b.dirtyHi : b.length;
+        let s = b.dirty ? (b.dirtyRange ? b.dirtyLo : 0) : g.pendLo;
+        let e = b.dirty ? (b.dirtyRange ? b.dirtyHi : b.length) : g.pendHi;
+        if (b.dirty && hasPend) { if (g.pendLo < s) s = g.pendLo; if (g.pendHi > e) e = g.pendHi; }
         if (e > s) {
           // (dynamic whole-buffer rewrite: orphan the GPU store so drivers on integrated GPUs do not stall on in-flight draws)
           if ((b.usage & 0x200) && s === 0 && e === b.length && this.glCtx.orphanDynamic !== false) this.uploadBufData(target, src, usage, at, b.length);
@@ -799,9 +806,46 @@ export class WebGLDevice {
         }
         this.stats.bufBytes = (this.stats.bufBytes ?? 0) + Math.max(0, e - s);
       }
-      b.dirty = false; b.dirtyRange = false; this.stats.uploads++;
+      b.dirty = false; b.dirtyRange = false; g.pendLo = 0x7fffffff; g.pendHi = 0; this.stats.uploads++;
     }
     return g;
+  }
+  /**
+   * Zero-stall orphaned-slice fast path for large DYNAMIC vertex/index ring buffers (ORTHROS_GL_DYN_SLICE):
+   * avoids interleaved bufferSubData whole-buffer copies on 625-1408 KiB dynamic buffers in ANGLE Vulkan/D3D11.
+   * Any deferred ranges are tracked in [g.pendLo, g.pendHi) and flushed cleanly into g.buf if a later draw reads outside the slice.
+   */
+  tryDynSlice(b, kind, minByte, maxByte, alignBase, alignMod) {
+    if (globalThis.ORTHROS_GL_DYN_SLICE === 0 || this.noStateCache || !(b.usage & 0x200)) return null;
+    const minSize = kind === 'ib' ? 16384 : 32768;
+    if (b.length < minSize || maxByte <= minByte || minByte < 0 || maxByte > b.length) return null;
+    const g = this.buffers.get(b.id);
+    if (!g || g.size !== b.length) return null;
+    if (b.dirty) {
+      if (!b.dirtyRange) return null;
+      const lo = b.dirtyLo, hi = b.dirtyHi, len = hi - lo;
+      if (len <= 0 || len * 4 > b.length || minByte < lo || maxByte > hi) return null;
+      if (alignBase < lo || (alignMod > 1 && ((lo - alignBase) % alignMod) !== 0)) return null;
+      const gl = this.gl, target = kind === 'ib' ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
+      if (!g.sliceBuf) { g.sliceBuf = gl.createBuffer(); g.sliceId = -(this.nextSliceId = (this.nextSliceId ?? 0) + 1); }
+      gl.bindBuffer(target, g.sliceBuf);
+      if (kind === 'ib' && this.curVao) this.curVao.ib = g.sliceBuf;
+      const src = b.shadow ?? this.mem.u8, at = b.shadow ? 0 : b.mem >>> 0;
+      this.uploadBufData(target, src, gl.STREAM_DRAW, at + lo, len);
+      this.stats.bufBytes = (this.stats.bufBytes ?? 0) + len;
+      this.stats.uploads++;
+      if (lo < g.pendLo) g.pendLo = lo;
+      if (hi > g.pendHi) g.pendHi = hi;
+      g.sliceLo = lo; g.sliceHi = hi; g.sliceValid = true;
+      b.dirty = false; b.dirtyRange = false;
+      if (b.shadow) this.ackRes?.(b);
+      return { buf: g.sliceBuf, id: g.sliceId, byteBias: lo };
+    }
+    if (g.sliceValid && minByte >= g.sliceLo && maxByte <= g.sliceHi
+      && alignBase >= g.sliceLo && (alignMod <= 1 || ((g.sliceLo - alignBase) % alignMod) === 0)) {
+      return { buf: g.sliceBuf, id: g.sliceId, byteBias: g.sliceLo };
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------- render targets
@@ -1469,7 +1513,7 @@ export class WebGLDevice {
       // their uniforms marked unsent and their sampler units set again
       this.dropVaos();
       for (const t of this.textures.values()) gl.deleteTexture(t.tex);
-      for (const b of this.buffers.values()) gl.deleteBuffer(b.buf);
+      for (const b of this.buffers.values()) { gl.deleteBuffer(b.buf); if (b.sliceBuf) gl.deleteBuffer(b.sliceBuf); }
       this.dropTargets();
       for (const smp of this.samplerPool.values()) gl.deleteSampler(smp);
       this.textures.clear(); this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.samplerPool.clear(); this.smpCache = null; this.gamma = null; this.gammaDirty = true;
@@ -1685,44 +1729,34 @@ export class WebGLDevice {
 
   /** True when shared UBOs (UboGlobal / UboFF) are active for this device. */
   get useUbo() { return this.hasUbo && globalThis.ORTHROS_GL_UBO !== 0 && !this.uniformCheck; }
-  /** Allocate one aligned shared UNIFORM_BUFFER backing all 5 UBO bindings (0..4) via bindBufferRange (zero per-upload bindBuffer). */
-  ensureUboPool() {
-    let p = this.glCtx.uboPool;
-    if (p) return p;
-    const gl = this.gl;
-    const align = Math.max(256, (gl.getParameter(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT) | 0) || 256);
-    const up = (n) => (n + align - 1) & ~(align - 1);
-    const szGlobal = UBO_GLOBAL_FLOATS * 4, szPC = UBO_PC_FLOATS * 4, szFF = UBO_FF_FLOATS * 4, szVC = UBO_VC_FLOATS * 4, szInst = UBO_INST_VEC4S * 16;
-    const offGlobal = 0, offPC = up(szGlobal), offFF = up(offPC + szPC), offVC = up(offFF + szFF), offInst = up(offVC + szVC), total = up(offInst + szInst);
-    const buf = gl.createBuffer();
+  /** True when shared shader constant UBOs (UboVC / UboPC) are active (ORTHROS_GL_UBO_CONST=0 keeps plain uniform4fv). */
+  get useUboConst() { return this.useUbo && globalThis.ORTHROS_GL_UBO_CONST !== 0; }
+  /** Allocate a dedicated per-binding UBO bound via bindBufferBase; uploads orphan via gl.bufferData(STREAM_DRAW) to avoid whole-buffer copies/stalls. */
+  createDedicatedUbo(binding, bytes) {
+    const gl = this.gl, buf = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, buf);
-    gl.bufferData(gl.UNIFORM_BUFFER, total, gl.DYNAMIC_DRAW);
-    gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, buf, offGlobal, szGlobal);
-    gl.bindBufferRange(gl.UNIFORM_BUFFER, 1, buf, offFF, szFF);
-    gl.bindBufferRange(gl.UNIFORM_BUFFER, 2, buf, offInst, szInst);
-    gl.bindBufferRange(gl.UNIFORM_BUFFER, 3, buf, offVC, szVC);
-    gl.bindBufferRange(gl.UNIFORM_BUFFER, 4, buf, offPC, szPC);
+    gl.bufferData(gl.UNIFORM_BUFFER, bytes, gl.STREAM_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, binding, buf);
     this.gs.uboBuf = buf;
-    p = this.glCtx.uboPool = { buf, offGlobal, offPC, offFF, offVC, offInst };
-    return p;
+    return buf;
   }
   ensureUboGlobal() {
     let g = this.glCtx.uboGlobal;
     if (!g) {
-      const p = this.ensureUboPool();
+      const buf = this.createDedicatedUbo(0, UBO_GLOBAL_FLOATS * 4);
       const f32 = new Float32Array(UBO_GLOBAL_FLOATS), u32 = new Uint32Array(f32.buffer), u8 = new Uint8Array(f32.buffer);
       const gpuU32 = new Uint32Array(UBO_GLOBAL_FLOATS).fill(0xffffffff);
-      g = this.glCtx.uboGlobal = { buf: p.buf, byteOff: p.offGlobal, f32, u32, u8, gpuU32, dev: null, vp: -1, vpo: null, flip: undefined, sv: -1, pk: NaN, ps: undefined };
+      g = this.glCtx.uboGlobal = { buf, f32, u32, u8, gpuU32, dev: null, vp: -1, vpo: null, flip: undefined, sv: -1, pk: NaN, ps: undefined };
     }
     return g;
   }
   ensureUboFF() {
     let f = this.glCtx.uboFF;
     if (!f) {
-      const p = this.ensureUboPool();
+      const buf = this.createDedicatedUbo(1, UBO_FF_FLOATS * 4);
       const f32 = new Float32Array(UBO_FF_FLOATS), i32 = new Int32Array(f32.buffer), u32 = new Uint32Array(f32.buffer), u8 = new Uint8Array(f32.buffer);
       const gpuU32 = new Uint32Array(UBO_FF_FLOATS).fill(0xffffffff);
-      f = this.glCtx.uboFF = { buf: p.buf, byteOff: p.offFF, f32, i32, u32, u8, gpuU32, dev: null, tv: -1, lv: -1, viewVer: -1, projVer: -1, slots: [], mat: new Float32Array(20).fill(NaN), texVer: new Int32Array(8).fill(-1), wVer: new Int32Array(4).fill(-1) };
+      f = this.glCtx.uboFF = { buf, f32, i32, u32, u8, gpuU32, dev: null, tv: -1, lv: -1, viewVer: -1, projVer: -1, slots: [], mat: new Float32Array(20).fill(NaN), texVer: new Int32Array(8).fill(-1), wVer: new Int32Array(4).fill(-1) };
     }
     return f;
   }
@@ -1730,13 +1764,14 @@ export class WebGLDevice {
     const k = slot === 0 ? 'uboVC' : 'uboPC';
     let u = this.glCtx[k];
     if (!u) {
-      const p = this.ensureUboPool(), floats = slot === 0 ? UBO_VC_FLOATS : UBO_PC_FLOATS;
+      const floats = slot === 0 ? UBO_VC_FLOATS : UBO_PC_FLOATS;
+      const buf = this.createDedicatedUbo(slot === 0 ? 3 : 4, floats * 4);
       const gpuU32 = new Uint32Array(floats).fill(0xffffffff);
-      u = this.glCtx[k] = { buf: p.buf, byteOff: slot === 0 ? p.offVC : p.offPC, floats, gpuU32, src: null, srcU: null, log: null, seq: 0, dirtyLo: 0, dirtyHi: floats };
+      u = this.glCtx[k] = { buf, floats, gpuU32, src: null, srcU: null, log: null, seq: 0, dirtyLo: 0, dirtyHi: floats };
     }
     return u;
   }
-  /** Sync shared UboVC (slot 0, binding 3) or UboPC (slot 1, binding 4) once per device change across all programs. */
+  /** Sync shared UboVC (slot 0, binding 3) or UboPC (slot 1, binding 4) via orphaned bufferData(STREAM_DRAW). */
   syncUboConst(slot, src, skipR0 = -1, skipK = 0) {
     const u = this.ensureUboConst(slot);
     const g = this.cLog[slot];
@@ -1758,7 +1793,6 @@ export class WebGLDevice {
       u.seq = g.seq;
     }
     if (u.dirtyLo >= u.dirtyHi) return u;
-    // If prefInst handles [skipR0 .. skipR0+skipK) via UboInst and nothing outside it is dirty, skip UBO upload!
     if (slot === 0 && skipK > 0) {
       const sLo = skipR0 << 2, sHi = (skipR0 + skipK) << 2;
       if (u.dirtyLo >= sLo && u.dirtyHi <= sHi) return u;
@@ -1769,20 +1803,11 @@ export class WebGLDevice {
     if (lo >= end) { u.dirtyLo = maxLen; u.dirtyHi = 0; return u; }
     let hi = end - 1;
     while (hi > lo && a[hi] === b[hi]) hi--;
-    const r0 = lo >> 2, r1 = hi >> 2, f0 = r0 << 2, f1 = (r1 + 1) << 2;
-    for (let i = f0; i < f1; i++) b[i] = a[i];
+    for (let i = lo; i <= hi; i++) b[i] = a[i];
     const gl = this.gl, gs = this.gs;
     if (gs.uboBuf !== u.buf) { gl.bindBuffer(gl.UNIFORM_BUFFER, u.buf); gs.uboBuf = u.buf; }
-    gl.bufferSubData(gl.UNIFORM_BUFFER, u.byteOff + (f0 << 2), src, f0, f1 - f0);
+    gl.bufferData(gl.UNIFORM_BUFFER, src, gl.STREAM_DRAW, 0, maxLen);
     u.dirtyLo = maxLen; u.dirtyHi = 0;
-    return u;
-  }
-  ensureUboInst() {
-    let u = this.glCtx.uboInst;
-    if (!u) {
-      const p = this.ensureUboPool();
-      u = this.glCtx.uboInst = { buf: p.buf, byteOff: p.offInst };
-    }
     return u;
   }
   /** Compile a synchronous batching variant (TexArray or Auto-Instancing); caches null on failure. */
@@ -1805,20 +1830,20 @@ export class WebGLDevice {
     map.set(k, rec);
     return rec;
   }
-  /** Get or build an auto-instanced SM2 VS variant of `P` reading u_vc[r0..r0+K-1] from UboInst. */
+  /** Get or build an auto-instanced SM2 VS variant of `P` reading u_vc[r0..r0+K-1] from uniform vec4 u_inst[]. */
   getInstVcProg(P, r0, K) {
     const k = (r0 << 5) | K;
     const map = P.instProgs ?? (P.instProgs = new Map());
     if (map.has(k)) return map.get(k);
-    const vs = P.vsSrc && P.fsSrc ? buildInstVcSources(P.vsSrc, r0, K) : null;
+    const vs = P.vsSrc && P.fsSrc ? buildInstVcSources(P.vsSrc, r0, K, this.instMaxVec4s) : null;
     const rec = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|inst:${r0}+${K}`, P.attrNames) : null;
     map.set(k, rec);
     return rec;
   }
-  /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from UboInst. */
+  /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from uniform vec4 u_inst[]. */
   getInstFfProg(P) {
     if (P.instFfProg !== undefined) return P.instFfProg;
-    const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc) : null;
+    const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc, this.instMaxVec4s) : null;
     P.instFfProg = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|instff`, P.attrNames) : null;
     return P.instFfProg;
   }
@@ -1864,7 +1889,7 @@ export class WebGLDevice {
       if (l) gl.uniform4fv(l, srcF, r0 * 4, (r1 - r0 + 1) * 4);
     }
   }
-  /** Upload the minimal dirty float range [lo, hi) of a UBO object to GL. */
+  /** Upload a dedicated UBO by orphaning via bufferData(STREAM_DRAW) only when [start, end) actually changed. */
   uploadUboRange(u, start, end) {
     const a = u.u32, b = u.gpuU32;
     let lo = start;
@@ -1875,7 +1900,7 @@ export class WebGLDevice {
     for (let i = lo; i <= hi; i++) b[i] = a[i];
     const gl = this.gl, gs = this.gs;
     if (gs.uboBuf !== u.buf) { gl.bindBuffer(gl.UNIFORM_BUFFER, u.buf); gs.uboBuf = u.buf; }
-    gl.bufferSubData(gl.UNIFORM_BUFFER, u.byteOff + (lo << 2), u.u8, lo << 2, (hi - lo + 1) << 2);
+    gl.bufferData(gl.UNIFORM_BUFFER, u.f32, gl.STREAM_DRAW);
   }
   /** Sync shared UboGlobal (binding 0) once per actually-read value change across all programs of the GL context. */
   syncUboGlobal(P, dev, v, flip, tgt) {
@@ -1979,9 +2004,11 @@ export class WebGLDevice {
       }
     }
     u.viewVer = viewVer; u.dev = dev;
-    if (dirtyWorld || this.noStateCache) this.uploadUboRange(u, 0, 96);
-    if (dirtyTex || this.noStateCache) this.uploadUboRange(u, 96, 224);
-    if (dirtyLight || this.noStateCache) this.uploadUboRange(u, 224, 472);
+    if (dirtyWorld || dirtyTex || dirtyLight || this.noStateCache) {
+      const hi = dirtyLight || this.noStateCache ? 472 : dirtyTex ? 224 : 96;
+      const lo = dirtyWorld || this.noStateCache ? 0 : dirtyTex ? 96 : 224;
+      this.uploadUboRange(u, lo, hi);
+    }
   }
 
   /** Shader optimization flags active for this device (host-only switches; enabled on real WebGL2 contexts). */
@@ -2003,7 +2030,8 @@ export class WebGLDevice {
     const mode = (leanShaders() ? 1 : 0) | (globalThis.ORTHROS_GL_FLATFS ? 2 : 0) | (this.useUbo ? 4 : 0)
       | (zOnlyOn ? 8 : 0) | (this.hasUbo && globalThis.ORTHROS_GL_PRUNE_VARY !== 0 && !this.uniformCheck ? 16 : 0)
       | (this.hasUbo && globalThis.ORTHROS_GL_SHADER_OPT !== 0 && !this.uniformCheck ? 32 : 0)
-      | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX === 1 && !this.uniformCheck ? 64 : 0);
+      | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX === 1 && !this.uniformCheck ? 64 : 0)
+      | (this.useUboConst ? 128 : 0);
     if (this.shaderMode === undefined) this.shaderMode = mode;
     if (mode !== this.shaderMode) { this.shaderMode = mode; this.programs.clear(); this.progBySig?.clear(); this.lastProgram = null; this.log(`d3d-webgl: shader mode ${mode} (lean ${mode & 1 ? 'on' : 'off'}${mode & 2 ? ', flat-color pixel shaders' : ''}${mode & 4 ? ', ubo' : ''})`); }
     const cwZero = zOnlyOn && (this.rs(RS.COLORWRITEENABLE, 0xf) & 0xf) === 0 ? 1 : 0;
@@ -2145,7 +2173,7 @@ export class WebGLDevice {
     // texture sampling and interpolation cost a software rasterizer, against depth tests, blending and vertex work)
     if (globalThis.ORTHROS_GL_FLATFS) fsSrc = '#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(0.5, 0.5, 0.5, 1.0); }';
     else if (cwZero && !alphaTest && canUseZOnlyFs(fsSrc)) fsSrc = ZONLY_FS;
-    if (this.useUbo) ({ vs: vsSrc, fs: fsSrc } = applyUboBlocks(vsSrc, fsSrc));
+    if (this.useUbo) ({ vs: vsSrc, fs: fsSrc } = applyUboBlocks(vsSrc, fsSrc, this.useUboConst));
     if (!globalThis.ORTHROS_GL_FLATFS) ({ vs: vsSrc, fs: fsSrc } = optimizeProgramSources(vsSrc, fsSrc, this.shaderOptFlags()));
     // the same sources as a program built for another key (another shader object with the same code, a state the
     // key records but these sources ignore): that program, without a new compile and link
@@ -2352,7 +2380,7 @@ export class WebGLDevice {
     const k = pc.stageCh, ch = new Array(16), no = new Array(16).fill(false);
     for (let i = 0; i < 16; i++) { const c = k?.[i]; ch[i] = !c ? 4 : c[1] > c[4] && c[1] >= c[2] ? 1 : c[2] > c[4] ? 2 : 4; }
     const s = sources9(v.src, q.p.code, { cube: no, volume: no, projected: no, ch, fog: q.fog, alphaTest: q.at }, false);
-    if (this.useUbo) { const u = applyUboBlocks(s.vs, s.fs); s.vs = u.vs; s.fs = u.fs; }
+    if (this.useUbo) { const u = applyUboBlocks(s.vs, s.fs, this.useUboConst); s.vs = u.vs; s.fs = u.fs; }
     { const o = optimizeProgramSources(s.vs, s.fs, this.shaderOptFlags()); s.vs = o.vs; s.fs = o.fs; }
     return s;
   }
@@ -2361,7 +2389,7 @@ export class WebGLDevice {
    * Float constant registers into a program's uniform array: compared with the copy this program last received
    * (per program: GL keeps uniform values per program), the changed span uploaded. `slot` 0 vertex, 1 pixel.
    */
-  syncConsts(P, slot, src, NAMES) {
+  syncConsts(P, slot, src, NAMES, skipR0 = -1, skipK = 0) {
     const U = P.u, l0 = U(NAMES[0]);
     if (!l0) return;
     const cs = P.cs ?? (P.cs = [null, null]);
@@ -2386,6 +2414,10 @@ export class WebGLDevice {
       lo = L; end = H < n ? H : n;
     }
     c.log = g; c.seq = g.seq;
+    if (slot === 0 && skipK > 0) {
+      const sLo = skipR0 << 2, sHi = (skipR0 + skipK) << 2;
+      if (lo >= sLo && end <= sHi) return;
+    }
     while (lo < end && a[lo] === b[lo]) lo++;
     if (lo >= end) { if (apiOpt.glCheck) this.checkConsts(P, slot, src); return; }
     let hi = end - 1; while (a[hi] === b[hi]) hi--;
@@ -2545,7 +2577,7 @@ export class WebGLDevice {
       pv.cv = vv; pv.cf = fv;
       // shader constants (vertex and pixel constants have distinct uniform names): only the registers that differ
       // from what this program last received (effects change a few per draw; the whole vertex array is 4 KB)
-      if (vsCh && !(uboMask & 8)) this.syncConsts(P, 0, dev.vsConst, U_VC); else if (apiOpt.glCheck && !(uboMask & 8)) this.checkConsts(P, 0, dev.vsConst);
+      if (vsCh && !(uboMask & 8)) this.syncConsts(P, 0, dev.vsConst, U_VC, skipVcR0, skipVcK); else if (apiOpt.glCheck && !(uboMask & 8)) this.checkConsts(P, 0, dev.vsConst);
       if (psCh && !(uboMask & 16)) this.syncConsts(P, 1, dev.psConst, U_PC); else if (apiOpt.glCheck && !(uboMask & 16)) this.checkConsts(P, 1, dev.psConst);
       if (dev.api9) {
         // (locations, per program; the integer and boolean registers sent only when they differ from what this program
@@ -2932,7 +2964,7 @@ export class WebGLDevice {
    * instance data streams' attributes advance per instance (their divisor, VAO state: in the key), from the stream's
    * offset whatever the base vertex.
    */
-  bindAttributes(P, L, upStride = 0, baseVertex = 0, inst = false) {
+  bindAttributes(P, L, upStride = 0, baseVertex = 0, inst = false, vbSlice = null) {
     const gl = this.gl, dev = this.dev;
     const vaos = this.vaos ?? (this.vaos = new Map());
     // VAOs are per (program, vertex layout): keys of other layouts can share a program (their generated sources are
@@ -2949,29 +2981,31 @@ export class WebGLDevice {
     if (!upStride && streams.length === 1 && !(inst && streamDivisor(dev.streams[streams[0][0]]) !== 0)) {
       const s0 = streams[0], s = dev.streams[s0[0]], vb = s ? this.comImpl(s.vb) : null;
       if (vb) {
-        const stride = s.stride || s0[1].stride, base = (s.offset ?? 0) + baseVertex * stride;
-        const buf = this.glBuffer(vb, 'vb').buf; // uploads pending data (ARRAY_BUFFER binding is not VAO state)
+        const stride = s.stride || s0[1].stride;
+        const base = (s.offset ?? 0) + baseVertex * stride - (vbSlice ? vbSlice.byteBias : 0);
+        const buf = vbSlice ? vbSlice.buf : this.glBuffer(vb, 'vb').buf; // uploads pending data (ARRAY_BUFFER binding is not VAO state)
+        const vbId = vbSlice ? vbSlice.id : vb.id;
         const vgen = this.vaoGen ?? 0, useBaseCache = globalThis.ORTHROS_GL_VAO_BASE !== 0;
-        let v = Q.lastV && Q.lastGen === vgen && Q.lastVbId === vb.id && Q.lastStride === stride
+        let v = Q.lastV && Q.lastGen === vgen && Q.lastVbId === vbId && Q.lastStride === stride
           && (useBaseCache ? Q.lastBase === base : true) && vaos.get(Q.lastV.key) === Q.lastV ? Q.lastV : null;
         if (!v) {
           if (Q.vaoGen !== vgen) { Q.vaoByVb = null; Q.vaoGen = vgen; }
           const byVb = Q.vaoByVb ?? (Q.vaoByVb = new Map());
-          let m = byVb.get(vb.id);
+          let m = byVb.get(vbId);
           let slot = m?.get(stride);
           if (useBaseCache) {
             v = slot?.fixed?.get(base) ?? null;
             if (v && vaos.get(v.key) !== v) { slot.fixed.delete(base); v = null; }
             if (!v) {
-              if (!slot) { if (!m) byVb.set(vb.id, (m = new Map())); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
+              if (!slot) { if (!m) byVb.set(vbId, (m = new Map())); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
               if (slot.fixed.size < 96) {
-                if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = new Map(); byVb.set(vb.id, m); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
-                const key = `${Q.vid}|${vb.id}:${stride}@${base}`;
+                if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = new Map(); byVb.set(vbId, m); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
+                const key = `${Q.vid}|${vbId}:${stride}@${base}`;
                 const sp = this.attrSpecs(P, L, s0[1].attrs);
-                v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base, specs: sp };
+                v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vbId], P: Q, base, specs: sp };
                 this.stats.vaos++;
                 vaos.set(key, v); Q.vaoKeys.push(key); slot.fixed.set(base, v);
-                let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
+                let set = (this.vaosByBuf ??= new Map()).get(vbId); if (!set) this.vaosByBuf.set(vbId, (set = new Set())); set.add(key);
                 gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
                 gl.bindBuffer(gl.ARRAY_BUFFER, buf);
                 for (let i = 0; i < sp.length; i += 5) { gl.enableVertexAttribArray(sp[i]); gl.vertexAttribPointer(sp[i], sp[i + 1], sp[i + 2], sp[i + 3] !== 0, stride, base + sp[i + 4]); }
@@ -2979,12 +3013,12 @@ export class WebGLDevice {
                 v = slot.mut;
                 if (v && vaos.get(v.key) !== v) v = slot.mut = null;
                 if (!v) {
-                  if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = new Map(); byVb.set(vb.id, m); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
-                  const key = `${Q.vid}|${vb.id}:${stride}`;
-                  v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
+                  if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = new Map(); byVb.set(vbId, m); slot = { fixed: new Map(), mut: null }; m.set(stride, slot); }
+                  const key = `${Q.vid}|${vbId}:${stride}`;
+                  v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vbId], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
                   this.stats.vaos++;
                   vaos.set(key, v); Q.vaoKeys.push(key); slot.mut = v;
-                  let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
+                  let set = (this.vaosByBuf ??= new Map()).get(vbId); if (!set) this.vaosByBuf.set(vbId, (set = new Set())); set.add(key);
                   gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
                   for (let i = 0; i < v.specs.length; i += 5) gl.enableVertexAttribArray(v.specs[i]);
                 } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
@@ -2995,19 +3029,19 @@ export class WebGLDevice {
             if (v && vaos.get(v.key) !== v) v = null;
             if (!v) {
               if (vaos.size >= 8192) { this.dropVaos(); byVb.clear(); Q.vaoGen = this.vaoGen; m = null; slot = null; }
-              if (!m) byVb.set(vb.id, (m = new Map()));
+              if (!m) byVb.set(vbId, (m = new Map()));
               if (!slot) m.set(stride, (slot = { fixed: new Map(), mut: null }));
-              const key = `${Q.vid}|${vb.id}:${stride}`;
-              v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vb.id], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
+              const key = `${Q.vid}|${vbId}:${stride}`;
+              v = { vao: gl.createVertexArray(), ib: null, key, bufs: [vbId], P: Q, base: NaN, specs: this.attrSpecs(P, L, s0[1].attrs) };
               this.stats.vaos++;
               vaos.set(key, v); Q.vaoKeys.push(key); slot.mut = v;
-              let set = (this.vaosByBuf ??= new Map()).get(vb.id); if (!set) this.vaosByBuf.set(vb.id, (set = new Set())); set.add(key);
+              let set = (this.vaosByBuf ??= new Map()).get(vbId); if (!set) this.vaosByBuf.set(vbId, (set = new Set())); set.add(key);
               gl.bindVertexArray(v.vao); this.gs.vao = v.vao;
               for (let i = 0; i < v.specs.length; i += 5) gl.enableVertexAttribArray(v.specs[i]);
             } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
           }
         } else if (this.gs.vao !== v.vao) { gl.bindVertexArray(v.vao); this.gs.vao = v.vao; }
-        Q.lastVbId = vb.id; Q.lastStride = stride; Q.lastBase = base; Q.lastV = v; Q.lastGen = this.vaoGen ?? 0;
+        Q.lastVbId = vbId; Q.lastStride = stride; Q.lastBase = base; Q.lastV = v; Q.lastGen = this.vaoGen ?? 0;
         if (v.base !== base) {
           const sp = v.specs;
           gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -3367,7 +3401,7 @@ export class WebGLDevice {
       || B.ib.dirty || (B.vb0 && B.vb0.dirty) || start * B.idxBytes !== B.offsets[0] || vc !== B.counts[0]) return false;
     if (!this.sameBatchTex(B, dev)) return false;
     const P = B.P, useUboVc = (P.uboMask & 8) !== 0;
-    if (B.kind === 4 && B.inst0Direct && (B.instProg.uboMask & 8) === 0) {
+    if (B.kind === 4 && B.inst0Direct && (B.instProg.uboMask & 8) === 0 && !B.instProg.u('u_vc[0]')) {
       if (B.instN >= B.instMax) return false;
       const base = B.instR0 * 4, len = B.instK * 4;
       B.instF32.set(dev.vsConst.subarray(base, base + len), B.instN * len);
@@ -3381,7 +3415,7 @@ export class WebGLDevice {
       origU = u.gpuU32; curU = u.srcU;
       lim = Math.min(P.constLim?.[0] ?? u.floats, dev.vsConst.length, u.floats);
     } else {
-      const origC = P.cs[0];
+      const origC = (B.kind === 4 && B.inst0Direct ? B.instProg : P).cs?.[0];
       if (!origC || origC.src !== dev.vsConst) return false;
       origU = origC.seen; curU = origC.srcU; lim = origU.length;
     }
@@ -3405,16 +3439,17 @@ export class WebGLDevice {
       B.instN++;
       return true;
     }
+    const maxInstV = this.instMaxVec4s;
     if (B.kind === 1) {
       const r0 = rMin & ~3, K = (((rMax - r0) >> 2) + 1) << 2;
       if (K > 16) return false;
       const P_inst = this.getInstVcProg(P, r0, K);
-      if (!P_inst) return false;
+      if (!P_inst || !P_inst.u('u_inst[0]')) return false;
       const base = r0 * 4, len = K * 4;
       B.instU32.set(origU.subarray(base, base + len), 0);
       B.instU32.set(curU.subarray(base, base + len), len);
-      B.kind = 4; B.instN = 2; B.instR0 = r0; B.instK = K; B.instMax = (UBO_INST_VEC4S / K) | 0; B.instProg = P_inst; B.inst0Direct = false;
-      if (!P.usedStaticPool && (P.instHits = (P.instHits ?? 0) + 1) >= 2 && (P.uboMask & 8)) {
+      B.kind = 4; B.instN = 2; B.instR0 = r0; B.instK = K; B.instMax = (maxInstV / K) | 0; B.instProg = P_inst; B.inst0Direct = false;
+      if (!P.usedStaticPool && (P.instHits = (P.instHits ?? 0) + 1) >= 2 && ((P.uboMask & 8) || !P_inst.u('u_vc[0]') || P.constLim?.[0] > 0)) {
         P.prefInst = { r0, K, prog: P_inst, max: B.instMax };
       }
       return true;
@@ -3424,10 +3459,10 @@ export class WebGLDevice {
     if (rMin < r0 || rMax >= r0 + K) {
       const nr0 = Math.min(r0, rMin) & ~3, nrMax = Math.max(r0 + K - 1, rMax);
       const nK = (((nrMax - nr0) >> 2) + 1) << 2;
-      const nMax = (UBO_INST_VEC4S / nK) | 0;
+      const nMax = (maxInstV / nK) | 0;
       if (nK > 16 || B.instN + 1 > nMax) return false;
       const P_inst = this.getInstVcProg(P, nr0, nK);
-      if (!P_inst) return false;
+      if (!P_inst || !P_inst.u('u_inst[0]')) return false;
       const oldLen = K * 4, newLen = nK * 4, lead = (r0 - nr0) * 4, tail = ((nr0 + nK) - (r0 + K)) * 4;
       const dst = B.instU32;
       for (let j = B.instN - 1; j >= 0; j--) {
@@ -3459,11 +3494,11 @@ export class WebGLDevice {
     }
     if (B.kind === 1) {
       const P_inst = this.getInstFfProg(P);
-      if (!P_inst) return false;
+      if (!P_inst || !P_inst.u('u_inst[0]')) return false;
       const u = this.glCtx.uboFF;
       if (!u) return false;
       B.instF32.set(u.f32.subarray(0, 16), 0);
-      B.kind = 5; B.instN = 1; B.instK = 4; B.instMax = (UBO_INST_VEC4S / 4) | 0; B.instProg = P_inst;
+      B.kind = 5; B.instN = 1; B.instK = 4; B.instMax = (this.instMaxVec4s / 4) | 0; B.instProg = P_inst;
     }
     if (B.instN >= B.instMax) return false;
     const w0 = dev.transforms.get(TS_WORLD) ?? IDENTITY;
@@ -3517,13 +3552,12 @@ export class WebGLDevice {
       if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
       gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
     } else if ((kind === 4 || kind === 5) && B.instN > 0) {
-      const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg;
+      const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg, inst0Direct = B.inst0Direct;
       B.instN = 0; B.inst0Direct = false;
-      const u = this.ensureUboInst();
-      if (gs.uboBuf !== u.buf) { gl.bindBuffer(gl.UNIFORM_BUFFER, u.buf); gs.uboBuf = u.buf; }
-      gl.bufferSubData(gl.UNIFORM_BUFFER, u.byteOff, B.instF32, 0, floats);
       if (gs.prog !== P_inst.prog) { gl.useProgram(P_inst.prog); gs.prog = P_inst.prog; }
-      if (kind === 4 && !(P_inst.uboMask & 24)) this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
+      const uInstLoc = P_inst.u('u_inst[0]');
+      if (uInstLoc) gl.uniform4fv(uInstLoc, B.instF32, 0, floats);
+      if (kind === 4 && !inst0Direct && !(P_inst.uboMask & 24)) this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
       if (instN === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
       else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
     }
@@ -3543,18 +3577,31 @@ export class WebGLDevice {
     const info = this.program(); const P = info.p;
     if ((P.failed || P.building) && !this.drawable(P)) return;
     this.applyState(P, info, type, count, -1);
-    if (!this.bindAttributes(P, info.L)) return;
+    const vc = this.vertexCount(type, count);
+    let vbSlice = null, adjStart = start;
+    const streams = info.L.layout.streamList ?? (info.L.layout.streamList = info.L.layout.streams ? [...info.L.layout.streams] : [[0, { attrs: info.L.layout.attrs, stride: info.L.layout.stride }]]);
+    if (streams.length === 1) {
+      const s0 = streams[0], s = this.dev.streams[s0[0]], vb = s ? this.comImpl(s.vb) : null;
+      if (vb && (vb.usage & 0x200)) {
+        const str = s.stride || s0[1].stride, off = s.offset ?? 0;
+        if (str > 0) {
+          vbSlice = this.tryDynSlice(vb, 'vb', off + start * str, off + (start + vc) * str, off + start * str, str);
+          if (vbSlice) adjStart = start - ((vbSlice.byteBias - off) / str);
+        }
+      }
+    }
+    if (!this.bindAttributes(P, info.L, 0, vbSlice ? start - adjStart : 0, false, vbSlice)) return;
     if (this.capturing) {
       const st = this.dev.streams[0], vb = this.comImpl(st.vb);
       const stride = st.stride || info.L.layout.stride || 0;
       const vtx = (i) => { if (!vb) return '?'; const a = vb.mem + (st.offset ?? 0) + (start + i) * stride; const L = info.L.layout; const dif = L.attrs?.find((x) => x.name === 'diffuse'), t0 = L.attrs?.find((x) => x.name === 'tex0'); return Array.from({ length: 3 }, (_, k) => this.mem.readF32(a + 4 * k).toFixed(1)).join(',') + (dif ? ' c=' + (this.mem.read32(a + dif.offset) >>> 0).toString(16) : '') + (t0 ? ' uv=' + this.mem.readF32(a + t0.offset).toFixed(3) + ',' + this.mem.readF32(a + t0.offset + 4).toFixed(3) : ''); };
-      const nv = Math.min(12, this.vertexCount(type, count));
+      const nv = Math.min(12, vc);
       this.log(`d3d-webgl: [cap] drawPrimitive type ${type} start ${start} prims ${count} ${Array.from({ length: nv }, (_, i) => `v${i}=(${vtx(i)})`).join(' ')} world=${Array.from(this.dev.transforms.get(TS_WORLD) ?? IDENTITY).map((x) => +x.toPrecision(3)).join(',')} view=${Array.from(this.dev.transforms.get(TS_VIEW) ?? IDENTITY).map((x) => +x.toPrecision(3)).join(',')} proj=${Array.from(this.dev.transforms.get(TS_PROJECTION) ?? IDENTITY).map((x) => +x.toPrecision(7)).join(',')}`);
     }
     if (this.glValidate && (this.stats.draws < 3000 || this.stats.draws % 97 === 0)) this.validateGlState();
     if (this.dprobe !== null) this.dprobe.before(this, P, type, start, count); // (the draw probe: its target copied before and after: draw-probe.js)
     if (this.probe?.hot) this.probe.draw();
-    gl.drawArrays(this.glMode(type), start, this.vertexCount(type, count));
+    gl.drawArrays(this.glMode(type), adjStart, vc);
     if (this.dprobe !== null) this.dprobe.after(this, P);
     this.stats.draws++; this.frameDraws++; if (globalThis.ORTHROS_GL_FLUSH > 0) this.flushEarly();
     if (this.capturing) this.dumpTarget('dp');
@@ -3608,15 +3655,28 @@ export class WebGLDevice {
     const info = this.program(); const P = info.p;
     if ((P.failed || P.building) && !this.drawable(P)) return;
     const inst = dev.freqMask ? instanceCount(dev) : -1; // (hardware instancing, d3d9-shaders.js: the instances drawn; -1 no stream frequency set)
-    const batchableList = inst < 0 && this.canBatch() && (type === PT.TRIANGLELIST || type === PT.LINELIST)
-      && (!info.L.layout.streams || (info.L.layout.streams.size === 1 && info.L.layout.streams.has(0)));
+    const singleStream0 = !info.L.layout.streams || (info.L.layout.streams.size === 1 && info.L.layout.streams.has(0));
+    const batchableList = inst < 0 && this.canBatch() && (type === PT.TRIANGLELIST || type === PT.LINELIST) && singleStream0;
     const piVc = batchableList && globalThis.ORTHROS_GL_INST !== 0 && this.useUbo && P.prefInst ? P.prefInst : null;
-    const piFf = !piVc && batchableList && globalThis.ORTHROS_GL_INST !== 0 && this.useUbo && P.prefInstFf ? P.prefInstFf : null;
-    const drawP = piVc ? piVc.prog : piFf ? piFf : P;
-    this.applyState(drawP, info, type, count, ib.id, piVc ? piVc.r0 : -1, piVc ? piVc.K : 0, !!piFf);
-    if (!this.bindAttributes(drawP, info.L, null, baseVertex | 0, inst >= 0)) return;
-    this.bindIndices(this.glBuffer(ib, 'ib').buf);
-    const short = ib.fmt === FMT.INDEX16;
+    const drawP = piVc ? piVc.prog : P;
+    this.applyState(drawP, info, type, count, ib.id, piVc ? piVc.r0 : -1, piVc ? piVc.K : 0, false);
+    const short = ib.fmt === FMT.INDEX16, idxBytes = short ? 2 : 4, vc = this.vertexCount(type, count);
+    let vbSlice = null, ibSlice = null;
+    if (inst < 0 && singleStream0 && !piVc) {
+      const s0 = dev.streams[0], vb = s0 ? this.comImpl(s0.vb) : null;
+      if (vb && (vb.usage & 0x200) && numV > 0 && minIdx >= 0) {
+        const str = s0.stride || info.L.layout.stride || 0, off = s0.offset ?? 0, bv = baseVertex | 0;
+        if (str > 0 && bv + minIdx >= 0) {
+          vbSlice = this.tryDynSlice(vb, 'vb', off + (bv + minIdx) * str, off + (bv + minIdx + numV) * str, off + bv * str, str);
+        }
+      }
+      if (ib.usage & 0x200) {
+        const sb = start * idxBytes;
+        ibSlice = this.tryDynSlice(ib, 'ib', sb, sb + vc * idxBytes, sb, idxBytes);
+      }
+    }
+    if (!this.bindAttributes(drawP, info.L, null, baseVertex | 0, inst >= 0, vbSlice)) return;
+    this.bindIndices(ibSlice ? ibSlice.buf : this.glBuffer(ib, 'ib').buf);
     if (this.capturing) {
       const st = dev.streams[0], vb = this.comImpl(st.vb), stride = st.stride || info.L.layout.stride || 0, short = ib.fmt === FMT.INDEX16;
       const idx = (i) => short ? this.mem.read16(ib.mem + 2 * (start + i)) : this.mem.read32(ib.mem + 4 * (start + i));
@@ -3632,10 +3692,11 @@ export class WebGLDevice {
     if (this.glValidate && (this.stats.draws < 3000 || this.stats.draws % 97 === 0)) this.validateGlState();
     if (this.dprobe !== null) this.dprobe.before(this, P, type, start, count);
     if (this.probe?.hot) this.probe.draw();
-    const mode = this.glMode(type), vc = this.vertexCount(type, count), idxType = short ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, idxBytes = short ? 2 : 4;
+    const mode = this.glMode(type), idxType = short ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
+    const drawIdxOff = start * idxBytes - (ibSlice ? ibSlice.byteBias : 0);
     if (piVc) {
       B.kind = 4; B.mode = mode; B.d3dType = type; B.idxType = idxType; B.idxBytes = idxBytes; B.n = 1;
-      B.counts[0] = vc; B.offsets[0] = start * idxBytes;
+      B.counts[0] = vc; B.offsets[0] = drawIdxOff;
       B.ib = ib; B.ibPtr = dev.indices.ib;
       const s0 = dev.streams[0]; B.vb0Ptr = s0?.vb ?? 0; B.vb0 = s0?.vb ? this.comImpl(s0.vb) : null;
       B.vb0Off = s0?.offset ?? 0; B.vb0Stride = s0?.stride ?? 0; B.base = baseVertex | 0;
@@ -3648,30 +3709,9 @@ export class WebGLDevice {
       this.stats.draws++; this.frameDraws++;
       return;
     }
-    if (piFf) {
-      const hasWv = P.ffHasWv, hasNmat = P.ffHasNmat, K = 4 + (hasWv ? 4 : 0) + (hasNmat ? 4 : 0);
-      B.kind = 5; B.mode = mode; B.d3dType = type; B.idxType = idxType; B.idxBytes = idxBytes; B.n = 1;
-      B.counts[0] = vc; B.offsets[0] = start * idxBytes;
-      B.ib = ib; B.ibPtr = dev.indices.ib;
-      const s0 = dev.streams[0]; B.vb0Ptr = s0?.vb ?? 0; B.vb0 = s0?.vb ? this.comImpl(s0.vb) : null;
-      B.vb0Off = s0?.offset ?? 0; B.vb0Stride = s0?.stride ?? 0; B.base = baseVertex | 0;
-      const w0 = dev.transforms.get(TS_WORLD) ?? IDENTITY;
-      const view = dev.transforms.get(TS_VIEW) ?? IDENTITY;
-      const proj = dev.transforms.get(TS_PROJECTION) ?? IDENTITY;
-      mulMat4(view, w0, this.tmpWv);
-      mulMat4(proj, this.tmpWv, this.tmpMvp);
-      B.instF32.set(this.tmpMvp, 0);
-      if (hasWv) B.instF32.set(this.tmpWv, 16);
-      if (hasNmat) normalMat3(this.tmpWv, B.instF32, hasWv ? 32 : 16);
-      B.instN = 1; B.instK = K; B.instMax = (UBO_INST_VEC4S / K) | 0; B.instProg = piFf; B.inst0Direct = true;
-      this.saveBatchState(B, dev, info, P);
-      this.stats.draws++; this.frameDraws++;
-      return;
-    }
-    if (inst < 0 && this.canBatch() && (type === PT.TRIANGLELIST || type === PT.LINELIST || type === PT.POINTLIST)
-      && (!info.L.layout.streams || (info.L.layout.streams.size === 1 && info.L.layout.streams.has(0)))) {
+    if (!vbSlice && !ibSlice && inst < 0 && this.canBatch() && (type === PT.TRIANGLELIST || type === PT.LINELIST || type === PT.POINTLIST) && singleStream0) {
       B.kind = 1; B.mode = mode; B.d3dType = type; B.idxType = idxType; B.idxBytes = idxBytes; B.n = 1;
-      B.counts[0] = vc; B.offsets[0] = start * idxBytes;
+      B.counts[0] = vc; B.offsets[0] = drawIdxOff;
       B.ib = ib; B.ibPtr = dev.indices.ib;
       const s0 = dev.streams[0]; B.vb0Ptr = s0?.vb ?? 0; B.vb0 = s0?.vb ? this.comImpl(s0.vb) : null;
       B.vb0Off = s0?.offset ?? 0; B.vb0Stride = s0?.stride ?? 0; B.base = baseVertex | 0;
@@ -3679,9 +3719,9 @@ export class WebGLDevice {
       this.stats.draws++; this.frameDraws++;
       return;
     }
-    if (inst < 0) gl.drawElements(mode, vc, idxType, start * idxBytes);
+    if (inst < 0) gl.drawElements(mode, vc, idxType, drawIdxOff);
     else {
-      gl.drawElementsInstanced(mode, vc, idxType, start * idxBytes, inst);
+      gl.drawElementsInstanced(mode, vc, idxType, drawIdxOff, inst);
       if (this.sigOn) for (let m = dev.freqMask; m !== 0; m &= m - 1) { const n = 31 - Math.clz32(m & -m); this.sigMix(n, dev.streams[n].freq | 0, -6, 0); } // (the frame's signature: the settings it drew with)
     }
     if (this.dprobe !== null) this.dprobe.after(this, P);
@@ -4084,7 +4124,7 @@ function prewarmPrograms(gl, pc, built) {
     if (!ff && e.v != null && e.v !== PROGRAM_GLSL_VERSION) { pc.stale = (pc.stale ?? 0) + 1; continue; }
     if (ff) {
       pc.regenerated = (pc.regenerated ?? 0) + 1;
-      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs));
+      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs, globalThis.ORTHROS_GL_UBO_CONST !== 0));
       if (((gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8) && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
         ({ vs, fs } = optimizeProgramSources(vs, fs, {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,

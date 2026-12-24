@@ -11,7 +11,8 @@ const MAX_POOLED_VB = 524288; // 512 KiB max single VB copied into static pool
 const MAX_MERGED_IBS = 256;
 const MAX_TEX_ARR_LAYERS = 256;
 const MAX_TEX_ARR_DIM = 512;
-export const UBO_INST_VEC4S = 1024; // 16 KiB (guaranteed WebGL2 MAX_UNIFORM_BLOCK_SIZE minimum)
+export const UBO_INST_VEC4S = 1024; // 16 KiB (legacy UboInst size)
+export const INST_UNIFORM_VEC4S = 192; // default-block uniform vec4 u_inst[] (zero UBO bufferSubData stalls)
 export const UBO_INST_DECL = `layout(std140) uniform UboInst { vec4 u_inst[${UBO_INST_VEC4S}]; };`;
 
 const isDxt = (f) => f === FMT.DXT1 || f === FMT.DXT2 || f === FMT.DXT3 || f === FMT.DXT4 || f === FMT.DXT5;
@@ -68,8 +69,8 @@ export function buildTexArraySources(vsSrc, fsSrc, varStages) {
   return { vs, fs };
 }
 
-/** Build an auto-instanced VS variant reading u_vc[r0 .. r0 + K - 1] from UboInst[gl_InstanceID * K + (r - r0)]. */
-export function buildInstVcSources(vsSrc, r0, K) {
+/** Build an auto-instanced VS variant reading u_vc[r0 .. r0 + K - 1] from uniform vec4 u_inst[gl_InstanceID * K + (r - r0)]. */
+export function buildInstVcSources(vsSrc, r0, K, maxVec4s = INST_UNIFORM_VEC4S) {
   const vm = vsSrc.indexOf('void main');
   if (vm < 0) return null;
   let vh = vsSrc.slice(0, vm);
@@ -87,24 +88,28 @@ export function buildInstVcSources(vsSrc, r0, K) {
   });
   if (!replaced) return null;
   if (!usedDyn && !/\bu_vc\b/.test(vb2)) {
-    vh = vh.replace(/layout\(std140\)\s+uniform\s+UboVC\s*\{[^}]*\};\s*/g, '');
+    vh = vh
+      .replace(/layout\(std140\)\s+uniform\s+UboVC\s*\{[^}]*\};\s*/g, '')
+      .replace(/uniform\s+vec4\s+u_vc\[\d+\]\s*;\s*/g, '');
   }
   const helper = usedDyn ? `vec4 _vc(int _i) { return (_i >= ${r0} && _i < ${r0 + K}) ? u_inst[gl_InstanceID * ${K} + (_i - ${r0})] : u_vc[_i]; }\n` : '';
-  return vh + UBO_INST_DECL + '\n' + helper + vb2;
+  return vh + `uniform vec4 u_inst[${maxVec4s}];\n` + helper + vb2;
 }
 
-/** Build an auto-instanced FF VS variant reading f_world[0] per instance from UboInst (0.0 ULP exact gl_Position). */
-export function buildInstFfSources(vsSrc) {
+/** Build an auto-instanced FF VS variant reading f_world[0] or u_world[0] per instance from uniform vec4 u_inst[] (0.0 ULP exact gl_Position). */
+export function buildInstFfSources(vsSrc, maxVec4s = INST_UNIFORM_VEC4S) {
   const vm = vsSrc.indexOf('void main');
-  if (vm < 0 || !vsSrc.includes('UboFF') || !vsSrc.includes('f_world[0]')) return null;
+  if (vm < 0) return null;
+  const wName = vsSrc.includes('f_world[0]') ? 'f_world[0]' : vsSrc.includes('u_world[0]') ? 'u_world[0]' : null;
+  if (!wName) return null;
   const vh = vsSrc.slice(0, vm);
   let vb = vsSrc.slice(vm);
   const brace = vb.indexOf('{');
   if (brace < 0) return null;
   const init = '\n  int _ib = gl_InstanceID * 4;\n  mat4 _iw0 = mat4(u_inst[_ib], u_inst[_ib + 1], u_inst[_ib + 2], u_inst[_ib + 3]);';
   vb = vb.slice(0, brace + 1) + init + vb.slice(brace + 1);
-  vb = vb.replace(/\bf_world\[0\]/g, '_iw0');
-  return vh + UBO_INST_DECL + '\n' + vb;
+  vb = vb.replace(wName === 'f_world[0]' ? /\bf_world\[0\]/g : /\bu_world\[0\]/g, '_iw0');
+  return vh + `uniform vec4 u_inst[${maxVec4s}];\n` + vb;
 }
 
 /**
