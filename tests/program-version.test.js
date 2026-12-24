@@ -190,3 +190,37 @@ test('program cache: fixed-function programs regenerated from their key, other v
   assert.equal(b.program().p.key, key);
   assert.equal(b.stats.programs, 0, 'no build at the draw'); assert.deepEqual(c2.used, ['old']);
 });
+
+test('migrate-programs tool converts legacy v2 entries, recipes, and FF keys to v3 without duplicates and skips old texkill', async () => {
+  const { migrateProgramsData, prewarmSrcKeysForV3 } = await import('../tools/dev/migrate-programs.mjs');
+  const { codeToText, programSourceKey } = await import('../src/gfx/program-id.js');
+  const { upgradeProgramSources } = await import('../src/gfx/d3d8-webgl.js');
+  const vs20 = new Uint32Array([0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001, 0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000, 0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001, 0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002, 0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003, 0x02000001, 0xe00f0000, 0x90e40001, 0xffff]);
+  const ps20 = new Uint32Array([0xffff0200, 0x0200001f, 0x80000000, 0xb00f0000, 0x0200001f, 0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000005, 0x800f0000, 0x80e40000, 0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff]);
+  const vsRaw = translateVertexShader9(vs20, new Set()).glsl;
+  const fsRaw = translatePixelShader9(ps20, { cube: [], volume: [], projected: [], fog: 0, alphaTest: 0 }).glsl;
+  const fsOldTexkill = fsRaw.replace('fragColor =', 'if (any(lessThan((t0).xyz, vec3(0.0)))) discard;\n  fragColor =');
+  const ffKey = 'ff:f324:0::1:1:0:0:0:0:1:0:0:1:0/0,1/0:0|ff:3,2,0,1,3,2,0,1,0,0,0,0;1,2,1,1,1,2,1,1,0,0,0,0:0:0:0';
+  const recipe = { vs: codeToText(vs20), ps: codeToText(ps20), c: '', e: '', fog: 0, at: 0, f: 0 };
+  const input = {
+    sessions: 20,
+    programs: [
+      ['id-v2', 'vs9:1|ps9:2', vsRaw, fsRaw, ['a_s0_0', 'a_s5_0'], 100, 2, 20, 2],
+      ['id-tk', 'vs9:3|ps9:4', vsRaw, fsOldTexkill, ['a_s0_0', 'a_s5_0'], 120, 1, 20, 2],
+      ['id-ff', ffKey, 'old-vs', 'old-fs', ['a_pos'], 50, 3, 20, 1],
+      ['id-rec', 'vs9:5|ps9:6', 'old-vs', 'old-fs', ['a_s0_0', 'a_s5_0'], 60, 4, 20, 2, recipe],
+    ],
+  };
+  const { data: out, stats } = migrateProgramsData(input);
+  assert.equal(stats.fromRecipe, 1);
+  assert.equal(stats.fromFf, 1);
+  assert.equal(stats.fromFfZ0, 1, 'untextured FF pass also gets |z0 companion');
+  assert.equal(stats.skippedTexkill, 1, 'stale pre-fix texkill skipped without recipe');
+  const keys = prewarmSrcKeysForV3(out);
+  const up = upgradeProgramSources(vsRaw, fsRaw);
+  assert.ok(keys.has(programSourceKey(up.vs, up.fs, ['a_s0_0', 'a_s5_0'])), 'migrated v2 shader matches v3 source key');
+  // Re-running is idempotent
+  const { data: out2, stats: stats2 } = migrateProgramsData(out);
+  assert.equal(out2.programs.length, out.programs.length);
+  assert.equal(stats2.fromRecipe + stats2.fromFf + stats2.fromFfZ0 + stats2.fromLegacySrc, 0);
+});

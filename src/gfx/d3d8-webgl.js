@@ -4190,8 +4190,18 @@ function sources9(v, psCode, env, flat) {
 }
 /** the stages' texture kinds as a recipe keeps them (program-id.js programRecipe `e`): per stage a digit of flags (1 cube, 2 volume, 4 projected), then its channels */
 const stageEnv = (stages) => stages.map((s) => `${(s.cube ? 1 : 0) | (s.volume ? 2 : 0) | (s.projected ? 4 : 0)}${s.ch}`).join('');
+/** Apply the v3 backend source passes (optional Z-only FS, UBO block rewrite, GLSL optimizer) to raw translated sources. */
+export function upgradeProgramSources(vs, fs, { zOnly = false, useUbo = true, useUboConst = false, opt = null } = {}) {
+  if (zOnly && canUseZOnlyFs(fs)) fs = ZONLY_FS;
+  if (useUbo) ({ vs, fs } = applyUboBlocks(vs, fs, useUboConst));
+  if (opt !== false) {
+    ({ vs, fs } = optimizeProgramSources(vs, fs, opt ?? { pruneVary: true, shaderOpt: true, quadOpt: false, lazyTex: false }));
+  }
+  return { vs, fs };
+}
+
 /** a learned program's sources rebuilt from its recipe (`r`) by this translator, or null (none, or one that does not parse) */
-function recipeSources(r) {
+export function recipeSources(r) {
   if (!programRecipe(r)) return null;
   try {
     const cube = [], volume = [], projected = [], ch = [];
@@ -4433,16 +4443,17 @@ function prewarmPrograms(gl, pc, built) {
     if (ff) {
       pc.regenerated = (pc.regenerated ?? 0) + 1;
       const hasUbo = (gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8;
-      if (isZ0 && hasUbo && globalThis.ORTHROS_GL_ZONLY !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0) && canUseZOnlyFs(fs)) fs = ZONLY_FS;
-      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs, globalThis.ORTHROS_GL_UBO_CONST === 1));
-      if (hasUbo && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
-        ({ vs, fs } = optimizeProgramSources(vs, fs, {
+      ({ vs, fs } = upgradeProgramSources(vs, fs, {
+        zOnly: isZ0 && hasUbo && globalThis.ORTHROS_GL_ZONLY !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0),
+        useUbo: uboAvailable(gl),
+        useUboConst: globalThis.ORTHROS_GL_UBO_CONST === 1,
+        opt: hasUbo && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0) ? {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
           shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
           quadOpt: globalThis.ORTHROS_GL_QUAD_OPT === 1,
           lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
-        }));
-      }
+        } : false,
+      }));
     }
     const srcKey = programSourceKey(vs, fs, attrs);
     if (pc.ready.has(srcKey) || built?.has(srcKey)) continue;
