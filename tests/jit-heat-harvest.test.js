@@ -58,7 +58,7 @@ function world() {
         let a = slots.get(eip); if (a === undefined) { a = 16 + slots.size; slots.set(eip, a); }
         visits.push([eip, eip + id, a]); // (a block's end tells its region: a pair reported twice shows)
       }
-      const r = { visits: visits.length ? visits : null, alive: true }, twin = { visits: r.visits && r.visits.map((e) => e.slice()) };
+      const r = { visits: visits.length ? Uint32Array.from(visits.flat()) : null, visitsLeft: 3 * visits.length, alive: true }, twin = { visits: visits.length ? visits : null };
       r.twin = twin; regions.push(r); live.push(twin);
       if (r.visits) jit.visitRegions.push(r);
     },

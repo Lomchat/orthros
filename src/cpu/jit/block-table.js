@@ -70,3 +70,45 @@ export class BlockMap {
     for (let i = 0; i < keys.length; i++) if (keys[i] !== EMPTY && keys[i] !== GONE) this.put(keys[i], fns[i], idx[i]);
   }
 }
+
+// ---- a background translator's batch as three typed arrays instead of ~3 000 objects: the message's deserialization ran on
+// the game's thread (3 % of it over the first half minute of play), its objects then promoted by the garbage collector
+const HEAD = 11, NONE = -0x80000000; // (words an item; null)
+const num = (v) => (v === null || v === undefined ? NONE : v);
+/**
+ * A batch's items ({ eip, fnIdx, fpc, k, covered } and, for a region translated, blocks, snap, stats: { native, fallback,
+ * counters, visits: [[block, end, flag address]] }) as { head, words, snap } for postMessage (`transfer`: their buffers).
+ */
+export function packBatch(items) {
+  let nw = 0, ns = 0;
+  for (const it of items) if (it.k >= 0) { nw += 3 * it.blocks.length + 3 * (it.stats.visits?.length ?? 0); ns += it.snap.length; }
+  const head = new Int32Array(HEAD * items.length), words = new Uint32Array(nw), snap = new Uint8Array(ns);
+  let h = 0, w = 0, s = 0;
+  for (const it of items) {
+    const v = it.k >= 0 ? it.stats.visits : null;
+    head[h] = it.eip; head[h + 1] = it.fnIdx; head[h + 2] = num(it.fpc); head[h + 3] = it.k; head[h + 4] = it.covered ? 1 : 0;
+    if (it.k >= 0) {
+      head[h + 5] = it.blocks.length; head[h + 6] = v?.length ?? 0; head[h + 7] = it.snap.length; head[h + 8] = it.stats.native; head[h + 9] = it.stats.fallback; head[h + 10] = it.stats.counters ?? -1;
+      for (const b of it.blocks) { words[w] = b.eip; words[w + 1] = b.end; words[w + 2] = b.index; w += 3; }
+      if (v) for (const x of v) { words[w] = x[0]; words[w + 1] = x[1]; words[w + 2] = x[2]; w += 3; }
+      snap.set(it.snap, s); s += it.snap.length;
+    }
+    h += HEAD;
+  }
+  return { head, words, snap };
+}
+/** The items of a packed batch: blocks as BlockLists, visits as typed triples, views on the message's arrays. */
+export function unpackBatch({ head, words, snap }) {
+  const items = [];
+  for (let h = 0, w = 0, s = 0; h < head.length; h += HEAD) {
+    const it = { eip: head[h] >>> 0, fnIdx: head[h + 1], fpc: head[h + 2] === NONE ? null : head[h + 2], k: head[h + 3], covered: head[h + 4] === 1, blocks: null, snap: null, stats: null };
+    if (it.k >= 0) {
+      const nb = 3 * head[h + 5], nv = 3 * head[h + 6], n = head[h + 7];
+      it.blocks = new BlockList(words.subarray(w, w + nb)); w += nb;
+      it.stats = { native: head[h + 8], fallback: head[h + 9], calls: null, counters: head[h + 10] < 0 ? undefined : head[h + 10], visits: nv ? words.subarray(w, w + nv) : undefined }; w += nv;
+      it.snap = snap.subarray(s, s + n); s += n;
+    }
+    items.push(it);
+  }
+  return items;
+}

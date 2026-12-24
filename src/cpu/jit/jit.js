@@ -6,6 +6,7 @@ import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
 import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
 import { packItems } from './hot-pack.js';
+import { BlockList, BlockMap, unpackBatch } from './block-table.js';
 import { translateRegion, buildRegionModule, JIT_PROF, PROF_OPS_BASE, JIT_DEFAULTS, profOffset, VisitSlots, x87ModeOf, X87_MODE_TOP } from './translate.js';
 import { OP_NAMES, OP, OT, decode } from '../decoder.js';
 import { RangeHeat, VISITED } from './heat.js';
@@ -60,10 +61,10 @@ function foldLazyFlags(cpu) {
 }
 CpuState.foldLazyFlags = foldLazyFlags;
 
-/** does one of `blocks` overlap [lo, hi)? */
-function overlaps(blocks, lo, hi) {
-  for (const b of blocks) if (b.eip < hi && b.end > lo) return true;
-  return false;
+/** a region's visit flags [block, end, flag address] as words (harvestVisitsStep rewrites them: its own copy) */
+function visitWords(v) {
+  if (!v || v instanceof Uint32Array) return v ?? null;
+  const w = new Uint32Array(3 * v.length); v.forEach((x, i) => { w[3 * i] = x[0]; w[3 * i + 1] = x[1]; w[3 * i + 2] = x[2]; }); return w;
 }
 
 export class Jit {
@@ -117,10 +118,10 @@ export class Jit {
     // (harvestVisitsStep: next to look at, kept so far — the list is compacted in place)
     this.visitRegions = []; this.harvestAt = 0; this.harvestKept = 0; this.harvestOut = null; this.harvestSeen = null;
     this.pending = []; // regions still living in their own single-function module
-    this.blockMap = new Map(); // block eip -> { region, block } for every live region (re-insertion after hash eviction)
+    this.byFn = new Map(); // table index -> live region
+    this.blockMap = new BlockMap(this.byFn); // block eip -> { region, block } for every live region (re-insertion after hash eviction)
     this.consolidateEvery = opts.consolidateEvery ?? CONSOLIDATE_EVERY;
     this.byEntry = new Map();
-    this.byFn = new Map(); // table index -> live region
     // block eips of regions that were entered under another x87 mode than the one they were specialized
     // for: translated from then on with the precision/rounding control tested at run time
     this.genericFpu = new Set();
@@ -484,12 +485,15 @@ export class Jit {
     while (i < list.length) {
       const r = list[i++], v = r.visits;
       if (v) {
-        let k = v.length;
+        let k = r.visitsLeft; // (the first words of v: block, end, flag address of the blocks not seen yet)
         for (let j = 0; j < k;) {
-          const e = v[j];
-          if (u8[e[2]]) { if (!seen.has(e[0])) { seen.add(e[0]); out.push(e[0], e[1]); } v[j] = v[--k]; } else j++;
+          if (!u8[v[j + 2]]) { j += 3; continue; }
+          const a = v[j];
+          if (!seen.has(a)) { seen.add(a); out.push(a, v[j + 1]); }
+          k -= 3; v[j] = v[k]; v[j + 1] = v[k + 1]; v[j + 2] = v[k + 2];
         }
-        if (k) { v.length = k; list[w++] = r; } else r.visits = null;
+        r.visitsLeft = k;
+        if (k) list[w++] = r; else r.visits = null;
       }
       if ((++n & 63) === 0 && i < list.length && performance.now() - t0 >= budgetMs) { this.harvestAt = i; this.harvestKept = w; return null; }
     }
@@ -517,11 +521,12 @@ export class Jit {
    * Record a region whose function is at table index `fnIdx`: lookup structures, hash entries of its blocks (not for
    * an FPU-mode version, reached through its first version's guard), code pages flagged for SMC detection.
    */
-  register(eip, blocks, fnIdx, code, fpc, stats, version = null) {
+  register(eip, list, fnIdx, code, fpc, stats, version = null) {
+    const blocks = list instanceof BlockList ? list : new BlockList(list), w = blocks.w;
     // the code pages the blocks cover (a region can span distant functions: not every page in between)
     const pages = new Set();
-    for (const b of blocks) for (let p = b.eip >>> 12; p <= (b.end - 1) >>> 12; p++) pages.add(p);
-    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, calls: stats.calls, counters: stats.counters ?? -1, visits: stats.visits ?? null, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
+    for (let o = 0, last = -1; o < w.length; o += 3) for (let p = w[o] >>> 12; p <= (w[o + 1] - 1) >>> 12; p++) if (p !== last) { pages.add(p); last = p; }
+    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, calls: stats.calls, counters: stats.counters ?? -1, visits: visitWords(stats.visits), visitsLeft: stats.visits ? (stats.visits instanceof Uint32Array ? stats.visits.length : 3 * stats.visits.length) : 0, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
     this.byFn.set(fnIdx, region);
     this.regions.push(region);
     if (region.visits) this.visitRegions.push(region);
@@ -533,7 +538,7 @@ export class Jit {
       // (a block at a library kernel's entry — a direct call into it translated with its caller — leaves its hash entry
       // to the kernel: the calls through the hash table run it)
       const lib = this.libKernelsOn();
-      for (const b of blocks) { if (!t2?.owns(b.eip) && (!lib || !this.libKernel(b.eip))) this.hashInsert(b.eip, fnIdx, b.index); this.blockMap.set(b.eip, { region, block: b.index }); }
+      for (let o = 0; o < w.length; o += 3) { const a = w[o], k = w[o + 2]; if (!t2?.owns(a) && (!lib || !this.libKernel(a))) this.hashInsert(a, fnIdx, k); this.blockMap.put(a, fnIdx, k); }
     }
     // mark code pages for SMC detection (and the page before each: a store crossing into a code page, see smcCheck)
     for (const p of region.pages) {
@@ -651,6 +656,7 @@ export class Jit {
   }
   bgInstallNow(m) {
     const bg = this.bg; if (!bg || !bg.inflight.has(m.id)) return;
+    if (m.packed) m.items = unpackBatch(m.packed);
     bg.inflight.delete(m.id);
     bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) bg.cache = m.cache;
     const epoch = bg.epochOf?.get(m.id) ?? 0; bg.epochOf?.delete(m.id);
@@ -696,7 +702,8 @@ export class Jit {
       if (it.covered || it.k < 0) continue; // (skipped: see above; not translatable)
       // translated here meanwhile (at a miss), or its code changed since the background worker read it
       let same = !this.blockMap.has(it.eip);
-      for (let i = 0, o = 0; same && i < it.blocks.length; i++) { const b = it.blocks[i]; for (let a = b.eip; a < b.end; a++, o++) if (u8[a] !== it.snap[o]) { same = false; break; } }
+      const w = it.blocks.w ?? new BlockList(it.blocks).w;
+      for (let i = 0, o = 0; same && i < w.length; i += 3) for (let a = w[i], end = w[i + 1]; a < end; a++, o++) if (u8[a] !== it.snap[o]) { same = false; break; }
       if (!same) { if (bg) bg.rejected++; (uncover ??= []).push([it.eip, it.blocks.map((b) => b.eip)]); continue; }
       this.table.set(it.fnIdx, inst.exports['r' + it.k]);
       this.register(it.eip, it.blocks, it.fnIdx, null, it.fpc, it.stats);
@@ -861,7 +868,7 @@ export class Jit {
     for (let p = p0; p <= p1; p++) {
       const s = this.pageRegions.get(p); if (!s) continue;
       code = true;
-      for (const r of s) if (!exact || r.t2 || r.kernel || overlaps(r.blocks, lo, hi)) victims.add(r); // (tier 2's marker, library kernels: by page)
+      for (const r of s) if (!exact || r.t2 || r.kernel || r.blocks.overlaps(lo, hi)) victims.add(r); // (tier 2's marker, library kernels: by page)
     }
     if (victims.size) this.stats.invalidations++;
     else if (code) this.stats.smcKept++;
@@ -890,7 +897,7 @@ export class Jit {
     }
     if (r.fnIdx < JIT_ALT_SLOTS) this.mem.write32(JIT_ALT_BASE + 4 * r.fnIdx, 0);
     this.mem.u32[NEST_EPOCH >>> 2]++; // (a region call nested as a WASM call does not go on in a caller's code after a drop: translate.js nestCall)
-    for (const b of r.blocks) { if (!this.t2?.owns(b.eip)) this.hashRemove(b.eip); const k = this.blockMap.get(b.eip); if (k && k.region === r) this.blockMap.delete(b.eip); }
+    for (let o = 0, w = r.blocks.w; o < w.length; o += 3) { if (!this.t2?.owns(w[o])) this.hashRemove(w[o]); this.blockMap.release(w[o], r.fnIdx); }
     this.byEntry.delete(r.entry);
     // (out of the list in O(1): the last region takes its place — the list's order means nothing)
     const i = r.at, rs = this.regions;
@@ -1171,7 +1178,7 @@ export class Jit {
             const v = this.translate(first.entry, { first, fpc: mode });
             // (the same blocks under the same numbers: the guard of one version passes the block index it was entered
             // with to the next)
-            if (v.blocks.length === first.blocks.length && v.blocks.every((b, i) => b.eip === first.blocks[i].eip && b.index === first.blocks[i].index)) {
+            if (v.blocks.sameAs(first.blocks)) {
               this.mem.write32(JIT_ALT_BASE + 4 * versions[versions.length - 1].fnIdx, v.fnIdx + 1);
               versions.push(v);
               this.stats.fpuVersions = (this.stats.fpuVersions ?? 0) + 1;

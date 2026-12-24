@@ -12,6 +12,7 @@ import { buildRuntime, supportsReturnCall, MATH_KERNELS } from './runtime.js';
 import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS } from './translate.js';
 import { CodeCache, inlineDeps, hashText, moduleClosureText, openOpfsStore } from './code-cache.js';
 import { RangeHeat } from './heat.js';
+import { packBatch } from './block-table.js';
 import './translate-x87.js'; // (the translators register their handlers on import, as jit.js does)
 import './translate-sse-float.js';
 import './translate-sse-int.js';
@@ -313,10 +314,11 @@ function batch(m, reply) {
   // keeps what was flushed, a record cut short is dropped at the next load)
   if (cache && cache.stats.added && t2 - (cache.flushedAt ?? 0) > 5000) { cache.flush(); cache.flushedAt = performance.now(); }
   armIdle();
-  reply({ type: 'batch', id: m.id, module, items: out, ms: t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null });
+  const packed = packBatch(out);
+  reply({ type: 'batch', id: m.id, module, packed, ms: t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null }, [packed.head.buffer, packed.words.buffer, packed.snap.buffer]);
 }
 
-/** A message from the emulator's worker; the answer (if any) goes through `reply` (tests call this directly). */
+/** A message from the emulator's worker; the answer (if any) goes through `reply(message, transfer)` (tests call this directly). */
 export function handleMessage(m, reply) {
   if (m.type === 'init') {
     mem = new GuestMemory({ memory: m.memory }); opts = m.opts; cache = null; cacheReady = null; covered = new Map();
@@ -336,4 +338,4 @@ export function handleMessage(m, reply) {
   if (m.type !== 'batch' || !mem) return;
   if (cacheReady) cacheReady.then(() => batch(m, reply)); else batch(m, reply);
 }
-if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) globalThis.onmessage = (e) => handleMessage(e.data, (r) => globalThis.postMessage(r));
+if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) globalThis.onmessage = (e) => handleMessage(e.data, (r, transfer = []) => globalThis.postMessage(r, transfer));

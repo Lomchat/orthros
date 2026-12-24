@@ -143,7 +143,7 @@ const attachBg = (v) => {
   const { Worker, MessageChannel, receiveMessageOnPort } = bgThreads;
   const ch = new MessageChannel();
   const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
-    workerData.port.on('message', (m) => handleMessage(m, (r) => workerData.port.postMessage(r)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+    workerData.port.on('message', (m) => handleMessage(m, (r, t = []) => workerData.port.postMessage(r, t)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
   w.unref();
   v.jit.attachBackground({ postMessage: (m) => ch.port1.postMessage(m) });
   v.jit.coldTier = args.includes('--cold');

@@ -4,6 +4,7 @@
 // block unflagged is another translation, which supersedes the earlier shape of the same code —, its visit flags move
 // to the session's own flag bytes (those of blocks the heat learned since to a byte never harvested), and the learned
 // entries a heat-cut region no longer holds are not skipped as covered. Every run matches the reference interpreter.
+import { unpackBatch } from '../src/cpu/jit/block-table.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GuestMemory } from '../src/cpu/memory.js';
@@ -61,7 +62,7 @@ async function session(store, heat, { regs = [0, 3, 0, 10], learned = [[CODE, nu
   await tick();
   jit.bgPrewarm(learned); await tick(); await tick();
   const items = [];
-  for (const rep of replies.splice(0)) if (rep.type === 'batch') { items.push(...rep.items); jit.bgInstall(rep); }
+  for (const rep of replies.splice(0)) if (rep.type === 'batch') { items.push(...unpackBatch(rep.packed)); jit.bgInstall(rep); }
   let r, k = 0;
   do r = jit.run({ stopAt: STOP, maxInsns: 1e6 }); while (r === EXIT.TIMESLICE && ++k < 1e5);
   const visited = jit.harvestVisits();
