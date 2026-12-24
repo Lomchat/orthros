@@ -612,6 +612,25 @@ export class SoftDevice {
 
     const canIntSM = !!ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !anySrgbTex && !anyFloatTex && blendMode <= 7;
 
+    // Fixed-function VS texcoord aliasing: stages with ttff===0 and identical TEXCOORDINDEX emit bit-identical UVs!
+    // Deduplicating their varyings drops e.g. BFME1 terrain P#1 from 11 -> 7 varyings (unlocks hoistVaryings + tex pairing!).
+    let texAlias = null;
+    if (!L.code) {
+      const lim = Math.min(MAX_STAGES, stageCount);
+      for (let i = 1; i < lim; i++) {
+        const si = stages[i];
+        if (!si || si.ttff !== 0) continue;
+        for (let j = 0; j < i; j++) {
+          const sj = stages[j];
+          if (sj && sj.ttff === 0 && sj.tci === si.tci) {
+            if (!texAlias) texAlias = [0, 1, 2, 3, 4, 5, 6, 7];
+            texAlias[i] = j;
+            break;
+          }
+        }
+      }
+    }
+
     let psCoreKey;
     if (ps) {
       let sKey = '';
@@ -629,14 +648,14 @@ export class SoftDevice {
       }
       psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}`;
     }
-    const psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}`;
+    const psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}${texAlias ? '|ta' + texAlias.join('') : ''}`;
 
     let psRec = this.psCache.get(psKey);
     if (!psRec) {
       const tc = performance.now();
       const actStages = stages.slice(0, stageCount);
       const compiled = compilePsPipeline({
-        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, anySrgbTex, uSign,
+        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, anySrgbTex, uSign, texAlias,
         cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
         projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
         specular, flat, alphaTest, fog, rtFmt: tgt.fmt,

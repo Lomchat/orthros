@@ -24,6 +24,7 @@ import {
 } from './sampler-wasm.js';
 
 const regType = (tok) => ((tok >> 28) & 7) | ((tok >> 8) & 0x18);
+const texOff = (desc, idx) => OV.TEX0 + (desc.texAlias ? desc.texAlias[idx & 7] : (idx & 7)) * 16;
 const f32Tmp = new Float32Array(1), u32Tmp = new Uint32Array(f32Tmp.buffer);
 const asFloat = (v) => { u32Tmp[0] = v >>> 0; return f32Tmp[0]; };
 const NO_DST_OPS = new Set([25, 26, 27, 28, 29, 30, 38, 39, 40, 41, 42, 43, 44, 45, 96]);
@@ -191,10 +192,11 @@ export function analyzePsPipeline(desc) {
       if (needAlphaOut && argReads(st.alphaOp, st.alphaArg1, st.alphaArg2, st.alphaArg0, TA.DIFFUSE, i === 0)) needD0 = true;
       if (st.bound) {
         usedSamplers |= 1 << i;
-        if (st.cube) { usesCube = true; addVec(OV.TEX0 + i * 16, 3); }
-        else if (st.volume) { usesVol = true; addVec(OV.TEX0 + i * 16, 3); }
-        else if (st.projected) { uses2D = true; usesGen2D = true; addVec(OV.TEX0 + i * 16, 4); }
-        else { uses2D = true; if (!desc.canIntFF) usesGen2D = true; addVec(OV.TEX0 + i * 16, 2); }
+        const tb = texOff(desc, i);
+        if (st.cube) { usesCube = true; addVec(tb, 3); }
+        else if (st.volume) { usesVol = true; addVec(tb, 3); }
+        else if (st.projected) { uses2D = true; usesGen2D = true; addVec(tb, 4); }
+        else { uses2D = true; if (!desc.canIntFF) usesGen2D = true; addVec(tb, 2); }
       }
       for (const a of [st.colorArg1, st.colorArg2, st.colorArg0, st.alphaArg1, st.alphaArg2, st.alphaArg0]) {
         if ((a & TA.SELECTMASK) === TA.SPECULAR) needSpec = true;
@@ -240,7 +242,7 @@ export function analyzePsPipeline(desc) {
     for (let m = 0; m < 4; m++) if (outMask & (1 << m)) rawMask |= 1 << swz[m];
     if (mod === 9) rawMask |= 4;
     if (mod === 10) rawMask |= 8;
-    addMask(rt === 1 ? ((rn & 1) ? OV.D1 : OV.D0) : (OV.TEX0 + (rn & 7) * 16), rawMask);
+    addMask(rt === 1 ? ((rn & 1) ? OV.D1 : OV.D0) : texOff(desc, rn), rawMask);
   };
   const getSamplerKind = (sn) => samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
   const markSampler = (sn) => {
@@ -271,7 +273,7 @@ export function analyzePsPipeline(desc) {
     if (op === 65) {
       usesTexKill = true;
       if (args.length > 1) markSrc(args[1], 7);
-      else if (regType(args[0]) === 3 && !writtenT.has(args[0] & 7)) addMask(OV.TEX0 + (args[0] & 7) * 16, 7);
+      else if (regType(args[0]) === 3 && !writtenT.has(args[0] & 7)) addMask(texOff(desc, args[0]), 7);
       continue;
     }
     if (op === 87) { writesODepth = true; markSrc(args[0], 3); continue; }
@@ -288,11 +290,11 @@ export function analyzePsPipeline(desc) {
         const sn = dn & 0xf, k = getSamplerKind(sn), cMask = k !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
         markSampler(sn);
         if (args.length > 1) markSrc(args[1], cMask);
-        else addMask(OV.TEX0 + (dn & 7) * 16, cMask);
+        else addMask(texOff(desc, dn), cMask);
       } else {
         const sn = dn & 0xf, k = getSamplerKind(sn), cMask = k !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
         markSampler(sn);
-        addMask(OV.TEX0 + (dn & 7) * 16, cMask);
+        addMask(texOff(desc, dn), cMask);
         writtenT.add(dn & 7);
       }
       continue;
@@ -302,21 +304,21 @@ export function analyzePsPipeline(desc) {
     if (op === 64) {
       if (is14 || sm2) {
         if (args.length > 1) markSrc(args[1], dm);
-        else addMask(OV.TEX0 + (dn & 7) * 16, dm);
+        else addMask(texOff(desc, dn), dm);
       } else {
-        addMask(OV.TEX0 + (dn & 7) * 16, 15);
+        addMask(texOff(desc, dn), 15);
         writtenT.add(dn & 7);
       }
       continue;
     }
-    if (op === 67 || op === 68) { usesBump = true; markSampler(dn & 0xf); markSrc(args[1], 3); addMask(OV.TEX0 + (dn & 7) * 16, 3); writtenT.add(dn & 7); continue; }
+    if (op === 67 || op === 68) { usesBump = true; markSampler(dn & 0xf); markSrc(args[1], 3); addMask(texOff(desc, dn), 3); writtenT.add(dn & 7); continue; }
     if (op === 69) { markSampler(dn & 0xf); markSrc(args[1], 9); writtenT.add(dn & 7); continue; }
     if (op === 70) { markSampler(dn & 0xf); markSrc(args[1], 6); writtenT.add(dn & 7); continue; }
     if (op === 82) { markSampler(dn & 0xf); markSrc(args[1], 7); writtenT.add(dn & 7); continue; }
     if ((op >= 71 && op <= 77) || op === 83 || op === 85 || op === 86) {
       if (op === 72 || op === 74 || op === 83) markSampler(dn & 0xf);
       markSrc(args[1], 7);
-      addMask(OV.TEX0 + (dn & 7) * 16, 7);
+      addMask(texOff(desc, dn), 7);
       if (op === 72 || op === 74 || op === 83 || op === 85 || op === 86) writtenT.add(dn & 7);
       continue;
     }
@@ -557,8 +559,9 @@ function computeSmPlan(insns, desc) {
     }
   }
 
-  // 3) Same-UV 2D RGBA8 texld pairing (e.g. diffuse + normal map both sampling t0 in SM2/3!)
+  // 3) Same-UV 2D RGBA8 texld pairing (e.g. diffuse + normal map in SM2/3, or aliased SM1.1 terrain base+blend!)
   if (sm2) {
+    const canonCoord = (tok) => desc.texAlias ? ((tok & ~7) | desc.texAlias[tok & 7]) : tok;
     const isPairable = (i) => {
       const ins = insns[i];
       if (ins.op !== 66 || ins.coissue || !liveOutMask[i] || sunkSet.has(i) || pairedSecondSet.has(i) || pairMap.has(i)) return false;
@@ -569,10 +572,10 @@ function computeSmPlan(insns, desc) {
     };
     for (let i = 0; i < n; i++) {
       if (!isPairable(i)) continue;
-      const coordA = insns[i].args[1], dstA = regKey(insns[i].args[0]);
+      const coordA = canonCoord(insns[i].args[1]), dstA = regKey(insns[i].args[0]);
       for (let j = i + 1; j < n; j++) {
         if (!isPairable(j)) continue;
-        if (insns[j].args[1] !== coordA) continue;
+        if (canonCoord(insns[j].args[1]) !== coordA) continue;
         const dstB = regKey(insns[j].args[0]);
         if (dstB === dstA) continue;
         // Safe to move texld[j] up to texld[i] iff nothing in [i+1..j-1] reads or writes dstB!
@@ -609,6 +612,33 @@ function computeSmPlan(insns, desc) {
       pcf4Map.set(i, [i + 1, i + 2, i + 3]);
       pcf4SkipSet.add(i + 1); pcf4SkipSet.add(i + 2); pcf4SkipSet.add(i + 3);
       i += 3;
+    }
+  } else if (!is14 && desc.texAlias) {
+    const isPairable1 = (i) => {
+      const ins = insns[i];
+      if (ins.op !== 66 || ins.coissue || !liveOutMask[i] || sunkSet.has(i) || pairedSecondSet.has(i) || pairMap.has(i)) return false;
+      const sn = ins.args[0] & 7;
+      return !desc.projected?.[sn] && getKind(sn) === '2d' && (desc.ch?.[sn] ?? 4) === 4;
+    };
+    for (let i = 0; i < n; i++) {
+      if (!isPairable1(i)) continue;
+      const snA = insns[i].args[0] & 7, aliasA = desc.texAlias[snA], dstA = regKey(insns[i].args[0]);
+      for (let j = i + 1; j < n; j++) {
+        if (!isPairable1(j)) continue;
+        const snB = insns[j].args[0] & 7;
+        if (desc.texAlias[snB] !== aliasA) continue;
+        const dstB = regKey(insns[j].args[0]);
+        if (dstB === dstA) continue;
+        let ok = true;
+        for (let m = i + 1; m < j; m++) {
+          if (touchesKey(insns[m], dstB)) { ok = false; break; }
+        }
+        if (ok) {
+          pairMap.set(i, j);
+          pairedSecondSet.add(j);
+          break;
+        }
+      }
     }
   }
 
@@ -667,8 +697,8 @@ export function compilePsPipeline(desc, shared, log = null) {
       fnLevel = addSampleLevelRgba8(mod);
       fnTrilin = addSampleLevelTrilinRgba8(mod, fnLevel);
       fnPacked2D = addSample2dRgba8Packed(mod, fnLevel, fnTrilin);
-      if (intFFCanPair01 || (usesPair && !intFF && !intSM)) fnLvlPair = addSampleLevelPairRgba8(mod, fnLevel);
-      if (usesPair && !intFF && !intSM) fnPackedPair = addSample2dPairRgba8(mod, fnLevel, fnPacked2D, fnLvlPair);
+      if (intFFCanPair01 || (usesPair && !intFF)) fnLvlPair = addSampleLevelPairRgba8(mod, fnLevel);
+      if (usesPair && !intFF) fnPackedPair = addSample2dPairRgba8(mod, fnLevel, fnPacked2D, fnLvlPair);
       if (usesGen2D) fnSample2D = addSample2dF32(mod, fnPacked2D, fnUnpack);
     }
     if (usesCube) fnSampleCube = addSampleCubeF32(mod, fnUnpack);
@@ -1188,7 +1218,7 @@ export function compilePsPipeline(desc, shared, log = null) {
         });
       } else {
         emitIntSMPixelShader(desc, {
-          c, L, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnPacked2D, psRes,
+          c, L, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnPacked2D, fnPackedPair, psRes,
         });
       }
       // Alpha test directly on packed alpha byte (srcPk >> 24)!
@@ -1364,7 +1394,7 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
     stageFast.push({ fm, lOff0, lOff1, flagsW, border, fracQ15 });
 
     c.i32(0).set(fm);
-    const uIdx = varIndex.get(OV.TEX0 + i * 16), vIdx = varIndex.get(OV.TEX0 + i * 16 + 4);
+    const tb = texOff(desc, i), uIdx = varIndex.get(tb), vIdx = varIndex.get(tb + 4);
     const stOff = DRAW_PS.STAGES + i * 16;
     c.get(isRhwConst).if_();
       c.get(dsPtr).i32load(stOff).set(tmpD);
@@ -1439,8 +1469,9 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
   // Detect identical-UV 2-stage hoisted single-mip pairing (e.g. BFME1 P#7 fullscreen clouds -> 1.79x faster!)
   let pair01 = -1, tex1Pk = -1;
   if (stageFast.length >= 2 && stageFast[0] && stageFast[1]) {
-    const u0i = varIndex.get(OV.TEX0), v0i = varIndex.get(OV.TEX0 + 4);
-    const u1i = varIndex.get(OV.TEX0 + 16), v1i = varIndex.get(OV.TEX0 + 20);
+    const tb0 = texOff(desc, 0), tb1 = texOff(desc, 1);
+    const u0i = varIndex.get(tb0), v0i = varIndex.get(tb0 + 4);
+    const u1i = varIndex.get(tb1), v1i = varIndex.get(tb1 + 4);
     if (u0i !== undefined && v0i !== undefined && u1i !== undefined && v1i !== undefined) {
       pair01 = L.i32(); tex1Pk = L.v128();
       const s0 = stageFast[0], s1 = stageFast[1];
@@ -1538,7 +1569,7 @@ function emitIntFFPixelShader(desc, env) {
     const st = stages[i];
     if (!st || st.colorOp === TOP.DISABLE) break;
     if (st.bound) {
-      const tb = OV.TEX0 + i * 16;
+      const tb = texOff(desc, i);
       const sf = stageFast[i];
       if (i === 0 && pair01 >= 0 && fnLvlPair >= 0) {
         const sf1 = stageFast[1];
@@ -1662,9 +1693,9 @@ function prepareIntSMLocals(desc, L, c, dsPtr) {
 }
 
 function emitIntSMPixelShader(desc, env) {
-  const { c, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnPacked2D, psRes } = env;
+  const { c, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnPacked2D, fnPackedPair, psRes } = env;
   const { insns, defsF, rReg, tReg, cReg, vReg, sFastMap, plan, S0, S1, S2, RES, coSnap, cMask, liveQ } = psRes;
-  const { liveOutMask, sinkMap, sunkSet } = plan;
+  const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet } = plan;
 
   const regKey = (tok) => (regType(tok) << 12) | (tok & 0x7ff);
   const dstWriteMask = (tok) => ((tok >> 16) & 0xf) || 0xf;
@@ -1703,8 +1734,9 @@ function emitIntSMPixelShader(desc, env) {
     const tv = tReg.get(sn);
     const sf = sFastMap.get(sn);
     const stageOff = DRAW_PS.STAGES + sn * 16;
-    getVar(OV.TEX0 + sn * 16, 0); c.set(t0);
-    getVar(OV.TEX0 + sn * 16 + 4, 0); c.set(t1);
+    const tb = texOff(desc, sn);
+    getVar(tb, 0); c.set(t0);
+    getVar(tb + 4, 0); c.set(t1);
     c.get(sf.singleFast).if_(T.v128);
       c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
     c.else_();
@@ -1777,7 +1809,7 @@ function emitIntSMPixelShader(desc, env) {
   for (let idx = 0; idx < insns.length; idx++) {
     const { op, args } = insns[idx];
     if (op === 0 || op === 31 || op === 0xfffd || op === 81) continue;
-    if (!liveOutMask[idx] || sunkSet.has(idx)) continue;
+    if (!liveOutMask[idx] || sunkSet.has(idx) || pairedSecondSet.has(idx)) continue;
 
     if (needsSnapBefore.has(idx)) {
       const rt = regType(args[0]), n = args[0] & 0x7ff;
@@ -1788,7 +1820,26 @@ function emitIntSMPixelShader(desc, env) {
     const dstTok = args[0];
 
     switch (op) {
-      case 66: emitTexldQ15(idx); break;
+      case 66: {
+        const jPair = pairMap.get(idx);
+        if (jPair !== undefined && fnPackedPair >= 0) {
+          const snA = args[0] & 7, snB = insns[jPair].args[0] & 7;
+          const tvA = tReg.get(snA), tvB = tReg.get(snB);
+          const tb = texOff(desc, snA);
+          getVar(tb, 0); c.set(t0);
+          getVar(tb + 4, 0); c.set(t1);
+          c.get(dsPtr).i32(DRAW_PS.STAGES + snA * 16).add()
+            .get(dsPtr).i32(DRAW_PS.STAGES + snB * 16).add()
+            .get(t0).get(t1).call(fnPackedPair).set(t3).set(t2);
+          c.get(t2).i16x8extend_low_i8x16_u().tee(t1).i32(7).i16x8shl().get(t1).i32(1).i16x8shr_u().v128or().set(tvA[0]);
+          c.get(t2).i16x8extend_high_i8x16_u().tee(t1).i32(7).i16x8shl().get(t1).i32(1).i16x8shr_u().v128or().set(tvA[1]);
+          c.get(t3).i16x8extend_low_i8x16_u().tee(t1).i32(7).i16x8shl().get(t1).i32(1).i16x8shr_u().v128or().set(tvB[0]);
+          c.get(t3).i16x8extend_high_i8x16_u().tee(t1).i32(7).i16x8shl().get(t1).i32(1).i16x8shr_u().v128or().set(tvB[1]);
+        } else {
+          emitTexldQ15(idx);
+        }
+        break;
+      }
       case 1: emitReadSrcQ15(args[1], RES, snapKey); emitWriteDstQ15(dstTok, RES); break;
       case 2:
         emitReadSrcQ15(args[1], S0, snapKey); emitReadSrcQ15(args[2], S1, snapKey);
@@ -2115,7 +2166,7 @@ function emitFFPixelShader(desc, env) {
     const st = stages[i];
     if (!st || st.colorOp === TOP.DISABLE) break;
     if (st.bound) {
-      const tb = OV.TEX0 + i * 16;
+      const tb = texOff(desc, i);
       getVar(tb, 0); c.set(t0);
       getVar(tb + 4, 0); c.set(t1);
       if (i > 0 && (stages[i - 1].colorOp === TOP.BUMPENVMAP || stages[i - 1].colorOp === TOP.BUMPENVMAPLUMINANCE)) {
@@ -2193,7 +2244,7 @@ function emitSMPixelShader(desc, env) {
   if (oC0NeedsZeroInit) for (let m = 0; m < 4; m++) c.f32x4const(0).set(oC0[m]);
   for (const ti of initT) {
     const v = tReg.get(ti);
-    if (v) for (let m = 0; m < 4; m++) { getVar(OV.TEX0 + ti * 16 + m * 4, m === 3 ? 1 : 0); c.set(v[m]); }
+    if (v) for (let m = 0; m < 4; m++) { getVar(texOff(desc, ti) + m * 4, m === 3 ? 1 : 0); c.set(v[m]); }
   }
 
   const samplerKind = new Map();
@@ -2253,7 +2304,7 @@ function emitSMPixelShader(desc, env) {
     else if (rt === 3) {
       const v = tReg.get(n & 7);
       if (v) { for (let m = 0; m < 4; m++) if (rawMask & (1 << m)) c.get(v[m]).set(raw[m]); }
-      else { for (let m = 0; m < 4; m++) if (rawMask & (1 << m)) { getVar(OV.TEX0 + (n & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(raw[m]); } }
+      else { for (let m = 0; m < 4; m++) if (rawMask & (1 << m)) { getVar(texOff(desc, n) + m * 4, m === 3 ? 1 : 0); c.set(raw[m]); } }
     }
     else if (rt === 8) { for (let m = 0; m < 4; m++) if (rawMask & (1 << m)) c.get(oC0[m]).set(raw[m]); }
     else if (rt === 9) { for (let m = 0; m < 4; m++) if (rawMask & (1 << m)) c.get(z4).set(raw[m]); }
@@ -2438,13 +2489,13 @@ function emitSMPixelShader(desc, env) {
       const sn = dN & 0xf, kind = samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
       const cMask = kind !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
       if (aJ.length > 1) emitReadSrc(aJ[1], S0, undefined, cMask);
-      else for (let m = 0; m < 4; m++) if (cMask & (1 << m)) { getVar(OV.TEX0 + (dN & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(S0[m]); }
+      else for (let m = 0; m < 4; m++) if (cMask & (1 << m)) { getVar(texOff(desc, dN) + m * 4, m === 3 ? 1 : 0); c.set(S0[m]); }
       emitSample(sn, S0, RES, false, 0, lMask);
       emitWriteDst(dTok, RES, lMask);
     } else {
       const sn = dN & 0xf, kind = samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
       const cMask = kind !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
-      for (let m = 0; m < 4; m++) if (cMask & (1 << m)) { getVar(OV.TEX0 + (dN & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(S0[m]); }
+      for (let m = 0; m < 4; m++) if (cMask & (1 << m)) { getVar(texOff(desc, dN) + m * 4, m === 3 ? 1 : 0); c.set(S0[m]); }
       emitSample(sn, S0, tReg.get(dN & 7), false, 0, lMask);
     }
   };
@@ -2651,11 +2702,11 @@ function emitSMPixelShader(desc, env) {
       case 64:
         if (is14 || sm2) {
           if (args.length > 1) emitReadSrc(args[1], RES, snapKey, dm);
-          else for (let m = 0; m < 4; m++) if (dm & (1 << m)) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(RES[m]); }
+          else for (let m = 0; m < 4; m++) if (dm & (1 << m)) { getVar(texOff(desc, dn) + m * 4, m === 3 ? 1 : 0); c.set(RES[m]); }
           emitDst(RES);
         } else {
           const tv = tReg.get(dn & 7);
-          for (let m = 0; m < 4; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.f32x4sat().set(tv[m]); }
+          for (let m = 0; m < 4; m++) { getVar(texOff(desc, dn) + m * 4, m === 3 ? 1 : 0); c.f32x4sat().set(tv[m]); }
         }
         break;
       case 65:
@@ -2694,12 +2745,13 @@ function emitSMPixelShader(desc, env) {
           }
         } else if (jPair !== undefined && fnPackedPair >= 0) {
           const insB = insns[jPair];
-          const snA = args[2] & 0xf, snB = insB.args[2] & 0xf;
+          const snA = sm2 ? (args[2] & 0xf) : (args[0] & 7), snB = sm2 ? (insB.args[2] & 0xf) : (insB.args[0] & 7);
           const stA = DRAW_PS.STAGES + snA * 16, stB = DRAW_PS.STAGES + snB * 16;
-          emitReadSrc(args[1], S0, undefined, 3);
+          if (sm2) emitReadSrc(args[1], S0, undefined, 3);
+          else { const tb = texOff(desc, snA); getVar(tb, 0); c.set(S0[0]); getVar(tb + 4, 0); c.set(S0[1]); }
           c.get(dsPtr).i32(stA).add().get(dsPtr).i32(stB).add().get(S0[0]).get(S0[1]).call(fnPackedPair);
           c.set(t3).set(t2); // t2 = pkA, t3 = pkB
-          const unpackOne = (pkLoc, stOff, dTok, outMask) => {
+          const unpackOne = (pkLoc, stOff, dTok, outMask, sn) => {
             const doLin = () => {
               c.f32x4const(inv255).set(t1);
               if (outMask & 1) c.get(pkLoc).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[0]);
@@ -2715,10 +2767,11 @@ function emitSMPixelShader(desc, env) {
                 c.get(pkLoc).i32(1).call(fnUnpack).set(RES[3]).set(RES[2]).set(RES[1]).set(RES[0]);
               c.end();
             }
-            emitWriteDst(dTok, RES, outMask);
+            if (sm2) emitWriteDst(dTok, RES, outMask);
+            else { const tv = tReg.get(sn & 7); for (let m = 0; m < 4; m++) if (outMask & (1 << m)) c.get(RES[m]).set(tv[m]); }
           };
-          unpackOne(t2, stA, dstTok, liveOutMask[idx] || 15);
-          unpackOne(t3, stB, insB.args[0], liveOutMask[jPair] || 15);
+          unpackOne(t2, stA, dstTok, liveOutMask[idx] || 15, snA);
+          unpackOne(t3, stB, insB.args[0], liveOutMask[jPair] || 15, snB);
         } else {
           emitTexldInsn(idx);
         }
@@ -2736,7 +2789,7 @@ function emitSMPixelShader(desc, env) {
       }
       case 67: case 68: {
         emitReadSrc(args[1], S0, snapKey, 3);
-        for (let m = 0; m < 4; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(S1[m]); }
+        for (let m = 0; m < 4; m++) { getVar(texOff(desc, dn) + m * 4, m === 3 ? 1 : 0); c.set(S1[m]); }
         c.get(bumpPtr).if_();
           const bo = Math.max(0, (dn & 7) - 1) * 16;
           c.fma(() => c.get(bumpPtr).v128load32splat(bo), () => c.get(S0[0]), () => c.get(S1[0])).set(S1[0]);
@@ -2761,7 +2814,7 @@ function emitSMPixelShader(desc, env) {
         emitSample(dn & 0xf, S0, tReg.get(dn & 7), false, 0, 15); break;
       case 85: case 83: {
         emitReadSrc(args[1], S0, snapKey, 7);
-        for (let m = 0; m < 3; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, 0); c.set(S1[m]); }
+        for (let m = 0; m < 3; m++) { getVar(texOff(desc, dn) + m * 4, 0); c.set(S1[m]); }
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
         c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
         c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(t0);
@@ -2771,7 +2824,7 @@ function emitSMPixelShader(desc, env) {
       }
       case 71: case 73: {
         emitReadSrc(args[1], S0, snapKey, 7);
-        for (let m = 0; m < 3; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, 0); c.set(S1[m]); }
+        for (let m = 0; m < 3; m++) { getVar(texOff(desc, dn) + m * 4, 0); c.set(S1[m]); }
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
         c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
         c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(t0);
@@ -2782,7 +2835,7 @@ function emitSMPixelShader(desc, env) {
       }
       case 72: {
         emitReadSrc(args[1], S0, snapKey, 7);
-        for (let m = 0; m < 3; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, 0); c.set(S1[m]); }
+        for (let m = 0; m < 3; m++) { getVar(texOff(desc, dn) + m * 4, 0); c.set(S1[m]); }
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
         c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
         c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(S1[1]);
@@ -2792,7 +2845,7 @@ function emitSMPixelShader(desc, env) {
       }
       case 74: case 86: {
         emitReadSrc(args[1], S0, snapKey, 7);
-        for (let m = 0; m < 3; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, 0); c.set(S1[m]); }
+        for (let m = 0; m < 3; m++) { getVar(texOff(desc, dn) + m * 4, 0); c.set(S1[m]); }
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
         c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
         c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(S1[2]);
