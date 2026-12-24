@@ -240,69 +240,92 @@ function guardStack(c, fallback, below, above, s = L_S, preset = false) {
   c.get(s).i32(0x10000 + below).sub().i32(0x7f000000 - above - (0x10000 + below)).gt_u().br_if(fallback);
 }
 /** L_T = TOP, L_TW = the tag word, L_CW = the control word; fallback unless the physical registers TOP-1..TOP-n are empty */
-function guardPushes(c, fallback, n) {
-  c.get(P.STATE).i32load8u(ST.FPU_TOP).set(L_T);
-  c.get(P.STATE).i32load16u(ST.FPU_TW).set(L_TW);
-  c.get(P.STATE).i32load16u(ST.FPU_CW).set(L_CW);
-  for (let k = 1; k <= n; k++) { c.get(L_TW).i32(1).get(L_T).i32(k).sub().i32(7).and().shl().and().br_if(fallback); }
+function guardPushes(c, fallback, n, L = KERNEL_LOCALS, x87 = null, loadCw = true) {
+  if (loadCw) c.get(P.STATE).i32load16u(ST.FPU_CW).set(L.CW);
+  if (x87) {
+    const mask = loadCw ? (n === 1 ? (1 << x87.k1) : ((1 << x87.k1) | (1 << x87.k2))) : (1 << x87.k2);
+    c.get(x87.ftw).i32(mask).and().br_if(fallback);
+    return;
+  }
+  if (loadCw) {
+    c.get(P.STATE).i32load8u(ST.FPU_TOP).set(L.T);
+    c.get(P.STATE).i32load16u(ST.FPU_TW).set(L.TW);
+  }
+  for (let k = loadCw ? 1 : 2; k <= n; k++) { c.get(L.TW).i32(1).get(L.T).i32(k).sub().i32(7).and().shl().and().br_if(fallback); }
 }
-/** an infinity or a NaN in the double at [S+4]: fallback (L_HI, L_LO = its words) */
-function guardFinite(c, fallback) {
-  c.get(L_S).i32load(4).set(L_LO);
-  c.get(L_S).i32load(8).tee(L_HI).i32(0x7ff00000).and().i32(0x7ff00000).eq().br_if(fallback);
+/** an infinity or a NaN in the double at [S+4]: fallback (L.HI, L.LO = its words) */
+function guardFinite(c, fallback, L = KERNEL_LOCALS) {
+  c.get(L.S).i32load(4).set(L.LO);
+  c.get(L.S).i32load(8).tee(L.HI).i32(0x7ff00000).and().i32(0x7ff00000).eq().br_if(fallback);
 }
 /** S - d (as an address with a negative static offset: the base computed) */
-function at(c, d) { c.get(L_S).i32(d).sub(); }
-/** x87: physical register (TOP - k) & 7 = f64 on the stack top (emitted by `emit`) */
-function setFprBelow(c, k, emit) { c.get(P.STATE).get(L_T).i32(k).sub().i32(7).and().i32(3).shl().add(); emit(); c.f64store(ST.FPR); }
+function at(c, d, L = KERNEL_LOCALS) { c.get(L.S).i32(d).sub(); }
+/** x87: physical register (TOP - k) & 7 = f64 on the stack top (emitted by `emit`), or cached local when inlined in an x87 region */
+function setFprBelow(c, k, emit, L = KERNEL_LOCALS, x87 = null) {
+  if (x87) { emit(); c.set(x87.st0 + (k === 1 ? x87.k1 : x87.k2)); return; }
+  c.get(P.STATE).get(L.T).i32(k).sub().i32(7).and().i32(3).shl().add(); emit(); c.f64store(ST.FPR);
+}
+/** x87: commit TOP-- and set tag bit for (TOP - 1) & 7 (inlined x87 regions track stShift/tagSet statically) */
+function pushFpuTop(c, L, x87) {
+  if (x87) return;
+  c.get(P.STATE).get(L.T).i32(1).sub().i32(7).and().i32store8(ST.FPU_TOP);
+  c.get(P.STATE).get(L.TW).i32(1).get(L.T).i32(1).sub().i32(7).and().shl().or().i32store16(ST.FPU_TW);
+}
+/** x87: clear C1 in status word (cached L_SW local when available) */
+function clearC1(c, x87) {
+  if (x87 && x87.sw >= 0) c.get(x87.sw).i32(~C1).and().set(x87.sw);
+  else c.get(P.STATE).get(P.STATE).i32load16u(ST.FPU_SW).i32(~C1).and().i32store16(ST.FPU_SW);
+}
 
 /**
- * floor / ceil, the x87 path. On entry S = ESP (the return address), x at [S+4]. The code: push ebp / ecx / ecx / ebx /
+ * floor / ceil, the x87 path. On entry S = ESP (the return address; ESP - 4 with callRet), x at [S+4]. The code: push ebp / ecx / ecx / ebx /
  * esi, _ctrlfp(G, 0xffff) — G the routine's control word in the library's data (round down or up) —, fld x, the class
  * of x from its high word (an infinity or a NaN: _sptype and the error paths), the frndint helper (fld; frndint; fstp;
  * fld), r stored at [ebp-8], fucompp of r and x, fnstsw; an inexact result with PM unmasked raises (the error path);
  * _ctrlfp(caller's control word C, 0xffff), fld r, pops, leave, ret. What it leaves: see the stores below.
  */
-function emitRound(c, k, fallback, ret) {
-  guardStack(c, fallback, 40, 12);
-  guardPushes(c, fallback, 1);
-  c.get(P.ENTRY).i32load(k.sse2);
-  const sse = c.if_(); emitRoundSse(c, k, fallback, ret); c.end(); void sse; // (__sse2_available: the SSE2 path)
-  c.get(P.ENTRY).i32load(k.cwg).tee(L_G).i32(0xc00).and().i32(k.rc << 10).ne().br_if(fallback); // (G rounds the way of this kernel)
-  guardFinite(c, fallback);
-  guardPushes(c, fallback, 2);
-  c.get(L_S).f64load(4).tee(L_X);
+function emitRound(c, k, fallback, ret, L = KERNEL_LOCALS, callRet = null, ent = null, x87 = null) {
+  if (callRet !== null) c.get(P.ESP).i32(4).sub().set(L.S);
+  guardStack(c, fallback, 40, 12, L.S, callRet !== null);
+  if (callRet !== null) c.get(L.S).i32(callRet).i32store(0);
+  guardPushes(c, fallback, 1, L, x87, true);
+  adr(c, ent, k.sse2); c.i32load(0);
+  const sse = c.if_(); emitRoundSse(c, k, fallback, ret, L, x87); c.end(); void sse; // (__sse2_available: the SSE2 path)
+  adr(c, ent, k.cwg); c.i32load(0).tee(L.FG).i32(0xc00).and().i32(k.rc << 10).ne().br_if(fallback); // (G rounds the way of this kernel)
+  guardFinite(c, fallback, L);
+  guardPushes(c, fallback, 2, L, x87, false);
+  c.get(L.S).f64load(4).tee(L.X);
   if (k.rc === 1) c.f64floor(); else c.f64ceil();
-  c.set(L_R);
-  c.i32(k.n).set(L_N);
-  c.get(L_R).get(L_X).f64ne();
+  c.set(L.R);
+  c.i32(k.n).set(L.N);
+  c.get(L.R).get(L.X).f64ne();
   const inexact = c.if_();
-  c.get(L_CW).i32(0x20).and().eqz().br_if(fallback); // (PM unmasked: the precision exception raised)
-  c.i32(k.n + 2).set(L_N); // (test bl, 0x20 ; jne)
+  c.get(L.CW).i32(0x20).and().eqz().br_if(fallback); // (PM unmasked: the precision exception raised)
+  c.i32(k.n + 2).set(L.N); // (test bl, 0x20 ; jne)
   c.end(); void inexact;
   // the stack below S, as the code leaves it
-  const s = (d, emit) => { at(c, d); emit(); c.i32store(0); };
+  const s = (d, emit) => { at(c, d, L); emit(); c.i32store(0); };
   s(4, () => c.get(P.EBP)); // push ebp
-  at(c, 12); c.get(L_R).f64store(0); // fstp [ebp-8] (over the two ecx pushed)
+  at(c, 12, L); c.get(L.R).f64store(0); // fstp [ebp-8] (over the two ecx pushed)
   s(16, () => c.get(P.EBX)); s(20, () => c.get(P.ESI));
-  s(24, () => c.get(L_HI).i32(0xffff0000 | 0).and().get(L_CW).or()); // (the last _ctrlfp's new control word, written at its argument)
-  s(28, () => c.get(L_CW).extend16_s()); // (its argument: ebx = movsx of the first _ctrlfp's result)
-  s(32, () => c.get(P.ENTRY).i32(k.ret).add()); // (its return address)
-  s(36, () => c.get(L_S).i32(4).sub()); // (its push ebp)
-  s(40, () => c.get(L_HI).i32(0xffff0000 | 0).and().get(L_G).i32(0x1f3f).and().i32(0x40).or().or()); // (its push ecx, fnstcw over the low half)
+  s(24, () => c.get(L.HI).i32(0xffff0000 | 0).and().get(L.CW).or()); // (the last _ctrlfp's new control word, written at its argument)
+  s(28, () => c.get(L.CW).extend16_s()); // (its argument: ebx = movsx of the first _ctrlfp's result)
+  s(32, () => adr(c, ent, k.ret)); // (its return address)
+  s(36, () => c.get(L.S).i32(4).sub()); // (its push ebp)
+  s(40, () => c.get(L.HI).i32(0xffff0000 | 0).and().get(L.FG).i32(0x1f3f).and().i32(0x40).or().or()); // (its push ecx, fnstcw over the low half)
   // x87: r pushed twice below TOP (fld x / fld r, fucompp), r left at TOP-1
-  setFprBelow(c, 1, () => c.get(L_R));
-  setFprBelow(c, 2, () => c.get(L_R));
-  c.get(P.STATE).get(L_T).i32(1).sub().i32(7).and().i32store8(ST.FPU_TOP);
-  c.get(P.STATE).get(L_TW).i32(1).get(L_T).i32(1).sub().i32(7).and().shl().or().i32store16(ST.FPU_TW);
-  c.get(P.STATE).get(L_CW).i32(0x1f3f).and().i32(0x40).or().i32store16(ST.FPU_CW);
+  setFprBelow(c, 1, () => c.get(L.R), L, x87);
+  setFprBelow(c, 2, () => c.get(L.R), L, x87);
+  pushFpuTop(c, L, x87);
+  c.get(P.STATE).get(L.CW).i32(0x1f3f).and().i32(0x40).or().i32store16(ST.FPU_CW);
   // the condition codes of fucompp (r, x): equal C3, r < x C0, r > x none; C1 cleared
-  c.get(P.STATE).get(P.STATE).i32load16u(ST.FPU_SW).i32(~SW_CC).and();
-  c.get(L_R).get(L_X).f64eq(); const eq = c.if_(T.i32); c.i32(C3); c.else_(); c.i32(C0).i32(0).get(L_R).get(L_X).f64lt().select(); c.end(); void eq;
-  c.or().i32store16(ST.FPU_SW);
+  if (x87 && x87.sw >= 0) c.get(x87.sw).i32(~SW_CC).and();
+  else c.get(P.STATE).get(P.STATE).i32load16u(ST.FPU_SW).i32(~SW_CC).and();
+  c.get(L.R).get(L.X).f64eq(); const eq = c.if_(T.i32); c.i32(C3); c.else_(); c.i32(C0).i32(0).get(L.R).get(L.X).f64lt().select(); c.end(); void eq;
+  if (x87 && x87.sw >= 0) c.or().set(x87.sw); else c.or().i32store16(ST.FPU_SW);
   // registers: eax = movsx of the last _ctrlfp's old control word (G's), ecx = the word its `or` made (the flags too)
-  c.get(L_G).i32(0x1f3f).and().i32(0x40).or().set(P.EAX);
-  c.get(L_HI).i32(0xffff0000 | 0).and().get(L_CW).or().tee(P.ECX).set(P.LZRES);
+  c.get(L.FG).i32(0x1f3f).and().i32(0x40).or().set(P.EAX);
+  c.get(L.HI).i32(0xffff0000 | 0).and().get(L.CW).or().tee(P.ECX).set(P.LZRES);
   c.i32(LOGIC32).set(P.LZOP); c.i32(0).set(P.LZA); c.i32(0).set(P.LZB);
 }
 
@@ -311,28 +334,30 @@ function emitRound(c, k, fallback, ret) {
  * [ebp-4] = high word without its sign, [ebp-8] = low word, _ctrlfp(caller's control word C, 0xffff), fld [ebp-8], pops,
  * leave, ret.
  */
-function emitFabs(c, k, fallback) {
-  guardStack(c, fallback, 40, 12);
-  guardFinite(c, fallback);
-  guardPushes(c, fallback, 1);
-  c.i32(k.n).set(L_N);
-  const s = (d, emit) => { at(c, d); emit(); c.i32store(0); };
+function emitFabs(c, k, fallback, L = KERNEL_LOCALS, callRet = null, ent = null, x87 = null) {
+  if (callRet !== null) c.get(P.ESP).i32(4).sub().set(L.S);
+  guardStack(c, fallback, 40, 12, L.S, callRet !== null);
+  if (callRet !== null) c.get(L.S).i32(callRet).i32store(0);
+  guardFinite(c, fallback, L);
+  guardPushes(c, fallback, 1, L, x87, true);
+  c.i32(k.n).set(L.N);
+  const s = (d, emit) => { at(c, d, L); emit(); c.i32store(0); };
   s(4, () => c.get(P.EBP));
-  s(8, () => c.get(L_HI).i32(0x7fffffff).and());
-  s(12, () => c.get(L_LO));
+  s(8, () => c.get(L.HI).i32(0x7fffffff).and());
+  s(12, () => c.get(L.LO));
   s(16, () => c.get(P.ESI)); s(20, () => c.get(P.EDI));
-  s(24, () => c.get(P.ECX).i32(0xffff0000 | 0).and().get(L_CW).or());
-  s(28, () => c.get(L_CW).extend16_s());
-  s(32, () => c.get(P.ENTRY).i32(k.ret).add());
-  s(36, () => c.get(L_S).i32(4).sub());
+  s(24, () => c.get(P.ECX).i32(0xffff0000 | 0).and().get(L.CW).or());
+  s(28, () => c.get(L.CW).extend16_s());
+  s(32, () => adr(c, ent, k.ret));
+  s(36, () => c.get(L.S).i32(4).sub());
   s(40, () => c.get(P.ECX).i32(0xffff0000 | 0).and().i32(0x137f).or()); // (0x133f as fldcw keeps it)
-  setFprBelow(c, 1, () => { at(c, 12); c.f64load(0); });
-  c.get(P.STATE).get(L_T).i32(1).sub().i32(7).and().i32store8(ST.FPU_TOP);
-  c.get(P.STATE).get(L_TW).i32(1).get(L_T).i32(1).sub().i32(7).and().shl().or().i32store16(ST.FPU_TW);
-  c.get(P.STATE).get(L_CW).i32(0x1f3f).and().i32(0x40).or().i32store16(ST.FPU_CW);
-  c.get(P.STATE).get(P.STATE).i32load16u(ST.FPU_SW).i32(~C1).and().i32store16(ST.FPU_SW);
+  // f64.abs on [S+4] clears bit 63 identically to (LO, HI & 0x7fffffff) on every finite double without a 2x32->64 store-forwarding stall
+  setFprBelow(c, 1, () => c.get(L.S).f64load(4).f64abs(), L, x87);
+  pushFpuTop(c, L, x87);
+  c.get(P.STATE).get(L.CW).i32(0x1f3f).and().i32(0x40).or().i32store16(ST.FPU_CW);
+  clearC1(c, x87);
   c.i32(0x137f).set(P.EAX);
-  c.get(P.ECX).i32(0xffff0000 | 0).and().get(L_CW).or().tee(P.ECX).set(P.LZRES);
+  c.get(P.ECX).i32(0xffff0000 | 0).and().get(L.CW).or().tee(P.ECX).set(P.LZRES);
   c.i32(LOGIC32).set(P.LZOP); c.i32(0).set(P.LZA); c.i32(0).set(P.LZB);
 }
 
@@ -447,10 +472,11 @@ function emitMemcmp(c, fallback, L = KERNEL_LOCALS, ret = null) {
   c.end(); // done
 }
 /**
- * the scratch locals of the kernels a region can also run inline (memcmp, _stricmp, tolower), in their kernel functions
- * (G: memcmp's carry in diffFlags, written once S is no longer read: may share it — inline it does)
+ * the scratch locals of the kernels a region can also run inline (memcmp, _stricmp, tolower, floor/ceil, fabs), in
+ * their kernel functions (G: memcmp's carry in diffFlags, written once S is no longer read: may share it — inline it
+ * does; FG/XB/TB/X/R: floor/ceil/fabs scratch locals)
  */
-const KERNEL_LOCALS = Object.freeze({ S: L_S, G: L_G, N: L_N, LEN: L_LEN, B1: L_B1, B2: L_B2, I: L_I, U: L_U, J: L_J, Q: L_Q });
+const KERNEL_LOCALS = Object.freeze({ S: L_S, G: L_G, N: L_N, LEN: L_LEN, B1: L_B1, B2: L_B2, I: L_I, U: L_U, J: L_J, Q: L_Q, T: L_T, TW: L_TW, CW: L_CW, HI: L_HI, LO: L_LO, FG: L_G, XB: L_XB, TB: L_TB, X: L_X, R: L_R });
 /** the result of a difference at byte I: CF = b1[I] < b2[I]; sbb eax, eax ; sbb eax, -1 -> -1 / 1 and that sbb's flags */
 function diffFlags(c, L) {
   c.get(L.B1).get(L.I).add().i32load8u(0).get(L.B2).get(L.I).add().i32load8u(0).lt_u().set(L.G);
@@ -459,27 +485,30 @@ function diffFlags(c, L) {
 }
 
 /**
- * the kernel kinds a translated region runs inline (emitLibInline). Not strtok, though emitStrtok takes the inline form
- * too: its ~1.4-2 KB of code in every region calling it (900 to 1100 sites at a SAGE game's start) made the translations
- * of BFME1's start 3.8 % larger and its process 2.8 % more instructions — more than the calls save; its kernel function
- * (the hash table, a chained return) saves without it.
+ * the kernel kinds a translated region runs inline (emitLibInline). Not strtok or round (floor/ceil), though both take
+ * the inline form too: strtok's ~1 KB and round's ~1.06 KB in every region calling them bloated translations and L2
+ * I-cache fills (RotWK fixplay IPC 1.20 -> 1.12, v8c +5%); their kernel functions (hash table, chained return) save
+ * without caller bloat, while fabs (~280 B, 14x faster than two _ctrlfp switches) runs inline cleanly.
  */
-export const LIB_INLINE_KINDS = new Set(['memcmp', 'stricmp', 'tolower']);
+export const LIB_INLINE_KINDS = new Set(['memcmp', 'stricmp', 'tolower', 'fabs']);
 /**
  * A kernel run inline by a translated region (translate.js libInlineOf, opts.libInline): at an import stub's `jmp [slot]`
  * reached by a call (the return address on the stack: `ret` null) or at a `call [slot]` (`ret`: its return address,
  * pushed below ESP), the slot holding the function's entry `entry`. The region's locals hold the registers, the lazy
  * flags and the budget at the kernel parameters' indices (REGION_PARAMS' order: translate.js L_REG..., L_ICOUNT); `L`
- * names its scratch locals: i32 S, G (may share S), N, LEN, B1, B2, I, U, J, i64 Q. The kernel's effects but for the
- * return: ESP left as it is (the return address not popped), the function's instructions (its `ret` included) left in
- * L.N, not charged. `fallback`: an input off the kernel's path, nothing changed (but the call's push of `ret`, which the
- * ordinary call makes the same; strtok: see emitStrtok).
+ * names its scratch locals. `x87` (optional, for `fabs`/`round` in an x87 region): `{ k1, k2, st0, ftw, sw }` so the
+ * kernel writes directly into the region's cached x87 locals instead of flushing/reloading ST.FPR. The kernel's effects
+ * but for the return: ESP left as it is (the return address not popped), the function's instructions (its `ret`
+ * included) left in L.N, not charged. `fallback`: an input off the kernel's path, nothing changed (but the call's push
+ * of `ret`, which the ordinary call makes the same; strtok: see emitStrtok).
  */
-export function emitLibInline(c, def, fallback, L, ret = null, entry = 0) {
+export function emitLibInline(c, def, fallback, L, ret = null, entry = 0, x87 = null) {
   if (def.kind === 'memcmp') emitMemcmp(c, fallback, L, ret);
   else if (def.kind === 'stricmp') emitStricmp(c, fallback, L, ret, entry, def.k);
   else if (def.kind === 'tolower') emitTolower(c, fallback, L, ret, entry, def.k);
   else if (def.kind === 'strtok') emitStrtok(c, fallback, L, ret, entry, def.k);
+  else if (def.kind === 'fabs') emitFabs(c, def.k, fallback, L, ret, entry, x87);
+  else if (def.kind === 'round') { const done = c.block(); emitRound(c, def.k, fallback, () => c.br(done), L, ret, entry, x87); c.end(); }
   else throw new Error(`libkernels: ${def.name} is not run inline`);
 }
 
@@ -703,74 +732,75 @@ function eqFlags(c, kind, a, b) {
  * from a compare mask (cmpltpd / cmpnlepd), the result stored over the argument and loaded (fld), or a constant loaded
  * (|x| < 1 on the truncation's side: +0 / -0). A NaN takes the error path (the exact way); an infinity is returned as it is.
  */
-function emitRoundSse(c, k, fallback, ret) {
+function emitRoundSse(c, k, fallback, ret, L = KERNEL_LOCALS, x87 = null) {
   const floor = k.rc === 1;
-  c.get(P.STATE).i32load(ST.MXCSR).tee(L_G).i32(0x1f80).and().i32(0x1f80).ne().br_if(fallback);
-  c.get(L_G).i32(0x8040).and().br_if(fallback); // (DAZ / FTZ: denormals compared as zeros — the exact way)
-  c.get(L_CW).i32(0x7f).and().i32(0x7f).ne().br_if(fallback);
-  c.get(L_S).i64load(4, 2).tee(L_XB).i64(52n).i64shr_u().wrap().tee(L_LO).i32(0x7ff).and().tee(L_HI); // L_LO = e12 (sign, exponent), L_HI = E
-  c.i32(0x7ff).eq().get(L_XB).i64(0xfffffffffffffn).i64and().i64eqz().eqz().and().br_if(fallback); // (a NaN: the error path)
+  // L.FG holds MXCSR until [S-4] is stored, then J = 0x433 - E (in simple/small), then the compare bit (in other);
+  // L.XB holds x's bits until the result bits replace it right before push/ret
+  c.get(P.STATE).i32load(ST.MXCSR).tee(L.FG).i32(0x1f80).and().i32(0x1f80).ne().br_if(fallback);
+  c.get(L.FG).i32(0x8040).and().br_if(fallback); // (DAZ / FTZ: denormals compared as zeros — the exact way)
+  c.get(L.CW).i32(0x7f).and().i32(0x7f).ne().br_if(fallback);
+  c.get(L.S).i64load(4, 2).tee(L.XB).i64(52n).i64shr_u().wrap().tee(L.LO).i32(0x7ff).and().tee(L.HI); // L.LO = e12 (sign, exponent), L.HI = E
+  c.i32(0x7ff).eq().get(L.XB).i64(0xfffffffffffffn).i64and().i64eqz().eqz().and().br_if(fallback); // (a NaN: the error path)
   // stores of the probe; eax = e12
-  at(c, 4); c.get(L_G).i32store(0);
-  at(c, 8); c.get(L_CW).i32store16(0);
-  c.get(L_LO).set(P.EAX);
-  // L_TB = the truncation (xmm1 after psrlq / psllq by the count 0x433 - E, as an unsigned dword: 0 from 64 on)
-  c.i32(0x433).get(L_HI).sub().tee(L_J).i32(63).gt_u();
-  const big0 = c.if_(T.i64); c.i64(0n); c.else_(); c.get(L_XB).i64(-1n).get(L_J).extend_u().i64shl().i64and(); c.end(); void big0;
-  c.set(L_TB);
+  at(c, 4, L); c.get(L.FG).i32store(0);
+  at(c, 8, L); c.get(L.CW).i32store16(0);
+  c.get(L.LO).set(P.EAX);
+  // L.TB = the truncation (xmm1 after psrlq / psllq by the count 0x433 - E, as an unsigned dword: 0 from 64 on)
+  c.i32(0x433).get(L.HI).sub().tee(L.FG).i32(63).gt_u();
+  const big0 = c.if_(T.i64); c.i64(0n); c.else_(); c.get(L.XB).i64(-1n).get(L.FG).extend_u().i64shl().i64and(); c.end(); void big0;
+  c.set(L.TB);
   const xmm = (i, lane, emit) => { c.get(P.STATE); emit(); c.i64store(ST.XMM + 16 * i + 8 * lane, 3); };
-  xmm(7, 0, () => c.get(L_XB)); xmm(7, 1, () => c.i64(0n));
-  xmm(2, 0, () => c.get(L_J).extend_u()); xmm(2, 1, () => c.i64(0x433n));
+  xmm(7, 0, () => c.get(L.XB)); xmm(7, 1, () => c.i64(0n));
+  xmm(2, 0, () => c.get(L.FG).extend_u()); xmm(2, 1, () => c.i64(0x433n));
   xmm(1, 1, () => c.i64(0n)); xmm(0, 1, () => c.i64(0n));
-  const flagsCmp = (lim) => { c.get(L_LO).i32(0x800).and().i32(lim).or().set(P.LZB); c.get(L_LO).set(P.LZA); c.get(L_LO).get(P.LZB).sub().set(P.LZRES); c.i32((LZ.SUB << 2) | 2).set(P.LZOP); };
+  const flagsCmp = (lim) => { c.get(L.LO).i32(0x800).and().i32(lim).or().set(P.LZB); c.get(L.LO).set(P.LZA); c.get(L.LO).get(P.LZB).sub().set(P.LZRES); c.i32((LZ.SUB << 2) | 2).set(P.LZOP); };
   const flagsUcomi = () => { c.get(P.EFL).i32(~0x8d5).and().i32(0x40).or().set(P.EFL); c.i32(0).set(P.LZOP); }; // (ucomisd x, x: ZF)
-  const push = () => { // fld: the result bits L_RB pushed
-    setFprBelow(c, 1, () => c.get(L_RB).f64reinterpret_i64());
-    c.get(P.STATE).get(L_T).i32(1).sub().i32(7).and().i32store8(ST.FPU_TOP);
-    c.get(P.STATE).get(L_TW).i32(1).get(L_T).i32(1).sub().i32(7).and().shl().or().i32store16(ST.FPU_TW);
-    c.get(P.STATE).get(P.STATE).i32load16u(ST.FPU_SW).i32(~C1).and().i32store16(ST.FPU_SW);
+  const push = () => { // fld: the result bits L.XB pushed
+    setFprBelow(c, 1, () => c.get(L.XB).f64reinterpret_i64(), L, x87);
+    pushFpuTop(c, L, x87);
+    clearC1(c, x87);
   };
-  const store = () => { c.get(L_S).get(L_RB).i64store(4, 2); };
-  c.get(L_LO).i32(0x800).and();
+  const store = () => { c.get(L.S).get(L.XB).i64store(4, 2); };
+  c.get(L.LO).i32(0x800).and();
   if (floor) c.eqz();
   const simple = c.if_(); // the side where the truncation is the result
   {
-    xmm(0, 0, () => c.get(L_HI).extend_u());
-    c.get(L_HI).i32(0x3ff).lt_u();
+    xmm(0, 0, () => c.get(L.HI).extend_u());
+    c.get(L.HI).i32(0x3ff).lt_u();
     const small = c.if_(); // |x| < 1: a constant (fldz / fld -0.0); xmm1 = x >> count (no psllq)
-    xmm(1, 0, () => { c.get(L_J).i32(63).gt_u(); const b = c.if_(T.i64); c.i64(0n); c.else_(); c.get(L_XB).get(L_J).extend_u().i64shr_u(); c.end(); void b; });
-    c.i64(floor ? 0n : -0x8000000000000000n).set(L_RB); flagsCmp(0x3ff); c.i32(29).set(L_N); push(); ret();
+    xmm(1, 0, () => { c.get(L.FG).i32(63).gt_u(); const b = c.if_(T.i64); c.i64(0n); c.else_(); c.get(L.XB).get(L.FG).extend_u().i64shr_u(); c.end(); void b; });
+    c.i64(floor ? 0n : -0x8000000000000000n).set(L.XB); flagsCmp(0x3ff); c.i32(29).set(L.N); push(); ret();
     c.end(); void small;
-    xmm(1, 0, () => c.get(L_TB));
-    c.get(L_HI).i32(0x432).gt_u();
-    const big = c.if_(); c.get(L_XB).set(L_RB); flagsUcomi(); c.i32(34).set(L_N); push(); ret(); c.end(); void big;
-    c.get(L_TB).set(L_RB); store(); flagsCmp(0x432); c.i32(33).set(L_N); push(); ret();
+    xmm(1, 0, () => c.get(L.TB));
+    c.get(L.HI).i32(0x432).gt_u();
+    const big = c.if_(); flagsUcomi(); c.i32(34).set(L.N); push(); ret(); c.end(); void big;
+    c.get(L.TB).set(L.XB); store(); flagsCmp(0x432); c.i32(33).set(L.N); push(); ret();
   }
   c.end(); void simple;
   {
     // the other side: xmm0 = the compare mask of x against the truncation (floor: x < t, ceil: x > t), xmm3 = x
-    xmm(1, 0, () => c.get(L_TB));
-    c.i64(0n).get(L_XB).f64reinterpret_i64().get(L_TB).f64reinterpret_i64();
+    xmm(1, 0, () => c.get(L.TB));
+    c.get(L.XB).f64reinterpret_i64().get(L.TB).f64reinterpret_i64();
     if (floor) c.f64lt(); else c.f64gt();
-    c.extend_u().i64sub().set(L_Q); // (all ones or 0)
-    xmm(0, 0, () => c.get(L_Q));
-    xmm(3, 0, () => c.get(L_XB)); xmm(3, 1, () => c.i64(0n));
-    c.get(L_HI).i32(0x3ff).lt_u();
+    c.set(L.FG); // (1 if adjustment needed, else 0)
+    xmm(0, 0, () => c.i64(0n).get(L.FG).extend_u().i64sub());
+    xmm(3, 0, () => c.get(L.XB)); xmm(3, 1, () => c.i64(0n));
+    c.get(L.HI).i32(0x3ff).lt_u();
     const small = c.if_(); // |x| < 1: floor -1.0 or -0.0, ceil 1.0 or +0.0 (from a compare with -0.0 / +0.0)
-    c.get(L_XB).f64reinterpret_i64().f64c(0);
+    c.get(L.XB).f64reinterpret_i64().f64c(0);
     if (floor) { c.f64lt(); const s = c.if_(T.i64); c.i64(-0x4010000000000000n); c.else_(); c.i64(-0x8000000000000000n); c.end(); void s; }
     else { c.f64gt(); const s = c.if_(T.i64); c.i64(0x3ff0000000000000n); c.else_(); c.i64(0n); c.end(); void s; }
-    c.set(L_RB); xmm(3, 0, () => c.get(L_RB)); store(); flagsCmp(0x3ff); c.i32(floor ? 37 : 36).set(L_N); push(); ret();
+    c.set(L.XB); xmm(3, 0, () => c.get(L.XB)); store(); flagsCmp(0x3ff); c.i32(floor ? 37 : 36).set(L.N); push(); ret();
     c.end(); void small;
-    c.get(L_HI).i32(0x432).gt_u();
-    const big = c.if_(); c.get(L_XB).set(L_RB); flagsUcomi(); c.i32(37).set(L_N); push(); ret(); c.end(); void big;
+    c.get(L.HI).i32(0x432).gt_u();
+    const big = c.if_(); flagsUcomi(); c.i32(37).set(L.N); push(); ret(); c.end(); void big;
     // andpd with 1.0, then subsd / addsd (exact: |t| < 2^52)
-    c.get(L_Q).i64(0x3ff0000000000000n).i64and().set(L_Q);
-    xmm(0, 0, () => c.get(L_Q));
-    c.get(L_TB).f64reinterpret_i64().get(L_Q).f64reinterpret_i64();
+    c.i64(0x3ff0000000000000n).i64(0n).get(L.FG).select().set(L.XB);
+    xmm(0, 0, () => c.get(L.XB));
+    c.get(L.TB).f64reinterpret_i64().get(L.XB).f64reinterpret_i64();
     if (floor) c.f64sub(); else c.f64add();
-    c.i64reinterpret_f64().set(L_RB);
-    xmm(1, 0, () => c.get(L_RB)); store(); flagsCmp(0x432); c.i32(38).set(L_N); push(); ret();
+    c.i64reinterpret_f64().set(L.XB);
+    xmm(1, 0, () => c.get(L.XB)); store(); flagsCmp(0x432); c.i32(38).set(L.N); push(); ret();
   }
 }
 

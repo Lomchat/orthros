@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -204,7 +204,53 @@ function libInlineOf(mem, insn, on) {
   return def && LIB_INLINE_KINDS.has(def.kind) ? { slot, entry, def, index: LIB_KERNELS.indexOf(def) } : null;
 }
 /** the region's scratch locals a kernel run inline uses (libkernels.js emitLibInline; G shares S) */
-const LIB_INLINE_LOCALS = Object.freeze({ S: L_TA, G: L_TA, N: L_TV, LEN: L_T2, B1: L_T3, B2: L_T4, I: L_T5, U: L_T6, J: L_T7, Q: L_I64A });
+const LIB_INLINE_LOCALS = Object.freeze({ S: L_TA, G: L_TA, N: L_TV, LEN: L_T2, B1: L_T3, B2: L_T4, I: L_T5, U: L_T6, J: L_T7, Q: L_I64A, T: L_T2, TW: L_T3, CW: L_T4, HI: L_T5, LO: L_T6, FG: L_T7, XB: L_I64A, TB: L_I64B, X: L_F64A, R: L_F64B });
+/** XMM registers overwritten by msvcr71 floor/ceil's SSE2 path (xmm0, 1, 2, 3, 7) */
+const ROUND_SSE_XMM_MASK = 0x8f;
+/**
+ * Prepare region state before a `slow`-guarded inline FP kernel (`fabs`/`round`): materialize pending x87 tags (and
+ * slot k2's f32 shadow for `round`, which SSE2 leaves untouched), and sync any dirty XMM shadows touched by SSE2.
+ */
+function prepLibFp(E, lib) {
+  const kind = lib.def.kind;
+  if (kind !== 'round' && kind !== 'fabs') return;
+  if (E.usesX87) {
+    E.applyTags();
+    if (kind === 'round') {
+      const k2 = (E.stShift - 2) & 7;
+      if ((E.f32Mask >> k2) & 1) {
+        E.c.get(L_S32 + k2).f64promote().set(L_ST0 + k2);
+        E.f32Mask &= ~(1 << k2); E.f32RawMask &= ~(1 << k2);
+      }
+    }
+  }
+  if (kind === 'round') {
+    const xm = E.xmmMask & ROUND_SSE_XMM_MASK;
+    if (xm) {
+      E.xmmShadowSync(E.xsDirty & xm); E.xmmShadowSync64(E.xdDirty & xm);
+      E.xsDirty &= ~xm; E.xdDirty &= ~xm;
+    }
+  }
+}
+/** Update Emitter's compile-time x87/XMM state after an inline FP kernel (`fabs`/`round`) took its fast path. */
+function finishLibFp(E, lib) {
+  const kind = lib.def.kind;
+  if (kind !== 'round' && kind !== 'fabs') return;
+  E.mmClean = false;
+  if (kind === 'round') {
+    const xm = E.xmmMask & ROUND_SSE_XMM_MASK;
+    if (xm) { E.xsValid &= ~xm; E.xdValid &= ~xm; }
+  }
+  if (E.usesX87) {
+    const k1 = (E.stShift - 1) & 7, k2 = (E.stShift - 2) & 7;
+    const clob = (1 << k1) | (kind === 'round' ? (1 << k2) : 0);
+    E.f32Mask &= ~clob; E.f32RawMask &= ~clob; E.g24Mask &= ~clob; E.rngMask &= ~clob;
+    E.stShift = k1;
+    E.stValid = (((E.stValid << 1) | (E.stValid >> 7)) & 0xff) | 1;
+    E.tagSet |= 1 << k1; E.tagClr &= ~(1 << k1);
+    E.c1Clear = true;
+  }
+}
 /**
  * A kernel run inline (libInlineOf) at a call (`ret`: its return address) or an import stub's jump (`ret` null): the
  * slot still holding the entry and the kernel live there, else `slow` (as for an input off the kernel's path); then the
@@ -212,9 +258,14 @@ const LIB_INLINE_LOCALS = Object.freeze({ S: L_TA, G: L_TA, N: L_TV, LEN: L_T2, 
  * of calls off its path). ESP is left as it is (a stub's return address still on the stack).
  */
 function emitLibRun(E, lib, slow, ret) {
-  const c = E.c, calls = LIB_CALLS + 4 * lib.index, L = LIB_INLINE_LOCALS;
+  const c = E.c, calls = LIB_CALLS + 4 * lib.index, L = LIB_INLINE_LOCALS, kind = lib.def.kind;
+  const fp = kind === 'round' || kind === 'fabs';
+  const xm = kind === 'round' ? (E.xmmMask & ROUND_SSE_XMM_MASK) : 0;
   c.i32(0).i32load(lib.slot).i32(lib.entry).ne().i32(0).i32load(LIB_LIVE + 4 * lib.index).i32(lib.entry).ne().or().hint(false).br_if(slow);
-  emitLibInline(c, lib.def, slow, L, ret, lib.entry);
+  if (xm) for (let r = 0; r < 8; r++) if (xm & (1 << r)) c.get(L_STATE).get(L_XMM0 + r).v128store(ST.XMM + 16 * r);
+  const x87 = fp && E.usesX87 ? { k1: (E.stShift - 1) & 7, k2: (E.stShift - 2) & 7, st0: L_ST0, ftw: L_FTW, sw: E.swLocal ? L_SW : -1 } : null;
+  emitLibInline(c, lib.def, slow, L, ret, lib.entry, x87);
+  if (xm) for (let r = 0; r < 8; r++) if (xm & (1 << r)) c.get(L_STATE).v128load(ST.XMM + 16 * r).set(L_XMM0 + r);
   c.get(L_ICOUNT).get(L.N).sub().set(L_ICOUNT);
   c.i32(0).i32(0).i32load(calls).i32(1).add().i32store(calls);
   E.count(PF.libInline);
@@ -3704,10 +3755,14 @@ HANDLERS[OP.JMP] = (E, insn, b) => {
   }
   const lib = insn.libInline;
   if (lib) { // an import stub `jmp [slot]` to a library kernel's function (libInlineOf): run inline, then return as RET does
-    const c = E.c, slow = c.block(), lz = E.lz;
+    const c = E.c, fp = lib.def.kind === 'round' || lib.def.kind === 'fabs';
+    prepLibFp(E, lib);
+    const slow = c.block(), lz = E.lz, fcmp = E.fcmp;
+    const saved = fp ? { shift: E.stShift, f32: E.f32Mask, f32Raw: E.f32RawMask, g24: E.g24Mask, rng: E.rngMask, tagSet: E.tagSet, tagClr: E.tagClr, xs: E.xsDirty, xd: E.xdDirty, xsV: E.xsValid, xdV: E.xdValid, stValid: E.stValid, c1: E.c1Clear, mm: E.mmClean } : null;
     emitLibRun(E, lib, slow, null);
+    finishLibFp(E, lib);
     c.get(L_REG + 4).i32load(0, 0).set(L_TV); c.get(L_REG + 4).i32(4).add().set(L_REG + 4); // (its ret)
-    E.lz = null; // (the flags it left: in the lazy locals, their kind known at run time only)
+    E.lz = null; E.fcmp = null; // (the flags it left: in the lazy locals, their kind known at run time only)
     for (const site of E.retSitesOf[E.cur] ?? []) {
       c.get(L_TV).i32(site).eq();
       const i = c.if_(); E.count(PF.retLocal); E.inRet = true; E.jumpTo(site, E.insnIdx); E.inRet = false; c.end(); void i;
@@ -3716,7 +3771,8 @@ HANDLERS[OP.JMP] = (E, insn, b) => {
     c.get(L_TV);
     E.exitToStack();
     c.end(); // slow
-    E.lz = lz;
+    E.lz = lz; E.fcmp = fcmp;
+    if (saved) { E.x87Restore(saved); E.xsValid = saved.xsV; E.xdValid = saved.xdV; E.stValid = saved.stValid; E.c1Clear = saved.c1; E.mmClean = saved.mm; }
   }
   const t2s = insn.opsize === 4 ? E.t2Slot(t) : -1;
   if (t2s >= 0) { // (an import stub's jump to a tier-2 function: a tail call, guarded by the slot's value)
@@ -3764,6 +3820,7 @@ HANDLERS[OP.CALL] = (E, insn, b) => {
     c.end(); // slow
   }
   if (lib) { // a library kernel's function (libInlineOf): run inline, the block goes on at the return site
+    prepLibFp(E, lib);
     const slow = c.block();
     emitLibRun(E, lib, slow, insn.next);
     c.br(done);
@@ -3781,7 +3838,7 @@ HANDLERS[OP.CALL] = (E, insn, b) => {
   if (globalThis.ORTHROS_SITE_PROF) { c.set(L_TV); E.siteProf(insn.addr, t.t === OT.MEM && t.base < 0 && t.index < 0 ? 'icallAbs' : 'icall'); c.get(L_TV); }
   E.exitToStack();
   if (api || lib) c.end(); // done: the block continues after the call
-  if (lib) E.lz = null; // (the flags the kernel left: in the lazy locals, their kind known at run time only)
+  if (lib) { E.lz = null; E.fcmp = null; finishLibFp(E, lib); } // (the flags the kernel left: in the lazy locals, their kind known at run time only)
 };
 /**
  * An indirect CALL / JMP whose target (L_T4) turns out to be an API thunk with a WASM fast path (opts.apiInline): the
