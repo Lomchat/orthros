@@ -119,6 +119,24 @@ const SCENARIOS = {
     // (hurt, one in three rears for 20 ticks, then runs)
     await d.ticks(12);
   },
+  /** killed, on their way: a second of dying each — falling, sliding, pushed, in the water —, a hurt one, one that was read so */
+  async dying(d) {
+    const dead = (n) => `UUID:[I;7,7,7,${n}]`;
+    await d.cmd(`fill 20 ${Y} 1 26 ${Y + 2} 6 stone`);
+    await d.cmd(`fill 21 ${Y} 2 25 ${Y + 2} 5 water`);
+    await d.summon('a', 'horse', 4, Y + 9, 4, `${dead(1)},${STILL}`);
+    await d.summon('b', 'donkey', 10, Y, 4, `${dead(2)},${STILL},Motion:[0.5d,0d,0.2d]`);
+    await d.summon('c', 'horse', 4, Y, 12, `${dead(3)},${STILL},Tame:1b,SaddleItem:{id:"minecraft:saddle",count:1}`);
+    await d.summon('e', 'horse', 4.6, Y, 12.4, `${dead(4)},${STILL}`);
+    await d.summon('f', 'mule', 23, Y + 1.5, 3.5, `${dead(5)},${STILL},Motion:[0.2d,0d,0d]`);
+    await d.summon('g', 'horse', 12, Y, 12, `${dead(6)},${STILL},Health:0f,DeathTime:12s,Motion:[0.3d,0d,0d]`);
+    await d.ticks(2);
+    await d.cmd('kill @e[tag=a]');
+    await d.cmd('kill @e[tag=b]');
+    await d.cmd('damage @e[tag=c,limit=1] 80 minecraft:magic');
+    await d.cmd('kill @e[tag=f]');
+    await d.ticks(24);
+  },
   /** after a golden carrot: up steps, around a wall and a pond, through a gap, over a rail, a fence in the way */
   async tempted(d) {
     await d.player([4.5, Y, 20.5], 'golden_carrot');
@@ -266,6 +284,60 @@ const ACTS = {
     }
     await d.cmd('gamerule doMobLoot true');
   },
+  /** what is told of a horse that dies, its rider on it, still driving: until it is gone, a second later */
+  async dying(d) {
+    d.departures();
+    for (const [kind, nbt, rides] of [['horse', `${TAME},${SADDLE}`, true], ['skeleton_horse', TAME, false], ['donkey', `${TAME},ChestedHorse:1b`, true]]) {
+      await d.horse(kind, nbt);
+      await d.hold('air');
+      if (rides) await d.mount();
+      else await d.stand([8.5, Y, 16.5]);
+      await d.cmd('kill @e[tag=h]');
+      // (the vanilla server's frozen game goes on for a horse a player is on: its last second is counted by the scenario)
+      for (const n of [1, 3, 25]) {
+        await d.step(n);
+        if (rides) await d.drive(8.2, Y, 8.1, 0, 0, true);
+        await d.heard(`a ${kind}, ${n} more`);
+      }
+      await d.clearItems();
+    }
+  },
+  /** sent elsewhere with its rider, whose client says where it believes it is every tick: straight up, near, far, to another
+   * world and back */
+  async sent(d) {
+    await d.horse('horse', `${TAME},${SADDLE},NoGravity:1b`);
+    await d.hold('air');
+    await d.mount();
+    await d.rides(3);
+    for (const to of [`8.5 ${Y + 30} 8.5`, `8.5 ${Y} 12.5`, `28.5 ${Y + 3} 28.5 90 20`, `8.5 ${Y} 8.5`]) {
+      await d.cmd(`tp @e[tag=h,limit=1] ${to}`);
+      await d.rides(4);
+      await d.where(`to ${to}`, false);
+    }
+    // (over its roof)
+    await d.cmd('execute in minecraft:the_nether run tp @e[tag=h,limit=1] 8.5 200 8.5');
+    await d.arrive();
+    await d.rides(4);
+    await d.where('to the Nether', false);
+    await d.cmd(`tp @e[tag=h,limit=1] 8.5 ${Y + 2} 8.5`);
+    await d.arrive();
+    await d.rides(4);
+    await d.where('back', false);
+  },
+  /** under the water: a horse throws its rider off, a skeleton horse does not; its jump there */
+  async sunk(d) {
+    await d.cmd(`fill 5 ${Y} 5 11 ${Y + 5} 11 glass`);
+    await d.cmd(`fill 6 ${Y} 6 10 ${Y + 5} 10 water`);
+    for (const kind of ['horse', 'donkey', 'mule', 'zombie_horse', 'skeleton_horse']) {
+      await d.horse(kind, `${TAME},${SADDLE},${kind.includes('_') ? 'Health:15f' : FULL}`, [8.5, Y, 8.5]);
+      await d.hold('air');
+      await d.mount();
+      await d.jump(80);
+      await d.note(`on a ${kind}`);
+      await d.where(`on a ${kind}, where`);
+      await d.off();
+    }
+  },
   /** a lead: put on, tied to a fence, untied, given back, a mob that takes none, a fence gone; a cow too */
   async leads(d) {
     await d.cmd(`setblock 11 ${Y} 8 oak_fence`);
@@ -412,7 +484,7 @@ async function squidDriver(name, ids = {}) {
   const { random } = Math;
   Math.random = () => 0.99993;
   const tracked = [], trace = [];
-  const sample = (label) => trace.push([label, tracked.map((e) => sampleOf(e.removed || e.dead ? null : serv.vehicles.toNbt(e)))]);
+  const sample = (label) => trace.push([label, tracked.map((e) => sampleOf(e.removed || (e.dead && !e.savedUuid?.startsWith('00000007')) ? null : serv.vehicles.toNbt(e)))]);
   const run = async (c) => { const r = await cmd(c); if (r?.error && !/^commands\./.test(r.error)) errors.push(`${c}: ${r.error}`); };
   const d = {
     cmd: run,
@@ -431,14 +503,16 @@ async function squidDriver(name, ids = {}) {
   return { d, trace, errors, stop: async () => { Math.random = random; await sleep(20); await stop(); } };
 }
 
-async function vanillaDriver(server, registry) {
+async function vanillaDriver(server, registry, name) {
   const stage = await vanillaStage(h, server, registry);
   const { run, bot, step, stop } = stage;
   const seen = new Map();
   bot._client.on('spawn_entity', (p) => seen.set(p.objectUUID ?? p.entityUUID, p.entityId));
   const nbtOf = async (selector) => { const out = await run(`data get entity ${selector}`), at = out.indexOf('{'); return at < 0 ? undefined : snbt.parse(out.slice(at)).value; };
   const tracked = [], trace = [], ids = {};
-  const sample = async (label) => { const all = []; for (const tag of tracked) all.push(sampleOf(await nbtOf(`@e[tag=${tag},limit=1]`))); trace.push([label, all]); };
+  // (a selector finds nobody who is dying: by its UUID there)
+  const nameOf = new Map();
+  const sample = async (label) => { const all = []; for (const tag of tracked) all.push(sampleOf(await nbtOf(nameOf.get(tag) ?? `@e[tag=${tag},limit=1]`))); trace.push([label, all]); };
   const uuidOf = (nbt) => nbt.UUID.value.map((n) => (n >>> 0).toString(16).padStart(8, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
   await run('item replace entity Testeur hotbar.0 with air');
   await run('tp Testeur -2 11 6');
@@ -448,6 +522,7 @@ async function vanillaDriver(server, registry) {
     async summon(tag, kind, x, y, z, nbt, { thinks } = {}) {
       await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y.toFixed(4)} ${z.toFixed(4)} {Tags:["${tag}"]${nbt ? `,${nbt}` : ''}}`);
       tracked.push(tag);
+      if (nbt?.includes('UUID:')) nameOf.set(tag, uuidOf(snbt.parse(`{${nbt}}`).value));
       await sample(tag);
       if (thinks) {
         const uuid = uuidOf(await nbtOf(`@e[tag=${tag},limit=1]`));
@@ -475,9 +550,12 @@ const recorder = (bot, soundName) => {
   const items = (all) => all.map((i) => (i?.itemCount ? `${i.itemCount} ${registry.items[i.itemId].name}` : '-')).join(' ').replace(/( -)+$/, '');
   const win = { id: 0, stateId: 0, horse: undefined };
   c.on('spawn_entity', (p) => { const { name } = registry.entities[p.type]; named.set(p.entityId, name); if (/horse|mule|cow/.test(name)) births.push(`a ${name} at ${[p.x, p.y, p.z].map(round).join(' ')}`); if (name !== 'experience_orb' && name !== 'item') say(`spawn ${name}`); });
-  c.on('entity_metadata', (p) => { if (/horse|donkey|mule/.test(named.get(p.entityId))) for (const { key, value } of p.metadata) if (key !== 6 && (p.entityId === win.horse || (key !== 9 && key !== 18))) data.set(`${named.get(p.entityId)} ${key}`, typeof value === 'object' && value ? JSON.stringify(value.value ?? value) : typeof value === 'number' ? Number(value.toFixed(3)) : value); });
+  c.on('entity_metadata', (p) => { if (/horse|donkey|mule/.test(named.get(p.entityId))) for (const { key, value } of p.metadata) if (key !== 1 && key !== 6 && (p.entityId === win.horse || (key !== 9 && key !== 18))) data.set(`${named.get(p.entityId)} ${key}`, typeof value === 'object' && value ? JSON.stringify(value.value ?? value) : typeof value === 'number' ? Number(value.toFixed(3)) : value); });
   c.on('entity_status', (p) => { if (named.has(p.entityId)) say(`status ${p.entityStatus}`); });
   c.on('damage_event', (p) => { if (named.has(p.entityId)) say(`hurt: the ${who(p.entityId)}`); });
+  c.on('entity_destroy', (p) => { for (const id of p.entityIds) if (win.departures && /horse|donkey|mule/.test(named.get(id))) say(`gone: the ${who(id)}`); });
+  // (where its rider's client has the horse it drives)
+  for (const name of ['vehicle_move', 'entity_teleport']) c.on(name, (p) => { if (name === 'vehicle_move' || p.entityId === win.horse) win.drives = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, onGround: true }; });
   c.on('entity_equipment', (p) => { if (named.has(p.entityId)) for (const { slot, item } of p.equipments) say(`wears ${slot}: ${items([item]) || 'nothing'}`); });
   c.on('attach_entity', (p) => say(`led by ${who(p.vehicleId)}`));
   c.on('set_passengers', (p) => say(`riders ${p.passengers.map(who).join()}`));
@@ -521,6 +599,7 @@ const actor = (bot, rec, on) => {
       await on.cmd(`summon ${kind} ${place.join(' ')} {Tags:["h"]${nbt ? `,${nbt}` : ''}}`);
       await on.stand([place[0], Y, place[2] + 2]);
       d.id = rec.win.horse = await on.idOf('h');
+      rec.win.drives = undefined;
       await on.step(3);
       rec.clear();
     },
@@ -541,18 +620,33 @@ const actor = (bot, rec, on) => {
       if (player) note.push(`the player: ${round(await on.health())}`);
       notes.push(note.filter(Boolean));
     },
-    async where(label) { await on.wait(); const nbt = await horse(); notes.push([label, `the horse at ${placeWords(nbt)}, yaw ${round(Number(nbt.Rotation.value.value[0]))}, the player at ${await on.place()}${(await on.health()) < 20 ? `, his health ${round(await on.health())}` : ''}`, rec.take().filter((w) => /put back/.test(w)).join('; ')].filter(Boolean)); },
+    // (`refused`: the moves sent back told; how many depends on when a packet comes)
+    async where(label, refused = true) { await on.wait(); const nbt = await horse(); notes.push([label, `the horse at ${placeWords(nbt)}, yaw ${round(Number(nbt.Rotation.value.value[0]))}, the player at ${await on.place()}${(await on.health()) < 20 ? `, his health ${round(await on.health())}` : ''}`, rec.take().filter((w) => refused && /put back/.test(w)).join('; ')].filter(Boolean)); },
     async mount() { click(d.id); await on.wait(); await on.tick(4); },
     async off() { action('start_sneaking'); await on.wait(); await on.tick(4); action('stop_sneaking'); await on.wait(); await on.tick(2); },
     async drive(x, y, z, yaw, pitch, onGround) { c.write('vehicle_move', { x, y, z, yaw, pitch, onGround }); await on.wait(); await on.tick(2); },
+    /** its rider's client says every tick where it has it */
+    async rides(n) {
+      if (!rec.win.drives) { const nbt = await horse(), [x, y, z] = nbt.Pos.value.value.map(Number), [yaw, pitch] = nbt.Rotation.value.value.map(Number); rec.win.drives = { x, y, z, yaw, pitch, onGround: true }; }
+      for (let i = 0; i < n; i++) { c.write('vehicle_move', { ...rec.win.drives }); await on.tick(1); }
+      await on.wait();
+      await on.tick(1);
+      await on.wait();
+    },
+    /** in another world with it: the horse is another there */
+    async arrive() { await on.arrive(); d.id = rec.win.horse = await on.idOf('h'); },
+    departures() { rec.win.departures = true; },
+    /** what was told, and where the player is */
+    async heard(label) { await on.wait(); notes.push([label, rec.take().join('; '), `the player at ${await on.place()}`]); },
     async jump(power) { action('start_riding_jump', power); await on.wait(); },
     async inventory() { action('open_inventory'); await on.wait(); },
-    async press(slot, mouseButton, mode) { c.write('window_click', { windowId: rec.win.id, stateId: rec.win.stateId, slot, mouseButton, mode, changedSlots: [], cursorItem: { itemCount: 0 } }); await on.wait(); },
+    async press(slot, mouseButton, mode) { await until('its window open', () => rec.win.id && rec.win.content); c.write('window_click', { windowId: rec.win.id, stateId: rec.win.stateId, slot, mouseButton, mode, changedSlots: [], cursorItem: { itemCount: 0 } }); await on.wait(); },
     async shut() { if (rec.win.id) c.write('close_window', { windowId: rec.win.id }); rec.win.id = 0; await on.wait(); }
   };
   return d;
 };
 async function squidActor(name) {
+  const { perform, consoleSource } = h.req('flying-squid/dist/lib/commands/source');
   const stage = await squidStage(h, path.join(scratch, `act-${name}`), { gameMode: 0 });
   const { serv, bot, player, tick, actions, stop, errors } = stage;
   const rec = recorder(bot, (sound) => sound.data?.soundName ?? '');
@@ -562,12 +656,14 @@ async function squidActor(name) {
   const stackOf = (item, n) => new serv.PrismarineItem(serv.mcData.itemsByName[item].id, n);
   await run('gamerule naturalRegeneration false');
   const d = actor(bot, rec, {
-    step, tick: step, wait: () => sleep(12),
+    step, tick: step, wait: () => sleep(12), arrive: async () => { await sleep(1200); await step(4); await sleep(100); },
     async cmd(c, quiet) {
       // (/item, /execute: not among Space Squid's)
       const replace = /^item replace block (\S+ \S+ \S+) container\.0 with (\S+)/.exec(c);
       if (replace) { const pos = new Vec3(...replace[1].split(' ').map(Number)); const be = await serv.containers.entityAt(player.world, pos, 'dispenser'); serv.containers.writeSlots(be, [stackOf(replace[2], 1)]); return; }
       if (c.startsWith('execute as')) { for (const e of Object.values(serv.entities)) if ((e.tags ?? new Set(e.savedNbt?.Tags?.value?.value)).has('h')) { if (e.livingKind) serv.horses.remove(e, { unloaded: true }); else e.destroy(); } return; }
+      const elsewhere = /^execute in minecraft:the_nether run (.+)/.exec(c);
+      if (elsewhere) { await perform(serv, Object.assign(consoleSource(serv), { world: serv.worlds.nether }), elsewhere[1]); return; }
       await run(c, quiet);
     },
     horse: async () => { const e = tagged('h'); return e && !e.removed && !e.dead ? serv.entityToNbt(e) : undefined; },
@@ -598,7 +694,8 @@ async function vanillaActor(server, registry, sounds) {
   const nbtOf = async (what) => { const out = await run(`data get entity ${what}`), at = out.search(/[{[]/); return at < 0 ? undefined : snbt.parse(out.slice(at)); };
   const steps = async (n) => { for (let i = 0; i < n; i++) await step(); await sleep(20); };
   const d = actor(bot, rec, {
-    step: steps, tick: (n) => sleep(n * 55), wait: () => sleep(80),
+    // (a client that does not say it has loaded is waited for 60 ticks)
+    step: steps, tick: (n) => sleep(n * 55), wait: () => sleep(80), arrive: () => sleep(4500),
     async cmd(c, quiet) { const r = await run(/^(gamemode|clear)/.test(c) ? `execute as Testeur run ${c}` : c); if (!quiet && /Unknown|Incorrect|Expected|Invalid|Unable/.test(r)) throw new Error(`vanilla: ${c}: ${r}`); },
     horse: async () => (await nbtOf('@e[tag=h,limit=1]'))?.value,
     async idOf(tag) { const nbt = await nbtOf(`@e[tag=${tag},limit=1]`); const uuid = nbt.value.UUID.value.map((n) => (n >>> 0).toString(16).padStart(8, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'); await until(`${tag} seen`, () => { actions.look(0, 0); return uuids.has(uuid); }, 10000); return uuids.get(uuid); },
@@ -896,9 +993,48 @@ async function lives() {
   assert.ok(stage.serv.vehicles.startRiding(stage.player, again, true));
   await go(2);
   assert.ok(!stage.player.vehicle, 'its rider\'s head under the water: off it');
+  // ---- sent elsewhere while its client's moves from where it was are on their way
+  await stage.player.teleport(pos(24, Y, 24));
+  await stage.cmd(`tp @e[type=horse,limit=1] 24.5 ${Y} 26.5`);
+  await sleep(15);
+  await use(again);
+  await go(2);
+  assert.equal(stage.player.vehicle, again, 'on it again');
+  stage.serv.vehicles.teleport(again, pos(24.5, Y + 30, 26.5));
+  assert.ok(stage.player.pendingTeleport, 'its driver\'s answer awaited');
+  stage.serv.vehicles.driven.move(stage.player, { x: 24.5, y: Y, z: 26.6, yaw: 0, pitch: 0, onGround: true });
+  assert.equal(again.position.y, Y + 30, 'a move from where it was is not taken');
+  await sleep(20);
+  assert.ok(!stage.player.pendingTeleport && !stage.player.validateNextPosition, 'answered');
+  await stage.cmd(`tp @e[type=horse,limit=1] 24.5 ${Y} 26.5`);
+  await sleep(20);
+  // ---- to another world with its rider, whose client's last moves in this one come after: not taken there
+  const { perform, consoleSource } = h.req('flying-squid/dist/lib/commands/source');
+  for (const [world, y, old] of [[stage.serv.worlds.nether, 200, Y], [stage.serv.overworld, Y, 200]]) {
+    await perform(stage.serv, Object.assign(consoleSource(stage.serv), { world }), `tp @e[type=horse,limit=1] 24.5 ${y} 26.5`);
+    await go();
+    stage.serv.vehicles.driven.move(stage.player, { x: 24.5, y: old, z: 26.6, yaw: 0, pitch: 0, onGround: true });
+    assert.deepEqual([again.position.y, again.world === world, stage.player.world === world, stage.player.vehicle === again], [y, true, true, true], 'in the other world with its rider');
+    await until('there', () => !stage.player.changingWorld && !stage.player.pendingTeleport);
+    await go();
+    stage.serv.vehicles.driven.move(stage.player, { x: 24.6, y, z: 26.5, yaw: 0, pitch: 0, onGround: true });
+    assert.equal(again.position.x, 24.6, 'driven on there');
+  }
+  // ---- killed under its rider, the world left meanwhile: it dies on, what it leaves is there once
   await stage.cmd('kill @e[type=horse]');
-  await go(22);
-  assert.ok(again.removed, 'gone a second after its death');
+  await go(5);
+  assert.ok(!again.removed && stage.player.vehicle === again, 'its rider still on it as it dies');
+  await stage.serv.saveEverything();
+  await stage.stop();
+  await reopen();
+  await until('its rider back on it', () => stage.player.vehicle?.livingKind === 'horse');
+  const dying = stage.player.vehicle;
+  assert.ok(dying.dead && dying.dyingTicks >= 5, 'still dying');
+  await go(16);
+  assert.ok(dying.removed && !stage.player.vehicle, 'gone a second after its death');
+  const saddles = Object.values(stage.serv.entities).filter((o) => o.name === 'item' && o.item.name === 'saddle').length + stage.player.inventory.slots.filter((i) => i?.name === 'saddle').length;
+  assert.equal(saddles, 1, 'one saddle of it');
+  await until('the donkey there', () => [...stage.serv.horses.all].some((o) => o.livingKind === 'donkey'));
   // ---- blown up with its chest full: nothing lost
   const [donkey] = [...stage.serv.horses.all].filter((o) => o.livingKind === 'donkey');
   donkey.setHealth(1);
@@ -941,7 +1077,8 @@ const openAgain = async (world, options = {}) => {
 /** the other versions: each kind by its name there, tamed, saddled, ridden, driven — by its server before 1.9 —, its window, a
  * lead, killed, saved and read back; every packet written and read by the version's protocol */
 async function versions() {
-  for (const version of (arg('--versions') ?? '1.21.4,1.21.6,1.21.1,1.20.4,1.19.3,1.16.5,1.14.4,1.12.2,1.10.2,1.8.8').split(',')) {
+  let carried;
+  for (const version of (arg('--versions') ?? '1.8.8,1.10.2,1.12.2,1.14.4,1.16.5,1.19.3,1.20.4,1.21.1,1.21.6,1.21.4').split(',')) {
     const { serv, bot, player, stop } = await h.start(path.join(scratch, `v${version}`), { gameMode: 0, version, 'view-distance': 4, 'simulation-distance': 8 }, (s) => s.stopTickInterval());
     const { mcData } = serv;
     const from = (v) => mcData.version['>='](v);
@@ -1000,6 +1137,17 @@ async function versions() {
       if (from('1.9')) {
         for (let i = 1; i <= 5; i++) { bot._client.write('vehicle_move', { x: 8.5 + i * 0.3, y, z: 8.5, yaw: 270, pitch: 0, onGround: true }); await sleep(3); await tick(); }
         assert.ok(Math.abs(e.position.x - 10) < 1e-6, `${what}: driven by its client (${e.position.x})`);
+        // (sent elsewhere: its client, which takes no other word of where it is, told)
+        for (const up of [30, 0]) {
+          serv.vehicles.teleport(e, new Vec3(10, y + up, 8.5));
+          await until(`${what}: its client told where it was sent`, () => bot.vehicle?.position.y === y + up);
+          bot._client.write('teleport_confirm', { teleportId: player.lastTeleportId });
+          await sleep(5);
+          bot._client.write('vehicle_move', { x: 10, y: y + up, z: 8.5, yaw: 270, pitch: 0, onGround: true });
+          await sleep(3);
+          await tick();
+          assert.ok(!player.pendingTeleport && e.position.y === y + up, `${what}: there (${e.position})`);
+        }
       } else {
         bot._client.write('look', { yaw: 270, pitch: 0, onGround: true });
         for (let i = 0; i < 9; i++) { bot._client.write('steer_vehicle', { sideways: 0, forward: 0.98, jump: 0 }); await sleep(2); await tick(); }
@@ -1044,6 +1192,24 @@ async function versions() {
       await tick(21);
       for (const o of Object.values(serv.entities)) if (o !== player) o.destroy();
     }
+    // ---- one of the version before (its gear, its chest, its owner under other names, or counted from elsewhere): all there, and once taken
+    // off it nothing left of it
+    const slots = (o) => o.slots.map((s) => s && `${s.count} ${s.name}`);
+    if (carried) {
+      const e = serv.entityFromNbt(player.world, carried.nbt.donkey), o = serv.entityFromNbt(player.world, carried.nbt.horse);
+      assert.deepEqual([slots(e), slots(o), o.owner, o.attributes.movement_speed], [carried.donkey, carried.horse, player.uuid, carried.speed], `${version}: a donkey and a horse of ${carried.version}`);
+      for (const one of [e, o]) one.slots.fill(null);
+      const left = [e, o].map((one) => serv.entityFromNbt(player.world, serv.entityToNbt(one)));
+      assert.ok(left.every((one) => one.slots.every((s) => !s)), `${version}: what is taken off one of ${carried.version} is not on it again (${left.map(slots).join(' / ')})`);
+    }
+    const stackOf = (name, n = 1) => new serv.PrismarineItem(mcData.itemsByName[name].id, n);
+    const [donkey, horse] = ['donkey', 'horse'].map((kind) => serv.horses.spawn(kind, player.world, new Vec3(8.5, y, 8.5)));
+    for (const one of [donkey, horse]) { serv.horses.own.setTamed(one, player); one.slots[0] = stackOf('saddle'); }
+    donkey.chested = true;
+    serv.horses.own.resizeChest(donkey);
+    for (let i = 2; i < 17; i++) donkey.slots[i] = stackOf('stick', i);
+    horse.slots[1] = stackOf('iron_horse_armor');
+    carried = { version, nbt: { donkey: serv.entityToNbt(donkey), horse: serv.entityToNbt(horse) }, donkey: slots(donkey), horse: slots(horse), speed: horse.attributes.movement_speed };
     assert.deepEqual(bad, [], `${version}: packets its protocol does not write, or not as they are read`);
     await stop();
     process.stderr.write(`versions: ${version} (${[...told.keys()].join(', ')})\n`);
@@ -1088,7 +1254,7 @@ async function main() {
         // (what a mob chooses by itself is random: recorded until two runs are the same)
         const runs = [];
         for (;;) {
-          const { d, trace, ids, stop } = await vanillaDriver(server, registry);
+          const { d, trace, ids, stop } = await vanillaDriver(server, registry, name);
           try { await SCENARIOS[name](d); } finally { await stop(); }
           const twin = runs.find((r) => JSON.stringify(r.ids) === JSON.stringify(ids) && !sameTrace(r.trace, trace, name));
           runs.push({ trace, ids });

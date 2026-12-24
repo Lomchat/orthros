@@ -11154,7 +11154,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   smoke, saddled, armoured, given a chest, named, by a click or in its window (sneaking and the right button, or the inventory key on its
   back), by a dispenser; bred (a mule of the two, its strength from its parents' as the game mixes them).
   *Ridden*: its client moves it (`vehicle_move`), `vehicles/driven.js` replays the move with its collisions as `handleMoveVehicle` and
-  sends it back where it stands when it cannot; its jump, its rearing, falls for it and its riders, water (off its back once under it),
+  sends it back where it stands when it cannot; its jump, its rearing, falls for it and its riders, water (off its back once under it, but a
+  skeleton horse's, since 1.13: the tag `DISMOUNTS_UNDERWATER`),
   the place its rider gets off at, `horse_one_cm`; saved with its rider (`RootVehicle`) and found again under them. Before 1.9 the server moves
   it by its rider's keys, whose client counts the jump's charge alone. The client drove no mount nor boat of a server before 1.17.1: it does from
   1.9 (mineflayer and physics-util's patches); before 1.19.4 it drew every horse white, without saddle nor chest, before 1.11 as a grey box
@@ -11163,24 +11164,34 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`WalkNodeEvaluator`, `PathFinder`, `GroundPathNavigation`, `RandomPos`: what each of the 27,866 states is to a walker, as the game's
   classes answer) and `living/goals.js` (its goals: panic, running mad under a wild ride, breeding, tempted, following its mother, strolling, looking,
   standing up, floating). Its voice, steps and gallop. What it wears and holds falls when it dies, `mob_drops` or not as the game has it.
+  It dies over 20 ticks (`dyingTicks`: `deathTime` is how long an entity lasts in Space Squid), its rider still on it and driving it, its saddle on it;
+  saved meanwhile, it dies on in the world opened again, what it leaves dropped once.
+  *Sent elsewhere* (`/tp`, a cart too): its riders go along, to another world as well (`Entity.teleportCrossDimension`). A client takes no word of the
+  place of what it drives but `entity_teleport` (1.21.2 on; before, where the game tells it nothing and it comes back, `vehicle_move`), and its moves
+  from where it was are not taken until it has answered. The same for any player who changes worlds (`player.changingWorld`): a move from the world
+  they left was taken in the next one.
+  *Between versions*: what it wears, its owner, its attributes and its chest are read under every version's names and written under this one's alone
+  (what was taken off a horse was on it again in a world opened in 1.21.4 then in 1.21.6); a chest's slots counted from 2 before 1.20.5, from 0 since, by its own stacks.
   *The lead* (`living/leash.js`: `Leashable`, `LeadItem`, `LeashFenceKnotEntity`), on the horses and on every mob of Space Squid the game leads: held, tied to a
   fence, untied, pulled past 6 blocks, broken past 10, dropped, saved with its mob, drawn by each version's packet.
   A horse stays `type: 'mob'` for the rest of Space Squid (commands, blows, spawners), with `livingKind`; `serv.horses` (`spawn`, `fromEgg`, `fromNbt`,
   `openWindow`, `all`…), `serv.leashes` (`setLeashedTo`, `drop`, `isLeashed`…). Another mount plugs in as a kind with `driver(e)` and `driven(e)`,
   and `serv.vehicles.driven.move` takes its client's moves.
-  Cost: nothing without a horse, 0.02 ms a tick each (10: 0.2; 30: 0.65; 60: 1.6 ms; the worst tick 2 to 6, a way looked for); 22.7 KB in brotli in single player's
+  Cost: nothing without a horse, 0.02 ms a tick each (10: 0.2; 30: 0.65; 60: 1.6 ms; the worst tick 2 to 6, a way looked for); 23.2 KB in brotli in single player's
   chunk.
   Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~3 min), against what a vanilla 1.21.4 server did with the same
-  commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): nine scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, blows; the ways
-  walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 215 acts by what the player's client is told, the
-  horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, dispensers, eggs); the saves both
+  commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): ten scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, blows, dying; the ways
+  walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 240 acts by what the player's client is told, the
+  horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, dispensers, eggs, dying under a rider, sent elsewhere
+  and to the Nether, under water); the saves both
   ways; 3,000 births of each kind against the game's distributions; then lives (tamed, thrown off, a guest over LAN, left and opened on its back,
-  a donkey's 64 diamonds through an explosion, `/tp`, drowned, a horse of r23) and ten versions from 1.21.6 to 1.8.8, their packets written and
-  read by each protocol. Once: a world with a ridden horse, a donkey's chest and led mobs copied to an account
+  a donkey's 64 diamonds through an explosion, `/tp` with moves on their way, drowned, left as it died, a horse of r23) and ten versions from 1.8.8 to 1.21.6, their packets written and
+  read by each protocol, a horse and a donkey of each opened in the next. Once: a world with a ridden horse, a donkey's chest and led mobs copied to an account
   (`world-import-materialize.mjs`: all there, each once), and opened by r23's Space Squid then by this one (nothing lost).
   In a browser (2026-12-24, SwiftShader, fr-FR, one page of 91 s): a wild horse got on, tamed, left with Shift, its window, saddled by a shift
   click, armoured, over a hill, through a pond, over a fence with a charged jump, its window with E from its back, Save and Quit and opened
-  again on its back, led, tied to a fence; a donkey with its chest, a mule, a foal, the two undead, seen; the same ride in 1.16.5, 1.12.2, 1.10.2, 1.9.4 and 1.8.8.
+  again on its back, led, tied to a fence; a donkey with its chest, a mule, a foal, the two undead, seen; the same ride in 1.16.5, 1.12.2, 1.10.2, 1.9.4 and 1.8.8; in 1.21.4
+  and 1.16.5, one killed under its rider (it falls over, gone at tick 20), sent four times while driven, to the Nether and back, a skeleton horse under water.
   Not done: the skeleton horse's trap (lightning brings none), mobs riding a horse of their own will (a jockey keeps its place, its mount does as it
   likes), Protection and the other enchantments of an armour; pigs, striders, camels and llamas, which are not ridden (their saddles and
   chests are kept).
