@@ -141,25 +141,41 @@ const bgThreads = bgWanted ? await import('node:worker_threads') : null;
 /** a background translator for VM `v` (the process at start, and with --child each child process: its own worker) */
 const attachBg = (v) => {
   const { Worker, MessageChannel, receiveMessageOnPort } = bgThreads;
-  const ch = new MessageChannel();
-  const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
-    workerData.port.on('message', (m) => handleMessage(m, (r) => workerData.port.postMessage(r)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
-  w.unref();
-  v.jit.attachBackground({ postMessage: (m) => ch.port1.postMessage(m) });
+  const spawnBg = () => {
+    const ch = new MessageChannel();
+    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
+      workerData.port.on('message', (m) => handleMessage(m, (r) => workerData.port.postMessage(r)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+    w.unref();
+    return ch.port1;
+  };
+  const port = spawnBg();
+  const coldPort = globalThis.ORTHROS_BG_WORKERS !== 1 && globalThis.ORTHROS_BG_WORKERS !== '1' ? spawnBg() : null;
+  v.jit.attachBackground({ postMessage: (m) => port.postMessage(m) }, null, coldPort ? { postMessage: (m) => coldPort.postMessage(m) } : null);
   v.jit.coldTier = args.includes('--cold');
   let regionPos = 0, regionMods = -1, modMap = null;
+  const ready = [];
   const sliceEnd = v.sliceEnd.bind(v);
   v.sliceEnd = (t, o) => {
+    for (let m; (m = receiveMessageOnPort(port)); ) ready.push(m.message);
+    if (coldPort) for (let m; (m = receiveMessageOnPort(coldPort)); ) ready.unshift(m.message); // urgent cold & consolidated first
+    if (ready.length) {
+      const unlimited = globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0';
+      const t0 = performance.now();
+      while (ready.length) {
+        v.jit.bgInstall(ready.shift());
+        if (!unlimited && performance.now() - t0 >= 3) break;
+      }
+    }
+    if (v.jit.coldQueue.length) v.jit.flushCold();
     if (learnedRegions && v.proc) {
       if (regionMods !== v.proc.moduleList.length) { regionMods = v.proc.moduleList.length; modMap = new Map(v.proc.moduleList.map((x) => [x.name.toLowerCase(), x])); regionPos = 0; }
-      while (v.jit.bgPending() < 2 && regionPos < learnedRegions.length) {
+      const coldBlocked = !coldPort && v.jit.bgColdPending() > 0;
+      while (!coldBlocked && v.jit.bgPrewarmPending() < 2 && ready.length < 4 && regionPos < learnedRegions.length) {
         const list = [];
         while (list.length < 48 && regionPos < learnedRegions.length) { const [m, rva, fpc] = learnedRegions[regionPos++]; const mod = modMap.get(m); if (mod && rva < mod.size) list.push([mod.base + rva, fpc]); }
         if (list.length) v.jit.bgPrewarm(list);
       }
     }
-    if (v.jit.coldQueue.length) v.jit.flushCold();
-    for (let m; (m = receiveMessageOnPort(ch.port1)); ) v.jit.bgInstall(m.message);
     return sliceEnd(t, o);
   };
 };

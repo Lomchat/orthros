@@ -316,6 +316,26 @@ function batch(m, reply) {
   reply({ type: 'batch', id: m.id, module, items: out, ms: t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null });
 }
 
+function consolidateBatch(m, reply) {
+  const t0 = performance.now();
+  const codes = [], names = [], entries = [];
+  for (const it of m.items) {
+    const code = it.code;
+    if (it.hints) code.hints = it.hints;
+    codes.push(code);
+    names.push('r_' + (it.entry >>> 0).toString(16));
+    entries.push([it.fnIdx, it.entry]);
+  }
+  let module = null;
+  if (codes.length) {
+    try { module = new WebAssembly.Module(buildRegionModule(codes, names, mem.memory.buffer instanceof SharedArrayBuffer)); }
+    catch { module = null; }
+    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) compileHere(module, codes.length);
+  }
+  const t1 = performance.now();
+  reply({ type: 'consolidated', id: m.id, epoch: m.epoch, module, entries, ms: t1 - t0 });
+}
+
 /** A message from the emulator's worker; the answer (if any) goes through `reply` (tests call this directly). */
 export function handleMessage(m, reply) {
   if (m.type === 'init') {
@@ -333,6 +353,7 @@ export function handleMessage(m, reply) {
   // (a region the emulator did not install — its code changed —: its blocks are no longer covered by it)
   if (m.type === 'uncover') { for (const [entry, eips] of m.regions) for (const e of eips) if (covered.get(e) === entry) covered.delete(e); return; }
   if (m.type === 'cache-stats') { reply({ type: 'cache-stats', cache: cache ? { ...cache.stats } : null }); return; } // (tests)
+  if (m.type === 'consolidate' && mem) { consolidateBatch(m, reply); return; }
   if (m.type !== 'batch' || !mem) return;
   if (cacheReady) cacheReady.then(() => batch(m, reply)); else batch(m, reply);
 }

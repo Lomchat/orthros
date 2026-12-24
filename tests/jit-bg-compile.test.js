@@ -148,3 +148,31 @@ test('opts.bgCompile with instrumented translations (visit flags, block counters
     assert.equal(b.s, ref.s, `program ${i}: state`);
   }
 });
+
+test('async off-thread consolidation packs pending regions on the background worker without stalling translate()', async () => {
+  const p = gen({ x87: true, smc: false });
+  const regs = [val(), val(), val(), val(), val()];
+  const ref = reference(p, regs);
+  const m = machine(p.code, regs, true);
+  // Small consolidateEvery so several regions trigger off-thread consolidation immediately
+  const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2, warn: (msg) => { throw new Error(msg); } });
+  jit.cpu = m.cpu;
+  const replies = [];
+  jit.attachBackground({ postMessage: (msg) => handleMessage(msg, (rep) => replies.push(rep)) });
+  await tick();
+  let r, n = 0, consolidatedMsgs = 0;
+  for (;;) {
+    r = jit.run({ stopAt: p.end, maxInsns: 13 });
+    for (const rep of replies.splice(0)) {
+      if (rep.type === 'consolidated') consolidatedMsgs++;
+      jit.bgInstall(rep);
+    }
+    if (r !== EXIT.TIMESLICE) break;
+    if (++n > 1e6) throw new Error('runaway');
+  }
+  CpuState.foldLazyFlags?.(m.cpu);
+  assert.equal(r, ref.r);
+  assert.equal(state(m.cpu, m.mem), ref.s);
+  assert.ok(consolidatedMsgs >= 1 && jit.stats.consolidations >= 1, `expected async consolidation (msgs=${consolidatedMsgs}, stats=${jit.stats.consolidations})`);
+  assert.equal(jit.stats.tConsolidate, 0, 'synchronous consolidation must not run on the game thread when bg is attached');
+});

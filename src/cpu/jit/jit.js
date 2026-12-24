@@ -348,7 +348,12 @@ export class Jit {
     // that byEntry still maps, so the one triggering it must already be there (or it would keep
     // its single-function instance forever)
     if (!version) this.pending.push(region); // (versions keep their own module: consolidation packs hash-reachable regions)
-    if (this.pending.length >= this.consolidateEvery) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+    if (this.pending.length >= this.consolidateEvery) {
+      // With a background translator attached, pack and pre-compile consolidated modules off the game thread
+      // (avoids synchronous consolidation stalls and lazy-recompilation waves mid-frame; ORTHROS_BG_CONSOLIDATE=0 disables).
+      if (this.bg && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
+      else { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+    }
     this.stats.bytes += bytes.length; this.stats.translateMs += performance.now() - t0;
     if (this.learned && !version && assume === undefined && this.learned.length < 65536) this.learned.push([eip, fpc, Math.round(t0)]);
     if (this.opts.log) this.opts.log(`jit: region ${eip.toString(16)} blocks=${blocks.length} native=${stats.native} fallback=${stats.fallback} bytes=${bytes.length}`);
@@ -457,7 +462,9 @@ export class Jit {
     if (!pairs?.length) return;
     if (!(this.heat instanceof RangeHeat)) this.heat = new RangeHeat();
     this.heat.addPairs(pairs);
-    this.bg?.port.postMessage({ type: 'heat', pairs: Int32Array.from(pairs) });
+    const p = Int32Array.from(pairs);
+    this.bg?.port.postMessage({ type: 'heat', pairs: p });
+    this.bg?.coldPort?.postMessage({ type: 'heat', pairs: p });
   }
   /**
    * The blocks whose visit flag (opts.visit) was set since the last call, as pairs lo, hi, ... (added to the heat);
@@ -612,19 +619,29 @@ export class Jit {
    * come back compiled, in batches (one module each), and are installed by bgInstall() when their code bytes still
    * equal the ones translated.
    */
-  attachBackground(port, cache = null) {
-    this.bg = { port, nextId: 1, inflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
+  attachBackground(port, cache = null, coldPort = null) {
+    this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
-    port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
-    if (this.heat instanceof RangeHeat) port.postMessage({ type: 'heat', pairs: this.heat.pairs() }); // (the heat known so far)
+    const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() };
+    port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: bgOpts });
+    if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, cache: null, opts: bgOpts });
+    if (this.heat instanceof RangeHeat) {
+      const pairs = this.heat.pairs();
+      port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
+      if (coldPort) coldPort.postMessage({ type: 'heat', pairs });
+    }
   }
   /** batches sent and not answered yet */
   bgPending() { return this.bg ? this.bg.inflight.size : 0; }
+  /** urgent cold-tier batches sent and not answered yet */
+  bgColdPending() { return this.bg ? this.bg.coldInflight : 0; }
+  /** learned prewarm batches in flight on the primary background worker */
+  bgPrewarmPending() { return this.bg ? this.bg.inflight.size - this.bg.coldInflight : 0; }
   /**
    * Ask the background worker for regions [eip, x87 mode (null: generic)] not translated yet; table indexes are
    * reserved now (an answer that is not installed leaves its index unused). Returns how many were sent.
    */
-  bgPrewarm(list) {
+  bgPrewarm(list, urgent = false) {
     const bg = this.bg; if (!bg) return 0;
     const items = [];
     for (const [eip0, fpc] of list) {
@@ -639,9 +656,35 @@ export class Jit {
     if (!items.length) return 0;
     const id = bg.nextId++;
     bg.inflight.set(id, items.length); bg.sent += items.length;
+    if (urgent) { bg.urgentIds.add(id); bg.coldInflight++; }
     (bg.epochOf ??= new Map()).set(id, this.abEpoch ?? 0); // (translated under the options of now: see switchOpts)
-    bg.port.postMessage({ type: 'batch', id, items, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
+    const target = urgent && bg.coldPort ? bg.coldPort : bg.port;
+    target.postMessage({ type: 'batch', id, items, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
     return items.length;
+  }
+  /** Pack pending single-region modules off the game thread (bg-translate.js consolidateBatch), pre-compiled with compileHere. */
+  bgConsolidate() {
+    const bg = this.bg; if (!bg) return;
+    const live = this.pending.filter((r) => r.code && this.byEntry.get(r.entry) === r);
+    this.pending = [];
+    if (!live.length) return;
+    const items = live.map((r) => { const code = r.code; r.code = null; return { fnIdx: r.fnIdx, entry: r.entry, code, hints: code.hints }; });
+    const id = bg.nextId++;
+    (bg.coldPort ?? bg.port).postMessage({ type: 'consolidate', id, epoch: this.abEpoch ?? 0, items });
+  }
+  /** Install a consolidated module compiled off the game thread. */
+  bgInstallConsolidated(m) {
+    if (!m.module || m.epoch !== (this.abEpoch ?? 0)) return;
+    const t0 = performance.now();
+    let inst;
+    try { inst = new WebAssembly.Instance(m.module, this.imports); }
+    catch (e) { if (this.opts.log) this.opts.log(`jit: bg consolidation failed: ${e.message}`); return; }
+    for (let i = 0; i < m.entries.length; i++) {
+      const [fnIdx, entry] = m.entries[i];
+      if (this.byFn.get(fnIdx)?.entry === entry) this.table.set(fnIdx, inst.exports['r' + i]);
+    }
+    this.stats.consolidations = (this.stats.consolidations ?? 0) + 1;
+    this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
   }
   /** A batch from the background worker: each region whose bytes are unchanged and not translated meanwhile is installed. */
   bgInstall(m) {
@@ -649,12 +692,15 @@ export class Jit {
     try { this.bgInstallNow(m); } finally { acct.leave(p); }
   }
   bgInstallNow(m) {
+    if (m.type === 'consolidated') { this.bgInstallConsolidated(m); return; }
     const bg = this.bg; if (!bg || !bg.inflight.has(m.id)) return;
     bg.inflight.delete(m.id);
+    if (bg.urgentIds.delete(m.id)) bg.coldInflight = Math.max(0, bg.coldInflight - 1);
     bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) bg.cache = m.cache;
     const epoch = bg.epochOf?.get(m.id) ?? 0; bg.epochOf?.delete(m.id);
+    const sendUncover = (l) => { if (!l?.length) return; bg.port.postMessage({ type: 'uncover', regions: l }); bg.coldPort?.postMessage({ type: 'uncover', regions: l }); };
     // (a batch not installed as a whole: none of its regions covers its blocks for the worker any more)
-    const dropAll = () => { const l = m.items.filter((it) => it.k >= 0).map((it) => [it.eip, it.blocks.map((b) => b.eip)]); if (l.length) bg.port.postMessage({ type: 'uncover', regions: l }); };
+    const dropAll = () => { const l = m.items.filter((it) => it.k >= 0).map((it) => [it.eip, it.blocks.map((b) => b.eip)]); sendUncover(l); };
     // Entries the worker skipped as blocks of a region it translated before (see bg-translate.js), looked at once this
     // batch's regions are installed (a batch made only of them comes back without a module). Held by another region:
     // counted, and reported (the server need not list them). Not held — that region was not installed: its code
@@ -672,7 +718,7 @@ export class Jit {
           if (at.region.entry !== it.eip) this.coveredLearned?.push([it.eip, it.fpc]);
         }
       }
-      if (uncover) bg.port.postMessage({ type: 'uncover', regions: uncover });
+      sendUncover(uncover);
       if (again) { bg.sent -= again.length; this.bgPrewarm(again); } // (after the 'uncover' above: the worker sees it first)
     };
     if (!m.module || epoch !== (this.abEpoch ?? 0)) { dropAll(); covered(null); return; }
@@ -985,7 +1031,8 @@ export class Jit {
     if (!q.length || !this.bg) return 0;
     this.coldQueue = [];
     let sent = 0;
-    for (let i = 0; i < q.length; i += 48) sent += this.bgPrewarm(q.slice(i, i + 48));
+    // Small urgent chunks (16 regions) compile and return in a few ms rather than queuing behind 48-region prewarm batches.
+    for (let i = 0; i < q.length; i += 16) sent += this.bgPrewarm(q.slice(i, i + 16), true);
     this.stats.coldRequests = (this.stats.coldRequests ?? 0) + sent;
     return sent;
   }
