@@ -6246,7 +6246,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   dropped every cap with 'full' — and a hidden tab still stops). Render distance 10 on computers (3 on other touch
   devices, 2 on weak mobile GPUs, as before), with the renderer's adaptive pacing on (it lowers the distance a step
   while play stutters, then raises it back); the slider goes from 2 to 32 (16 in the in-browser single player, which
-  generates what it sends: it is never asked for more). The distance drawn is vanilla's `getEffectiveRenderDistance`:
+  generates what it sends: it is never asked for more). Where the server sends less than asked, the slider says so
+  beside its value and in its tooltip (r25: "(server: 8)" — a private world sends at most its manifest's
+  `viewDistance`; the game says nothing there). The distance drawn is vanilla's `getEffectiveRenderDistance`:
   the player's, at most the server's view distance (the login packet's, then `update_view_distance`'s; also when the
   renderer is switched), and the area is vanilla's rounded one (`ChunkTrackingView.isInViewDistance`, renderer
   `spiral.ts`: 385 columns at 10, not the square's 441) — servers send that area and a ring more, so the chunk loading
@@ -7021,7 +7023,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   F11 put the Orthros page in full screen (the client's `fullscreenElement` and its own state following) and left it.
   Not checked there: the outline and name tags under F1 (no block aimed at, no other player), the Escape that the
   browser itself keeps out of full screen (it needs real key presses: `tools/check/escape-check.mjs`).
-- **The Key Binds screen** (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
+- **The Key Binds screen** (laid out as the game's since r25: a header and a footer of 33 interface pixels around
+  `KeyBindsList`'s rows — 340 wide, 20 high, the key on a button 75 wide, Reset 50 —, Reset Keys and Done 150 wide; its
+  frame is the Options pages', `react/guiList.tsx`; before, a Reset button half the screen wide and the two buttons over
+  the list. The client settings' Controls tab keeps its own rows.) (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
   `src/vanillaKeys.ts`, `src/react/KeybindingsScreen.tsx`, `src/react/parseKeybindingName.ts`; `src/cinematicCamera.ts`,
   `src/spectatorEffects.ts`, `src/narrator.ts`) lists the game's key mappings (Options.keyMappings of 26.1: 26.3's
   client read, its list without the Friends list and Improved Transparency) with the client's commands, as KeyBindsList
@@ -7038,7 +7043,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   combinations too. A click on a key, then the key or the mouse button to bind (any button, the left one included),
   Escape for none (Non assignée), as KeyBindsScreen — a custom command's key taken out of its list, never saved empty:
   contro-max reads every saved key as a string and one null stopped every key (empty keys an older screen saved are
-  dropped at load, `dropEmptyKeys`) —; a key two actions share is `[ key ]` in red on both rows, its tooltip naming the
+  dropped at load, `dropEmptyKeys`) —; a key two actions share is `[ key ]` on both rows, in yellow brackets as 26.3's, its tooltip naming the
   others (`controls.keybinds.duplicateKeybinds`), unless both are the game's defaults (F3, the debug keys, F4, the
   middle button); Réinit. per row, Réinitialiser les touches for all (the custom commands kept). The mouse's buttons are
   bindings: Attack/Destroy, Use Item/Place Block and Pick Block on the left, right and middle buttons by default (the
@@ -10489,7 +10494,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   resolved at load (one naming no event dropped, as the game draws it with no weight), the burp after eating once (the
   client plays it, the game's server sends it to the eater too); each file fetched once (a second play of a file still
   loading waits for it; a sound later than 1.5 s after its event is not played then, its file kept), the common ones
-  (steps, digging, hurt, pick-up) fetched ahead at low priority 10 s after joining; only the renderer on the page's
+  (steps, digging, hurt, pick-up; since r25 also landing, attacks, splash, doors and chests, after the steps and breaks
+  of the blocks around the player) fetched ahead at low priority 10 s after joining; only the renderer on the page's
   thread (its worker one plays no sound from a place in the world; a player who chose it gets the other). A sound
   following its entity and the packet's seed choosing the variant: "Every sound routed as the game routes it";
   `stop_sound`, the sources' volumes and music: "Music and the sound mixer", below. Checked 2026-12-10 on FC2M2 with two
@@ -10498,6 +10504,11 @@ no account of the game's publisher — single player (an Orthros account's priva
   ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own steps, music;
   every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in 374 ms
   (median), 631 ms at most: none played late.
+- **The player's own sounds of a use** (r25; 26.3 and 26.4 classes): milking a cow or a goat, a bottle filled from
+  water or from a full hive, a creeper lit, an item given to an allay or taken back (`mineflayer/ownUseSounds.ts`), a
+  bundle filled, emptied by a click (`react/inventory/bundleSounds.ts`) or by its use, and the player's death (entity
+  event 3, besides the hurt sound). Not predicted, the server sends them to all: a hive's shears, a mooshroom's bowl, a
+  fish's bucket. Not done: a bundle's clicks in the creative inventory.
 - **The player's own sounds** (`src-patches/0028-gameplay-sounds.patch`, 2026-12-11) are the ones the game's client
   plays itself — a server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked
   (`Entity.moveDist`, 0.6 per block, 3D on a ladder or vine; none sneaking on the ground, flying or riding: ~2.6 a
@@ -10655,9 +10666,10 @@ no account of the game's publisher — single player (an Orthros account's priva
     the game's 26.1 data by name, with its underwater and creative variants; the dragon's in the End while a boss bar
     asks for boss music. A random 10-20 minutes between tracks (the End: 5-20), shortened by Music Frequency (Frequent:
     10 minutes at most, Constant: 5 s): the client started one about every 30 s. Music that replaces another (the title
-    screen's, the End's, the dragon's) stops it and starts within half its minimum delay; the title screen's track goes
-    on into the world (then, as in the game, the next one within 30 s); another dimension stops the track (the game's
-    respawn does); the pale garden's music volume 0 fades it out (the game's fade, tick by tick). An older version plays
+    screen's, the End's, the dragon's) stops it and starts within half its minimum delay; a world joined stops the title
+    screen's track (the game stops every sound there, `Minecraft.updateLevelInEngines`; it played on for minutes until
+    r25) and the world's first one comes within 30 s (`MusicManager.levelSet`); another dimension stops the track (the
+    game's respawn does); the pale garden's music volume 0 fades it out (the game's fade, tick by tick). An older version plays
     what it had (the Nether's one music before 1.16, the game's before the biomes' own; the warped forest's, empty in
     26.1, is silence as in the game). A track is streamed — an audio element into the page's audio context: it plays
     while it downloads, one at a time, nothing decoded kept (each track stayed decoded for the session, 60-70 MB of PCM,
@@ -10677,6 +10689,10 @@ no account of the game's publisher — single player (an Orthros account's priva
     clicks `ui`) — and the game's gain: its volume (0-1) × its source's and the master volume; a source at 0 stops its
     sounds, a slider moved changes the sounds playing. `stop_sound` stops what it names — a source, a sound event, both,
     or everything —, in the world (the renderer's `stopSounds`, a sound still loading included) and not (music too).
+  - **Paused** (`soundPause.ts`, r25): where the game pauses (a private world not open to LAN, this browser's world;
+    `gameTicks.paused`) every sound but the music and the interface's is held where it is, taken up as the screens close
+    (`SoundManager.pauseAllExcept(MUSIC, UI)`, `resume`): the renderer's audio context suspended, the jukebox's `<audio>`
+    elements paused, the client's own sounds not started. A server does not pause.
   - Checked 2026-12-11 (a dev build; a scratch vanilla 26.1.2 server, flat, commands by RCON; headless Chromium): the
     title screen's music from this site and the same track into the world; `/stopsound … music` stopped it; Hostile
     Mobs at 30 %: a zombie's sound at 0.3 of its gain, a cow's at 1, both panned `equalpower`, HRTF with Directional
