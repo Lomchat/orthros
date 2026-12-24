@@ -705,18 +705,33 @@ function arithF32(E, insn, op) {
   c.get(x).get(y); F32_OP[op === 5 || op === 7 ? op - 1 : op](c); c.set(L_F32C);
   if (E.x87Fast) return;
   const done = c.block();
-  // exponent field in [1, 254] (a normal float): the bits shifted left by one (the sign out) are in [2^24, 255 * 2^24) —
-  // `lea -0x1000000(, x, 2) ; cmp ; jb` after the move from the XMM register, where the field extracted by a shift and a
-  // mask then tested (exponent - 1 < 254) took two more instructions on every arithmetic instruction's hot path
-  c.get(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0x01000000).sub().i32(0xfe000000 | 0).lt_u().hint(true).br_if(done);
+  const isAddSub = op === 0 || op === 4 || op === 5;
+  if (isAddSub) {
+    // Exact add/sub of two f32 values: every finite result (including +-0 and subnormals, which are exact multiples of
+    // 2^-149 with < 23 bits) is bit-identical to x87 24-bit RN-even; only exp == 255 (Inf/NaN/overflow) needs cold path.
+    c.get(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0xff000000 | 0).lt_u().hint(true).br_if(done);
+  } else {
+    // exponent field in [1, 254] (a normal float): the bits shifted left by one (the sign out) are in [2^24, 255 * 2^24) —
+    // `lea -0x1000000(, x, 2) ; cmp ; jb` after the move from the XMM register, where the field extracted by a shift and a
+    // mask then tested (exponent - 1 < 254) took two more instructions on every arithmetic instruction's hot path
+    c.get(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0x01000000).sub().i32(0xfe000000 | 0).lt_u().hint(true).br_if(done);
+  }
   E.count(PF.x87ColdEntry);
   if (!coldCall(E)) { emitArithF32Cold(c, cold32(E), op, done); E.stepExit(insn); c.end(); return; }
-  // an exact zero (emitArithF32Cold's first test; float compares: the result's bits as an integer, shared with the
-  // exponent test above, would stay live past it — one more register copy on the hot path)
-  c.get(L_F32C).f32c(0).f32eq();
-  if (op === 1) c.get(L_F32A).f32c(0).f32eq().get(L_F32B).f32c(0).f32eq().or().and();
-  else if (op >= 6) c.get(x).f32c(0).f32eq().get(y).f32abs().f32c(Infinity).f32eq().or().and();
-  c.br_if(done);
+  // an exact zero (not needed for add/sub where zeros pass on the hot path): test L_F32C as float so TurboFan does not
+  // hoist `L_F32C << 1` onto the hot path, and branch directly on operand zero/Inf bits in cold code
+  if (!isAddSub) {
+    c.get(L_F32C).f32c(0).f32eq();
+    const z = c.if_();
+    if (op === 1) {
+      c.get(L_F32A).i32reinterpret_f32().i32(1).shl().eqz().br_if(done);
+      c.get(L_F32B).i32reinterpret_f32().i32(1).shl().eqz().br_if(done);
+    } else if (op >= 6) {
+      c.get(x).i32reinterpret_f32().i32(1).shl().eqz().br_if(done);
+      c.get(y).i32reinterpret_f32().i32(1).shl().i32(0xff000000 | 0).eq().br_if(done);
+    }
+    c.end(); void z;
+  }
   E.count(PF.x87ColdCall);
   swOut(E);
   c.get(L_STATE).get(L_F32A).get(L_F32B).get(L_F32C).i32(op).call(IMP_X87_ARITHF32);
@@ -735,24 +750,36 @@ function arithF32(E, insn, op) {
  * from the error of the f64 operation) and a NaN are the x87RoundF32 kernel's (emitRoundF32Rare); anything else (a
  * result outside the float range) is left to the interpreter as in arithF32.
  */
-function roundF32(E, insn, op) {
+function roundF32(E, insn, op, narrowOps = false) {
   const c = E.c;
   if (E.x87Fast) { c.f32demote().set(L_F32C); return; }
   c.set(L_F64C);
   E.count(PF.x87Arith);
   const done = c.block();
   const cold = c.block();
-  c.get(L_F64C).i64reinterpret_f64().tee(L_I64A).wrap().i32(0x1fffffff).and().i32(0x10000000).eq().hint(false).br_if(cold);
-  pushFloatRangeTest(c, L_I64A).ge_u().hint(false).br_if(cold);
-  c.get(L_F64C).f32demote().set(L_F32C);
-  c.br(done);
-  c.end(); // cold
-  E.count(PF.x87ColdEntry);
-  c.get(L_F64C).f32demote().set(L_F32C);
-  c.get(L_I64A).i64(1n).i64shl().i64eqz().br_if(done); // zero: exact
-  pushFloatRangeTest(c, L_I64A).lt_u();
-  c.get(L_F64A).f32demote().f64promote().get(L_F64A).f64eq().and();
-  c.get(L_F64B).f32demote().f64promote().get(L_F64B).f64eq().and().br_if(done);
+  if (narrowOps) {
+    // Narrow 24-bit operands: f64 (53 >= 2*24 + 2) has no double rounding for +, -, *, /; demoted exp in [2, 254]
+    // guarantees |s| > 2^-126 and < 2^128 - 2^103 (strictly normal f32), skipping vmovq and the midpoint test entirely.
+    c.get(L_F64C).f32demote().tee(L_F32C).i32reinterpret_f32().i32(1).shl().i32(0x02000000).sub().i32(0xfd000000 | 0).lt_u().hint(true).br_if(done);
+    c.br(cold);
+    c.end(); // cold
+    E.count(PF.x87ColdEntry);
+    c.get(L_F64C).i64reinterpret_f64().set(L_I64A);
+    c.get(L_I64A).i64(1n).i64shl().i64eqz().br_if(done); // zero: exact
+    pushFloatRangeTest(c, L_I64A).lt_u().br_if(done); // exp == 1 normal range: exact since narrowOps
+  } else {
+    c.get(L_F64C).i64reinterpret_f64().tee(L_I64A).wrap().i32(0x1fffffff).and().i32(0x10000000).eq().hint(false).br_if(cold);
+    pushFloatRangeTest(c, L_I64A).ge_u().hint(false).br_if(cold);
+    c.get(L_F64C).f32demote().set(L_F32C);
+    c.br(done);
+    c.end(); // cold
+    E.count(PF.x87ColdEntry);
+    c.get(L_F64C).f32demote().set(L_F32C);
+    c.get(L_I64A).i64(1n).i64shl().i64eqz().br_if(done); // zero: exact
+    pushFloatRangeTest(c, L_I64A).lt_u();
+    c.get(L_F64A).f32demote().f64promote().get(L_F64A).f64eq().and();
+    c.get(L_F64B).f32demote().f64promote().get(L_F64B).f64eq().and().br_if(done);
+  }
   if (coldCall(E)) { E.count(PF.x87ColdCall); swOut(E); c.get(L_STATE).get(L_F64A).get(L_F64B).get(L_F64C).i32(op).call(IMP_X87_ROUNDF32); swIn(E); settleF32(E, insn, done); }
   else { emitRoundF32Rare(c, cold64(E), op, done); E.stepExit(insn); }
   c.end(); // done
@@ -800,7 +827,7 @@ function arith(op, doPop, integer) {
       case 6: c.get(L_F64A).get(L_F64B).f64div(); break;
       default: c.get(L_F64B).get(L_F64A).f64div(); break;
     }
-    if (f32Mode(E) && !f32Off('round')) { roundF32(E, insn, op); c.get(L_F32C); storeST32Stack(E, dst); }
+    if (f32Mode(E) && !f32Off('round')) { roundF32(E, insn, op, narrowOps); c.get(L_F32C); storeST32Stack(E, dst); }
     else {
       const noNaN = roundPCExcludesNaN(E);
       // (truncating, narrow operands whose bounds keep every f64 result normal: no exponent test, see rngOf)
