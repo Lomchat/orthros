@@ -5256,11 +5256,71 @@ entity (gravity 0.08, the air's drag 0.91): from 1.3 blocks up, on the ground in
 `PrimedTnt` and `FallingBlockEntity` (read in 26.4: gravity, drag, the block's friction and speed factor under them, bounces,
 water, the orb's pull to the player within 8 blocks, an item at rest looked at every fourth tick) over the world's collision boxes,
 and says each move (`entitySimulated`, which `appViewerWorld.ts` gives the renderer as a move); the renderer draws them from one
-tick to the next (`interpolationPolicy.ts` `MOVED_EACH_TICK`, 50 ms) instead of over 120 ms, thrown items too. mineflayer's own
+tick to the next instead of over 120 ms. mineflayer's own
 prediction no longer runs at all: it made a physics context at each move of each mob, thrown away at once. Compared with the
 26.4 server, frozen and stepped a tick at a time (`tick freeze`, `tick step 1`; the traces are in `localEntities.test.ts`): over 40
 ticks on stone, ice, soul sand, against a wall and in water, an item is within 3 mm of the server's, a TNT and an orb within 1 mm, a
 falling block exact until it lands. On slime an item's later bounces are up to 8 cm lower (the server's word at each landing puts it right).
+
+### What flies, and who walks, between the server's updates
+
+The same day: an arrow hung in the air for a second, then jumped 50 blocks; fireballs, wind charges, rockets, spit, tridents and
+fishing hooks went by jumps too; what mineflayer flew on its own (snowballs, pearls, potions) had neither the game's order of
+gravity and drag nor walls; and another player or a mob was moved over 120 ms, begun again at each packet: stopped dead when one was
+late. `src-patches/0213-flight-and-motion.patch`:
+
+- **What the client moves itself**: `src/mineflayer/localEntities.ts` `KINDS`, one table for every kind the game's client simulates
+  (`MoveSimulationType.SERVER_AND_CLIENT`), each by its class's tick read in 26.4: arrows (stuck ones still, until the block goes),
+  tridents (and their way back with Loyalty), thrown items, fireballs, skulls, wind charges, spit, rockets, eyes of ender, shulker
+  bullets, the fishing hook in the air, on water and on what it caught. They stop at the block or the entity they meet until the
+  server says what comes of it. Currents and bubble columns carry what the game's do, items too. Before 1.21.2 what is thrown or burns
+  moves before its gravity and drag; before 1.21 a fireball's thrust is the speed it spawns with. mineflayer's `FLIGHT_GRAVITY` is gone.
+- **What follows the server**: `src/mineflayer/entityInterpolation.ts` is the game's `InterpolationHandler`, at the client's ticks: from
+  26.3 the places the server says an entity went through, played over the 3 ticks after (26.3 servers too: 26.4's way of it), before,
+  straight there in 3 (a boat 10 and a minecart 5 before 1.21.5). mineflayer's `entities.js` hands it each move
+  (`bot.interpolateEntity`), so **an entity's `position` is where the game's client has it**, not the server's last word
+  (`bot.toldPlace`, for the vehicle the player drives): the crosshair, boxes, riders, leads and sounds are where it is seen.
+- **Drawn**: each tick tells the renderer the place and the turn alone (`appViewerWorld.ts` `entitySimulated`), which one `Glide` an
+  entity (`three/entity/glide.ts`) takes there in 60 ms, from where it is *now*. A tween begun from where the last frame drew it lost up
+  to a frame's way at each tick. The player's own camera had the same fault (`worldRendererThree.ts` `updateCamera`): walking at 60
+  frames a second, his pace went from 0 to 1.5 times itself from frame to frame (deviation 37 %, one frame in eight under half of it);
+  now 3 % and none (at 144: 22 % → 5 %; computed, ticks 0 to 3 ms late).
+- **Shapes**: arrows (the game's own model), tridents, skulls and spit are turned along their flight (`three/entity/projectilePoses.ts`):
+  they flew sideways and level, the trident upright, an arrow 0.9 block under its place. The fishing hook is the game's flat 8 × 8
+  sprite facing the camera, a dragon's fireball too, at its size.
+- **The hand** (`holdingBlock.ts`): a swap cut short by eating never ended — the old item rose again and changed at once 280 ms later,
+  or stayed for good when the hand was emptied —; an item put in a hand emptied before was never seen (a shield put back).
+
+Figures. Each kind's path against the 26.4 server frozen and stepped (40 ticks): exact to 0.1 mm but for an item in a stream
+(2 mm) and what only the server steers. Then what the server sent (recorded at 5 ticks a second, so that each packet's tick is
+known), replayed through `entities.js`, the client's ticks and the renderer's `Entities` at 60 frames a second, 40 ± 15 ms away, 7
+passes; medians. *Still*: the longest time it does not move while it should; *jump*: the longest way in one frame; *off*: the
+farthest from the server's own path, whatever the delay (up to 260 ms).
+
+| | still, ms | jump, blocks (the server's) | off, blocks |
+|---|---|---|---|
+| arrow | 833 → 0 | 6.06 → 1.09 (0.82) | 34.6 → 0.6 |
+| trident | 833 → 0 | 5.08 → 0.91 (0.69) | 28.9 → 0.5 |
+| fireball | 383 → 0 | 2.30 → 0.67 (0.57) | 9.0 → 2.2 |
+| wind charge | 367 → 0 | 1.95 → 0.75 (0.47) | 8.0 → 2.0 |
+| spit | 333 → 0 | 0.97 → 0.36 (0.27) | 3.8 → 0.2 |
+| rocket | 417 → 17 | 1.04 → 0.71 (0.59) | 10.2 → 1.5 |
+| fishing hook | 133 → 17 | 0.59 → 0.42 (0.34) | 1.0 → 0.4 |
+| snowball | 17 → 0 | 0.62 → 0.43 (0.32) | 0.6 → 0.5 |
+
+Older servers, live (how far the client was from each word of the server's as it came): 1.12.2 arrow 15.9 blocks → 0, rocket 7.4
+→ 0, item 7.4 → 0; 1.16.5 skull 1.4 → 0, snowball 0.35 → 0. What is left is a tick's way, one way or the other, as each word of
+the server's comes a little early or late: the game's too (up to 1.20.4 a server says where an arrow is every tick or two, and
+it shows). A player walking at 0.28 a tick, his pace from frame to frame (its deviation; the share of frames under half of it):
+with no jitter 15 % and 0 → 5 % and 0; ± 25 ms, 30 % and 9 % → 16 % and 0; ± 60 ms, 47 % and 15 % → 32 % and 4 %. A mob: 40 % →
+4 %, 43 % → 21 %, 57 % → 36 %. They are drawn 45 to 70 ms later than before (200 ms behind the server in all, 40 of them the
+link): the game's three ticks.
+For 200 of them at once, CPU a tick (this machine loaded at 60): arrows 0.04 → 2.6 ms (they did not move), falling items 9.3 → 3.3,
+items at rest 2.8 → 1.0 (one block kept for each state, where each cell looked at made a whole one), walking mobs 1.3 → 2.7.
+
+Limits. A shulker's bullet waits for its first speed (its 3 ticks), as in the game. What hits an entity stops there, where the game's
+bounces back until the server removes it. Cobwebs slow nothing here. The random part of a hook's bobbing is its mean. An arrow does
+not quiver as it hits. Not seen in a browser yet (none was free that day): shapes and turns checked by their geometry.
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
