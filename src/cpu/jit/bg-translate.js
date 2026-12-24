@@ -7,7 +7,7 @@
 // those bytes.
 // With a persistent cache (init `cache`: code-cache.js, an OPFS file per game) a region whose extent, bytes and
 // inline-API slots are those of an earlier session's translation by the same translator is not translated again.
-import { GuestMemory, SMC_MAP_BASE, SMC_CODE } from '../memory.js';
+import { GuestMemory } from '../memory.js';
 import { ST } from '../state.js';
 import { ModuleBuilder, Code, T } from './wasm.js';
 import { buildRuntime, supportsReturnCall, MATH_KERNELS, REGION_PARAMS, REGION_RESULTS } from './runtime.js';
@@ -284,26 +284,29 @@ function armIdle() {
 // and tiering counters across all instances in the process, calling a region here on this worker's OWN dummy memory
 // (same (32768, 32768, shared) import limits, never touching guest memory) compiles Liftoff (compileHere) and triggers
 // TurboFan ahead of time (warmFunc) for the game thread too.
-// Safety guarantees on dummy memory:
-// - Isolated WebAssembly.Memory (reused per `shared` flag; SMC_MAP_BASE filled with SMC_CODE so any non-stack store
-//   exits immediately without faulting in extra zero pages -> < 1 MiB physical RSS).
-// - Dummy sentinel bytes at DUMMY_REG / DUMMY_REG2 so repe/repne scas/cmps stop within 2 bytes; ECX = 0 on entry.
-// - L_ICOUNT = 0 so every backward edge / loop / chain exits immediately with EXIT.TIMESLICE (no infinite loops).
-// - Pure-WASM no-op imports: chain() -> 0, fastApi() -> 0, fallback() -> 1 (non-zero forces immediate exit).
-// - Single-call timing + trap probe before looping, and per-function wall cap so no pathological region can stall.
-const DUMMY_STATE = 0x100000, DUMMY_REG = 0x200000, DUMMY_REG2 = 0x200040;
+//
+// Zero-trap, zero-guest-execution contract (essential in Chromium/chrome-headless-shell where any WASM OOB SIGSEGV
+// kills the renderer tab):
+// - Both compileHere and warmFunc invoke every region with L_BLK = -1 and L_STATE = DUMMY_STATE (0x100000).
+// - Only the region prologue reads DUMMY_STATE (FS_BASE, FPU_CW, FPU_TOP, XMM — all strictly inside 0x100000..0x101000);
+//   then the top-level br_table branches directly to its default arm `def` at the end of the function body, which
+//   executes `i32.const 0; return` (translate.js).
+// - Zero guest instructions execute, zero guest addresses are read or written, zero loops or imports run, and zero
+//   memory traps or unreachable traps can occur. Yet Liftoff decrements the function's tiering budget on every return
+//   across the full function body, triggering TurboFan compilation of the entire region cleanly.
+const DUMMY_STATE = 0x100000;
 let warmHelperMod = null;
 function getWarmHelperMod() {
   if (warmHelperMod) return warmHelperMod;
   const mb = new ModuleBuilder();
   const rtype = mb.type(REGION_PARAMS, REGION_RESULTS);
   mb.importTable('env', 'table', 1024, undefined);
-  // warm(fnIdx, count, state, reg, edi, icount): tight WASM loop calling table[fnIdx] (zero JS wrapper overhead)
+  // warm(fnIdx, count, state): tight WASM loop calling table[fnIdx](-1, state, 0, ..., 0) (zero JS wrapper overhead)
   const c = new Code(), L = c.loop();
-  c.i32(0).get(2).get(3).i32(0).get(3).get(3).get(3).get(3).get(3).get(4).i32(0).i32(0).i32(0).i32(0).i32(0).get(5).get(0).call_indirect(rtype, 0).drop();
+  c.i32(-1).get(2).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).get(0).call_indirect(rtype, 0).drop();
   c.get(1).i32(1).sub().tee(1).br_if(L);
   c.end();
-  mb.exportFunc('warm', mb.func([T.i32, T.i32, T.i32, T.i32, T.i32, T.i32], [], [], c));
+  mb.exportFunc('warm', mb.func([T.i32, T.i32, T.i32], [], [], c));
   mb.exportFunc('chain', mb.func(REGION_PARAMS, REGION_RESULTS, [], new Code().i32(0)));
   mb.exportFunc('fastApi', mb.func([T.i32, T.i32, T.i32], [T.i32], [], new Code().i32(0)));
   mb.exportFunc('fallback', mb.func([T.i32], [T.i32], [], new Code().i32(1)));
@@ -316,11 +319,6 @@ function getWarmEnv(shared) {
   if (warmEnvByShared[idx]) return warmEnvByShared[idx];
   const memory = new WebAssembly.Memory({ initial: 32768, maximum: 32768, shared });
   const u8 = new Uint8Array(memory.buffer), u32 = new Uint32Array(memory.buffer);
-  // Mark every guest code-map page as SMC_CODE so non-stack stores exit cleanly and dummy memory stays < 1 MiB RSS
-  u8.fill(SMC_CODE, SMC_MAP_BASE, SMC_MAP_BASE + 0x80000);
-  // Sentinel bytes at DUMMY_REG / DUMMY_REG2 so any REP SCAS/CMPS terminates within 2 bytes
-  u8[DUMMY_REG] = 0; u8[DUMMY_REG + 1] = 1;
-  u8[DUMMY_REG2] = 1; u8[DUMMY_REG2 + 1] = 1;
   const table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
   const helper = new WebAssembly.Instance(getWarmHelperMod(), { env: { table } }).exports;
   const rt = new WebAssembly.Instance(new WebAssembly.Module(buildRuntime({ shared, tailCalls: supportsReturnCall() })), {
@@ -336,31 +334,28 @@ function compileHere(module, n) {
   const env = getWarmEnv(shared);
   let inst;
   try { inst = new WebAssembly.Instance(module, env.imports); } catch { return null; }
-  for (let k = 0; k < n; k++) { try { inst.exports['r' + k](-1, DUMMY_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (the trap after the prologue: Liftoff compiled) */ } }
+  for (let k = 0; k < n; k++) {
+    // L_BLK = -1 returns 0 cleanly at `def` after Liftoff compiles the function (zero traps).
+    inst.exports['r' + k](-1, DUMMY_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  }
   return inst;
 }
 
 /**
- * Trigger TurboFan tier-up on a single compiled region function on the isolated dummy memory.
- * V8 Liftoff decrements its 13M tiering budget by ~1.7x the WASM body size per return; we probe 1 call first
- * (guarding against traps or slow single calls) then execute in bounded WASM chunks until the threshold is crossed.
+ * Trigger TurboFan tier-up on a single compiled region function on the isolated dummy memory without executing
+ * any guest instructions or touching any guest memory (L_BLK = -1 returns 0 at the function-end `def` arm).
  */
 function warmFunc(env, fn, len, fpc) {
   const u32 = env.u32, u8 = env.u8;
   u32[(DUMMY_STATE + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
   u8[DUMMY_STATE + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
-  u32[(DUMMY_STATE + ST.NEST_DEPTH) >>> 2] = 0;
-  u32[(DUMMY_STATE + ST.STOP_AT) >>> 2] = 0;
   env.table.set(0, fn);
   const t0 = performance.now();
-  try { env.helper.warm(0, 1, DUMMY_STATE, DUMMY_REG, DUMMY_REG2, 0); } catch { env.table.set(0, null); return false; }
-  const dt1 = performance.now() - t0;
-  if (dt1 > 0.35) { env.table.set(0, null); return false; }
-  const target = Math.min(8000, Math.max(64, Math.ceil(9500000 / Math.max(256, len))));
-  let done = 1;
+  const target = Math.min(28000, Math.max(4096, Math.ceil(60000000 / Math.max(512, len))));
+  let done = 0;
   while (done < target) {
     const step = Math.min(1024, target - done);
-    try { env.helper.warm(0, step, DUMMY_STATE, DUMMY_REG, DUMMY_REG2, 0); } catch { env.table.set(0, null); return false; }
+    env.helper.warm(0, step, DUMMY_STATE);
     done += step;
     if (performance.now() - t0 > 3) break; // strict per-region time cap
   }
@@ -561,6 +556,13 @@ function consolidateBatch(m, reply) {
 
 /** A message from the emulator's worker; the answer (if any) goes through `reply` (tests call this directly). */
 export function handleMessage(m, reply) {
+  if (m.type === 'stop') {
+    clearWarmQueues();
+    clearTimeout(refreshTimer); refreshTimer = null;
+    clearTimeout(idleTimer); idleTimer = null;
+    warmOn = false; refresh = null; mem = null; opts = null; cache = null; cacheReady = null; report = null;
+    return;
+  }
   if (m.type === 'init') {
     mem = new GuestMemory({ memory: m.memory }); opts = m.opts; cache = null; cacheReady = null; covered = new Map();
     heat = null; visitSlots = new VisitSlots(); // (this thread's visit flags)
