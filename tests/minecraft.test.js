@@ -192,7 +192,7 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
   const ws = async () => `${base}/api/vm/net/socket?token=${(await (await connect('srv.mc-survie')).json()).token}`;
   await assert.rejects(wsConnect(`${base}/api/vm/net/socket?token=0123`, base), /403/);
   // (its owner: the opening reaches the server, the server's bytes come back)
-  const own = await wsConnect(await ws(), base, { Cookie: cookie });
+  const own = await wsConnect(`${await ws()}&pieces=1`, base, { Cookie: cookie });
   try {
     const back = own.receive(); own.send(loginBytes('Steve'));
     assert.deepEqual(await back, loginBytes('Steve'));

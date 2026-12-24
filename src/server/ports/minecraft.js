@@ -556,6 +556,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
     const who = ownersOf(req, player(req)), say = sayTo(req);
+    const pieces = url.searchParams.get('pieces') === '1';
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
     let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false, beat = null;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };
@@ -566,8 +567,9 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       tcp.on('connect', () => { if (closed) tcp.destroy(); });
       tcp.on('data', (d) => {
         // (in small messages, one system call: a browser hands over a message once whole, and an answer behind 60 KB of
-        // land in the same one waited for all of it)
-        if (d.length <= FIRST_PIECE || !peer) peer?.send(d);
+        // land in the same one waited for all of it) — for a page that says it takes them in their order (`pieces`: r25's
+        // client); one of a release before, still open, reads each message by a reader of its own
+        if (d.length <= FIRST_PIECE || !peer || !pieces) peer?.send(d);
         else {
           socket.cork(); peer.send(d.subarray(0, FIRST_PIECE));
           for (let i = FIRST_PIECE; i < d.length; i += PIECE) peer.send(d.subarray(i, i + PIECE));

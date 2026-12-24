@@ -5292,7 +5292,9 @@ Cloudflare, the router), and each answer behind them.
   own, a task or more later, and nothing keeps several readers in their order.
 
 And in the gateway (`src/server/ports/minecraft.js`): messages of 4 KB at most, the first of a read 512 bytes, one system call for
-all of a read's.
+all of a read's. Only for a page that asks for them (`pieces=1` in
+its WebSocket's address): one still open on r24 reads each message by a `FileReader` of its own, and would have sixteen times
+as many to keep in order.
 
 | link | an answer in flight, median / 95 % | on arrival, median / 95 % | chunks a second in flight | 9 / 49 chunks after the login | all 329 | land's work on the page in any 50 ms, 95 %: arrival, flight |
 | --- | --- | --- | --- | --- | --- | --- |
