@@ -36,6 +36,7 @@ const STRINGS = {
     capture: 'Click in the game to give it the mouse · Esc goes to the game (in full screen, twice releases the mouse)',
     soloWorlds: 'Single player: signed in, your worlds run on the game\'s own server and stay with your Orthros account; without an account, in this browser.',
     soloGuests: 'Single player: your worlds run on the game\'s own server and stay with your Orthros account, even a guest one.',
+    soloSigned: 'Single player: signed in, your worlds run on the game\'s own server and stay with your Orthros account.',
     ctrlW: 'Out of full screen, Ctrl+W closes the tab: go full screen (⛶ above), or double-tap Walk Forwards to sprint.',
     client: 'Client', clientNote: 'a web client of the game\'s protocol, MIT licence', notInstalled: 'The client is not installed on this server yet.', failed: 'The game could not start: ',
   },
@@ -59,6 +60,7 @@ const STRINGS = {
     capture: 'Clique dans le jeu pour lui donner la souris · Échap va au jeu (en plein écran, deux fois libère la souris)',
     soloWorlds: 'Solo : connecté, tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros ; sans compte, dans ce navigateur.',
     soloGuests: 'Solo : tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros, même invité.',
+    soloSigned: 'Solo : connecté, tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros.',
     ctrlW: 'Hors plein écran, Ctrl+W ferme l’onglet : passe en plein écran (⛶ en haut), ou appuie deux fois sur Avancer pour sprinter.',
     client: 'Client', clientNote: 'un client web du protocole du jeu, licence MIT', notInstalled: 'Le client n’est pas encore installé sur ce serveur.', failed: 'Le jeu n’a pas pu démarrer : ',
   },
@@ -241,7 +243,7 @@ try {
   shell = createShell({
     title: man.name, version: man.version, cover: `/api/cover/${encodeURIComponent(id)}${man.coverV ? `?v=${man.coverV}` : ''}`, subtitle: S.subtitle,
     // (a version with private worlds: single player on the game's own server for a signed-in player, or any account)
-    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: man.minecraft.worlds ? S.tips.map((tip, i) => (i === 1 ? (man.minecraft.worlds.guest ? S.soloGuests : S.soloWorlds) : tip)) : S.tips,
+    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: man.minecraft.worlds ? S.tips.map((tip, i) => (i === 1 ? (man.minecraft.worlds.guest ? S.soloGuests : man.minecraft.worlds.browserWorlds === false ? S.soloSigned : S.soloWorlds) : tip)) : S.tips,
     onMouse: () => { frame.focus(); shell.toast(S.capture, 4000); },
     // (signed in now: the name the account keeps)
     onSignedIn: async () => { if (session.state === 'ready') { await loadName(); render(!!entry?.available); } },

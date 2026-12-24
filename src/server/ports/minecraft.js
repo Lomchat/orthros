@@ -103,7 +103,8 @@ export const soundPackFile = (enginesDir, pack, rel) => (/^minecraft-sounds-[a-z
  * (settings the client applies from its config only when forced), no client mods (its mods page and Options row: mods
  * are scripts fetched from other sites). `lockedServers`: the gateway reaches no other server than the version's (and
  * its worlds open to LAN), so the multiplayer screen offers no Add Server and lists none of the player's own
- * (src-patches' ServersList.tsx; an older release ignores it). The game's
+ * (src-patches' ServersList.tsx; an older release ignores it). `localWorlds: false` (the manifest's
+ * minecraft.worlds.browserWorlds): single player on the private worlds only, none of the browser's (its localWorlds.ts). The game's
  * languages its release has (`supportedLanguages` of its own config.json, written at its install:
  * tools/minecraft/lang.mjs) in its Options > Language; the page language's one by default (client-patch.js). The
  * resource packs the version's servers send, as this site keeps them (`serverResourcePacks`: `minecraftPacks`), the
@@ -121,6 +122,7 @@ export function clientConfig(version, manifest, shipped = {}) {
     defaultUsername: '', mobileButtons: shipped.mobileButtons ?? [],
     ...(languages.length > 1 ? { displayLanguageSelector: true, supportedLanguages: languages } : {}),
     ...(serverPacks(version, mc).length ? { serverResourcePacks: serverPacks(version, mc) } : {}),
+    ...(mc.worlds?.browserWorlds === false ? { localWorlds: false } : {}),
     defaultSettings: { loadPlayerSkins: false, displayRecordButton: false, renderDebug: 'none', inventoryNotes: false, sendPerfData: false, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: 'never', customChannels: false },
     forceSettings: { loadPlayerSkins: true, displayRecordButton: true, renderDebug: true, inventoryNotes: true, sendPerfData: true, preciseMouseInput: true, autoSignEditor: true, wysiwygSignEditor: true, customChannels: true },
   };

@@ -4,6 +4,7 @@
 # optionally a copy of the shared server (FC2M2) restored from a backup. Several stands run side by side, each on its
 # own ports and in its own folder, /tmp/orthros-scratch/mcstand/<n>/.
 #   stand.sh start <n> [--engine <release>] [--engines <dir>] [--fc2m2 <restored server folder>] [--java-heap <MB>]
+#                      [--worlds '<JSON>']
 #   stand.sh restart <n> site|manager|fc2m2 [--engine <release>] [--engines <dir>]
 #   stand.sh rcon <n> <command>            FC2M2's copy's console
 #   stand.sh status <n>
@@ -11,7 +12,8 @@
 # Stand n (1-9): the site on http://127.0.0.1:<8700+10n>, whose Minecraft page is /ports/minecraft/<version>/; the
 # manager on 26000+200n, its worlds on +1..+8 (their consoles on +101..+108); FC2M2's copy on +50 (its console on +60).
 # --engine: the web client's release instead of the live manifest's (dev.sh serve's build: --engine
-# minecraft-web-client-dev --engines /tmp/orthros-scratch/mcdev/<tree>/engines). The games folder is a copy of the live
+# minecraft-web-client-dev --engines /tmp/orthros-scratch/mcdev/<tree>/engines). --worlds: settings of the private worlds
+# in place of the live ones ('{"maxRunning": 2}'). The games folder is a copy of the live
 # one's Minecraft version, its manifest pointing at this stand's ports: nothing here reaches the live servers.
 # FC2M2's copy needs a folder first: tools/backup.sh restore <snapshot> /srv/minecraft_servers/server_pc --to <dir>.
 set -eu
@@ -19,7 +21,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd) live=/srv/orthros
 cmd=${1:?usage: stand.sh start|restart|rcon|status|stop <n> …}; n=${2:?a stand number, 1 to 9}; shift 2
 case $n in [1-9]) ;; *) echo "a stand is 1 to 9" >&2; exit 2 ;; esac
 D=/tmp/orthros-scratch/mcstand/$n site=$((8700 + 10 * n)) base=$((26000 + 200 * n))
-engine='' engines='' fc2m2='' heap=1536 rm=0 what=''
+engine='' engines='' fc2m2='' heap=1536 rm=0 what='' worlds=''
 if [ "$cmd" = rcon ]; then
   exec node --input-type=module -e '
     const [root, port, ...command] = process.argv.slice(1);
@@ -34,6 +36,7 @@ while [ $# -gt 0 ]; do
     --engines) engines=$2; shift 2 ;;
     --fc2m2) fc2m2=$2; shift 2 ;;
     --java-heap) heap=$2; shift 2 ;;
+    --worlds) worlds=$2; shift 2 ;;
     --rm) rm=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -56,18 +59,18 @@ halt() { # <name>: only a process this stand started (its command line or folder
 }
 wait_port() { for _ in $(seq "$2"); do (exec 3<> "/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 0.5; done; return 1; }
 # (what was given at the start is what a restart keeps)
-remember() { [ -n "$engine" ] && echo "$engine" > "$D/engine"; [ -n "$engines" ] && echo "$engines" > "$D/engines"; return 0; }
+remember() { [ -n "$engine" ] && echo "$engine" > "$D/engine"; [ -n "$engines" ] && echo "$engines" > "$D/engines"; [ -n "$worlds" ] && echo "$worlds" > "$D/worlds.json"; return 0; }
 
 games() {
   mkdir -p "$D/games"; command rm -rf "$D/games/minecraft"; cp -r "$live/data/games/minecraft" "$D/games/minecraft"
-  python3 - "$D/games/minecraft/manifest.json" "$base" "$(cat "$D/engine" 2>/dev/null || true)" <<'PY'
+  python3 - "$D/games/minecraft/manifest.json" "$base" "$(cat "$D/engine" 2>/dev/null || true)" "$(cat "$D/worlds.json" 2>/dev/null || echo '{}')" <<'PY'
 import json, sys
-path, base, engine = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+path, base, engine, worlds = sys.argv[1], int(sys.argv[2]), sys.argv[3], json.loads(sys.argv[4])
 m = json.load(open(path))
 for v in m['versions']:
     mc = v['minecraft']
     if engine: mc['engine'] = engine
-    if mc.get('worlds'): mc['worlds'].update(control=base, ports=[base + 1, base + 8])
+    if mc.get('worlds'): mc['worlds'].update(worlds, control=base, ports=[base + 1, base + 8])
     for i, s in enumerate(mc.get('servers', [])): s['port'] = base + 50 + i
 text = json.dumps(m, indent=1, ensure_ascii=False)
 open(path, 'w').write(text)

@@ -1,0 +1,400 @@
+diff --git a/src/appConfig.ts b/src/appConfig.ts
+index a050844..1f7574a 100644
+--- a/src/appConfig.ts
++++ b/src/appConfig.ts
+@@ -44,6 +44,8 @@ export type AppConfig = {
+   promoteServers?: Array<{ ip, description, name?, version?, }>
+   /** Orthros: no other server than the promoted ones can be reached (its gateway refuses any other): the multiplayer screen offers no Add Server and lists none of the player's own */
+   lockedServers?: boolean
++  /** Orthros: false: single player on the private worlds only, none of this browser's (localWorlds.ts) */
++  localWorlds?: boolean
+   mapsProvider?: string
+ 
+   appParams?: Record<string, any> // query string params
+diff --git a/src/index.ts b/src/index.ts
+index 65bcb23..85c18c5 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -56,6 +56,8 @@ import { isPlayground } from './playgroundIntegration'
+ import { appLoadBackend } from './appViewerLoad'
+ import { connectionExits } from './connectionExits'
+ import { gameText } from './gameLanguage'
++import { localWorldsOffered } from './localWorlds'
++import { tr } from './orthrosWorlds'
+ 
+ window.debug = debug
+ connectionExits.text = gameText
+@@ -110,6 +112,11 @@ function listenGlobalEvents () {
+ 
+ export async function connect (connectOptions: ConnectOptions) {
+   if (miscUiState.gameLoaded) return
++  // (Orthros: single player on the private worlds only — a dropped world, a link or a map would still start one here)
++  if (connectOptions.singleplayer && !localWorldsOffered()) {
++    setLoadingScreenStatus(tr('browserClosed'), true)
++    return
++  }
+   // (Orthros: show the connecting screen immediately while the gameplay/networking bundle streams in)
+   loadingTimerState.loading = true
+   loadingTimerState.start = Date.now()
+diff --git a/src/localServerLoader.ts b/src/localServerLoader.ts
+index 385b669..808954f 100644
+--- a/src/localServerLoader.ts
++++ b/src/localServerLoader.ts
+@@ -9,6 +9,7 @@ import { subscribe } from 'valtio'
+ import { activeModalStack } from './globalState'
+ import { getRawQueryParams } from './appParams'
+ import { ensureBrowserFs } from './browserfs'
++import { localWorldsOffered } from './localWorlds'
+ 
+ // features that flying-squid doesn't support at all (the bot's supportFeature says no: a world here, or a world opened to
+ // LAN in another browser — whose guest never loads this chunk)
+@@ -41,9 +42,9 @@ export const loadLocalServer = async (behindBrowserFs = false) => {
+ /** whether it is loaded or loading */
+ export const localServerRequested = () => !!loading
+ 
+-/** the same ahead of its use: a failure stays silent here (the use tries again, and says it) */
++/** the same ahead of its use: a failure stays silent here (the use tries again, and says it); not where no world of this browser is played */
+ export const preloadLocalServer = (behindBrowserFs = false) => {
+-  if (!loading) void loadLocalServer(behindBrowserFs).catch(() => {})
++  if (!loading && localWorldsOffered()) void loadLocalServer(behindBrowserFs).catch(() => {})
+ }
+ 
+ // (the screens that lead to a world of this browser: their world list loads BrowserFS, their own code comes first)
+diff --git a/src/localWorlds.test.ts b/src/localWorlds.test.ts
+new file mode 100644
+index 0000000..4758997
+--- /dev/null
++++ b/src/localWorlds.test.ts
+@@ -0,0 +1,19 @@
++import { afterEach, beforeEach, expect, test, vi } from 'vitest'
++
++vi.mock('./globalState', () => ({ miscUiState: { appConfig: { localWorlds: false } } }))
++vi.mock('./uiLanguageTexts', () => ({ ORTHROS_TEXTS: {} }))
++vi.mock('./uiLanguage', () => ({ formatText: (text: string) => text, translateUi: (text: string) => text, uiText: (_key: string, text: string) => text }))
++vi.mock('./appStatus', () => ({ lastConnectOptions: { value: null }, setLoadingScreenStatus () {} }))
++vi.mock('./react/ServersList', () => ({ getConnectProxy: () => 'proxy', getCurrentUsername: () => 'ChosenName' }))
++
++beforeEach(() => {
++  vi.stubGlobal('location', { pathname: '/ports/minecraft/minecraft-survie/app/index.html' })
++  vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"signin"}', { status: 401 })))
++})
++afterEach(() => { vi.unstubAllGlobals() })
++
++// (every refusal of a private world used to end with "or play in this browser")
++test('where no world of this browser is played, no refusal sends the player to one', async () => {
++  const { errorText } = await import('./orthrosWorlds')
++  for (const error of ['full', 'memory', 'offline', 'signin', 'start', 'many', 'quota', 'room', 'name', 'wait', 'HTTP 502']) expect(errorText(error)).not.toMatch(/browser/)
++})
+diff --git a/src/localWorlds.ts b/src/localWorlds.ts
+new file mode 100644
+index 0000000..354954e
+--- /dev/null
++++ b/src/localWorlds.ts
+@@ -0,0 +1,7 @@
++// Orthros: a site may play single player on its private worlds only (orthrosWorlds.ts): its config.json then says
++// `localWorlds: false` (the version's minecraft.worlds.browserWorlds) and no world of this browser is offered, made or
++// started. Those it already keeps are listed on request, to be copied to Orthros, saved as a ZIP or deleted
++// (react/SingleplayerProvider.tsx).
++import { miscUiState } from './globalState'
++
++export const localWorldsOffered = () => miscUiState.appConfig?.localWorlds !== false
+diff --git a/src/orthrosWorldImport.test.ts b/src/orthrosWorldImport.test.ts
+index 17e2868..f9253a7 100644
+--- a/src/orthrosWorldImport.test.ts
++++ b/src/orthrosWorldImport.test.ts
+@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+ const shared = vi.hoisted(() => ({ texts: { fr: {} as Record<string, string> } }))
+ vi.mock('./uiLanguageTexts', () => ({ ORTHROS_TEXTS: shared.texts }))
+ vi.mock('./uiLanguage', () => ({ formatText: (text: string, [arg]: unknown[] = []) => text.replace('%s', String(arg)), translateUi: (text: string) => shared.texts.fr[text] ?? text, uiText: (_key: string, text: string) => text }))
++vi.mock('./localWorlds', () => ({ localWorldsOffered: () => true }))
+ vi.mock('./appStatus', () => ({ lastConnectOptions: { value: null }, setLoadingScreenStatus() {} }))
+ vi.mock('./react/ServersList', () => ({ getConnectProxy() {}, getCurrentUsername() {} }))
+ const candidate = { version: '1.21.4', creation: { type: 'flat' } }
+diff --git a/src/orthrosWorlds.test.ts b/src/orthrosWorlds.test.ts
+index 8a23484..b00019d 100644
+--- a/src/orthrosWorlds.test.ts
++++ b/src/orthrosWorlds.test.ts
+@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+ 
+ vi.mock('./uiLanguageTexts', () => ({ ORTHROS_TEXTS: {} }))
+ vi.mock('./uiLanguage', () => ({ formatText: (text: string) => text, translateUi: (text: string) => text, uiText: (_key: string, text: string) => text }))
++vi.mock('./localWorlds', () => ({ localWorldsOffered: () => true }))
+ vi.mock('./appStatus', () => ({ lastConnectOptions: { value: null }, setLoadingScreenStatus() {} }))
+ vi.mock('./react/ServersList', () => ({ getConnectProxy: () => 'proxy', getCurrentUsername: () => 'ChosenName' }))
+ 
+diff --git a/src/orthrosWorlds.ts b/src/orthrosWorlds.ts
+index 28553f8..c88d745 100644
+--- a/src/orthrosWorlds.ts
++++ b/src/orthrosWorlds.ts
+@@ -3,12 +3,14 @@
+ // account (Orthros' /api/minecraft/<manifest>/worlds, its docs/browser-ports.md "Private worlds"). A world is joined as
+ // any server, through Orthros' gateway (the page's proxy), at its own address — open to its owner only, under the name
+ // its server was started for: the player's, or a guest account's own (it has no name yet). Without an account, or when
+-// Orthros cannot run one now, the client's own single player in this browser stays.
++// Orthros cannot run one now, the client's own single player in this browser stays — unless the site offers none
++// (localWorlds.ts): a refusal then says to try again, not to play here.
+ import { proxy } from 'valtio'
+ import { formatText, translateUi, uiText } from './uiLanguage'
+ import { ORTHROS_TEXTS } from './uiLanguageTexts'
+ import { lastConnectOptions, setLoadingScreenStatus } from './appStatus'
+ import { getConnectProxy, getCurrentUsername } from './react/ServersList'
++import { localWorldsOffered } from './localWorlds'
+ import type { ConnectOptions } from './connect'
+ import type { FlatSettings } from './worldCustomization'
+ 
+@@ -94,6 +96,11 @@ const EN = {
+   'error.importFailed': 'The world could not be imported. The browser copy is kept.',
+   'error.full': 'Too many worlds are being played on Orthros right now: try again in a few minutes, or play in this browser.',
+   'error.memory': "Orthros' server is short of memory right now: try again in a few minutes, or play in this browser.",
++  'error.full.only': 'Too many worlds are being played on Orthros right now: try again in a few minutes.',
++  'error.memory.only': "Orthros' server is short of memory right now: try again in a few minutes.",
++  'error.offline.only': "Orthros' worlds cannot be reached right now: try again in a moment.", 'error.signin.only': 'Sign in to Orthros to play single player.',
++  browserLeft: 'This browser still keeps worlds of its own.', browserLeftSee: 'See them', browserLeftCopy: 'Copy to Orthros...',
++  browserClosed: 'Worlds are played on Orthros here, not in this browser.',
+   'error.start': "The world's server could not start.", 'error.offline': "Orthros' worlds cannot be reached right now: play in this browser meanwhile.",
+   'error.many': 'Your account keeps as many worlds as it may: delete one first.', 'error.quota': 'Your worlds fill the space of your account: delete one first.',
+   'error.room': 'Your account has no room left for a copy of this world, made before it is upgraded or optimized: delete a world first.',
+@@ -123,6 +130,14 @@ const GAME_KEYS: Partial<Record<keyof typeof EN, string>> = {
+ Object.assign(ORTHROS_TEXTS.fr ??= {}, {
+   [EN['error.room']]: "Votre compte n'a plus la place de garder une copie de ce monde, faite avant sa mise à niveau ou son optimisation : supprimez d'abord un monde.",
+   [EN['error.busy']]: "Ce monde est en cours d'optimisation ou d'enregistrement : réessayez une fois l'opération terminée.",
++  [EN['error.full.only']]: 'Trop de mondes sont en cours de jeu sur Orthros : réessayez dans quelques minutes.',
++  [EN['error.memory.only']]: "Le serveur d'Orthros manque de mémoire en ce moment : réessayez dans quelques minutes.",
++  [EN['error.offline.only']]: "Les mondes d'Orthros sont injoignables en ce moment : réessayez dans un instant.",
++  [EN['error.signin.only']]: 'Connectez-vous à Orthros pour jouer en solo.',
++  [EN.browserLeft]: 'Ce navigateur garde encore d’anciens mondes.',
++  [EN.browserLeftSee]: 'Les voir',
++  [EN.browserLeftCopy]: 'Copier vers Orthros…',
++  [EN.browserClosed]: 'Ici, les mondes se jouent sur Orthros, pas dans ce navigateur.',
+   [EN.browserImport]: 'Copier vers Orthros',
+   [EN.browserImportPacking]: 'Préparation de l’archive du monde…',
+   [EN.browserImportSending]: 'Envoi et copie du monde…',
+@@ -145,7 +160,11 @@ export const tr = (key: keyof typeof EN, arg?: string | number) => {
+   return game ? uiText(game, EN[key], arg) : formatText(translateUi(EN[key]), [arg])
+ }
+ /** What a refusal means for the player. */
+-export const errorText = (error: string | undefined) => (error && `error.${error}` in EN ? tr(`error.${error}` as keyof typeof EN) : `${tr('error.start')} (${error ?? '?'})`)
++export const errorText = (error: string | undefined) => {
++  // (`.only`: said without this browser's worlds, where the site offers none)
++  const key = [...localWorldsOffered() ? [] : [`error.${error}.only`], `error.${error}`].find(k => k in EN)
++  return key ? tr(key as keyof typeof EN) : `${tr('error.start')} (${error ?? '?'})`
++}
+ /** Import refusals are shown in the existing Edit World screen, without exposing raw new server codes. */
+ export const importErrorText = (error: string | undefined) => error === 'busy' ? tr('error.importBusy') : error === 'offline' ? tr('error.importOffline')
+   : error && `error.${error}` in EN ? errorText(error) : tr('error.importFailed')
+diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
+index a874434..3330e72 100644
+--- a/src/react/Singleplayer.tsx
++++ b/src/react/Singleplayer.tsx
+@@ -151,6 +151,8 @@ interface Props {
+   retriggerFocusCounter?: number
+   /** Orthros: worlds that can be renamed (Edit) — the private worlds */
+   editable?: boolean
++  /** Orthros: the first button's text, where the list's worlds are not played */
++  loadText?: string
+ }
+ 
+ const SingleplayerBase = ({
+@@ -177,7 +179,8 @@ const SingleplayerBase = ({
+   secondRowStyles,
+   lockedEditing,
+   retriggerFocusCounter,
+-  editable
++  editable,
++  loadText
+ }: Props) => {
+   const containerRef = useRef<any>()
+   const firstButton = useRef<HTMLButtonElement>(null)
+@@ -329,7 +332,7 @@ const SingleplayerBase = ({
+         {/* (Orthros: the game's buttons, in its order and sizes — Play Selected World, Create New World; Edit, Delete,
+             Re-Create, Back —, Export in Edit World's Make Backup) */}
+         {firstRowChildrenOverride || <div style={serversLayout ? undefined : { display: 'flex', gap: 8, marginBottom: 4 }}>
+-          <Button rootRef={firstButton} style={serversLayout ? undefined : { width: 150 }} disabled={!focusedWorld} onClick={() => onWorldAction('load', focusedWorld)}>Load World</Button>
++          <Button rootRef={firstButton} style={serversLayout ? undefined : { width: 150 }} disabled={!focusedWorld} onClick={() => onWorldAction('load', focusedWorld)}>{loadText ?? 'Load World'}</Button>
+           <Button style={serversLayout ? undefined : { width: 150 }} onClick={() => onGeneralAction('create')} disabled={isReadonly}>Create New World</Button>
+         </div>}
+         {serversLayout ? <div style={{
+diff --git a/src/react/SingleplayerProvider.tsx b/src/react/SingleplayerProvider.tsx
+index 4053f00..0914a4c 100644
+--- a/src/react/SingleplayerProvider.tsx
++++ b/src/react/SingleplayerProvider.tsx
+@@ -10,6 +10,7 @@ import { exportWorld } from '../builtinCommands'
+ import { createWorldCopyZip, WorldArchiveSizeError } from '../worldArchive'
+ import { options } from '../optionsStorage'
+ import { uiText } from '../uiLanguage'
++import { localWorldsOffered } from '../localWorlds'
+ import { nameToMcOfflineUUID } from '../flyingSquidUtils'
+ import { hasWorldIcon, readLocalWorld, renameLocalWorld, resetWorldIcon, worldDateLine, worldInfoParts, type WorldCreation, type WorldType } from '../worldScreens'
+ import Singleplayer, { WorldProps } from './Singleplayer'
+@@ -20,7 +21,7 @@ import { prefillCreatingWorld } from './CreateWorld'
+ import { WorldActionError, WorldEditScreens, backupName, confirmDeleteWorld, openEditWorld } from './EditWorld'
+ import { OptimizeWorldScreens, openOptimizeWorld } from './OptimizeWorld'
+ import { currentServerWorld, resetServerWorldIcon, serverWorld, serverWorldIcon, serverWorldOptions, browserImportCandidate, canImportBrowserWorld, importServerWorld, importErrorText, MAX_BROWSER_IMPORT_ZIP_BYTES, deleteServerWorld, errorText, exportServerWorld, listServerWorlds, optimizeServerWorld, playServerWorld, renameServerWorld, serverWorldsAvailable, serverWorldsState, tr, type ServerWorld } from '../orthrosWorlds'
+-import { LOCAL_WORLDS_FLAG, getWorldsPath, knownNoLocalWorlds, openOnServerWorlds, selectedWorldsProvider, setHasLocalWorlds, worldsProxy } from './singleplayerState'
++import { LOCAL_WORLDS_FLAG, getWorldsPath, knownNoLocalWorlds, leaveLocalWorlds, openOnServerWorlds, selectedWorldsProvider, setHasLocalWorlds, worldsProxy } from './singleplayerState'
+ 
+ export { getWorldsPath, knownNoLocalWorlds, selectedWorldsProvider, setHasLocalWorlds }
+ 
+@@ -94,7 +95,7 @@ export const readWorlds = (abortController: AbortController) => {
+         if (abortController.signal.aborted) return
+         if (!worlds) {
+           // (no longer this player's — signed out meanwhile —: this browser's worlds, the tabs gone)
+-          if (serverWorldsState.available === false) worldsProxy.selectedProvider = 'local'
++          if (serverWorldsState.available === false && localWorldsOffered()) worldsProxy.selectedProvider = 'local'
+           else worldsProxy.error = errorText(error)
+           return
+         }
+@@ -210,6 +211,18 @@ const Inner = () => {
+   const worlds = useSnapshot(worldsProxy).value as WorldProps[] | null
+   const { selectedProvider, error, brokenWorlds, importedWorldId, account } = useSnapshot(worldsProxy)
+   const readWorldsAbortController = useRef(new AbortController())
++  // Orthros: a site without worlds of this browser (localWorlds.ts): the private worlds' list, and those this browser
++  // still keeps behind a line under it, not played
++  const [localOffered] = useState(localWorldsOffered)
++  const localLeft = !localOffered && selectedProvider === 'local'
++  const [browserKeepsWorlds, setBrowserKeepsWorlds] = useState(false)
++  useEffect(() => {
++    if (!localOffered) void noBrowserWorlds().then(none => setBrowserKeepsWorlds(!none))
++  }, [selectedProvider])
++  // (the list closed, not covered by a screen it opened: it opens on the private worlds again)
++  useEffect(() => () => {
++    if (!activeModalStack.some(modal => modal.reactType === 'singleplayer')) leaveLocalWorlds()
++  }, [])
+ 
+   // like vanilla: with no worlds there is nothing to pick, so go straight to "Create New World" (its Cancel returns to the title screen).
+   // worldsProxy keeps the list of the previous visit, so only trust an empty list after this visit saw the list loading
+@@ -221,7 +234,7 @@ const Inner = () => {
+       return
+     }
+     if (!sawWorldsLoading.current || openedCreateWorld.current) return
+-    if ((selectedProvider !== 'local' && selectedProvider !== 'orthros') || worlds.length > 0 || error || brokenWorlds.length > 0) return
++    if ((selectedProvider !== 'local' && selectedProvider !== 'orthros') || localLeft || worlds.length > 0 || error || brokenWorlds.length > 0) return
+     let left = false
+     void (async () => {
+       // Orthros: beside the private worlds (a signed-in player: both tabs), only on them, and only when this browser
+@@ -244,7 +257,7 @@ const Inner = () => {
+   useEffect(() => {
+     if (!serverWorldsState.available) {
+       void openOnServerWorlds(true)
+-    } else if (worldsProxy.selectedProvider === 'local') {
++    } else if (localOffered && worldsProxy.selectedProvider === 'local') {
+       void noBrowserWorlds().then(none => {
+         if (none && serverWorldsState.available && worldsProxy.selectedProvider === 'local') worldsProxy.selectedProvider = 'orthros'
+       })
+@@ -273,7 +286,7 @@ const Inner = () => {
+     //   google: 'Google Drive',
+     // }}
+     // Orthros: the private worlds beside this browser's, for a player who has them
+-    providers={serverWorldsShown ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
++    providers={localOffered && serverWorldsShown ? { orthros: tr('tabServer'), local: tr('tabBrowser') } : undefined}
+     worldData={worlds}
+     activeProvider={selectedProvider}
+     selectedRow={importedWorldId && worlds ? worlds.findIndex(world => world.name === importedWorldId) : undefined}
+@@ -281,8 +294,14 @@ const Inner = () => {
+     setActiveProvider={(provider) => {
+       worldsProxy.selectedProvider = provider as any
+     }}
+-    warning={brokenWorlds.length ? `Some worlds are broken: ${brokenWorlds.join(', ')}` : undefined}
++    isReadonly={!localOffered && !serverWorldsShown && !localLeft}
++    loadText={localLeft ? tr('browserLeftCopy') : undefined}
++    warning={brokenWorlds.length ? `Some worlds are broken: ${brokenWorlds.join(', ')}` : browserKeepsWorlds && !localLeft ? tr('browserLeft') : undefined}
+     warningAction={async () => {
++      if (!worldsProxy.brokenWorlds.length) {
++        worldsProxy.selectedProvider = 'local'
++        return
++      }
+       for (const brokenWorld of worldsProxy.brokenWorlds) {
+         setLoadingScreenStatus(`Removing broken world ${brokenWorld}`)
+         // eslint-disable-next-line no-await-in-loop
+@@ -290,8 +309,10 @@ const Inner = () => {
+       }
+       setLoadingScreenStatus(undefined)
+     }}
+-    warningActionLabel='Remove broken worlds'
++    warningActionLabel={brokenWorlds.length ? 'Remove broken worlds' : tr('browserLeftSee')}
+     onWorldAction={async (action, worldName) => {
++      // (a world left in this browser: its Edit World, which copies it to Orthros or saves it as a ZIP)
++      if (action === 'load' && localLeft) action = 'edit'
+       if (worldsProxy.selectedProvider === 'orthros') {
+         const world = serverWorlds.find(w => w.id === worldName)
+         if (!world) return
+@@ -409,7 +430,8 @@ const Inner = () => {
+     }}
+     onGeneralAction={(action) => {
+       if (action === 'cancel') {
+-        hideCurrentModal()
++        if (localLeft) worldsProxy.selectedProvider = 'orthros'
++        else hideCurrentModal()
+       }
+       if (action === 'create') {
+         showModal({ reactType: 'create-world' })
+diff --git a/src/react/singleplayerState.ts b/src/react/singleplayerState.ts
+index 83da0ee..43b0cbf 100644
+--- a/src/react/singleplayerState.ts
++++ b/src/react/singleplayerState.ts
+@@ -3,8 +3,10 @@
+ import { proxy } from 'valtio'
+ import { subscribeKey } from 'valtio/utils'
+ import { options } from '../optionsStorage'
++import { miscUiState } from '../globalState'
+ import { fsState } from '../loadSave'
+ import { currentServerWorld, keepServerWorldIcon, serverWorld, serverWorldsAvailable, serverWorldsState, setServerSimulationDistance } from '../orthrosWorlds'
++import { localWorldsOffered } from '../localWorlds'
+ import type { WorldProps } from './Singleplayer'
+ 
+ export const worldsProxy = proxy({
+@@ -20,13 +22,20 @@ export const openOnServerWorlds = async (again = false) => {
+   if (await serverWorldsAvailable(again)) worldsProxy.selectedProvider = 'orthros'
+ }
+ void Promise.resolve().then(async () => openOnServerWorlds())
++/** a site without worlds of this browser: the list is the private worlds', whoever is signed in */
++export const leaveLocalWorlds = () => {
++  if (!localWorldsOffered()) worldsProxy.selectedProvider = 'orthros'
++}
++leaveLocalWorlds()
++subscribeKey(miscUiState, 'appConfig', leaveLocalWorlds)
+ window.addEventListener('orthros-account', () => {
+   void openOnServerWorlds(true).then(() => {
+     worldsProxy.account++
+   })
+ })
+ 
+-export const selectedWorldsProvider = () => worldsProxy.selectedProvider
++/** where a new world is made */
++export const selectedWorldsProvider = () => (localWorldsOffered() ? worldsProxy.selectedProvider : 'orthros')
+ export const getWorldsPath = () => '/data/worlds'
+ 
+ export const LOCAL_WORLDS_FLAG = 'hasLocalWorlds'
+@@ -37,7 +46,7 @@ export const setHasLocalWorlds = (has: boolean) => {
+ }
+ 
+ export const knownNoLocalWorlds = async () => {
+-  if (worldsProxy.selectedProvider !== 'local' || serverWorldsState.available !== false) return false
++  if (!localWorldsOffered() || worldsProxy.selectedProvider !== 'local' || serverWorldsState.available !== false) return false
+   try {
+     if (localStorage.getItem(LOCAL_WORLDS_FLAG) !== '0') return false
+   } catch {
+diff --git a/src/worldDrop/droppedWorld.ts b/src/worldDrop/droppedWorld.ts
+index 8463d8f..5773ff6 100644
+--- a/src/worldDrop/droppedWorld.ts
++++ b/src/worldDrop/droppedWorld.ts
+@@ -5,6 +5,8 @@ import { fsState, getPlayableVersion, loadSave, longArrayToNumber, readLevelDat
+ import { hideCurrentModal, isGameActive, showModal } from '../globalState'
+ import { showNotification } from '../react/NotificationProvider'
+ import { showOptionsModal } from '../react/SelectOption'
++import { localWorldsOffered } from '../localWorlds'
++import { tr } from '../orthrosWorlds'
+ 
+ /**
+  * A world dropped on the page (or picked with the file / folder picker) is mounted read only and described on a world screen
+@@ -255,6 +257,10 @@ export const selectDroppedWorld = async (root: string) => {
+ 
+ /** Mount the drop read only, find its worlds and open the world screen. */
+ export const openDroppedWorld = async (source: DroppedWorldSource) => {
++  if (!localWorldsOffered()) {
++    showNotification(tr('browserClosed'), undefined, true)
++    return
++  }
+   if (isGameActive(false)) {
+     showNotification('Leave the current world first', 'Then drop the world again to open it.', true)
+     return

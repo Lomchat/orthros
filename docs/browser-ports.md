@@ -5923,7 +5923,7 @@ renderer's `movingBlocks.test.ts` and `uploadRanges.test.ts`.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (an Orthros account's private worlds on the game's own server, below
-"Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
+"Private worlds"; else, where the version offers them, the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
 
 ```json
 "minecraft": {
@@ -5932,7 +5932,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.4", "clientVersion": "26.4", "control": 25580, "ports": [25581, 25588],
-    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
+    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8,
+    "browserWorlds": false }
 }
 ```
 
@@ -11541,7 +11542,19 @@ no account of the game's publisher — single player (an Orthros account's priva
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
   being played, on this machine; the worlds are kept with the Orthros account. Nobody signed in, a game outside the
   player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds in the
-  browser (its second tab).
+  browser (its second tab) — unless the version offers no such worlds:
+  - **These worlds only** (`worlds.browserWorlds: false`, live since r25; the owner, 2026-12-24: "cache-le même" — the
+    browser's own single player lacks forty things of the game (D204), and a player took it for the game). The client's
+    config.json then has `localWorlds: false` (`minecraft.js` `clientConfig`; `src-patches/0208-private-worlds-only.patch`,
+    one rule: `src/localWorlds.ts`): no tab, no world made in the browser, its server's code never fetched ahead, and a
+    world of the browser asked for in any other way — a folder or a ZIP dropped on the page, a map's address — refused
+    with a sentence (`connect`, `openDroppedWorld`). Nobody signed in: the list says to sign in; Orthros unreachable, full
+    or short of memory: to try again, no more "or play in this browser" (the texts in `.only`). **Nothing is deleted**: a
+    browser that still keeps worlds shows one line under the list ("Ce navigateur garde encore d'anciens mondes. Les
+    voir"), which lists them, not played: the first button opens Edit World, where a 1.21.4 world is copied to the
+    account and any world saved as a ZIP. Without the option (another host's version, one without `worlds`) nothing
+    changes; the checks that need a world of the browser (`check-lan.mjs`) run on a stand started with
+    `--worlds '{"browserWorlds": true}'`.
   - **Guest accounts** (D173: no name yet; `worlds.guest` `{ maxWorlds, quotaMB }`, 3 worlds and 512 MB where it says
     neither; without it, none) have private worlds too — the owner's decision, 2026-12-15; the client's part is
     `src-patches/0161-guest-private-worlds.patch`. The Orthros server tells the

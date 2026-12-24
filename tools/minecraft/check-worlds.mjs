@@ -9,7 +9,9 @@
 // What I'm Doing!": no copy) runs to its end and brings the list back, the world in its server's version. Last, the world
 // deleted and this browser said to keep worlds of its own, Single player shows the list with its two tabs, not the
 // creation, and the browser's tab stays a list; the session lost — the tabs go —, then back: they come back at the next
-// visit, no reload. With --guest <code>: the same as a visitor without an account who enters that access code — a guest
+// visit, no reload. Where the version plays no world of the browser (minecraft.worlds.browserWorlds false): no tab, but a
+// line that leads to the worlds this browser still keeps, a list whose first button copies; a world of the browser asked
+// for all the same is refused; the session lost, the list says to sign in, and is back with it. With --guest <code>: the same as a visitor without an account who enters that access code — a guest
 // account (D173), its worlds played under its own name, "Invite…" —; with --account too, the guest signs in to that
 // account at the end, in the page: a world it made is the account's, in the client's list at once. Evidence
 // (screenshots) under /tmp/orthros-scratch/minecraft-check-worlds-<manifest>/. Its browser is French: the client's own
@@ -206,27 +208,54 @@ try {
   const rowText = await row.innerText();
   log(`optimized in ${((Date.now() - optimizeAt) / 1000).toFixed(1)} s: ${JSON.stringify(optimized?.optimize)}; ${JSON.stringify(rowText.split('\n').at(-1))}`);
   await frame.getByRole('button', { name: 'Retour' }).click();
+  const version = await (await api(`/api/manifest/${encodeURIComponent(name)}`)).json(), browserWorlds = version.minecraft?.worlds?.browserWorlds !== false;
   // (no private world left, but worlds in this browser — its flag, as the client's own list sets it —: Single player
   // shows the list and its two tabs, not the creation; the browser's tab stays a list too)
   const gone = await api(`/api/minecraft/${encodeURIComponent(name)}/worlds/${worldId}`, { method: 'DELETE' });
   if (gone.ok()) worldId = null;
   await frame.evaluate(() => localStorage.setItem('hasLocalWorlds', '1'));
   await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 90000 });
-  await frame.getByText('Dans ce navigateur').waitFor({ timeout: 30000 });
+  const browserTab = browserWorlds ? frame.getByText('Dans ce navigateur') : frame.getByText('Les voir');
+  await browserTab.waitFor({ timeout: 30000 });
   await page.waitForTimeout(3000);
-  const listKept = !await creation.isVisible() && await frame.getByText(/^(Tes|Vos) mondes \(Orthros\)$/).isVisible();
-  await frame.getByText('Dans ce navigateur').click();
-  await page.waitForTimeout(3000);
-  const browserTabKept = await frame.getByText(/^(Select Saved World|Choix du monde)$/).isVisible();
+  const listKept = !await creation.isVisible() && await frame.getByText(/^(Tes|Vos) mondes \(Orthros\)$/).isVisible() === browserWorlds;
   await page.screenshot({ path: `${root}/tabs.png` });
-  log(`worlds in this browser only: ${listKept ? 'the list with its tabs' : 'NOT the list'}; its tab: ${browserTabKept ? 'a list' : 'NOT a list'}`);
+  await browserTab.click();
+  await page.waitForTimeout(3000);
+  let browserTabKept = await frame.getByText(/^(Select Saved World|Choix du monde)$/).isVisible();
+  await page.screenshot({ path: `${root}/browser-worlds.png` });
+  if (!browserWorlds) {
+    browserTabKept &&= await frame.getByRole('button', { name: 'Copier vers Orthros…' }).isVisible();
+    // (back to the private worlds, then a world of this browser asked for, as a link or a dropped folder does)
+    await frame.getByRole('button', { name: 'Retour' }).click();
+    browserTabKept &&= await browserTab.waitFor({ timeout: 10000 }).then(() => true, () => false);
+    await frame.evaluate(() => window.dispatchEvent(new CustomEvent('singleplayer', { detail: { levelName: 'Interdit', version: '1.21.4' } })));
+    const refused = await frame.getByText('Ici, les mondes se jouent sur Orthros').first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+    log(`a world of this browser asked for: ${refused ? 'refused' : 'NOT refused'}`);
+    await page.screenshot({ path: `${root}/refused.png` });
+    browserTabKept &&= refused && !await frame.evaluate(() => !!window.localServer);
+    await frame.getByRole('button', { name: /^(Retour|Back|Annuler|Cancel)/ }).last().click();
+    if (!await browserTab.isVisible()) await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 30000 });
+    await browserTab.waitFor({ timeout: 30000 });
+  }
+  log(`worlds in this browser only: ${listKept ? `the list ${browserWorlds ? 'with its tabs' : 'without tabs'}` : 'NOT the list'}; ${browserWorlds ? 'its tab' : 'the worlds left there'}: ${browserTabKept ? 'a list' : 'NOT a list'}`);
   // (the session lost while the page runs: the account's list refused, the tabs gone — this browser keeps no world: the
   // game's world creation may open over it —; back: there at the next visit)
-  const tab = frame.getByText(/^(Tes|Vos) mondes \(Orthros\)$/);
+  // (without tabs: the list says to sign in, no world can be made)
+  const tab = browserWorlds ? frame.getByText(/^(Tes|Vos) mondes \(Orthros\)$/) : frame.getByText(/^(Select Saved World|Choix du monde)$/);
   const cookies = await context.cookies();
   await context.clearCookies();
-  await tab.click();
-  const tabsGone = await tab.waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false);
+  let tabsGone;
+  if (browserWorlds) {
+    await tab.click();
+    tabsGone = await tab.waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false);
+  } else {
+    await frame.getByRole('button', { name: 'Retour' }).click();
+    await frame.locator('[data-test-id="singleplayer-button"]').click();
+    tabsGone = await frame.getByText('Connectez-vous à Orthros pour jouer en solo.').waitFor({ timeout: 15000 }).then(() => true, () => false)
+      && await frame.getByRole('button', { name: 'Créer un nouveau monde' }).isDisabled();
+    await page.screenshot({ path: `${root}/signed-out.png` });
+  }
   await context.addCookies(cookies);
   await page.waitForTimeout(2000);
   // (a world of the account's the list shows then — a guest's, for the sign-in below too —: with none anywhere, the

@@ -38,7 +38,8 @@ export const MAX_RUNNING = 6;
  * joins it: its protocol), `control` (the manager's HTTP port on 127.0.0.1), `ports` [first, last] (the running worlds'
  * game ports; each one's console, RCON, on its port + 100), `maxRunning`, `maxWorlds` (an account's), `quotaMB` (an
  * account's disk), `heapMB` (each JVM's heap), `idleSeconds`, `viewDistance`, `guest` { maxWorlds, quotaMB } (a guest
- * account's, in their place; absent: no private world for guests).
+ * account's, in their place; absent: no private world for guests), `browserWorlds` (false: single player here only — the
+ * client offers no world of the browser, minecraft.js clientConfig; true when absent).
  */
 export function worldsProblem(w, servers = []) {
   if (w === undefined) return null;
@@ -52,6 +53,7 @@ export function worldsProblem(w, servers = []) {
   if (!int(w.maxRunning ?? 4, 1, MAX_RUNNING) || !int(w.maxWorlds ?? 10, 1, 100) || !int(w.quotaMB ?? 2048, 64, 65536) || !int(w.heapMB ?? 1280, 512, 4096)
     || !int(w.idleSeconds ?? 300, 30, 3600) || !int(w.viewDistance ?? 8, 3, 32))
     return `minecraft.worlds : maxRunning (1-${MAX_RUNNING}), maxWorlds (1-100), quotaMB (64-65536), heapMB (512-4096), idleSeconds (30-3600), viewDistance (3-32)`;
+  if (w.browserWorlds !== undefined && typeof w.browserWorlds !== 'boolean') return 'minecraft.worlds.browserWorlds : true ou false (false : pas de monde dans le navigateur)';
   if (w.guest !== undefined && !(isObject(w.guest) && int(w.guest.maxWorlds ?? GUEST_WORLDS.maxWorlds, 1, 100) && int(w.guest.quotaMB ?? GUEST_WORLDS.quotaMB, 64, 65536)))
     return 'minecraft.worlds.guest : { maxWorlds (1-100), quotaMB (64-65536) }, ceux d’un compte invité (absent : pas de monde privé pour les invités)';
   return null;
