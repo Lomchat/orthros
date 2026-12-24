@@ -241,7 +241,8 @@ export const SHADOW_FVF = SHADOW_IB + 1, SHADOW_LIGHTON = SHADOW_FVF + 1, SHADOW
 export const SHADOW_XFORM_SLOTS = 14, XFORM_WORDS = 16, SHADOW_XFORM = SHADOW_MATERIAL + MATERIAL_WORDS;
 export const xformSlot = (st) => (st === 2 || st === 3) ? st - 2 : (st >>> 0) - 16 < 8 ? st - 14 : (st >>> 0) - 256 < 4 ? st - 246 : -1;
 export const SHADOW_ENTRIES = SHADOW_XFORM + XFORM_WORDS * SHADOW_XFORM_SLOTS, SHADOW_BYTES = 16 + 8 * SHADOW_ENTRIES, SHADOW_OWNER = 4;
-export const COMMIT_LIST_WORDS = 2 + SHADOW_ENTRIES;
+export const COMMIT_EXT_OFF = 4 * (2 + SHADOW_ENTRIES), COMMIT_EXT_MAGIC = 0x434d5432, COMMIT_EXT_WORDS = 2 + 2 * 16;
+export const COMMIT_LIST_WORDS = 2 + SHADOW_ENTRIES + COMMIT_EXT_WORDS;
 /** Orthros COM objects (com.js): +4 this marker, +16 the reference count (AddRef/Release on the fast path), +20 an effect's commit list */
 export const COM_MARKER = 0x4d4f4321, COM_REFS = 16;
 export const FID_ADDREF = 21, FID_RELEASE = 22;
@@ -324,7 +325,7 @@ export const DEFER_SPECS = {
   ...deferSpecs('ID3DXEffect', [['SetRawValue', 5, 2, 0]], DEFER_HANDLE | DEFER_RAW | FX_SET_RAW),
   // the pass's states set again from the parameters (only device calls observe them; always D3D_OK), the pass closed
   ...deferSpecs('ID3DXEffect', [['CommitChanges', 1]], DEFER_OBJ | DEFER_REFS | DEFER_STATES),
-  ...deferSpecs('ID3DXEffect', [['EndPass', 1]], DEFER_OBJ),
+  ...deferSpecs('ID3DXEffect', [['EndPass', 1]], DEFER_OBJ | DEFER_END),
   // the technique set, a technique begun (its pass count answered at once, the device states saved when the queue runs),
   // ended (the states restored: they may change device states and reference counts)
   ...deferSpecs('ID3DXEffect', [['SetTechnique', 2]], DEFER_HANDLE | DEFER_TECH),
@@ -865,38 +866,37 @@ export function buildRuntime(opts = {}) {
     }
     c.end(); void texUp;
     c.end(); void fxUp;
-    c.get(TM).i32(DEFER_REFS).and();
+    // Helper for adding (obj, delta) to REFS_SET (clobbers WD, A2, TEB; updates FV = entry count; branches to onFull on overflow)
+    const emitRefsAdd = (onFull, load, delta) => {
+      load(); c.tee(WD);
+      const nz = c.if_();
+      const have = c.block();
+      c.i32(0).set(A2);
+      const scan = c.loop();
+      c.get(A2).i32(REFS_ENTRY).mul().i32(REFS_SET).add().set(TEB);
+      c.get(A2).get(FV).eq();
+      const fresh = c.if_();
+      c.get(FV).i32(REFS_SLOTS).ge_u().br_if(onFull);
+      c.get(TEB).get(WD).i32store(0); c.get(TEB).i32(0).i32store(4); c.get(TEB).i32(0).i32store(8);
+      c.get(FV).i32(1).add().set(FV); c.br(have);
+      c.end(); void fresh;
+      c.get(TEB).i32load(0).get(WD).eq().br_if(have);
+      c.get(A2).i32(1).add().set(A2); c.br(scan);
+      c.end(); void scan;
+      c.end(); void have;
+      c.get(TEB).get(TEB).i32load(4).i32(delta).add().i32store(4);
+      if (delta < 0) c.get(TEB).get(TEB).i32load(8).i32(1).add().i32store(8);
+      c.end(); void nz;
+    };
+    c.get(TM).i32(DEFER_REFS).and().i32(0).ne().get(TM).i32(DEFER_STATES).and().eqz().and();
     const refs = c.if_();
-    { // whose reference counts change (DEFER_REFS): the new binding +1, the one it replaces — the shadow entry's value,
-      // not yet overwritten below (or FX_OLD for tracked ID3DXEffect::SetTexture) — -1; else anyone (FV = entries,
-      // WD = object, A2 = entry index, TEB = entry address)
+    { // whose reference counts change (DEFER_REFS without DEFER_STATES): new binding +1, replaced -1; else REFS_ANY
       const done = c.block(); const any = c.block();
-      const add = (load, delta) => {
-        load(); c.tee(WD);
-        const nz = c.if_();
-        const have = c.block();
-        c.i32(0).set(A2);
-        const scan = c.loop(); // (its entry; a new one at the end)
-        c.get(A2).i32(REFS_ENTRY).mul().i32(REFS_SET).add().set(TEB);
-        c.get(A2).get(FV).eq();
-        const fresh = c.if_();
-        c.get(FV).i32(REFS_SLOTS).ge_u().br_if(any); // (no room: anyone)
-        c.get(TEB).get(WD).i32store(0); c.get(TEB).i32(0).i32store(4); c.get(TEB).i32(0).i32store(8);
-        c.get(FV).i32(1).add().set(FV); c.br(have);
-        c.end(); void fresh;
-        c.get(TEB).i32load(0).get(WD).eq().br_if(have);
-        c.get(A2).i32(1).add().set(A2); c.br(scan);
-        c.end(); void scan;
-        c.end(); void have;
-        c.get(TEB).get(TEB).i32load(4).i32(delta).add().i32store(4); // (the count's change once the queue has run)
-        if (delta < 0) c.get(TEB).get(TEB).i32load(8).i32(1).add().i32store(8); // (its releases: the queue's lowest point)
-        c.end(); void nz;
-      };
       c.get(FX_OLD).i32(1).and();
       const fxRef = c.if_();
       c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).gt_u().br_if(any);
-      add(() => c.get(FX_OLD).i32(~1).and(), -1);
-      add(() => c.get(P).i32load(16), 1);
+      emitRefsAdd(any, () => c.get(FX_OLD).i32(~1).and(), -1);
+      emitRefsAdd(any, () => c.get(P).i32load(16), 1);
       c.i32(DEFER_QUEUE).get(FV).i32store(4);
       c.br(done);
       c.end(); void fxRef;
@@ -904,8 +904,8 @@ export function buildRuntime(opts = {}) {
       c.get(FE).i32load(0).eqz().br_if(any);
       c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).gt_u().br_if(any); // (anyone already)
       c.get(FE).i32load(4).get(VP).i32load(0).eq().br_if(done); // (the same buffer, another offset or stride: no count changes)
-      add(() => c.get(FE).i32load(4), -1);
-      add(() => c.get(VP).i32load(0), 1);
+      emitRefsAdd(any, () => c.get(FE).i32load(4), -1);
+      emitRefsAdd(any, () => c.get(VP).i32load(0), 1);
       c.i32(DEFER_QUEUE).get(FV).i32store(4);
       c.br(done);
       c.end(); void any;
@@ -947,12 +947,11 @@ export function buildRuntime(opts = {}) {
     c.end(); void known;
     c.get(TM).i32(DEFER_STATES).and();
     const states = c.if_();
-    { // forget the shadow entries of the object's commit list (FB = the list, FE = the shadow block, FV = count, A2 = i)
+    { // update/forget shadow entries and refcounts for CommitChanges and End (FB = list, FE = device shadow, FV = count)
       const done = c.block(); const stale = c.block();
       c.get(TM).i32(DEFER_END).and();
       const end = c.if_();
-      { // End: its Begin's restore list, taken — the entries get the values the restore leaves, or are forgotten (an
-        // entry with bit 31 set: a binding the restore may fail to make); TEB = the pair, KC = its entry
+      { // End: its Begin's restore list — bit 31 marks texture entries (only those change refcounts)
         c.get(SP).i32load(4).i32load(12).i32(FX_SLOTS).add().tee(FE).i32load(4).set(FB);
         c.get(FE).i32(0).i32store(4);
         c.get(FB).eqz().br_if(stale);
@@ -961,16 +960,19 @@ export function buildRuntime(opts = {}) {
         c.get(FE).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(stale);
         c.get(FE).i32load(0).eqz().br_if(stale); // (a state block records: the restore will not change the device)
         c.get(FB).i32load(4).tee(FV).i32(SHADOW_ENTRIES).gt_u().br_if(stale);
+        c.i32(0).set(FX_OLD); // sawTex = 0
         c.i32(0).set(A2);
         const pEnd = c.block(); const pl = c.loop();
         c.get(A2).get(FV).ge_u().br_if(pEnd);
         c.get(FB).get(A2).i32(3).shl().add().tee(TEB).i32load(8).tee(KC).i32(0x7fffffff).and().i32(SHADOW_ENTRIES).lt_u();
         const ok = c.if_();
+        c.get(KC).i32(0).lt_s(); const isT = c.if_(); c.i32(1).set(FX_OLD); c.end(); void isT;
         c.get(FE).get(KC).i32(0x7fffffff).and().i32(3).shl().add().tee(VP).get(KC).i32(31).shr_u().i32(1).xor().i32store(16);
         c.get(VP).get(TEB).i32load(12).i32store(20);
         c.end(); void ok;
         c.get(A2).i32(1).add().set(A2); c.br(pl);
         c.end(); c.end(); void pEnd;
+        c.get(FX_OLD); const hadTex = c.if_(); c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4); c.end(); void hadTex;
         c.br(done);
       }
       c.end(); void end;
@@ -979,27 +981,118 @@ export function buildRuntime(opts = {}) {
       c.get(FB).i32load(0).tee(FE).eqz().br_if(stale);
       c.get(FE).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(stale);
       c.get(FB).i32load(4).tee(FV).i32(SHADOW_ENTRIES).gt_u().br_if(stale); // (0xffffffff: any state)
-      c.i32(0).set(A2);
-      const lpEnd = c.block(); const lp = c.loop();
-      c.get(A2).get(FV).ge_u().br_if(lpEnd);
-      c.get(FB).get(A2).i32(2).shl().add().i32load(8).tee(TEB).i32(SHADOW_ENTRIES).lt_u();
-      const inRange = c.if_(); c.get(FE).get(TEB).i32(3).shl().add().i32(0).i32store(16); c.end(); void inRange;
-      c.get(A2).i32(1).add().set(A2); c.br(lp);
-      c.end(); c.end(); void lpEnd;
-      // (the transforms: a pass may set them, no list names them)
-      c.i32(SHADOW_XFORM).set(A2);
-      const xl = c.loop();
-      c.get(FE).get(A2).i32(3).shl().add().i32(0).i32store(16);
-      c.get(A2).i32(1).add().tee(A2).i32(SHADOW_ENTRIES).lt_u().br_if(xl);
-      c.end(); void xl;
-      // (and the FVF and the lights' switches, which commit lists do not name: a pass may set them)
-      for (let i = SHADOW_FVF; i < SHADOW_LIGHTON + SHADOW_LIGHTS; i++) c.get(FE).i32(0).i32store(16 + 8 * i);
-      c.br(done);
+      c.get(FB).i32load(COMMIT_EXT_OFF).i32(COMMIT_EXT_MAGIC).eq();
+      const exactList = c.if_();
+      { // Exact COMMIT_LIST (CMT2): entries list includes fvf/lightOn/xform if and only if touched by the pass;
+        // footer at COMMIT_EXT_OFF holds exact texture bindings [texCount, (reg, fxEntryPtr)...]
+        c.get(FB).i32load(COMMIT_EXT_OFF + 4).set(KC); // texCount (0..16 exact, 0xffffffff dynamic)
+        c.i32(0).set(A2);
+        const lpEnd = c.block(); const lp = c.loop();
+        c.get(A2).get(FV).ge_u().br_if(lpEnd);
+        c.get(FB).get(A2).i32(2).shl().add().i32load(8).tee(TEB).i32(SHADOW_ENTRIES).lt_u();
+        const inRange = c.if_();
+        // Skip forgetting SHADOW_TEX[0..15] when exact texture loop below will track them
+        c.get(KC).i32(16).le_u().get(TEB).i32(SHADOW_TEX).sub().i32(16).lt_u().and().eqz();
+        const doForget = c.if_(); c.get(FE).get(TEB).i32(3).shl().add().i32(0).i32store(16); c.end(); void doForget;
+        c.end(); void inRange;
+        c.get(A2).i32(1).add().set(A2); c.br(lp);
+        c.end(); c.end(); void lpEnd;
+        c.get(KC).eqz().br_if(done); // 0 textures touched: no REFS_ANY
+        c.get(KC).i32(16).gt_u();
+        const dynTex = c.if_(); c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4); c.br(done); c.end(); void dynTex;
+        // 1..16 deterministic textures: read each new texture from FX_SHADOW and update SHADOW_TEX + REFS_SET
+        const texFallback = c.block();
+        c.i32(PROC_CONSTS).i32load(4).br_if(texFallback);
+        c.get(FE).i32load(0).eqz().br_if(texFallback);
+        c.i32(DEFER_QUEUE).i32load(8).br_if(texFallback);
+        // Check if effect's FX_SHADOW is currently valid (mem[fxShadow] == this)
+        c.i32(0).set(FX_OLD);
+        c.get(SP).i32load(4).tee(VP).i32load(12).i32load(FX_SHADOW_PTR).tee(FX_SH);
+        const hasFx = c.if_();
+        c.get(FX_SH).i32(0x7fff0000 - FX_SHADOW_BYTES).lt_u();
+        const inMem = c.if_();
+        c.get(FX_SH).i32load(0).get(VP).eq();
+        const owns = c.if_(); c.i32(1).set(FX_OLD); c.end(); void owns;
+        c.end(); void inMem;
+        c.end(); void hasFx;
+        c.i32(0).set(P);
+        const tlp = c.loop();
+        c.get(FB).i32(COMMIT_EXT_OFF + 8).add().get(P).i32(3).shl().add().set(VP);
+        c.get(VP).i32load(0).tee(WD).i32(16).ge_u().br_if(texFallback); // reg
+        c.get(FE).get(WD).i32(SHADOW_TEX).add().i32(3).shl().add().i32(16).add().set(FX_SH); // &SHADOW_TEX[reg]
+        c.get(VP).i32load(4).tee(WD); // fxEntryPtr (0 = literal NULL texture)
+        const fromFx = c.if_();
+        c.get(FX_OLD).eqz().br_if(texFallback);
+        c.get(WD).i32load(0).tee(FX_W1).i32(1).and().eqz().br_if(texFallback);
+        c.get(FX_W1).i32(~1).and().set(FX_W1);
+        c.else_();
+        c.i32(0).set(FX_W1);
+        c.end(); void fromFx;
+        c.get(FX_SH).i32load(0).eqz();
+        const oldUnk = c.if_();
+        c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
+        c.get(FX_SH).i32(1).i32store(0); c.get(FX_SH).get(FX_W1).i32store(4);
+        c.else_();
+        c.get(FX_SH).i32load(4).get(FX_W1).ne();
+        const texChg = c.if_();
+        const afterRef = c.block();
+        c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).le_u();
+        const trackRef = c.if_();
+        const rOv = c.block();
+        emitRefsAdd(rOv, () => c.get(FX_SH).i32load(4), -1);
+        emitRefsAdd(rOv, () => c.get(FX_W1), 1);
+        c.i32(DEFER_QUEUE).get(FV).i32store(4);
+        c.br(afterRef);
+        c.end(); void rOv;
+        c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
+        c.end(); void trackRef;
+        c.end(); void afterRef;
+        c.get(FX_SH).i32(1).i32store(0); c.get(FX_SH).get(FX_W1).i32store(4);
+        c.end(); void texChg;
+        c.end(); void oldUnk;
+        c.get(P).i32(1).add().tee(P).get(KC).lt_u().br_if(tlp);
+        c.end(); void tlp;
+        c.br(done);
+        c.end(); void texFallback;
+        // Fallback: forget all KC listed SHADOW_TEX entries and mark REFS_ANY
+        c.i32(0).set(P);
+        const flp = c.loop();
+        c.get(FB).i32(COMMIT_EXT_OFF + 8).add().get(P).i32(3).shl().add().i32load(0).tee(WD).i32(16).lt_u();
+        const fok = c.if_(); c.get(FE).get(WD).i32(SHADOW_TEX).add().i32(3).shl().add().i32(0).i32store(16); c.end(); void fok;
+        c.get(P).i32(1).add().tee(P).get(KC).lt_u().br_if(flp);
+        c.end(); void flp;
+        c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
+        c.br(done);
+      }
+      c.else_();
+      { // Legacy commit list format (no CMT2 footer): forget listed entries + transforms + FVF + lights + REFS_ANY
+        c.i32(0).set(A2);
+        const lpEnd = c.block(); const lp = c.loop();
+        c.get(A2).get(FV).ge_u().br_if(lpEnd);
+        c.get(FB).get(A2).i32(2).shl().add().i32load(8).tee(TEB).i32(SHADOW_ENTRIES).lt_u();
+        const inRange = c.if_(); c.get(FE).get(TEB).i32(3).shl().add().i32(0).i32store(16); c.end(); void inRange;
+        c.get(A2).i32(1).add().set(A2); c.br(lp);
+        c.end(); c.end(); void lpEnd;
+        c.i32(SHADOW_XFORM).set(A2);
+        const xl = c.loop();
+        c.get(FE).get(A2).i32(3).shl().add().i32(0).i32store(16);
+        c.get(A2).i32(1).add().tee(A2).i32(SHADOW_ENTRIES).lt_u().br_if(xl);
+        c.end(); void xl;
+        for (let i = SHADOW_FVF; i < SHADOW_LIGHTON + SHADOW_LIGHTS; i++) c.get(FE).i32(0).i32store(16 + 8 * i);
+        c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
+        c.br(done);
+      }
+      c.end(); void exactList;
       c.end(); void stale;
       c.i32(DEFER_QUEUE).i32(1).i32store(8);
+      c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
       c.end(); void done;
     }
     c.end(); void states;
+    c.get(TM).i32(DEFER_END).and();
+    const clearCommit = c.if_(); // EndPass / End close the active pass: invalidate COMMIT_LIST until next BeginPass
+    c.get(SP).i32load(4).i32(0).i32store(COMMIT_LIST);
+    c.end(); void clearCommit;
     retOkN();
   };
 

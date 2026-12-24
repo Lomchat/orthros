@@ -26,6 +26,8 @@ const METHODS = [
   ['ID3DXEffect::SetRawValue', 4], ['ID3DXEffect::SetTexture', 2],
   ['ID3DXEffect::BeginParameterBlock', 0], ['ID3DXEffect::EndParameterBlock', 0], ['ID3DXEffect::ApplyParameterBlock', 1],
   ['IUnknown::AddRef', 0], ['IUnknown::Release', 0], ['ID3DXEffect::Observe', 0],
+  ['ID3DXEffect::Begin', 2], ['ID3DXEffect::BeginPass', 1], ['ID3DXEffect::CommitChanges', 0],
+  ['ID3DXEffect::EndPass', 0], ['ID3DXEffect::End', 0], ['IDirect3DDevice9::SetTransform', 2],
 ];
 const M = Object.fromEntries(METHODS.map(([k], i) => [k.split('::')[1], i]));
 
@@ -40,7 +42,10 @@ function makeEffect() {
       { name: 'v', t: V4 }, { name: 'm43', t: M43 }, { name: 'm44', t: M44 },
       { name: 't0', t: TEX }, { name: 't1', t: TEX },
     ],
-    techniques: [{ name: 'T0', passes: [{ name: 'P0', states: [{ op: op('rs', 7), value: 1 }] }] }],
+    techniques: [
+      { name: 'T0', passes: [{ name: 'P0', states: [{ op: op('rs', 7), value: 1 }] }] },
+      { name: 'T1', passes: [{ name: 'P0', states: [{ op: op('texture'), index: 0, ref: 't0' }] }] },
+    ],
   });
 }
 
@@ -105,14 +110,14 @@ function drain(S) {
     for (let i = 0; i < argc; i++) args.push(mem.read32(p + 8 + 4 * i));
     const sp = mem.read32(0x7ff00000); void sp; // noop
     const words = METHODS[idx][0].endsWith('SetVector') ? 4
-      : METHODS[idx][0].endsWith('SetMatrix') || METHODS[idx][0].endsWith('SetMatrixTranspose') ? 16
+      : METHODS[idx][0].endsWith('SetMatrix') || METHODS[idx][0].endsWith('SetMatrixTranspose') || METHODS[idx][0].endsWith('SetTransform') ? 16
       : METHODS[idx][0].endsWith('SetRawValue') ? (args[4] >>> 2) : 0;
     p += 4 * (2 + argc + words);
     S.call(idx, args);
   }
 }
 
-function runSeq(S, calls, useJit) {
+function runSeq(S, calls, useJit, keepQueue = false) {
   const { mem } = S;
   let toJs = 0;
   for (const [m, args, preMem] of calls) {
@@ -140,7 +145,7 @@ function runSeq(S, calls, useJit) {
     }
     if (m === M.EndParameterBlock) S.pb = cpu.eax >>> 0;
   }
-  if (useJit) drain(S);
+  if (useJit && !keepQueue) drain(S);
   return toJs;
 }
 
@@ -251,4 +256,51 @@ test('ORTHROS_FX_SHADOW=0 disables effect shadow allocation', () => {
   } finally {
     if (prev === undefined) delete globalThis.ORTHROS_FX_SHADOW; else globalThis.ORTHROS_FX_SHADOW = prev;
   }
+});
+
+test('CommitChanges exact COMMIT_LIST preserves SHADOW_XFORM, tracks deterministic textures in REFS_SET, and EndPass invalidates it', () => {
+  const A = session(true), B = session(false);
+  for (const S of [A, B]) {
+    S.dev.shadowOn();
+    S.fx.SetTechnique(S.ctx([S.fxPtr, S.fx.techniques[1].handle]));
+    S.fx.SetTexture(S.ctx([S.fxPtr, S.P.t0, S.textures[0]]));
+  }
+  const mat = [0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0x40000000, 0, 0, 0x3f800000];
+  const calls = [
+    [M.SetTransform, [A.devPtr, 256, SCRATCH], [[SCRATCH, mat]]],
+    [M.Begin, [A.fxPtr, SCRATCH + 64, 1]], // DONOTSAVESTATE
+    [M.BeginPass, [A.fxPtr, 0]],
+    // 1) CommitChanges with unchanged texture: keeps SHADOW_XFORM + SHADOW_TEX known, no REFS_ANY
+    [M.CommitChanges, [A.fxPtr]],
+    // 2) Same SetTransform must be dropped in WASM (SHADOW_XFORM was NOT wiped by CommitChanges!)
+    [M.SetTransform, [A.devPtr, 256, SCRATCH]],
+    // 3) Change effect texture t0 -> textures[1], CommitChanges, then Release(textures[0]): stays in WASM!
+    [M.SetTexture, [A.fxPtr, A.P.t0, A.textures[1]]],
+    [M.CommitChanges, [A.fxPtr]],
+    [M.Release, [A.textures[0]]],
+    [M.AddRef, [A.textures[1]]],
+  ];
+  const callsB = calls.map(([m, args, pre]) => [m, args.map((v) => (v === A.devPtr ? B.devPtr : v === A.fxPtr ? B.fxPtr : v === A.P.t0 ? B.P.t0 : v === A.textures[0] ? B.textures[0] : v === A.textures[1] ? B.textures[1] : v)), pre]);
+  const d0 = A.mem.read32(FAST_STATS), r0 = A.mem.read32(FAST_STATS + 4);
+  const toJs = runSeq(A, calls, true, true);
+  runSeq(B, callsB, false);
+  // Only BeginPass goes to JS (Begin, CommitChanges, SetTransform, SetTexture, Release, AddRef stay in WASM!)
+  assert.equal(toJs, 1, `only BeginPass should leave WASM (got ${toJs})`);
+  assert.notEqual(A.mem.read32(DEFER_QUEUE + 4), REFS_ANY, 'CommitChanges with tracked textures must not spill to REFS_ANY');
+  assert.ok(A.mem.read32(DEFER_QUEUE + 4) > 0, 'REFS_SET tracked the texture swap from CommitChanges');
+  assert.equal(A.mem.read32(FAST_STATS) - d0, 1, 'redundant SetTransform after CommitChanges dropped in WASM');
+  assert.equal(A.mem.read32(FAST_STATS + 4) - r0, 2, 'Release and AddRef stayed in WASM after CommitChanges');
+  drain(A);
+  assert.equal(A.state(), B.state(), 'refcounts and effect state match reference after drain');
+  assert.equal(A.dev.textures[0] ? 1 : 0, B.dev.textures[0] ? 1 : 0);
+  // 4) EndPass followed by CommitChanges must invalidate COMMIT_LIST and fall back safely to REFS_ANY
+  runSeq(A, [[M.EndPass, [A.fxPtr]], [M.CommitChanges, [A.fxPtr]]], true, true);
+  assert.equal(A.mem.read32(DEFER_QUEUE + 4), REFS_ANY, 'CommitChanges after EndPass must mark REFS_ANY safely');
+  drain(A);
+  // 5) End on technique T0 (no textures touched) must not set REFS_ANY
+  A.fx.SetTechnique(A.ctx([A.fxPtr, A.fx.techniques[0].handle]));
+  A.fx.Begin(A.ctx([A.fxPtr, SCRATCH + 64, 0]));
+  runSeq(A, [[M.End, [A.fxPtr]]], true, true);
+  assert.equal(A.mem.read32(DEFER_QUEUE + 4), 0, 'End with no texture states leaves REFS_SET clean');
+  drain(A);
 });

@@ -5,7 +5,7 @@
 import { snapClass, cacheKey } from '../core/snapshot.js';
 import { parseEffect, describeEffect, PT, PC, STATES, isSamplerType, isTextureType } from './d3dx9-fxparse.js';
 import { shaderInfo, expressionInfo, compilePreshader, RSET } from './d3dx9-preshader.js';
-import { DEFER_HANDLE_BYTES, COMMIT_LIST, COMMIT_LIST_WORDS, SHADOW_RS, SHADOW_TSS, SHADOW_SAMP, SHADOW_TEX, PARAM_DESC_SLOTS, PARAM_DESC_ENTRY, FX_SLOTS, FX_SLOT_BYTES, FX_OWNER, FX_SHADOW_PTR, FX_SHADOW_HANDLES, FX_SHADOW_BYTES } from '../cpu/jit/runtime.js';
+import { DEFER_HANDLE_BYTES, COMMIT_LIST, COMMIT_LIST_WORDS, COMMIT_EXT_OFF, COMMIT_EXT_MAGIC, SHADOW_RS, SHADOW_TSS, SHADOW_SAMP, SHADOW_TEX, SHADOW_FVF, SHADOW_LIGHTON, SHADOW_LIGHTS, SHADOW_XFORM, XFORM_WORDS, xformSlot, PARAM_DESC_SLOTS, PARAM_DESC_ENTRY, FX_SLOTS, FX_SLOT_BYTES, FX_OWNER, FX_SHADOW_PTR, FX_SHADOW_HANDLES, FX_SHADOW_BYTES } from '../cpu/jit/runtime.js';
 import { apiOpt } from '../core/api-opt.js';
 
 // Caches compiled from an effect's data, kept on its nodes (passes, sampler parameters, shaders, expressions): rebuilt
@@ -138,7 +138,7 @@ export function defineEffects(X, vm, h) {
       this.saved = null; this.pass = null; this.stateManager = 0; this.recording = null; this.blocks = new Map(); this.blockWarned = false; // (parameter blocks by handle; noBlock)
       // (filled at first use; declared here so that every effect object has one shape: the per-call methods read them)
       this.comObject = null; this.devImpl = null; this.devObj = null; this.fastCtx = null; this.devFns = null; this.vsRegsRaw = undefined; this.psRegsRaw = undefined;
-      this.paramShaders = null; this.missing = null; this.unknownOps = null; this.commitBlock = 0; this.commitPublished = null; this.commitShadow = 0; this.noRestore = 0;
+      this.paramShaders = null; this.missing = null; this.unknownOps = null; this.commitBlock = 0; this.commitPublished = null; this.commitShadow = 0; this.commitFxShadow = 0; this.noRestore = 0;
     }
     handleOf(node) {
       if (!node.handle) {
@@ -445,8 +445,8 @@ export function defineEffects(X, vm, h) {
     }
     BeginPass(c) { const ps = this.technique?.passes[c.arg(1)]; if (!ps) return D3DERR_INVALIDCALL; this.rearmShadow(); this.pass = ps; this.apply(c, ps, false); this.publishCommit(c, ps); if (globalThis.ORTHROS_FX_BURST && (vm.fxPasses = (vm.fxPasses ?? 0) + 1) === globalThis.ORTHROS_FX_BURST) vm.startApiBurst(c.thread, 3000); }
     CommitChanges(c) { this.rearmShadow(); if (this.pass) this.apply(c, this.pass, true); }
-    EndPass() { this.pass = null; }
-    End(c) { this.rearmShadow(); if (this.saved) this.restore(c, this.saved); this.saved = null; this.pass = null; mem.write32(this.handleBlock + FX_SLOTS + 4, 0); }
+    EndPass() { this.pass = null; if (this.comObject?.ptr) mem.write32(this.comObject.ptr + COMMIT_LIST, 0); }
+    End(c) { this.rearmShadow(); if (this.saved) this.restore(c, this.saved); this.saved = null; this.pass = null; mem.write32(this.handleBlock + FX_SLOTS + 4, 0); if (this.comObject?.ptr) mem.write32(this.comObject.ptr + COMMIT_LIST, 0); }
     destroy() {
       for (const p of this.allParams()) if (p.obj?.ptr && isTextureType(p.type.type) && com.objectAt(p.obj.ptr)) com.release(com.objectAt(p.obj.ptr));
       for (const sh of this.shaders.values()) if (sh.ptr && com.objectAt(sh.ptr)) com.release(com.objectAt(sh.ptr));
@@ -908,9 +908,9 @@ export function defineEffects(X, vm, h) {
               : (c, d) => { if (d === null || r >= 16 || d.samplers?.[r]?.get(idx) !== v0) this.call(c, M.SetSamplerState, 3, r, idx, v0); };
             touches = { samp: [r, idx] }; break;
           }
-          case 'fvf': f = (c) => this.call(c, M.SetFVF, 1, word()); break;
+          case 'fvf': f = (c) => this.call(c, M.SetFVF, 1, word()); touches = { fvf: true }; break;
           case 'npatch': f = (c) => this.call(c, M.SetNPatchMode, 1, word()); break;
-          case 'lightenable': f = (c) => this.call(c, M.LightEnable, 2, s.index, word()); break;
+          case 'lightenable': f = (c) => this.call(c, M.LightEnable, 2, s.index, word()); touches = { lightOn: s.index }; break;
           case 'vs': case 'ps': {
             const vsState = cls === 'vs', setId = vsState ? M.SetVertexShader : M.SetPixelShader, fixed = this.exprs.has(key) ? null : this.stateShader(ps, k);
             touches = fixed ? { shader: fixed } : { shaderState: k }; // (picked by an expression: one of its array's, see commitEntries)
@@ -924,9 +924,9 @@ export function defineEffects(X, vm, h) {
             };
             break;
           }
-          case 'texture': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; f = (c) => this.call(c, M.SetTexture, 2, s.index, tn?.obj?.ptr ?? 0); touches = { tex: s.index }; break; }
+          case 'texture': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; f = (c) => this.call(c, M.SetTexture, 2, s.index, tn?.obj?.ptr ?? 0); touches = { tex: s.index, node: tn }; break; }
           case 'sampler': { const ref = this.refs.get(key); const sn = ref ? this.lookup(ref, null) : null; if (sn) { f = (c) => this.bindSampler(c, sn, s.index); touches = { sampler: [sn, s.index] }; } break; }
-          case 'transform': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; f = (c) => { const src = tn ? tn.words : s.value; if (!src) return; const p = this.scratch(c, 2048); for (let i = 0; i < 16; i++) mem.write32(p + 4 * i, src[i] ?? (i % 5 === 0 ? 0x3f800000 : 0)); this.call(c, M.SetTransform, 2, idx + (idx === 256 || idx === 16 ? s.index : 0), p); }; break; }
+          case 'transform': { const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null; const st = idx + (idx === 256 || idx === 16 ? s.index : 0); f = (c) => { const src = tn ? tn.words : s.value; if (!src) return; const p = this.scratch(c, 2048); for (let i = 0; i < 16; i++) mem.write32(p + 4 * i, src[i] ?? (i % 5 === 0 ? 0x3f800000 : 0)); this.call(c, M.SetTransform, 2, st, p); }; touches = { xform: st }; break; }
           case 'const': {
             const ref = this.refs.get(key); const tn = ref ? this.lookup(ref, null) : null;
             const vs = idx.startsWith('vs'), set = idx.includes('b') ? RSET.BOOL : idx.includes('i') ? RSET.INT4 : RSET.FLOAT4;
@@ -994,13 +994,19 @@ export function defineEffects(X, vm, h) {
      * expression, an effect without a device shadow).
      */
     commitEntries(ps) {
-      if (ps.commitEntries !== undefined) return ps.commitEntries;
+      if (ps.commitInfo !== undefined) return ps.commitInfo;
       const out = new Set();
+      const texMap = new Map(); // reg -> paramNode | null (deterministic texture bindings for exact REFS_SET/SHADOW_TEX)
+      let texDynamic = false;
       const rs = (i) => { if (i >= 0 && i < 256) out.add(SHADOW_RS + i); };
       const tss = (st, t) => { if (st >= 0 && st < 8 && t >= 0 && t < 40) out.add(SHADOW_TSS + 40 * st + t); };
       const samp = (r, t) => { if (r >= 0 && r < 16 && t >= 0 && t < 16) out.add(SHADOW_SAMP + 16 * r + t); };
-      const tex = (st) => { if (st >= 0 && st < 16) out.add(SHADOW_TEX + st); }; // (a texture bound: runtime.js DEFER_F_TEX)
-      const sampler = (n, reg) => { for (const o of this.samplerOpsOf(n)) if (o.tex === undefined) samp(reg, o.type); else tex(reg); };
+      const tex = (st, node, dyn) => {
+        if (st >= 0 && st < 16) out.add(SHADOW_TEX + st);
+        if (dyn || st < 0 || st >= 16 || texMap.has(st)) texDynamic = true;
+        else texMap.set(st, node ?? null);
+      };
+      const sampler = (n, reg, dyn) => { for (const o of this.samplerOpsOf(n)) if (o.tex === undefined) samp(reg, o.type); else tex(reg, o.tex, dyn); };
       let any = false;
       for (const o of this.opsOf(ps)) {
         if (!o.dyn) continue;
@@ -1010,12 +1016,15 @@ export function defineEffects(X, vm, h) {
         if (t.rs !== undefined) rs(t.rs);
         else if (t.tss) tss(t.tss[0], t.tss[1]);
         else if (t.samp) samp(t.samp[0], t.samp[1]);
-        else if (t.sampler) sampler(t.sampler[0], t.sampler[1]);
-        else if (t.tex !== undefined) tex(t.tex);
-        else if (t.shader) for (const x of t.shader.samplers ?? []) sampler(x.n, x.reg);
-        else if (t.shaderState !== undefined) { for (const sh of this.stateShaderCandidates(ps, t.shaderState)) for (const x of sh.samplers ?? []) sampler(x.n, x.reg); }
+        else if (t.fvf) out.add(SHADOW_FVF);
+        else if (t.lightOn !== undefined) { if (t.lightOn >= 0 && t.lightOn < SHADOW_LIGHTS) out.add(SHADOW_LIGHTON + t.lightOn); }
+        else if (t.xform !== undefined) { const sl = xformSlot(t.xform); if (sl >= 0) for (let i = 0; i < XFORM_WORDS; i++) out.add(SHADOW_XFORM + sl * XFORM_WORDS + i); }
+        else if (t.sampler) sampler(t.sampler[0], t.sampler[1], false);
+        else if (t.tex !== undefined) tex(t.tex, t.node, false);
+        else if (t.shader) for (const x of t.shader.samplers ?? []) sampler(x.n, x.reg, false);
+        else if (t.shaderState !== undefined) { for (const sh of this.stateShaderCandidates(ps, t.shaderState)) for (const x of sh.samplers ?? []) sampler(x.n, x.reg, true); }
       }
-      return (ps.commitEntries = any ? null : Uint32Array.from(out));
+      return (ps.commitInfo = any ? null : { entries: Uint32Array.from(out), texDynamic, texList: texDynamic ? null : [...texMap.entries()] });
     }
     /** the commit list of the pass now begun, where the effect's guest object points at +20 (runtime.js COMMIT_LIST) */
     publishCommit(c, ps) {
@@ -1025,12 +1034,39 @@ export function defineEffects(X, vm, h) {
       const shadow = dev?.shadow ?? 0;
       // (the block holds this pass's list already — the same pass begun again on the same device shadow: nothing to
       // write; only this function writes the block)
-      if (this.commitPublished === ps && this.commitShadow === shadow && !apiOpt.off) { mem.write32(self + COMMIT_LIST, list); return; }
-      this.commitPublished = ps; this.commitShadow = shadow;
-      const e = shadow ? this.commitEntries(ps) : null;
+      if (this.commitPublished === ps && this.commitShadow === shadow && this.commitFxShadow === this.fxShadow && !apiOpt.off) { mem.write32(self + COMMIT_LIST, list); return; }
+      this.commitPublished = ps; this.commitShadow = shadow; this.commitFxShadow = this.fxShadow;
+      const info = shadow ? this.commitEntries(ps) : null;
+      const e = info?.entries ?? null;
       mem.write32(list, shadow);
-      if (!e || e.length > COMMIT_LIST_WORDS - 2) mem.write32(list + 4, 0xffffffff);
-      else { mem.write32(list + 4, e.length); for (let i = 0; i < e.length; i++) mem.write32(list + 8 + 4 * i, e[i]); }
+      if (!e || e.length > (COMMIT_EXT_OFF >>> 2) - 2) {
+        mem.write32(list + 4, 0xffffffff);
+        mem.write32(list + COMMIT_EXT_OFF, 0);
+      } else {
+        mem.write32(list + 4, e.length);
+        for (let i = 0; i < e.length; i++) mem.write32(list + 8 + 4 * i, e[i]);
+        mem.write32(list + COMMIT_EXT_OFF, COMMIT_EXT_MAGIC);
+        let pairs = null;
+        if (!info.texDynamic && info.texList && info.texList.length <= 16) {
+          pairs = [];
+          for (const [reg, node] of info.texList) {
+            if (!node) { pairs.push([reg, 0]); continue; }
+            if (!this.fxShadow || node.kind !== 'param' || !node.obj || !isTextureType(node.type.type) || node.elements.length) { pairs = null; break; }
+            const h = this.handleOf(node), k = (h - this.handleBlock) >>> 2;
+            if (k >= FX_SHADOW_HANDLES) { pairs = null; break; }
+            pairs.push([reg, (this.fxShadow + 16 + 8 * k) >>> 0]);
+          }
+        }
+        if (pairs === null) {
+          mem.write32(list + COMMIT_EXT_OFF + 4, 0xffffffff);
+        } else {
+          mem.write32(list + COMMIT_EXT_OFF + 4, pairs.length);
+          for (let i = 0; i < pairs.length; i++) {
+            mem.write32(list + COMMIT_EXT_OFF + 8 + 8 * i, pairs[i][0]);
+            mem.write32(list + COMMIT_EXT_OFF + 12 + 8 * i, pairs[i][1]);
+          }
+        }
+      }
       mem.write32(self + COMMIT_LIST, list);
     }
     apply(c, ps, commit) {
