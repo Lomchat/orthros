@@ -652,26 +652,29 @@ export function scalarizeAndFold(src) {
       // Narrow masked component-wise expressions `(expr).w` / `(expr).xy` / `(expr).xyz`
       const [, lhs, wsw, inner] = m;
       if (!/\b(vec[234]|dot|normalize|cross|greaterThan|lessThan|texture|mat[234])\b/.test(inner)) {
-        const hasFuncSameType = /\b(mix|max|min)\s*\(/.test(inner);
-        let ok = true;
+        const hasFuncSameType = inner.includes('?') || /\b(mix|max|min|clamp|step|smoothstep|mod|pow|atan)\s*\(/.test(inner);
+        const tokRe = /\b([A-Za-z_]\w*(?:\[[^[\]]+\])?)\.([xyzw]{4})\b/g;
+        const qIdx = inner.indexOf('?');
+        // Never narrow a 4-lane swizzle inside a ternary condition (before '?'): comparisons require scalars.
+        let ok = !(qIdx >= 0 && tokRe.test(inner.slice(0, qIdx)));
+        tokRe.lastIndex = 0;
         // Count whether at least one operand is a genuine vector (not replicated 4-char swizzle)
         let hasVec = false;
-        const tokRe = /\b([A-Za-z_]\w*(?:\[[^[\]]+\])?)\.([xyzw]{4})\b/g;
         for (const tm of inner.matchAll(tokRe)) {
           const sw = tm[2];
           if (!(sw[0] === sw[1] && sw[0] === sw[2] && sw[0] === sw[3])) hasVec = true;
         }
         // Only narrow if every 4-lane operand is safely narrowed and no vec4 token remains
-        const narrowed = inner.replace(tokRe, (full, nm, sw) => {
+        const narrowed = ok ? inner.replace(tokRe, (full, nm, sw) => {
           const p = pickSwizzle(sw, wsw);
           if (!p) { ok = false; return full; }
           const isRep = sw[0] === sw[1] && sw[0] === sw[2] && sw[0] === sw[3];
           if (wsw.length === 1) return constScalar(nm, p) ?? `${nm}.${p}`;
           if (isRep && hasVec && !hasFuncSameType) return constScalar(nm, sw[0]) ?? `${nm}.${sw[0]}`;
           return `${nm}.${p}`;
-        });
+        }) : inner;
         // Reject if any 4-char swizzle or un-swizzled vec4 register remains when wsw.length < 4
-        if (ok && !/\.[xyzw]{4}\b/.test(narrowed) && !/\b(?:r\d+|t\d+|c\d+|v_color[01]|v_tex[0-7]|_p_v_\w+|a_s\d+_\d+|i_s\d+_\d+|u_[vp]c\[[^[\]]+\])(?![A-Za-z0-9_.\[])/.test(narrowed)) {
+        if (ok && !/\.[xyzw]{4}\b/.test(narrowed) && !/\b(?:r\d+|t\d+|c\d+|v\d+|o(?:Pos|D[01]|T\d+|C0)|v_color[01]|v_tex[0-7]|_p_v_\w+|a_s\d+_\d+|i_s\d+_\d+|a_v\d+|diffuse|specular|current|temp|tex|result|g_(?:viewport|vpAux|depthAlpha|fog|fogColor|tfactor|ambient)|u_[vp]c\[[^[\]]+\])(?![A-Za-z0-9_.\[])/.test(narrowed)) {
           s = `${lhs}.${wsw} = ${narrowed};`;
         }
       }
@@ -933,6 +936,7 @@ export function lazyTexOptimize(fsSrc) {
   }
 
   // --- Sub-pass B: Alpha-test backward-slice hoisting ---
+  const AT_TEX_RE = /^([rt]\d+)\s*=\s*texture\((u_tex\d+),\s*([^,)]+)\);$/;
   const atIdx = stmts.length >= 2 && stmts[stmts.length - 1] === 'fragColor = result;'
     && /^\{ float a = floor\(clamp\(result\.a, 0\.0, 1\.0\) \* 255\.0 \+ 0\.5\);/.test(stmts[stmts.length - 2])
     ? stmts.length - 2 : -1;
@@ -958,11 +962,8 @@ export function lazyTexOptimize(fsSrc) {
       if (!(need & wm)) continue;
       inSlice.add(i);
       live.set(lhs, need & ~wm);
-      // Texture statement in slice?
-      if (/^(?:vec4\()?texture\(/.test(rhs)) {
-        // Must have pure UV (checked below)
-        continue;
-      }
+      // Texture statement in slice? Only exact 2-arg whole-register sampler2D fetches can be hoisted.
+      if (AT_TEX_RE.test(s)) continue;
       // Must be pure scalar-w or component-wise vec4 arithmetic whose .w lane depends only on .w lanes
       if (need !== 8 || !isComponentWiseExpr(rhs)) { sliceOk = false; break; }
       const r = new Map();
@@ -976,59 +977,67 @@ export function lazyTexOptimize(fsSrc) {
     }
     if (sliceOk) {
       const sliceTex = [], skipTex = [];
-      const sliceTexRegs = new Set();
       for (let i = initEnd; i < atIdx; i++) {
-        const tm = /^([rt]\d+)\s*=\s*(vec4\(\()?texture\((u_tex\d+),\s*([^)]+)\)/.exec(stmts[i]);
-        if (!tm) continue;
-        if (!isSampler2D(tm[3])) { sliceOk = false; break; }
-        const uvInfo = resolvePureUv(tm[4], stmts, i);
+        const s = stmts[i];
+        const tm = AT_TEX_RE.exec(s);
+        if (!tm) {
+          if (/(?:^|[^A-Za-z0-9_])texture(?:Proj|Lod|Grad)?\(/.test(s)) { sliceOk = false; break; }
+          continue;
+        }
+        if (!isSampler2D(tm[2])) { sliceOk = false; break; }
+        const uvInfo = resolvePureUv(tm[3], stmts, i);
         if (!uvInfo) { sliceOk = false; break; }
-        const rec = { idx: i, reg: tm[1], tex: tm[3], uv: uvInfo.uv, gradKey: uvInfo.gradKey };
-        if (inSlice.has(i)) { sliceTex.push(rec); sliceTexRegs.add(tm[1]); }
+        const rec = { idx: i, reg: tm[1], tex: tm[2], uv: uvInfo.uv, gradKey: uvInfo.gradKey };
+        if (inSlice.has(i)) sliceTex.push(rec);
         else skipTex.push(rec);
       }
-      // Hoist alpha-slice textures into fresh `_at_tK` temps (avoids any conflict with prior writes to `rK`)
+      // Hoist alpha-slice textures into fresh `_at_tK` temps and evaluate alpha slice in exact statement order
       if (sliceOk && skipTex.length >= 1 && sliceTex.length >= 1) {
-        const texTempByReg = new Map();
+        const sliceTexByIdx = new Map();
         const hoisted = [];
         for (let k = 0; k < sliceTex.length; k++) {
           const rec = sliceTex[k], tmp = `_at_t${k}`;
-          // Only hoist if no duplicate reg in sliceTex
-          if (texTempByReg.has(rec.reg)) { sliceOk = false; break; }
-          texTempByReg.set(rec.reg, tmp);
-          const rhsExpr = stmts[rec.idx].slice(stmts[rec.idx].indexOf('=') + 1).trim();
-          hoisted.push(`vec4 ${tmp} = ${rhsExpr}`);
+          sliceTexByIdx.set(rec.idx, { rec, tmp });
+          hoisted.push(`vec4 ${tmp} = texture(${rec.tex}, ${rec.uv});`);
         }
         const alphaLines = [];
         const awVars = new Set();
-        const mapW = (expr) => {
-          return expr.replace(/\b([A-Za-z_]\w*(?:\[\d+\])?)(?:\.([xyzw]{1,4}))?\b/g, (full, nm, sw) => {
-            if (nm === 'oC0' || /^r\d+$/.test(nm)) {
-              if (texTempByReg.has(nm) && !awVars.has(nm)) return `${texTempByReg.get(nm)}.${sw ? sw[sw.length - 1] : 'w'}`;
-              if (awVars.has(nm)) return `_aw_${nm}`;
-              return `${nm}.${sw ? sw[sw.length - 1] : 'w'}`;
-            }
-            if (sw && sw.length === 4) return `${nm}.${sw[3]}`;
-            return full;
-          });
-        };
-        if (sliceOk) {
-          for (let i = initEnd; i < atIdx; i++) {
-            if (!inSlice.has(i)) continue;
-            if (sliceTex.some((x) => x.idx === i)) continue;
-            const s = stmts[i];
-            const declM = /^vec4\s+result\s*=\s*([A-Za-z_]\w*);$/.exec(s);
-            if (declM) {
-              const src = awVars.has(declM[1]) ? `_aw_${declM[1]}` : `${declM[1]}.w`;
-              alphaLines.push(`float _at_a = ${src};`);
-              continue;
-            }
-            const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(s);
-            if (!am) { sliceOk = false; break; }
-            const lhs = am[1], rhsW = mapW(am[3]);
-            if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${rhsW};`);
-            else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${rhsW};`); }
+        const VEC4_RO = /^(?:c\d+|u_pc\[\d+\]|v_color[01]|v_tex[0-7]|_p_v_\w+|diffuse|specular|current|temp|tex|g_(?:tfactor|fogColor|fog|ambient))$/;
+        const mapW = (expr) => expr.replace(/\b([A-Za-z_]\w*(?:\[\d+\])?)(?:\.([xyzw]{1,4}))?\b/g, (full, nm, sw) => {
+          if (nm === 'oC0' || /^[rt]\d+$/.test(nm)) {
+            if (sw && sw.length > 1 && sw.length < 4) { sliceOk = false; return full; }
+            if (awVars.has(nm)) return `_aw_${nm}`;
+            return `${nm}.${sw ? sw[sw.length - 1] : 'w'}`;
           }
+          if (sw) {
+            if (sw.length === 4) return `${nm}.${sw[3]}`;
+            if (sw.length > 1) { sliceOk = false; return full; }
+            return full;
+          }
+          if (VEC4_RO.test(nm)) return `${nm}.w`;
+          return full;
+        });
+        for (let i = initEnd; i < atIdx && sliceOk; i++) {
+          if (!inSlice.has(i)) continue;
+          const st = sliceTexByIdx.get(i);
+          if (st) {
+            const lhs = st.rec.reg;
+            if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${st.tmp}.w;`);
+            else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${st.tmp}.w;`); }
+            continue;
+          }
+          const s = stmts[i];
+          const declM = /^vec4\s+result\s*=\s*([A-Za-z_]\w*);$/.exec(s);
+          if (declM) {
+            const src = awVars.has(declM[1]) ? `_aw_${declM[1]}` : `${declM[1]}.w`;
+            alphaLines.push(`float _at_a = ${src};`);
+            continue;
+          }
+          const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(s);
+          if (!am) { sliceOk = false; break; }
+          const lhs = am[1], rhsW = mapW(am[3]);
+          if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${rhsW};`);
+          else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${rhsW};`); }
         }
         if (sliceOk && alphaLines.some((l) => l.startsWith('float _at_a ='))) {
           // Rewrite skipped textures to textureGrad using hoisted gradients
@@ -1037,7 +1046,7 @@ export function lazyTexOptimize(fsSrc) {
             stmts[rec.idx] = stmts[rec.idx].replace(`texture(${rec.tex}, ${rec.uv})`, `textureGrad(${rec.tex}, ${rec.uv}, ${g.dx}, ${g.dy})`);
           }
           // Replace original sliceTex fetches with cheap register copy from `_at_tK` (no double fetch, no register clash!)
-          for (const rec of sliceTex) stmts[rec.idx] = `${rec.reg} = ${texTempByReg.get(rec.reg)};`;
+          for (const { rec, tmp } of sliceTexByIdx.values()) stmts[rec.idx] = `${rec.reg} = ${tmp};`;
           const atCheck = stmts[atIdx].replace('result.a', '_at_a');
           hoisted.push(`{ ${alphaLines.join(' ')} ${atCheck.slice(1, -1).trim()} }`);
           stmts[atIdx] = '';
@@ -1297,6 +1306,7 @@ export function quadOptFragment(fsSrc) {
   }
 
   // --- Sub-pass Q2: Quad-uniform alpha-test early discard (plain texture(), zero textureGrad) ---
+  const AT_TEX_RE = /^([rt]\d+)\s*=\s*texture\((u_tex\d+),\s*([^,)]+)\);$/;
   const AT_RE = /^\{ float a = floor\(clamp\(result\.a, 0\.0, 1\.0\) \* 255\.0 \+ 0\.5\); float r = ([^;]+); if \(!\(([^)]+)\)\) discard; \}$/;
   const atIdx = stmts.length >= 2 && stmts[stmts.length - 1] === 'fragColor = result;' ? stmts.length - 2 : -1;
   const atMatch = atIdx >= 3 ? AT_RE.exec(stmts[atIdx]) : null;
@@ -1321,7 +1331,7 @@ export function quadOptFragment(fsSrc) {
       if (!(need & wm)) continue;
       inSlice.add(i);
       live.set(lhs, need & ~wm);
-      if (/^(?:vec4\()?texture\(/.test(rhs)) continue;
+      if (AT_TEX_RE.test(s)) continue;
       if (need !== 8 || !isComponentWiseExpr(rhs)) { sliceOk = false; break; }
       const r = new Map();
       scanExprReads(rhs, r, 8, true);
@@ -1335,53 +1345,63 @@ export function quadOptFragment(fsSrc) {
       const sliceTex = [];
       let skipTexCount = 0;
       for (let i = initEnd; i < atIdx; i++) {
-        const tm = /^([rt]\d+)\s*=\s*(vec4\(\()?texture\((u_tex\d+),\s*([^)]+)\)/.exec(stmts[i]);
-        if (!tm) continue;
+        const s = stmts[i];
+        const tm = AT_TEX_RE.exec(s);
         if (inSlice.has(i)) {
-          if (!isSampler2D(tm[3])) { sliceOk = false; break; }
-          const hoistUv = resolveHoistableUv(tm[4], stmts, initEnd, i);
+          if (!tm) continue;
+          if (!isSampler2D(tm[2])) { sliceOk = false; break; }
+          const hoistUv = resolveHoistableUv(tm[3], stmts, initEnd, i);
           if (!hoistUv) { sliceOk = false; break; }
-          sliceTex.push({ idx: i, reg: tm[1], tex: tm[3], origUv: tm[4].trim(), hoistUv });
-        } else {
+          sliceTex.push({ idx: i, reg: tm[1], tex: tm[2], origUv: tm[3].trim(), hoistUv });
+        } else if (/(?:^|[^A-Za-z0-9_])texture(?:Proj|Lod|Grad)?\(/.test(s)) {
           skipTexCount++;
         }
       }
       if (sliceOk && skipTexCount >= 1 && sliceTex.length >= 1) {
-        const texTempByReg = new Map();
+        const sliceTexByIdx = new Map();
         const hoisted = [];
         for (let k = 0; k < sliceTex.length; k++) {
           const rec = sliceTex[k], tmp = `_at_t${k}`;
-          if (texTempByReg.has(rec.reg)) { sliceOk = false; break; }
-          texTempByReg.set(rec.reg, tmp);
-          const rhsExpr = stmts[rec.idx].slice(stmts[rec.idx].indexOf('=') + 1).trim().replace(`texture(${rec.tex}, ${rec.origUv})`, `texture(${rec.tex}, ${rec.hoistUv})`);
-          hoisted.push(`vec4 ${tmp} = ${rhsExpr}`);
+          sliceTexByIdx.set(rec.idx, { rec, tmp });
+          hoisted.push(`vec4 ${tmp} = texture(${rec.tex}, ${rec.hoistUv});`);
         }
         const alphaLines = [];
         const awVars = new Set();
+        const VEC4_RO = /^(?:c\d+|u_pc\[\d+\]|v_color[01]|v_tex[0-7]|_p_v_\w+|diffuse|specular|current|temp|tex|g_(?:tfactor|fogColor|fog|ambient))$/;
         const mapW = (expr) => expr.replace(/\b([A-Za-z_]\w*(?:\[\d+\])?)(?:\.([xyzw]{1,4}))?\b/g, (full, nm, sw) => {
-          if (nm === 'oC0' || /^r\d+$/.test(nm)) {
-            if (texTempByReg.has(nm) && !awVars.has(nm)) return `${texTempByReg.get(nm)}.${sw ? sw[sw.length - 1] : 'w'}`;
+          if (nm === 'oC0' || /^[rt]\d+$/.test(nm)) {
+            if (sw && sw.length > 1 && sw.length < 4) { sliceOk = false; return full; }
             if (awVars.has(nm)) return `_aw_${nm}`;
             return `${nm}.${sw ? sw[sw.length - 1] : 'w'}`;
           }
-          if (sw && sw.length === 4) return `${nm}.${sw[3]}`;
+          if (sw) {
+            if (sw.length === 4) return `${nm}.${sw[3]}`;
+            if (sw.length > 1) { sliceOk = false; return full; }
+            return full;
+          }
+          if (VEC4_RO.test(nm)) return `${nm}.w`;
           return full;
         });
-        if (sliceOk) {
-          for (let i = initEnd; i < atIdx; i++) {
-            if (!inSlice.has(i) || sliceTex.some((x) => x.idx === i)) continue;
-            const s = stmts[i];
-            const declM = /^vec4\s+result\s*=\s*([A-Za-z_]\w*);$/.exec(s);
-            if (declM) { alphaLines.push(`float _at_a = ${awVars.has(declM[1]) ? `_aw_${declM[1]}` : `${declM[1]}.w`};`); continue; }
-            const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(s);
-            if (!am) { sliceOk = false; break; }
-            const lhs = am[1], rhsW = mapW(am[3]);
-            if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${rhsW};`);
-            else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${rhsW};`); }
+        for (let i = initEnd; i < atIdx && sliceOk; i++) {
+          if (!inSlice.has(i)) continue;
+          const st = sliceTexByIdx.get(i);
+          if (st) {
+            const lhs = st.rec.reg;
+            if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${st.tmp}.w;`);
+            else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${st.tmp}.w;`); }
+            continue;
           }
+          const s = stmts[i];
+          const declM = /^vec4\s+result\s*=\s*([A-Za-z_]\w*);$/.exec(s);
+          if (declM) { alphaLines.push(`float _at_a = ${awVars.has(declM[1]) ? `_aw_${declM[1]}` : `${declM[1]}.w`};`); continue; }
+          const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(s);
+          if (!am) { sliceOk = false; break; }
+          const lhs = am[1], rhsW = mapW(am[3]);
+          if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${rhsW};`);
+          else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${rhsW};`); }
         }
         if (sliceOk && alphaLines.some((l) => l.startsWith('float _at_a ='))) {
-          for (const rec of sliceTex) stmts[rec.idx] = `${rec.reg} = ${texTempByReg.get(rec.reg)};`;
+          for (const { rec, tmp } of sliceTexByIdx.values()) stmts[rec.idx] = `${rec.reg} = ${tmp};`;
           hoisted.push('float _at_alive;');
           hoisted.push(`{ ${alphaLines.join(' ')} float a = floor(clamp(_at_a, 0.0, 1.0) * 255.0 + 0.5); float r = ${atMatch[1]}; _at_alive = (${atMatch[2]}) ? 1.0 : 0.0; }`);
           hoisted.push('{ float _at_q = _at_alive + abs(dFdx(_at_alive)); _at_q += abs(dFdy(_at_q)); if (_at_q == 0.0) discard; }');

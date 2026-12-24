@@ -2272,12 +2272,15 @@ export class WebGLDevice {
     let fsSrc = ff ? ff.fs : ps ? (dev.api9 ? translatePixelShader9(ps.code, env).glsl : translatePixelShader(ps.code, env)) : ffFragmentShader({ stages, alphaTest, specular: this.rs(RS.SPECULARENABLE, 0) !== 0, fog });
     if (flat && !ff) ({ vs: vsSrc, fs: fsSrc } = flatVaryings(vsSrc, fsSrc)); // (ffProgramFromKey: done)
     if (L.code || ps) this.noteUnsupported(vsSrc, fsSrc, dev.api9 ? 9 : 8);
+    const rawVs = vsSrc, rawFs = fsSrc;
+    let zOnlyUsed = false;
     // (measurement, dbg ORTHROS_GL_FLATFS=1: every pixel shader replaced by a constant color — what the pixels' shading,
     // texture sampling and interpolation cost a software rasterizer, against depth tests, blending and vertex work)
     if (globalThis.ORTHROS_GL_FLATFS) fsSrc = '#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(0.5, 0.5, 0.5, 1.0); }';
-    else if (cwZero && !alphaTest && canUseZOnlyFs(fsSrc)) fsSrc = ZONLY_FS;
+    else if (cwZero && !alphaTest && canUseZOnlyFs(fsSrc)) { fsSrc = ZONLY_FS; zOnlyUsed = true; }
     if (this.useUbo) ({ vs: vsSrc, fs: fsSrc } = applyUboBlocks(vsSrc, fsSrc, this.useUboConst));
     if (!globalThis.ORTHROS_GL_FLATFS) ({ vs: vsSrc, fs: fsSrc } = optimizeProgramSources(vsSrc, fsSrc, this.shaderOptFlags()));
+    const fallback = !globalThis.ORTHROS_GL_FLATFS && (vsSrc !== rawVs || fsSrc !== rawFs) ? { vs: rawVs, fs: rawFs } : null;
     // the same sources as a program built for another key (another shader object with the same code, a state the
     // key records but these sources ignore): that program, without a new compile and link
     const srcKey = programSourceKey(vsSrc, fsSrc, attrNames);
@@ -2286,8 +2289,8 @@ export class WebGLDevice {
     if (p) this.stats.programsShared = (this.stats.programsShared ?? 0) + 1;
     else {
       // (a Direct3D 9 shader program's inputs, learned with it: later translators rebuild it from them, recipeSources)
-      const recipe = L.code && L.dx9 && ps && dev.api9 && bgra && !globalThis.ORTHROS_GL_FLATFS ? () => ({ vs: codeToText(L.code), ps: codeToText(ps.code), c: [...bgra].join(','), e: stageEnv(stages), fog, at: alphaTest, f: flat ? 1 : 0 }) : null;
-      p = this.takePrewarmed(srcKey, key, vsSrc, fsSrc, attrNames, recipe) ?? ((built = true), this.compile(vsSrc, fsSrc, key, attrNames, recipe));
+      const recipe = L.code && L.dx9 && ps && dev.api9 && bgra && !globalThis.ORTHROS_GL_FLATFS ? () => ({ vs: codeToText(L.code), ps: codeToText(ps.code), c: [...bgra].join(','), e: stageEnv(stages), fog, at: alphaTest, f: flat ? 1 : 0, ...(zOnlyUsed ? { z: 1 } : {}) }) : null;
+      p = this.takePrewarmed(srcKey, key, vsSrc, fsSrc, attrNames, recipe, fallback) ?? ((built = true), this.compile(vsSrc, fsSrc, key, attrNames, recipe, fallback));
       p.srcKey = srcKey; p.shaders = new Set(); // (the shader objects of its keys: dropProgramsOf)
       this.programsBySrc.set(srcKey, p);
     }
@@ -2342,16 +2345,30 @@ export class WebGLDevice {
    * Build a program at its first draw. The build is learned (programCache.learned: the key and sources, sent to the
    * server by the worker) so that later sessions compile it in the background before it is needed (prewarmStep).
    */
-  compile(vsSrc, fsSrc, key, attrNames, recipe = null) {
+  compile(vsSrc, fsSrc, key, attrNames, recipe = null, fallback = null) {
     const async = this.asyncBuildMs();
-    if (async) return this.buildAsync(this.startProgram(vsSrc, fsSrc, attrNames), key, attrNames, vsSrc, fsSrc, async, true, recipe);
+    if (async) return this.buildAsync(this.startProgram(vsSrc, fsSrc, attrNames), key, attrNames, vsSrc, fsSrc, async, true, recipe, fallback);
     const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
     let p; try { p = this.finishProgram(this.startProgram(vsSrc, fsSrc, attrNames), key, attrNames, vsSrc, fsSrc); } finally { acct.leave(ap); }
     this.stats.programs++;
     { const ms = performance.now() - t0; this.stats.programMs = (this.stats.programMs ?? 0) + ms; this.stats.programMaxMs = Math.max(this.stats.programMaxMs ?? 0, ms); // (report: GL program builds, the frame hitches of first uses)
       if (ms > 100 && (this.slowProgramLogs = (this.slowProgramLogs ?? 0) + 1) <= 10) this.log(`d3d-webgl: program built in ${ms.toFixed(0)} ms: VS ${vsSrc.length} chars, FS ${fsSrc.length} chars, key ${key.slice(0, 160)}`); }
+    if (p.failed && fallback) return this.compileFallback(fallback, key, attrNames);
     const pc = this.pc;
     if (pc && !p.failed && pc.learned.length < 4096) pc.learned.push({ key, vs: vsSrc, fs: fsSrc, attrs: attrNames, t: Math.round(performance.now() - pc.t0), r: recipe?.() }); // (not a program GL refused: no later session builds it ahead)
+    return p;
+  }
+  /** Safety net: when an optimized/UBO program fails to compile or link, rebuild the plain unoptimized sources so no draw is ever skipped. */
+  compileFallback(fallback, key, attrNames) {
+    this.stats.optFallbacks = (this.stats.optFallbacks ?? 0) + 1;
+    if (this.stats.gpu) this.stats.gpu.optFallbacks = this.stats.optFallbacks;
+    this.log(`d3d-webgl: optimized program failed, falling back to unoptimized sources (key ${String(key).slice(0, 160)})`);
+    const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
+    let p; try { p = this.finishProgram(this.startProgram(fallback.vs, fallback.fs, attrNames), key, attrNames, fallback.vs, fallback.fs); } finally { acct.leave(ap); }
+    this.stats.programs++;
+    const ms = performance.now() - t0;
+    this.stats.programMs = (this.stats.programMs ?? 0) + ms;
+    this.stats.programMaxMs = Math.max(this.stats.programMaxMs ?? 0, ms);
     return p;
   }
   /** Compile and link a program without waiting for the result (no status query: the GPU process works meanwhile). */
@@ -2383,9 +2400,9 @@ export class WebGLDevice {
   /** has the GPU process finished this started build? (COMPLETION_STATUS_KHR: a query that does not wait) */
   buildDone(prog) { return !!this.gl.getProgramParameter(prog, this.parallelExt.COMPLETION_STATUS_KHR); }
   /** A program record whose build its draws do not wait for (asyncBuildMs; `learn`: built for a draw, learned once resolved, with its recipe). */
-  buildAsync(h, key, attrNames, vsSrc, fsSrc, ms, learn, recipe = null) {
+  buildAsync(h, key, attrNames, vsSrc, fsSrc, ms, learn, recipe = null, fallback = null) {
     this.stats.programsAsync = (this.stats.programsAsync ?? 0) + 1;
-    return { prog: h.prog, u: () => null, attrNames, key, locs: Object.create(null), failed: false, building: { h, t0: performance.now(), ms, vsSrc, fsSrc, learn, recipe, polled: -1 } };
+    return { prog: h.prog, u: () => null, attrNames, key, locs: Object.create(null), failed: false, building: { h, t0: performance.now(), ms, vsSrc, fsSrc, learn, recipe, fallback, polled: -1 } };
   }
   /**
    * A draw whose program GL refused, or is still building (asyncBuildMs): false when it is not issued — refused, or
@@ -2403,7 +2420,8 @@ export class WebGLDevice {
     const ms = acct.stamp() - t0, pc = this.pc;
     if (!b.learn) this.stats.prewarmTakeMs = (this.stats.prewarmTakeMs ?? 0) + ms; // (a learned or predicted one, as takePrewarmed times it)
     else { this.stats.programs++; this.stats.programMs = (this.stats.programMs ?? 0) + ms; this.stats.programMaxMs = Math.max(this.stats.programMaxMs ?? 0, ms); }
-    if (b.learn && pc && !P.failed && pc.learned.length < 4096) pc.learned.push({ key: P.key, vs: b.vsSrc, fs: b.fsSrc, attrs: P.attrNames, t: Math.round(performance.now() - pc.t0), r: b.recipe?.() });
+    if (P.failed && b.fallback) Object.assign(P, this.compileFallback(b.fallback, P.key, P.attrNames));
+    else if (b.learn && pc && !P.failed && pc.learned.length < 4096) pc.learned.push({ key: P.key, vs: b.vsSrc, fs: b.fsSrc, attrs: P.attrNames, t: Math.round(performance.now() - pc.t0), r: b.recipe?.() });
     if (P.failed) { this.skipFailed(P); return false; }
     return true;
   }
@@ -2414,7 +2432,7 @@ export class WebGLDevice {
    * (programCache.used: the server keeps the programs sessions still use). Programs learned from sources an older
    * translator produced are never taken (no draw builds those sources any more) and age out of the server's list.
    */
-  takePrewarmed(srcKey, key, vsSrc, fsSrc, attrNames, recipe = null) {
+  takePrewarmed(srcKey, key, vsSrc, fsSrc, attrNames, recipe = null, fallback = null) {
     const pc = this.pc, e = pc?.ready.get(srcKey);
     if (!e) return null;
     pc.ready.delete(srcKey);
@@ -2422,16 +2440,15 @@ export class WebGLDevice {
     // build the GPU process has not finished, and for the commands queued before it: timed apart from full builds)
     let p;
     if (e.rec) { p = e.rec; p.key = key; if (e.ok) pc.resolvedHits = (pc.resolvedHits ?? 0) + 1; else this.stats.errors++; }
-    else if (this.asyncBuildMs() && !this.buildDone(e.prog)) { pc.pending--; p = this.buildAsync(e, key, attrNames, vsSrc, fsSrc, this.asyncBuildMs(), false); }
+    else if (this.asyncBuildMs() && !this.buildDone(e.prog)) { pc.pending--; p = this.buildAsync(e, key, attrNames, vsSrc, fsSrc, this.asyncBuildMs(), false, null, fallback); }
     else {
       pc.pending--;
       const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
       try { p = this.finishProgram(e, key, attrNames, vsSrc, fsSrc); } finally { acct.leave(ap); }
       this.stats.prewarmTakeMs = (this.stats.prewarmTakeMs ?? 0) + acct.stamp() - t0;
     }
-    // (a program GL refused — the same sources would fail again: its failed record is the program of these sources —
-    // is not reported as used: it ages out of the server's list)
-    if (p.failed) return p;
+    // (a program GL refused — fall back to unoptimized sources if available, and do not report the refused build as used)
+    if (p.failed) return fallback ? this.compileFallback(fallback, key, attrNames) : p;
     // (a predicted one, which no earlier session built: learned as a program built at a draw — the server lists it to the
     // next sessions, compiled before the device exists — not reported as used)
     if (e.predicted) { pc.predictHits = (pc.predictHits ?? 0) + 1; if (pc.learned.length < 4096) pc.learned.push({ key, vs: vsSrc, fs: fsSrc, attrs: attrNames, t: Math.round(performance.now() - pc.t0), r: recipe?.() }); return p; }
