@@ -388,7 +388,8 @@ export class StaticGeoPool {
       const it = items[i], ib = it.ib, bias = it.vertBias, vc = it.vc, start = it.start;
       ibIds.add(ib.id);
       const srcU8 = dev.buffers.get(ib.id)?.ibCopy;
-      if (!srcU8) return null;
+      const idxBytes = ib.fmt === FMT.INDEX16 ? 2 : 4;
+      if (!srcU8 || start < 0 || vc <= 0 || (start + vc) * idxBytes > srcU8.byteLength) return null;
       if (ib.fmt === FMT.INDEX16) {
         const off = start * 2;
         if (((srcU8.byteOffset + off) & 1) === 0) {

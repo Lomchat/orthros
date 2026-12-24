@@ -1919,6 +1919,7 @@ export class WebGLDevice {
   }
   /** Get or build a TEXTURE_2D_ARRAY variant of `P` for `varStages[0..varN-1]`. */
   getTexArrayProg(P, varStages, varN) {
+    if (P.isFallback) return null;
     const k = varN === 1 ? varStages[0] : (1 << 10) | (varStages[0] << 5) | varStages[1];
     const map = P.taProgs ?? (P.taProgs = new Map());
     if (map.has(k)) return map.get(k);
@@ -1931,6 +1932,7 @@ export class WebGLDevice {
   }
   /** Get or build an auto-instanced SM2 VS variant of `P` reading u_vc[r0..r0+K-1] from uniform vec4 u_inst[]. */
   getInstVcProg(P, r0, K) {
+    if (P.isFallback) return null;
     const k = (r0 << 5) | K;
     const map = P.instProgs ?? (P.instProgs = new Map());
     if (map.has(k)) return map.get(k);
@@ -1942,6 +1944,7 @@ export class WebGLDevice {
   }
   /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from uniform vec4 u_inst[]. */
   getInstFfProg(P) {
+    if (P.isFallback) return null;
     if (P.instFfProg !== undefined) return P.instFfProg;
     const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc, this.instMaxVec4s) : null;
     if (!vs) { P.instFfProg = null; return null; }
@@ -2428,6 +2431,8 @@ export class WebGLDevice {
     this.log(`d3d-webgl: optimized program failed, falling back to unoptimized sources (key ${String(key).slice(0, 160)})`);
     const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
     let p; try { p = this.finishProgram(this.startProgram(fallback.vs, fallback.fs, attrNames), key, attrNames, fallback.vs, fallback.fs); } finally { acct.leave(ap); }
+    p.isFallback = true;
+    p.ffCanInst = false;
     this.stats.programs++;
     const ms = performance.now() - t0;
     this.stats.programMs = (this.stats.programMs ?? 0) + ms;
@@ -3429,14 +3434,14 @@ export class WebGLDevice {
     }
     // Branch B: SM2 vsConst-only same-mesh auto-instancing (kind 1 [n=1] -> 4 or kind 4 -> 4)
     if (((B.kind === 1 && B.n === 1) || B.kind === 4) && globalThis.ORTHROS_GL_INST !== 0
-      && this.useUbo && dev.api9 && dev.vsObj && !P.hasIbOrBump && ((P.uboMask & 8) || P.cs?.[0] || B.progDeferred)
+      && this.useUbo && !P.isFallback && dev.api9 && dev.vsObj && !P.hasIbOrBump && ((P.uboMask & 8) || P.cs?.[0] || B.progDeferred)
       && dev.stateVersion === B.sv && dev.transformVersion === B.tv && dev.psConstVersion === B.psCv) {
       if (this.tryExtendInstVc(B, dev, start, vc, baseVertex)) return true;
       if (B.kind === 4) return false;
     }
     // Branch C: FF world[0]-only same-mesh auto-instancing (kind 1 [n=1] -> 5 or kind 5 -> 5)
     if (((B.kind === 1 && B.n === 1) || B.kind === 5) && globalThis.ORTHROS_GL_INST !== 0
-      && this.useUbo && P.ffCanInst
+      && this.useUbo && !P.isFallback && P.ffCanInst
       && dev.stateVersion === B.sv && dev.constVersion === B.cv) {
       if (this.tryExtendInstFf(B, dev, start, vc, baseVertex)) return true;
     }
@@ -3450,8 +3455,13 @@ export class WebGLDevice {
     if (!vb || !ib || stride !== B.stride || stride <= 0 || (vbOff % stride) !== 0) return false;
     if ((vb.dirty && this.buffers.has(vb.id)) || (ib.dirty && this.buffers.has(ib.id))) return false;
     if (!sp.canPoolVb(vb, stride) || !sp.canPoolIb(ib)) return false;
+    const idxBytes1 = ib.fmt === FMT.INDEX16 ? 2 : 4;
+    if (start < 0 || vc <= 0 || (start + vc) * idxBytes1 > ib.length) return false;
     if (B.kind === 1) {
       if (!sp.canPoolVb(B.vb0, stride) || !sp.canPoolIb(B.ib) || (B.vb0Off % stride) !== 0) return false;
+      for (let k = 0; k < B.n; k++) {
+        if (B.counts[k] <= 0 || B.offsets[k] < 0 || B.offsets[k] + B.counts[k] * B.idxBytes > B.ib.length) return false;
+      }
     }
     const svDiff = dev.stateVersion !== B.sv;
     if (svDiff) {
@@ -3464,7 +3474,7 @@ export class WebGLDevice {
     let vTex0 = curVarTex0, vTex1 = curVarTex1;
     let newN = 0, newS0 = -1, newS1 = -1, newKey0 = '', newKey1 = '', newT0_0 = null, newT1_0 = null, newT0_1 = null, newT1_1 = null;
     let anyTexDiff = false;
-    const allowTa = globalThis.ORTHROS_GL_TEX_ARRAY !== 0 && this.useUbo && !P.hasIbOrBump && ta.maxLayers >= 16;
+    const allowTa = globalThis.ORTHROS_GL_TEX_ARRAY !== 0 && this.useUbo && !P.isFallback && !P.hasIbOrBump && ta.maxLayers >= 16;
     for (let i = 0; i < B.texN; i++) {
       const s = B.texStages[i];
       if (((sm?.[s]?.ver) | 0) !== B.texSampVer[i]) return false;
@@ -3497,10 +3507,16 @@ export class WebGLDevice {
     }
     // If stateVersion moved without any active texture changing, treat as a real state change and flush.
     if (svDiff && !anyTexDiff) return false;
-    // Ensure static IB render-side copy exists (uploads & acks fresh IB without flushing the open batch)
-    if (B.kind === 1 && !this.buffers.get(B.ib.id)?.ibCopy) return false;
+    // Ensure static IB render-side copy exists and covers the requested index spans (uploads & acks fresh IB without flushing the open batch)
+    if (B.kind === 1) {
+      const gIb0 = this.buffers.get(B.ib.id);
+      if (!gIb0?.ibCopy) return false;
+      for (let k = 0; k < B.n; k++) {
+        if (B.offsets[k] + B.counts[k] * B.idxBytes > gIb0.ibCopy.byteLength) return false;
+      }
+    }
     const gIb = this.glBuffer(ib, 'ib');
-    if (!gIb?.ibCopy) return false;
+    if (!gIb?.ibCopy || (start + vc) * idxBytes1 > gIb.ibCopy.byteLength) return false;
     // Ensure static VBs in same slab
     let e0 = null, slab = B.kind === 3 ? B.spSlab : null, bias0 = 0;
     if (B.kind === 1) {
@@ -3706,61 +3722,69 @@ export class WebGLDevice {
     const B = this.batch;
     if (!B || !B.kind) return;
     const kind = B.kind, n = B.n, deferred = B.progDeferred;
+    const upBytes = B.upBytes, upVerts = B.upVerts;
+    const spCount = B.spCount, varN = B.varN;
+    const instN = B.instN;
     B.kind = 0; B.n = 0; B.progDeferred = false;
+    B.upBytes = 0; B.upVerts = 0;
+    B.spCount = 0; B.spVbLayers.clear(); B.varN = 0;
+    B.instN = 0;
     if (this.glCtx.batchDev === this) this.glCtx.batchDev = null;
     const gl = this.gl, gs = this.gs;
-    if (this.probe?.hot) this.probe.draw();
-    if (kind === 1) {
-      if (B.P && gs.prog !== B.P.prog) { gl.useProgram(B.P.prog); gs.prog = B.P.prog; }
-      if (deferred && B.P) this.syncSnapConsts(B.P, B, -1, 0);
-      if (n === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
-      else if (n > 1) this.multiDraw.multiDrawElementsWEBGL(B.mode, B.counts, 0, B.idxType, B.offsets, 0, n);
-    } else if (kind === 2 && B.upBytes > 0) {
-      const bytes = B.upBytes, verts = B.upVerts;
-      B.upBytes = 0; B.upVerts = 0;
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.upVbo);
-      this.streamData(gl.ARRAY_BUFFER, B.upBuf.subarray(0, bytes), bytes);
-      if (this.bindAttributes(B.upP, B.upL, B.upStride)) gl.drawArrays(gl.TRIANGLES, 0, verts);
-    } else if (kind === 3 && B.spCount > 0) {
-      const count = B.spCount, items = B.spItems, slab = B.spSlab, varN = B.varN;
-      B.spCount = 0; B.spVbLayers.clear(); B.varN = 0;
-      const P = varN > 0 ? B.varProg : B.P;
-      if (varN > 0) {
-        for (let i = 0; i < count; i++) this.staticPool.ensureLayers(this, items[i].entry, items[i].l0, items[i].l1);
-        if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
-        if (!(P.uboMask & 24)) { if (deferred) this.syncSnapConsts(P, B, -1, 0); else this.syncAltConsts(P, B.P, -1, 0); }
-        for (let k = 0; k < varN; k++) {
-          const s = B.varStages[k], arrTex = B.varSlab[k].tex;
-          if (gs.tex[s] !== arrTex) {
-            if (gs.active !== s) { gl.activeTexture(gl.TEXTURE0 + s); gs.active = s; }
-            gl.bindTexture(gl.TEXTURE_2D_ARRAY, arrTex);
-            gs.tex[s] = arrTex;
+    try {
+      if (this.probe?.hot) this.probe.draw();
+      if (kind === 1) {
+        if (B.P && gs.prog !== B.P.prog) { gl.useProgram(B.P.prog); gs.prog = B.P.prog; }
+        if (deferred && B.P) this.syncSnapConsts(B.P, B, -1, 0);
+        if (n === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
+        else if (n > 1) this.multiDraw.multiDrawElementsWEBGL(B.mode, B.counts, 0, B.idxType, B.offsets, 0, n);
+      } else if (kind === 2 && upBytes > 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.upVbo);
+        this.streamData(gl.ARRAY_BUFFER, B.upBuf.subarray(0, upBytes), upBytes);
+        if (this.bindAttributes(B.upP, B.upL, B.upStride)) gl.drawArrays(gl.TRIANGLES, 0, upVerts);
+      } else if (kind === 3 && spCount > 0) {
+        const items = B.spItems, slab = B.spSlab;
+        const P = varN > 0 ? B.varProg : B.P;
+        if (varN > 0) {
+          for (let i = 0; i < spCount; i++) this.staticPool.ensureLayers(this, items[i].entry, items[i].l0, items[i].l1);
+          if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
+          if (!(P.uboMask & 24)) { if (deferred) this.syncSnapConsts(P, B, -1, 0); else this.syncAltConsts(P, B.P, -1, 0); }
+          for (let k = 0; k < varN; k++) {
+            const s = B.varStages[k], arrTex = B.varSlab[k].tex;
+            if (gs.tex[s] !== arrTex) {
+              if (gs.active !== s) { gl.activeTexture(gl.TEXTURE0 + s); gs.active = s; }
+              gl.bindTexture(gl.TEXTURE_2D_ARRAY, arrTex);
+              gs.tex[s] = arrTex;
+            }
           }
+        } else {
+          if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
+          if (deferred && !(P.uboMask & 24)) this.syncSnapConsts(P, B, -1, 0);
         }
-      } else {
-        if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
-        if (deferred && !(P.uboMask & 24)) this.syncSnapConsts(P, B, -1, 0);
+        const poolVao = this.staticPool.getVao(this, slab, P, B.L, B.s0Attrs, varN > 0);
+        if (gs.vao !== poolVao.vao) { gl.bindVertexArray(poolVao.vao); gs.vao = poolVao.vao; }
+        this.curVao = poolVao;
+        const rec = this.staticPool.getMergedIb(this, slab, poolVao, items, spCount);
+        if (rec) {
+          if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
+          gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
+        }
+      } else if ((kind === 4 || kind === 5) && instN > 0) {
+        const floats = instN * B.instK * 4, P_inst = B.instProg;
+        if (gs.prog !== P_inst.prog) { gl.useProgram(P_inst.prog); gs.prog = P_inst.prog; }
+        const uInstLoc = P_inst.u('u_inst[0]');
+        if (uInstLoc) gl.uniform4fv(uInstLoc, B.instF32, 0, floats);
+        if (kind === 4 && !(P_inst.uboMask & 24)) {
+          if (deferred) this.syncSnapConsts(P_inst, B, B.instR0, B.instK);
+          else this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
+        }
+        if (instN === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
+        else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
       }
-      const poolVao = this.staticPool.getVao(this, slab, P, B.L, B.s0Attrs, varN > 0);
-      if (gs.vao !== poolVao.vao) { gl.bindVertexArray(poolVao.vao); gs.vao = poolVao.vao; }
-      this.curVao = poolVao;
-      const rec = this.staticPool.getMergedIb(this, slab, poolVao, items, count);
-      if (rec) {
-        if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
-        gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
-      }
-    } else if ((kind === 4 || kind === 5) && B.instN > 0) {
-      const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg;
-      B.instN = 0;
-      if (gs.prog !== P_inst.prog) { gl.useProgram(P_inst.prog); gs.prog = P_inst.prog; }
-      const uInstLoc = P_inst.u('u_inst[0]');
-      if (uInstLoc) gl.uniform4fv(uInstLoc, B.instF32, 0, floats);
-      if (kind === 4 && !(P_inst.uboMask & 24)) {
-        if (deferred) this.syncSnapConsts(P_inst, B, B.instR0, B.instK);
-        else this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
-      }
-      if (instN === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
-      else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
+    } catch (err) {
+      this.stats.errors++;
+      if (this.stats.gpu) this.stats.gpu.glErrors = (this.stats.gpu.glErrors ?? 0) + 1;
+      this.log(`d3d-webgl: batch flush error: ${err?.message ?? err}`);
     }
   }
 
@@ -3861,7 +3885,7 @@ export class WebGLDevice {
     const vb0Peek = s0Peek ? this.comImpl(s0Peek.vb) : null;
     const deferProg = inst < 0 && singleStream0 && this.canBatch()
       && (type === PT.TRIANGLELIST || type === PT.LINELIST)
-      && dev.api9 && dev.vsObj && this.useUbo && (P.uboMask & 1) !== 0 && (P.uboMask & 2) === 0
+      && dev.api9 && dev.vsObj && this.useUbo && !P.isFallback && (P.uboMask & 1) !== 0 && (P.uboMask & 2) === 0
       && !P.hasIbOrBump && !P.usedStaticPool && P.instProgs?.size > 0
       && !(ib.usage & 0x200) && !(vb0Peek && (vb0Peek.usage & 0x200))
       && !this.noStateCache && !this.uniformCheck && !this.glValidate && this.dprobe === null && !this.capturing;

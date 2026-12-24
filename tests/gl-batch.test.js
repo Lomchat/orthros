@@ -826,3 +826,70 @@ test('scenario 5, 9 & minors: lockBuffer flush, delayed replay with pools/ack, p
   assert.equal(diff, null, diff ? `delayed replay diff at ${diff.index}:\nin-thread: ${diff.a.join('\n')}\nreplayed: ${diff.b.join('\n')}` : '');
   assert.ok(A.calls.some((c) => c[0] === 'texStorage3D') && A.calls.some((c) => c[0] === 'drawElementsInstanced'), 'TexArray and Auto-Instancing both exercised under delayed replay');
 });
+
+test('fallback programs never spawn TexArray or Auto-Instancing variants (Blocker A)', () => {
+  const gl = mockGl({ parallel: true, failLink: (vs) => vs.includes('UboGlobal') });
+  const u8 = new Uint8Array(0x10000);
+  const mem = { u8, u32: new Uint32Array(u8.buffer), bytes(a, n) { return u8.subarray(a, a + n); } };
+  const { dev, vb: vb1, ib } = fakeDevice(mem);
+  const vb2 = { id: 12, mem: 0x3000, length: 4096, usage: 0, dirty: false, dirtyRange: false };
+  const mkTex = (id, a) => ({ id, width: 8, height: 8, fmt: 21, usage: 0, levelsClean: true, levels: [{ id: id + 100, width: 8, height: 8, fmt: 21, pitch: 32, mem: a, dirty: true, uploaded: false }] });
+  const t1 = mkTex(20, 0x4000), t2 = mkTex(21, 0x5000);
+  const origImpl = dev.com.implAt;
+  dev.com.implAt = (p) => (p === 102 ? vb2 : p === 301 ? t1 : p === 302 ? t2 : origImpl(p));
+  dev.fvf = 0x102;
+  dev.streams[0] = { vb: 100, offset: 0, stride: 20, freq: 1 };
+  dev.textures[0] = 301;
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  const P = gfx.programs.values().next().value;
+  assert.equal(gfx.stats.optFallbacks, 1);
+  assert.equal(P.isFallback, true);
+  assert.equal(gfx.getTexArrayProg(P, [0], 1), null);
+  assert.equal(gfx.getInstVcProg(P, 0, 4), null);
+  assert.equal(gfx.getInstFfProg(P), null);
+  // Consecutive draws varying texture or TS_WORLD must not build any variant in varProgs
+  dev.streams[0] = { vb: 102, offset: 0, stride: 20, freq: 1 };
+  dev.textures[0] = 302; dev.stateVersion++;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  dev.transforms.set(TS_WORLD, new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]));
+  dev.transformVersion++; dev.transformAllVersion++;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  gfx.flushBatch();
+  assert.equal(gfx.glCtx.varProgs?.size ?? 0, 0, 'no batching variant created for a fallback program');
+  void vb1; void ib;
+});
+
+test('out-of-bounds IB refused from StaticGeoPool and flushBatch catches exceptions cleanly (Serious B)', () => {
+  const gl = mockGl({ parallel: true });
+  const mem = { u8: new Uint8Array(0x10000), bytes(a, n) { return this.u8.subarray(a, a + n); } };
+  const { dev, vb: vb1, ib } = fakeDevice(mem);
+  // 12-byte INDEX16 buffer holds 6 indices (2 triangles); draw starting at 4 with 2 tris (6 indices) exceeds 12 bytes
+  ib.length = 12;
+  const vb2 = { id: 12, mem: 0x3000, length: 4096, usage: 0, dirty: false, dirtyRange: false };
+  const origImpl = dev.com.implAt;
+  dev.com.implAt = (p) => (p === 102 ? vb2 : origImpl(p));
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  dev.streams[0] = { vb: 102, offset: 0, stride: 12, freq: 1 };
+  // Must not throw RangeError and must not merge into StaticGeoPool
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 4, 2, 0);
+  assert.notEqual(gfx.batch.kind, 3, 'out-of-bounds IB draw refused from StaticGeoPool');
+  gfx.flushBatch();
+
+  // Exception during flushBatch must clear batch state, not abort present or lose bufferUpdated
+  dev.streams[0] = { vb: 100, offset: 0, stride: 12, freq: 1 };
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.kind, 1);
+  const origDraw = gl.drawElements;
+  gl.drawElements = () => { throw new Error('simulated GL boom'); };
+  const errBefore = gfx.stats.errors;
+  gfx.bufferUpdated(vb1, 0, 16);
+  gl.drawElements = origDraw;
+  assert.equal(gfx.batch.kind, 0, 'batch state cleared after flush error');
+  assert.equal(gfx.glCtx.batchDev, null, 'batchDev cleared after flush error');
+  assert.equal(vb1.dirty, true, 'bufferUpdated still applied after flush error');
+  assert.equal(gfx.stats.errors, errBefore + 1, 'flush error counted');
+});
