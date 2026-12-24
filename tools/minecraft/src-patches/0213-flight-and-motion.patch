@@ -2456,7 +2456,7 @@ index fe8352c..534511b 100644
  const boxAround = ([x, y, z]: number[], [sizeX, sizeY, sizeZ]: number[]): Box => {
    return [x - sizeX / 2, y - sizeY / 2, z - sizeZ / 2, x + sizeX / 2, y + sizeY / 2, z + sizeZ / 2]
 diff --git a/src/mineflayer/entityCollisions.ts b/src/mineflayer/entityCollisions.ts
-index d9be067..264db65 100644
+index d9be067..99f6887 100644
 --- a/src/mineflayer/entityCollisions.ts
 +++ b/src/mineflayer/entityCollisions.ts
 @@ -10,7 +10,7 @@
@@ -2464,7 +2464,7 @@ index d9be067..264db65 100644
  import type { Bot } from 'mineflayer'
  import { states } from 'minecraft-protocol'
 -import { LIVING_TYPES } from './entityDimensions'
-+import { isLivingEntity, metadataOf } from './entityDimensions'
++import { isLivingEntity, isSpectator, metadataOf, rootVehicleOf } from './entityDimensions'
  
  type Box = { minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number }
  type EntityLike = {
@@ -2498,7 +2498,7 @@ index d9be067..264db65 100644
  const isAlive = (bot: CollisionBot, entity: EntityLike) => {
    if (entity.isValid === false) return false
    const health = metadataOf(bot, entity, 'health')
-@@ -178,7 +169,7 @@ const pushableBoxOf = (bot: CollisionBot, entity: EntityLike, peekOf: (entity: E
+@@ -178,61 +169,21 @@ const pushableBoxOf = (bot: CollisionBot, entity: EntityLike, peekOf: (entity: E
    const name = entity.name ?? ''
    if (isBoat(name) || isMinecart(name)) return entityBox(bot, entity)
    // (LivingEntity.isPushable and its overrides)
@@ -2507,10 +2507,18 @@ index d9be067..264db65 100644
    if (HORSES.test(name) && entity.passengers?.length) return undefined
    if (name === 'creaking' && metadataOf(bot, entity, 'can_move') === false) return undefined
    if (name === 'warden' && BURROWING.has(metadataOf(bot, entity, 'pose'))) return undefined
-@@ -193,46 +184,12 @@ const rootVehicleOf = (entity: EntityLike) => {
-   return root
+-  if (entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3) return undefined
++  if (isSpectator(bot, entity)) return undefined
+   if (CLIMBABLE.test(bot.blockAt?.(entity.position, false)?.name ?? '')) return undefined
+   return collisionBoxOf(bot, entity, -Infinity, peekOf) ?? entityBox(bot, entity)
  }
  
+-const rootVehicleOf = (entity: EntityLike) => {
+-  let root = entity
+-  for (let depth = 0; root.vehicle && depth < 8; depth++) root = root.vehicle
+-  return root
+-}
+-
 -/**
 - * Where the game's client has the entities: each goes to the place it is told in three ticks (Entity.lerpTo), as the
 - * renderer draws it. Kept while the player drives a vehicle; tick() before the vehicle's.
@@ -2557,7 +2565,7 @@ index d9be067..264db65 100644
    const root = rootVehicleOf(bot.entity as unknown as EntityLike)
    const boat = isBoat(root.name ?? '')
    const query = inflate(box, 1e-7, 1e-7, 1e-7)
-@@ -242,11 +199,12 @@ export const vehicleCollisions = (bot: CollisionBot, box: Box, peekOf: (entity:
+@@ -242,11 +193,12 @@ export const vehicleCollisions = (bot: CollisionBot, box: Box, peekOf: (entity:
      const collider = boat ? pushableBoxOf(bot, entity, peekOf) : collisionBoxOf(bot, entity, -Infinity, peekOf)
      if (!collider) continue
      if (intersects(collider, query)) boxes.push(collider)
@@ -2574,16 +2582,19 @@ index d9be067..264db65 100644
    }
    return boxes
  }
-@@ -289,7 +247,7 @@ export const entityPushes = (bot: CollisionBot): { x: number, z: number } => {
+@@ -289,9 +241,9 @@ export const entityPushes = (bot: CollisionBot): { x: number, z: number } => {
        // (AbstractBoat.tick: its box widened by 0.2, 0.01 lower; AbstractBoat.push: not a player standing on it)
        if (!intersects(inflate(boatBox, 0.2, -0.01, 0.2), box) || box.minY > boatBox.minY) continue
      } else {
 -      if (!isLiving(entity) || NOT_PUSHING_PLAYERS.has(entity.name)) continue
 +      if (!isLivingEntity(entity) || NOT_PUSHING_PLAYERS.has(entity.name)) continue
        // (a spectator moves without physics)
-       if (entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3) continue
+-      if (entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3) continue
++      if (isSpectator(bot, entity)) continue
        // (LivingEntity.push: a sleeping player is not pushed)
-@@ -317,12 +275,7 @@ export const watchEntityCollisions = (bot: typeof __type_bot) => {
+       if (bot.isSleeping || !intersects(entityBox(bot, entity), box)) continue
+     }
+@@ -317,12 +269,7 @@ export const watchEntityCollisions = (bot: typeof __type_bot) => {
    const { physicsWorld } = bot as any
    if (physicsWorld) {
      physicsWorld.getEntityCollisions = (box: Box) => entityCollisions(bot, box, entity => peeks(bot, entity, now()))
@@ -2598,10 +2609,10 @@ index d9be067..264db65 100644
    // (after the player's move: other entities tick after it, their pushes go into its next move)
    bot.on('physicsTick', () => {
 diff --git a/src/mineflayer/entityDimensions.ts b/src/mineflayer/entityDimensions.ts
-index 0ccc662..184087f 100644
+index 0ccc662..39bb8ea 100644
 --- a/src/mineflayer/entityDimensions.ts
 +++ b/src/mineflayer/entityDimensions.ts
-@@ -64,6 +64,17 @@ const BABY_SIZE: Record<string, [number, number] | number> = {
+@@ -64,6 +64,27 @@ const BABY_SIZE: Record<string, [number, number] | number> = {
   * its 1.15 and 1.16, the piglins, hoglins, zoglins and striders of its 1.16 */
  export const LIVING_TYPES = new Set(['mob', 'animal', 'hostile', 'passive', 'ambient', 'water_creature', 'living', 'player', 'UNKNOWN'])
  
@@ -2616,15 +2627,25 @@ index 0ccc662..184087f 100644
 +  return index < 0 ? undefined : (entity.metadata as any)?.[index]
 +}
 +
++/** Entity.isSpectator, of a player */
++export const isSpectator = (bot: { players?: Record<string, { gamemode?: number } | undefined> }, entity: { type?: string, username?: string }) => entity.type === 'player' && bot.players?.[entity.username ?? '']?.gamemode === 3
++
++/** Entity.getRootVehicle */
++export const rootVehicleOf = <T extends { vehicle?: T | null }>(entity: T): T => {
++  let root = entity
++  for (let depth = 0; root.vehicle && depth < 8; depth++) root = root.vehicle
++  return root
++}
++
  const SNIFFER_DIGGING = 5
  const DIRECTION_DOWN = 0
  
 diff --git a/src/mineflayer/entityInterpolation.test.ts b/src/mineflayer/entityInterpolation.test.ts
 new file mode 100644
-index 0000000..c866acf
+index 0000000..342f50b
 --- /dev/null
 +++ b/src/mineflayer/entityInterpolation.test.ts
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,64 @@
 +import { expect, test, vi } from 'vitest'
 +import { Vec3 } from 'vec3'
 +import { EntityInterpolation } from './entityInterpolation'
@@ -2664,12 +2685,37 @@ index 0000000..c866acf
 +  expect(Math.min(...uneven.ways)).toBeGreaterThan(0.12)
 +  expect(Math.max(...uneven.ways)).toBeLessThan(0.45)
 +})
++
++// (another player who looked around in a moving boat or minecart was thrown back to where he had begun to, as he got off: 30 blocks)
++test.each(['26.4', '1.21.4'])('%s: who gets off a moving vehicle, his head turning, never goes back', (version) => {
++  let now = 0
++  vi.spyOn(performance, 'now').mockImplementation(() => now)
++  const interpolation = new EntityInterpolation({ version, registry: { entitiesByName: {} } } as any)
++  const rider: any = { id: 7, name: 'player', type: 'player', position: new Vec3(0, 64, 0), yaw: 0, pitch: 0, vehicle: {} }
++  const ways: number[] = []
++  for (let tick = 0; tick < 40; tick++) {
++    const { x } = rider.position
++    if (tick === 32) rider.vehicle = null
++    if (tick % 2 === 0 && tick < 36) interpolation.goTo(rider, undefined, tick * 0.1, 0)
++    // (the server's first word of his place, two ticks after)
++    if (tick === 34) interpolation.goTo(rider, { end: new Vec3(12.8, 63, 1) }, 0, 0)
++    interpolation.tickBegins()
++    interpolation.tick(rider)
++    // (its vehicle ticks after it: riders.ts)
++    if (rider.vehicle) rider.position.x += 0.4
++    ways.push(rider.position.x - x)
++    now += 50
++  }
++  vi.restoreAllMocks()
++  expect(Math.min(...ways)).toBeGreaterThan(-1e-6)
++  expect(rider.position.distanceTo(new Vec3(12.8, 63, 1))).toBeLessThan(1e-6)
++})
 diff --git a/src/mineflayer/entityInterpolation.ts b/src/mineflayer/entityInterpolation.ts
 new file mode 100644
-index 0000000..e0242fe
+index 0000000..d20a9bc
 --- /dev/null
 +++ b/src/mineflayer/entityInterpolation.ts
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,211 @@
 +import type { Bot } from 'mineflayer'
 +import type { Entity as AnyEntity } from 'prismarine-entity'
 +import { Vec3 } from 'vec3'
@@ -2700,6 +2746,12 @@ index 0000000..e0242fe
 +  steps: Array<Place & { weight: number }>
 +  /** where this left it: what has moved it since (a hook's own fall) moves where it goes too */
 +  last: Place
++  /** it rides, or rode until now: where it goes is its seat, wherever its vehicle has taken it */
++  rides?: boolean
++}
++/** (rideTick: a seat is not a way to go. Left where he began to turn his head, a rider was thrown back there as he got off) */
++const toSeat = (follow: Follow, { x, y, z }: { x: number, y: number, z: number }) => {
++  for (const place of [follow.to, ...follow.steps]) Object.assign(place, { x, y, z })
 +}
 +
 +/** Beyond this it is no move: there at once (ClientPacketListener.handleEntityPositionSync, 4096 squared) */
@@ -2762,6 +2814,8 @@ index 0000000..e0242fe
 +    }
 +    if (follow && path?.startImmediately) follow.left = 0
 +    const active = !!follow && follow.left > 0
++    const rides = !!(e as { vehicle?: unknown }).vehicle
++    if (follow && (rides || follow.rides)) toSeat(follow, e.position)
 +    const here = { x: e.position.x, y: e.position.y, z: e.position.z, yaw: e.yaw ?? 0, pitch: e.pitch ?? 0 }
 +    const from = active ? follow!.to : here
 +    const to = { x: path?.end.x ?? from.x, y: path?.end.y ?? from.y, z: path?.end.z ?? from.z, yaw: yaw ?? from.yaw, pitch: pitch ?? from.pitch }
@@ -2778,7 +2832,7 @@ index 0000000..e0242fe
 +        }
 +      } else { steps.push({ ...to, weight: every }) }
 +    }
-+    follow = { to, left: ticks, steps, last: here }
++    follow = { to, left: ticks, steps, last: here, rides }
 +    this.follows.set(e, follow)
 +    return true
 +  }
@@ -2798,7 +2852,7 @@ index 0000000..e0242fe
 +  /** where the server last had it, while it is on its way there */
 +  toldPlace (e: Entity): { x: number, y: number, z: number } {
 +    const follow = this.follows.get(e)
-+    return follow && follow.left > 0 ? follow.to : e.position
++    return follow && follow.left > 0 && !follow.rides ? follow.to : e.position
 +  }
 +
 +  /** the client's tick begins (before every entity's) */
@@ -2819,19 +2873,21 @@ index 0000000..e0242fe
 +    if (!follow || follow.left <= 0) return moved
 +    const { to, steps, last } = follow
 +    const p = e.position
-+    // (a rider's place is its seat: only its turn)
-+    const rides = !!(e as { vehicle?: unknown }).vehicle
-+    // (AbstractInterpolationHandler.adjustInterpolationTargetFromDeltas)
 +    const dx = p.x - last.x
 +    const dy = p.y - last.y
 +    const dz = p.z - last.z
-+    if (dx * dx + dy * dy + dz * dz > 1e-5 && !rides && this.fits(e, to.x + dx, to.y + dy, to.z + dz)) {
++    const rides = !!(e as { vehicle?: unknown }).vehicle
++    // (a rider's place is its seat: only its turn; another's: AbstractInterpolationHandler.adjustInterpolationTargetFromDeltas)
++    if (rides || follow.rides) {
++      toSeat(follow, p)
++    } else if (dx * dx + dy * dy + dz * dz > 1e-5 && this.fits(e, to.x + dx, to.y + dy, to.z + dz)) {
 +      for (const place of [to, ...steps]) {
 +        place.x += dx
 +        place.y += dy
 +        place.z += dz
 +      }
 +    }
++    follow.rides = rides
 +    // (and what has turned it: who rides a boat that turns)
 +    const yawed = turnBetween(last.yaw, e.yaw ?? 0)
 +    if (yawed) for (const place of [to, ...steps]) place.yaw += yawed
@@ -2864,7 +2920,7 @@ index 0000000..e0242fe
 +      toward(to, 1 / follow.left)
 +      follow.left--
 +    }
-+    if (!rides) p.set(at.x, at.y, at.z)
++    p.set(at.x, at.y, at.z)
 +    e.yaw = within(at.yaw)
 +    e.pitch = at.pitch
 +    follow.last = { x: p.x, y: p.y, z: p.z, yaw: e.yaw, pitch: e.pitch }
@@ -2937,10 +2993,10 @@ index 72b379a..4ff4272 100644
 +  bot.on('physicsTickBegin' as any, () => tickLocalEntities(bot as any, noGravity, interpolation, (bot as any).relativeTickSpeed?.()))
  }))
 diff --git a/src/mineflayer/localEntities.test.ts b/src/mineflayer/localEntities.test.ts
-index 228d394..ecba9b9 100644
+index 228d394..9061041 100644
 --- a/src/mineflayer/localEntities.test.ts
 +++ b/src/mineflayer/localEntities.test.ts
-@@ -33,3 +33,28 @@ test.each(GAME)('a falling %s on %s goes where the game has it', (name, floor, p
+@@ -33,3 +33,44 @@ test.each(GAME)('a falling %s on %s goes where the game has it', (name, floor, p
      expect(entity.position.distanceTo(new Vec3(x, y, z)), `at tick ${at}: ${entity.position}`).toBeLessThan(0.01)
    }
  })
@@ -2969,8 +3025,24 @@ index 228d394..ecba9b9 100644
 +    expect(entity.position.distanceTo(new Vec3(x, y, z)), `at tick ${at}: ${entity.position}`).toBeLessThan(0.01)
 +  }
 +})
++
++// (held at who it met until the server's next word, the player's own snowball hung half a second at his back as he ran, then jumped
++// 15 blocks, where the server does not say who threw it: 1.12.2, 1.16.5)
++test.each([['1.16.5', 'snowball', 0.7], ['26.4', 'snowball', 0.7], ['26.4', 'arrow', 1.5]])('%s: %s met on its way by who runs ahead of it: it flies on', (version, name, speed) => {
++  const runner: any = { id: 7, name: 'player', type: 'player', position: new Vec3(0.75, 64, 0), width: 0.6, height: 1.8 }
++  const entity: any = { id: 9, name, position: new Vec3(0, 65.5, 0), velocity: new Vec3(speed, 0, 0) }
++  const bot: any = { version, entities: { 7: runner, 9: entity }, world: { getBlock: () => ({ name: 'air', shapes: [] }) } }
++  const state = { ticks: 0, onGround: false, collidedBelow: false }
++  for (let tick = 0; tick < 8; tick++) {
++    runner.position.x += 0.28
++    tickLocalEntity(bot, entity, state)
++  }
++  // (all its way, but for a part of one tick: 26.4 stops it at who it meets)
++  const free = Array.from({ length: 8 }, (_, t) => speed * 0.99 ** (t + (name === 'snowball' && version === '26.4' ? 1 : 0))).reduce((a, b) => a + b)
++  expect(free - entity.position.x).toBeLessThan(speed)
++})
 diff --git a/src/mineflayer/localEntities.ts b/src/mineflayer/localEntities.ts
-index 47c2a73..f7cedb2 100644
+index 47c2a73..fac4b2c 100644
 --- a/src/mineflayer/localEntities.ts
 +++ b/src/mineflayer/localEntities.ts
 @@ -1,13 +1,18 @@
@@ -2981,7 +3053,7 @@ index 47c2a73..f7cedb2 100644
 -import { waterHeight } from './blockBreaking'
 +import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
 +import { waterAmount } from './blockBreaking'
-+import { isLivingEntity, metadataOf } from './entityDimensions'
++import { isLivingEntity, isSpectator, metadataOf, rootVehicleOf } from './entityDimensions'
 +import type { EntityInterpolation } from './entityInterpolation'
  
 -// What the game's own client moves between the server's updates (ItemEntity, ExperienceOrb, PrimedTnt and
@@ -2998,7 +3070,7 @@ index 47c2a73..f7cedb2 100644
  // Each tick that moves one says so: bot.emit('entitySimulated', entity) (appViewerWorld.ts, the renderer's 'entityMoved').
  
  declare module 'mineflayer' {
-@@ -17,25 +22,57 @@ declare module 'mineflayer' {
+@@ -17,25 +22,56 @@ declare module 'mineflayer' {
    }
  }
  
@@ -3040,10 +3112,8 @@ index 47c2a73..f7cedb2 100644
 +  /** an arrow stuck in a block, and what the server last said of it (its in_ground data) */
 +  inGround?: boolean
 +  saidInGround?: unknown
-+  /** where it hit something: it stays there until the server says what comes of it */
-+  held?: { at: Vec3, v: Vec3 }
-+  /** whose box it came out of: it does not hit them (Projectile.checkLeftOwner) */
-+  from?: Set<Entity>
++  /** the entities it has met: each stops it once */
++  met?: Set<Entity>
 +  /** before 1.21, a fireball's own thrust, which the server gives as its first speed (AbstractHurtingProjectile.recreateFromPacket) */
 +  thrust?: Vec3
 +  /** a fishing hook in water */
@@ -3055,6 +3125,7 @@ index 47c2a73..f7cedb2 100644
 +/** What counts of a block here */
 +type Cell = { name: string, shapes: number[][], water: number, lava: number, block: any }
 +type LocalBot = Pick<Bot, 'version' | 'entities'> & {
++  players?: Bot['players']
 +  world: any, physicsWorld?: World, entity?: Entity, registry?: Bot['registry'], game?: { dimension?: string }
 +  physicsEngine?: any
 +  isEntityFrozen?: (entity: Entity) => boolean
@@ -3070,7 +3141,7 @@ index 47c2a73..f7cedb2 100644
  /** Block.getFriction, 0.6 for the others */
  const FRICTION: Record<string, number> = {
    ice: 0.98, packed_ice: 0.98, frosted_ice: 0.98, brittle_ice: 0.98, blue_ice: 0.989, slime_block: 0.8, slime: 0.8,
-@@ -43,9 +80,28 @@ const FRICTION: Record<string, number> = {
+@@ -43,9 +79,28 @@ const FRICTION: Record<string, number> = {
  /** Block.getSpeedFactor */
  const SPEED: Record<string, number> = { soul_sand: 0.4, honey_block: 0.4 }
  
@@ -3102,7 +3173,7 @@ index 47c2a73..f7cedb2 100644
  
  /** Entity.move: the way `d` (blocks) the box goes before it meets a block, y first, then the longer of x and z (Entity.collide) */
  export const moveBox = (world: World, at: Vec3, size: number, d: Vec3) => {
-@@ -57,7 +113,7 @@ export const moveBox = (world: World, at: Vec3, size: number, d: Vec3) => {
+@@ -57,7 +112,7 @@ export const moveBox = (world: World, at: Vec3, size: number, d: Vec3) => {
      // (a fence or a wall is higher than its block)
      for (cell.y = Math.floor(box[1] + Math.min(0, d.y)) - 1; cell.y <= Math.floor(box[4] + Math.max(0, d.y)); cell.y++) {
        for (cell.z = Math.floor(box[2] + Math.min(0, d.z)) - 1; cell.z <= Math.floor(box[5] + Math.max(0, d.z)) + 1; cell.z++) {
@@ -3111,7 +3182,7 @@ index 47c2a73..f7cedb2 100644
        }
      }
    }
-@@ -82,12 +138,27 @@ export const moveBox = (world: World, at: Vec3, size: number, d: Vec3) => {
+@@ -82,12 +137,27 @@ export const moveBox = (world: World, at: Vec3, size: number, d: Vec3) => {
    return new Vec3(x, y, zFirst ? z0 : along(2, d.z))
  }
  
@@ -3142,7 +3213,7 @@ index 47c2a73..f7cedb2 100644
    const went = moveBox(world, e.position, size, v)
    const hitX = Math.abs(v.x - went.x) > 1e-5
    const hitZ = Math.abs(v.z - went.z) > 1e-5
-@@ -95,12 +166,13 @@ const move = (world: World, e: Entity, size: number, state: State) => {
+@@ -95,12 +165,13 @@ const move = (world: World, e: Entity, size: number, state: State) => {
    const falling = v.y < 0
    e.position.translate(went.x, went.y, went.z)
    state.collidedBelow = hitY && falling
@@ -3157,7 +3228,7 @@ index 47c2a73..f7cedb2 100644
      v.y = on === 'slime_block' || on === 'slime' ? -v.y * 0.8 : on === 'bed' || on.endsWith('_bed') ? -v.y * 0.66 * 0.8 : 0
    }
    const slow = SPEED[under(world, e, size)]
-@@ -110,81 +182,483 @@ const move = (world: World, e: Entity, size: number, state: State) => {
+@@ -110,81 +181,490 @@ const move = (world: World, e: Entity, size: number, state: State) => {
    }
  }
  
@@ -3239,31 +3310,49 @@ index 47c2a73..f7cedb2 100644
 +  return undefined
 +}
 +
-+/** Entity.canBeHitByProjectile, asked once a tick for all of them */
++/** Entity.canBeHitByProjectile (a spectator is not), asked once a tick for all of them */
 +const hittable = (bot: LocalBot) => {
 +  let found: Entity[] | undefined
 +  return () => {
-+    found ??= Object.values(bot.entities).filter(e => e.position && (isLivingEntity(e) || /(boat|raft|minecart|end_crystal)$/.test(e.name ?? '')) && metadataOf(bot as any, e, 'health') !== 0)
++    found ??= Object.values(bot.entities).filter(e => e.position && (isLivingEntity(e) || /(boat|raft|minecart|end_crystal)$/.test(e.name ?? '')) && metadataOf(bot as any, e, 'health') !== 0 && !isSpectator(bot, e))
 +    return found
 +  }
 +}
 +
-+/** ProjectileUtil.getEntityHitResult: the nearest of those a projectile can hit on its way */
-+const entityOnTheWay = ({ e, state, targets }: Flight, from: Vec3, to: Vec3): Vec3 | undefined => {
-+  let first: Vec3 | undefined
-+  let nearest = Infinity
++const OLDER = new Map<string, boolean>()
++const isBefore = ({ version }: Pick<Bot, 'version'>, other: string) => {
++  const key = `${version} ${other}`
++  let older = OLDER.get(key)
++  if (older === undefined) OLDER.set(key, (older = versionToNumber(version) < versionToNumber(other)))
++  return older
++}
++/** before 1.21.2 what is thrown and what burns moved first, then took its gravity and drag; and went through who it hit */
++const movesFirst = (bot: LocalBot) => isBefore(bot, '1.21.2')
++
++/** Projectile.getOwner, as its spawn packet says (an arrow's, before 1.14, one more: 0 for nobody) */
++const ownerOf = (bot: LocalBot, e: Entity): Entity | undefined => {
++  const id = (e as any).objectData as number | undefined
++  return id ? bot.entities[movedByTheClient(e)?.tick === arrow && isBefore(bot, '1.14') ? id - 1 : id] : undefined
++}
++
++/**
++ * ProjectileUtil.getEntityHitResult: where, on its way, it comes to the nearest of those it can hit — each one once: stopped at
++ * each tick by who goes the same way as itself, it would hang there until the server's next word
++ */
++const entityOnTheWay = ({ bot, e, state, targets }: Flight, from: Vec3, to: Vec3): Vec3 | undefined => {
++  let first: Entity | undefined
++  let nearest = 1
 +  const d = to.minus(from)
 +  // (computeMargin: none at first)
 +  const margin = Math.max(0, Math.min(0.3, (state.ticks - 2) / 20))
-+  const born = !state.from
-+  const out = (state.from ??= new Set())
 +  for (const other of targets()) {
 +    const p = other.position
 +    if (other === e || Math.abs(p.x - from.x) > 16 || Math.abs(p.z - from.z) > 16 || Math.abs(p.y - from.y) > 32) continue
 +    const half = (other.width ?? 0.6) / 2 + margin
 +    const box = [p.x - half, p.y - margin, p.z - half, p.x + half, p.y + (other.height ?? 1.8) + margin, p.z + half]
-+    let enter = 0
-+    let leave = 1
++    // (AABB.clip: by the side it comes in, none for what is in it already)
++    let enter = -Infinity
++    let leave = Infinity
 +    for (const [axis, at] of [['x', 0], ['y', 1], ['z', 2]] as const) {
 +      if (d[axis] === 0) {
 +        if (from[axis] < box[at] || from[axis] > box[at + 3]) enter = Infinity
@@ -3274,27 +3363,31 @@ index 47c2a73..f7cedb2 100644
 +      enter = Math.max(enter, Math.min(a, b))
 +      leave = Math.min(leave, Math.max(a, b))
 +    }
-+    if (enter > leave) continue
-+    // (who shot it, and whose box it comes out of)
-+    if (born && enter === 0 || (e as any).objectData === other.id) out.add(other)
-+    if (out.has(other) || enter >= nearest) continue
++    if (enter <= 0 || enter > leave || enter >= nearest || state.met?.has(other)) continue
++    // (Projectile.canHitEntity: not who shot it, nor what he rides)
++    const owner = ownerOf(bot, e)
++    if (owner && rootVehicleOf<any>(owner) === rootVehicleOf<any>(other)) continue
 +    nearest = enter
-+    first = from.plus(d.scaled(enter))
++    first = other
 +  }
-+  return first
++  // (a piercing arrow goes on through them)
++  if (!first || Number(metadataOf(bot as any, e, 'pierce_level') ?? 0) > 0) return undefined
++  ;(state.met ??= new Set()).add(first)
++  return from.plus(d.scaled(nearest))
 +}
 +
-+/** ProjectileUtil.getHitResultOnMoveVector: moved along its speed, or to what it meets, where it stays until the server has said */
-+const flyOn = (w: Flight, d = w.v) => {
-+  const { world, e, state } = w
-+  const from = e.position.clone()
-+  const wall = blockOnTheWay(world, from, d)
++/**
++ * ProjectileUtil.getHitResultOnMoveVector: moved along its speed, or to what it meets, its speed kept: a wall stops it as long as
++ * it is there, an entity (`entities`) for this tick — the server alone says what comes of a hit, and takes it away
++ */
++const flyOn = (w: Flight, d = w.v, entities = true) => {
++  const from = w.e.position.clone()
++  const wall = blockOnTheWay(w.world, from, d)
 +  const to = wall ?? from.plus(d)
-+  const hit = entityOnTheWay(w, from, to)
-+  e.position.update(hit ?? to)
-+  if (hit ?? wall) state.held = { at: e.position.clone(), v: w.v.clone() }
-+  return { wall: hit ? undefined : wall, hit }
-+}
++  const hit = entities ? entityOnTheWay(w, from, to) : undefined
++  w.e.position.update(hit ?? to)
++  return hit ? undefined : wall
+ }
 +
 +/** Projectile.updateRotation (yRot = atan2(x, z)) and ProjectileUtil.rotateTowardsMovement: a part of the turn to where it goes */
 +const turnAlong = (e: Entity, { x, y, z }: { x: number, y: number, z: number }, by = f(0.2), hurting = false) => {
@@ -3306,7 +3399,7 @@ index 47c2a73..f7cedb2 100644
 +  const away = (((yaw - (e.yaw || 0)) % turn) + turn * 1.5) % turn - Math.PI
 +  e.yaw = (((e.yaw || 0) + away * by) % turn + turn) % turn
 +  e.pitch = (e.pitch || 0) + (pitch - (e.pitch || 0)) * by
- }
++}
 +
 +// ---------- each class's tick ----------
 +
@@ -3369,7 +3462,7 @@ index 47c2a73..f7cedb2 100644
 +  } else { v.y -= w.gravity }
 +  // (ExperienceOrb.followNearbyPlayer: the nearest one within 8 blocks — here the player himself, the others' place is a little late)
 +  const player = bot.entity
-+  if (player?.position) {
++  if (player?.position && !isSpectator(bot, player)) {
 +    const way = player.position.offset(0, ((player as any).eyeHeight ?? 1.62) / 2, 0).minus(e.position)
 +    const far = way.norm()
 +    if (far < 8 && far > 0) v.add(way.scaled((1 - far / 8) ** 2 * 0.1 / far))
@@ -3399,20 +3492,12 @@ index 47c2a73..f7cedb2 100644
 +  inFluids(w)
 +}
 +
-+/** before 1.21.2 what is thrown and what burns moved first, then took its gravity and drag */
-+const MOVED_FIRST = new Map<string, boolean>()
-+const movesFirst = ({ version }: LocalBot) => {
-+  let first = MOVED_FIRST.get(version)
-+  if (first === undefined) MOVED_FIRST.set(version, (first = versionToNumber(version) < versionToNumber('1.21.2')))
-+  return first
-+}
-+
 +/** ThrowableProjectile */
 +const thrown = (w: Flight) => {
 +  const { bot, v, kind, state } = w
 +  const slows = () => v.scale(state.water ? kind.water : kind.drag)
 +  if (movesFirst(bot)) {
-+    flyOn(w)
++    flyOn(w, v, false)
 +    turnAlong(w.e, v)
 +    slows()
 +    v.y -= w.gravity
@@ -3437,7 +3522,7 @@ index 47c2a73..f7cedb2 100644
 +  }
 +  const first = movesFirst(bot)
 +  if (!first) speeds()
-+  flyOn(w)
++  flyOn(w, v, !first)
 +  turnAlong(e, v, f(0.2), true)
 +  if (first) speeds()
 +  inFluids(w)
@@ -3447,10 +3532,11 @@ index 47c2a73..f7cedb2 100644
 +const spit = (w: Flight) => {
 +  const { v, kind, state } = w
 +  inFluids(w)
-+  const went = v.clone()
-+  if (flyOn(w).wall || state.water) state.held ??= { at: w.e.position.clone(), v: v.clone() }
-+  turnAlong(w.e, went)
-+  if (state.held) return
++  // (in water, or at a wall, it is no more: it stays there until the server has said so)
++  if (state.water) return
++  const wall = flyOn(w, v, false)
++  turnAlong(w.e, v)
++  if (wall) return
 +  v.scale(kind.drag)
 +  v.y -= w.gravity
 +}
@@ -3513,7 +3599,7 @@ index 47c2a73..f7cedb2 100644
 +  if (state.inGround && v.norm() > 0 && said !== true) state.inGround = false
 +  const flags = Number(metadataOf(bot as any, e, 'flags') ?? 0)
 +  const back = Number(metadataOf(bot as any, e, 'loyalty') ?? 0)
-+  const owner = back > 0 ? bot.entities[(e as any).objectData] : undefined
++  const owner = back > 0 ? ownerOf(bot, e) : undefined
 +  if (flags & 2) {
 +    // (a trident coming back to who threw it, through everything)
 +    if (owner) {
@@ -3529,8 +3615,15 @@ index 47c2a73..f7cedb2 100644
 +    turnAlong(e, { x: -v.x, y: v.y, z: -v.z })
 +    e.position.add(v)
 +    v.scale(kind.drag)
-+    return
-+  }
+     return
+   }
+-  v.y -= kind.gravity
+-  move(world, e, kind.size, state)
+-  v.scale(AIR_DRAG)
+-  if (kind === TNT && state.onGround) {
+-    v.x *= 0.7
+-    v.y *= -0.5
+-    v.z *= 0.7
 +  if (!state.inGround) {
 +    const cell = e.position.floored()
 +    const { x, y, z } = e.position.minus(cell)
@@ -3541,28 +3634,17 @@ index 47c2a73..f7cedb2 100644
 +  }
 +  if (state.inGround) {
 +    v.set(0, 0, 0)
-     return
++    return
    }
--  v.y -= kind.gravity
--  move(world, e, kind.size, state)
--  v.scale(AIR_DRAG)
--  if (kind === TNT && state.onGround) {
--    v.x *= 0.7
--    v.y *= -0.5
--    v.z *= 0.7
 +  const went = v.clone()
 +  if (state.water) v.scale(kind.water)
 +  turnAlong(e, went)
-+  const { wall, hit } = flyOn(w, went)
-+  // (a piercing one goes on)
-+  if (hit && Number(metadataOf(bot as any, e, 'pierce_level') ?? 0) > 0) state.held = undefined
-+  if (wall) {
++  if (flyOn(w, went)) {
 +    // (onHitBlock: 0.05 back, out of the block; along each axis from 1.21.2)
 +    const step = movesFirst(bot) ? went.scaled(0.05 / went.norm()) : new Vec3(Math.sign(went.x), Math.sign(went.y), Math.sign(went.z)).scaled(f(0.05))
 +    e.position.subtract(step)
 +    v.set(0, 0, 0)
 +    state.inGround = true
-+    state.held = undefined
 +    return
 +  }
 +  if (!state.water) v.scale(kind.drag)
@@ -3649,10 +3731,6 @@ index 47c2a73..f7cedb2 100644
 +  // (nor in a chunk not there yet)
 +  if (!kind || !(bot.world.getColumnAt ? bot.world.getColumnAt(e.position) : world.getBlock(e.position.floored()))) return
 +  state.ticks++
-+  if (state.held) {
-+    if (state.held.at.equals(e.position) && state.held.v.equals(e.velocity)) return
-+    state.held = undefined
-   }
 +  kind.tick({ bot, world, e, v: e.velocity, kind, state, gravity: noGravity ? 0 : kind.gravity, targets })
  }
  
@@ -3662,7 +3740,7 @@ index 47c2a73..f7cedb2 100644
 +  const kind = movedByTheClient(e)
 +  if (!kind) return
 +  const state: State = { ticks: 0, onGround: false, collidedBelow: false }
-+  if (kind.tick === burning && versionToNumber(version) < versionToNumber('1.21')) state.thrust = e.velocity.scaled(kind.power / (e.velocity.norm() || 1))
++  if (kind.tick === burning && isBefore({ version }, '1.21')) state.thrust = e.velocity.scaled(kind.power / (e.velocity.norm() || 1))
 +  states.set(e, state)
 +}
  

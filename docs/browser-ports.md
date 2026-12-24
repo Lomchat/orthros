@@ -5269,17 +5269,20 @@ fishing hooks went by jumps too; what mineflayer flew on its own (snowballs, pea
 gravity and drag nor walls; and another player or a mob was moved over 120 ms, begun again at each packet: stopped dead when one was
 late. `src-patches/0213-flight-and-motion.patch`:
 
-- **What the client moves itself**: `src/mineflayer/localEntities.ts` `KINDS`, one table for every kind the game's client simulates
-  (`MoveSimulationType.SERVER_AND_CLIENT`), each by its class's tick read in 26.4: arrows (stuck ones still, until the block goes),
-  tridents (and their way back with Loyalty), thrown items, fireballs, skulls, wind charges, spit, rockets, eyes of ender, shulker
-  bullets, the fishing hook in the air, on water and on what it caught. They stop at the block or the entity they meet until the
-  server says what comes of it. Currents and bubble columns carry what the game's do, items too. Before 1.21.2 what is thrown or burns
-  moves before its gravity and drag; before 1.21 a fireball's thrust is the speed it spawns with. mineflayer's `FLIGHT_GRAVITY` is gone.
+- **What the client moves itself**: `src/mineflayer/localEntities.ts` `KINDS`, one table for every kind the game's client
+  simulates (`MoveSimulationType.SERVER_AND_CLIENT`), each by its class's tick read in 26.4: arrows (stuck ones still, until the
+  block goes), tridents (and their way back with Loyalty), thrown items, fireballs, skulls, wind charges, spit, rockets, eyes of
+  ender, shulker bullets, the fishing hook in the air, on water and on what it caught. A block they meet stops them as long as it
+  is there; who they meet, for that tick, once each (from 1.21.2; before, an arrow alone): the server says what comes of a hit and
+  takes them away. Their thrower, what he rides and a spectator never count. Currents and bubble columns carry what the game's do,
+  items too. Before 1.21.2 what is thrown or burns moves before its gravity and drag; before 1.21 a fireball's thrust is the speed
+  it spawns with. mineflayer's `FLIGHT_GRAVITY` is gone.
 - **What follows the server**: `src/mineflayer/entityInterpolation.ts` is the game's `InterpolationHandler`, at the client's ticks: from
   26.3 the places the server says an entity went through, played over the 3 ticks after (26.3 servers too: 26.4's way of it), before,
   straight there in 3 (a boat 10 and a minecart 5 before 1.21.5). mineflayer's `entities.js` hands it each move
   (`bot.interpolateEntity`), so **an entity's `position` is where the game's client has it**, not the server's last word
-  (`bot.toldPlace`, for the vehicle the player drives): the crosshair, boxes, riders, leads and sounds are where it is seen.
+  (`bot.toldPlace`, for the vehicle the player drives): the crosshair, boxes, riders, leads and sounds are where it is seen. Who
+  rides goes nowhere but to his seat, only his turn is on its way: where he gets off is where he goes on from.
 - **Drawn**: each tick tells the renderer the place and the turn alone (`appViewerWorld.ts` `entitySimulated`), which one `Glide` an
   entity (`three/entity/glide.ts`) takes there in 60 ms, from where it is *now*. A tween begun from where the last frame drew it lost up
   to a frame's way at each tick. The player's own camera had the same fault (`worldRendererThree.ts` `updateCamera`): walking at 60
@@ -5318,9 +5321,17 @@ link): the game's three ticks.
 For 200 of them at once, CPU a tick (this machine loaded at 60): arrows 0.04 → 2.6 ms (they did not move), falling items 9.3 → 3.3,
 items at rest 2.8 → 1.0 (one block kept for each state, where each cell looked at made a whole one), walking mobs 1.3 → 2.7.
 
-Limits. A shulker's bullet waits for its first speed (its 3 ticks), as in the game. What hits an entity stops there, where the game's
-bounces back until the server removes it. Cobwebs slow nothing here. The random part of a hook's bobbing is its mean. An arrow does
-not quiver as it hits. Not seen in a browser yet (none was free that day): shapes and turns checked by their geometry.
+Two faults found on official servers, 80 ms away, before the release. Another player who looked around as he rode a minecart and
+got off was seen thrown back to where he had begun to turn his head, 8 and 30 blocks in two times of three: now never back, three
+times of three. And what the player threw as he sprinted, where the server does not say who threw it (1.12.2, 1.16.5), was held at
+his own back half a second, then jumped 15 blocks, one time in three: now on its way from its first tick, 12 throws of 12. His own
+arrow, on 26.4: three blocks, still for ten ticks, then 30 blocks at once; now three blocks a tick, or six when the server's word
+comes with it.
+
+Limits. A shulker's bullet waits for its first speed (its 3 ticks), as in the game. An arrow that hits who cannot be hurt flies on
+until the server's word, as 26.4's own client has it, where 1.20.4's sends it back. Cobwebs slow nothing here. The
+random part of a hook's bobbing is its mean. An arrow does not quiver as it hits. Not seen in a browser yet (none was free that
+day): shapes and turns checked by their geometry.
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
