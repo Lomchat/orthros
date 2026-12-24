@@ -3,7 +3,7 @@
 // work and pictures can be compared pixel by pixel. The corpus files are made in Node (corpus-capture.mjs says how).
 //
 //   tools/with-browser-slot.sh node tools/bench/frame-corpus.mjs <file.corpus>... --cfg <name>[:soft][=NAME=value,...] ...
-//     [--passes 2] [--shots 0,15,29] [--out <dir>] [--json <file>] [--gl swiftshader|vulkan]
+//     [--passes 2] [--shots 1,15,29] [--out <dir>] [--json <file>] [--gl swiftshader|vulkan]
 //
 // The first --cfg is the reference: every other configuration's pictures are compared with its (largest channel
 // difference, share of pixels more than 2 and more than 16 of 255 away). `:soft` replays through src/gfx/soft. The first
@@ -18,11 +18,11 @@ import { encodePng } from '../../src/gfx/codecs/png.js';
 /** native resolution, full filtering, every shadow map every frame, at its size (D192 lowered them without a GPU) */
 const FULL = { ORTHROS_RENDER_SCALE: 'off', ORTHROS_SW_FULL_FILTER: 1, ORTHROS_SW_ALL_SHADOWS: 1, ORTHROS_SCALE_RT: 0 };
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const args = process.argv.slice(2), files = [], cfgs = [], o = { passes: 2, shots: '0,15,29', gl: 'swiftshader' };
+const args = process.argv.slice(2), files = [], cfgs = [], o = { passes: 2, shots: '1,15,29', gl: 'swiftshader' };
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--cfg') cfgs.push(parseCfg(args[++i])); else if (args[i].startsWith('--')) o[args[i].slice(2)] = args[++i]; else files.push(args[i]);
 }
-if (!files.length || !cfgs.length) { console.error('usage: node tools/bench/frame-corpus.mjs <file.corpus>... --cfg <name>[:soft][=NAME=value,...|=FULL]... [--passes 2] [--shots 0,15,29] [--out dir] [--json file]'); process.exit(2); }
+if (!files.length || !cfgs.length) { console.error('usage: node tools/bench/frame-corpus.mjs <file.corpus>... --cfg <name>[:soft][=NAME=value,...|=FULL]... [--passes 2] [--shots 1,15,29] [--out dir] [--json file]'); process.exit(2); }
 
 function parseCfg(s) {
   const i = s.indexOf('='), [name, kind] = (i < 0 ? s : s.slice(0, i)).split(':'), globals = {};
