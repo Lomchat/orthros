@@ -293,7 +293,10 @@ function launch(w, player, { upgrade = false, optimize = null } = {}) {
   // (no ban outlives a session: an operator's /ban or /ban-ip — a LAN guest's, its owner's — forgotten at the next start)
   for (const f of ['banned-players.json', 'banned-ips.json']) fs.writeFileSync(path.join(w.dir, f), '[]\n');
   const heap = W.heapMB;
-  const child = spawn(java, [`-Xms${Math.round(heap / 2)}M`, `-Xmx${heap}M`, '-XX:+UseCompactObjectHeaders', '-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50',
+  // (measured 2026-12-24, two explorers on new land, then four worlds at once — docs/browser-ports.md "Private worlds", "What a
+  // player feels of the server" —: ZGC, whose pauses are under 0.2 ms where G1's stopped the game for 0.2 s; two threads for new land
+  // at most, which left the game's own none of the unit's CPU; the heap whole from the start)
+  const child = spawn(java, [`-Xms${heap}M`, `-Xmx${heap}M`, '-XX:+UseCompactObjectHeaders', '-XX:+UseZGC', '-Dmax.bg.threads=2',
     '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem', '-Djava.awt.headless=true', '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow',
     '-cp', classpath.join(':'), release.mainClass, '--nogui', ...(bonusChest ? ['--bonusChest'] : []), ...(optimize ? ['--forceUpgrade', ...(optimize.eraseCache ? ['--eraseCache'] : [])] : [])], { cwd: w.dir, stdio: ['ignore', 'ignore', 'pipe'] });
   Object.assign(w, { child, port, password, management: { secret: managementSecret, port: null }, state: 'starting', error: null, rcon: null, players: 0, paused: false, quitAt: 0, idleSince: Date.now(), since: Date.now(), progress: 0, lan: null,
