@@ -1981,7 +1981,7 @@ export function createServer(opts = {}) {
     // (a game a player can star: one of the catalog's — /api/manifests' gameId)
     knownGame: (id) => { for (const [name, m] of manifests) if ((m.gameId ?? name) === id) return true; return false; },
     // (the players' libraries, library.js: the games — /api/manifests' gameId — and their versions; the administration)
-    catalog: () => libraryCatalog(), admins: opts.admins ?? [], shareOrigin: opts.shareOrigin ?? null, notice: opts.signupNotice ?? null,
+    catalog: () => libraryCatalog(), admins: opts.admins ?? [], shareOrigin: opts.shareOrigin ?? null, notice: opts.ownerNotice ?? null,
     ...(opts.accountMaxUserBytes ? { maxUserBytes: opts.accountMaxUserBytes } : {}), ...(opts.accountGoogle ? { google: opts.accountGoogle } : {}) }) : null;
   // (the players' copies kept per version, merged once into their game's profile: before any request)
   if (accountApi) {
@@ -2809,8 +2809,8 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
     admins: (arg('--admins') ?? '').split(',').map((a) => a.trim()).filter(Boolean), access: !args.includes('--open'),
     // (--share-origin <https://name>: the address the administration's invitation links name — a front's, D170)
     shareOrigin: arg('--share-origin') ?? null,
-    // (the owner told of new accounts, signup-notice.js: the settings from the environment — a key is no argument)
-    signupNotice: { url: process.env.ORTHROS_SIGNUP_NOTICE_URL, key: process.env.ORTHROS_SIGNUP_NOTICE_KEY, chat: process.env.ORTHROS_SIGNUP_NOTICE_CHAT } });
+    // (the owner told of new accounts and codes used, owner-notice.js: the settings from the environment — a key is no argument)
+    ownerNotice: { url: process.env.ORTHROS_SIGNUP_NOTICE_URL, key: process.env.ORTHROS_SIGNUP_NOTICE_KEY, chat: process.env.ORTHROS_SIGNUP_NOTICE_CHAT } });
   server.listen(port, '127.0.0.1', () => console.log(`orthros: http://127.0.0.1:${port}/`));
   // (a restart — every deployment — saves the shared worlds' last changes and the units' miss queue first: they are
   // written a few seconds after)
