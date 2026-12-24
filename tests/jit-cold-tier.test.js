@@ -63,9 +63,10 @@ test('x87 code run by the cold tier gives the translated code\'s results; its en
   assert.ok(b.jit.stats.coldEntries >= 1 && b.jit.stats.coldSteps > 100, JSON.stringify(b.jit.stats));
   assert.equal(b.jit.stats.misses, 1, 'nothing translated on this thread but the final HLT (never interpreted)');
   const sent = b.jit.flushCold();
-  assert.equal(sent, b.jit.stats.coldEntries);
+  assert.equal(b.jit.stats.coldEntries, 2, 'the loop, and the function it calls');
+  assert.equal(sent, 1, '(the function: a block of the region translated here for the HLT before it)');
   for (const r of b.replies) b.jit.bgInstall(r);
-  assert.equal(b.jit.bg.installed + b.jit.bg.covered, sent); // (a callee in its caller's region: covered)
+  assert.equal(b.jit.bg.installed, sent);
   // a second run of the same code: the installed regions, no interpretation
   const steps = b.jit.stats.coldSteps;
   b.cpu.eip = CODE; b.cpu.esp = DATA + 0x8000; b.cpu.esi = DATA; b.cpu.edi = OUT; b.cpu.ebx = CW;
@@ -156,7 +157,9 @@ for (const exe of ['hello.exe', 'seh.exe', 'threads.exe', 'sync.exe', 'bench.exe
     const a = bootPe(exe, false), codeA = a.run();
     const b = bootPe(exe, true), codeB = b.run();
     assert.equal(codeB, codeA);
-    assert.equal(b.stdout.join(''), a.stdout.join(''));
+    // (bench.exe's times, on the virtual clock, count the slices: the cold tier ends some early)
+    const out = (v) => v.stdout.join('').replace(/^ms 0x.*$/gm, 'ms');
+    assert.equal(out(b), out(a));
     assert.ok(b.jit.stats.coldEntries > 0, 'code interpreted by the cold tier');
     assert.ok(b.jit.stats.misses < a.jit.stats.misses, `fewer translations on the game thread: ${b.jit.stats.misses} vs ${a.jit.stats.misses} (${b.jit.bg.installed} from the background)`);
   });
