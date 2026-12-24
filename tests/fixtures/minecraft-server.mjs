@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A stand-in for the game's dedicated server (tests/minecraft-world-service.test.js, given to tools/minecraft/worlds.mjs as
 // its Java): its console on server.properties' rcon.port, one command at a time as the game's own thread takes them —
-// `whitelist reload` waits as long as whitelist.json does —, each written in commands.log; a `stop` that takes a while.
+// `whitelist reload` waits as long as whitelist.json does, and first while a file `busy` is there —, each written in
+// commands.log; nobody is in it; a `stop` that takes a while.
 import fs from 'node:fs';
 import net from 'node:net';
 
@@ -10,10 +11,11 @@ const properties = Object.fromEntries(fs.readFileSync('server.properties', 'utf8
 const log = (line) => fs.appendFileSync('commands.log', `${line}\n`);
 fs.mkdirSync('world', { recursive: true });
 log(`start ${JSON.parse(fs.readFileSync('whitelist.json', 'utf8'))[0]?.name}`);
-const answers = { 'save-all flush': 'Saved the game', list: 'There are 1 of a max of 8 players online: Alice', difficulty: 'The difficulty is Hard', seed: 'Seed: [1]' };
+const answers = { 'save-all flush': 'Saved the game', list: 'There are 0 of a max of 8 players online: ', difficulty: 'The difficulty is Hard', seed: 'Seed: [1]' };
 let thread = Promise.resolve();
 async function run(command) {
   log(command);
+  if (command === 'whitelist reload') while (fs.existsSync('busy')) await new Promise((r) => { setTimeout(r, 10); });
   if (command === 'whitelist reload') log(`read ${JSON.parse(await fs.promises.readFile('whitelist.json', 'utf8'))[0].name}`);
   if (command === 'stop') setTimeout(() => { log('stopped'); process.exit(0); }, 300);
   return answers[command] ?? '';

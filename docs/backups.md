@@ -70,12 +70,14 @@ Restoring:
   1. Find it: `curl -s $M/inventory | python3 -m json.tool` lists every world with its name, its player's name, when it was
      last played and its folder (`dir`). One its player deleted is not there: `tools/backup.sh mount`, then in another
      terminal `grep -l '"player": "<name>"' backups/mnt/snapshots/<date>/var/lib/private/orthros-minecraft/*/worlds/*/*/orthros-world.json`.
-  2. Close it (its player, if in it, is told why; the world is saved, and cannot be opened for half an hour):
-     `curl -s -X POST -d '{"begin":true}' $M/restore/<world id>` — not for a deleted one.
+  2. Close it (its player, if in it, is told why; the world is saved, and for half an hour nothing is done in its folder: not
+     opened, optimized, exported, renamed nor deleted — `busy`):
+     `curl -s -X POST -d '{"begin":true}' $M/restore/<world id>` — not for a deleted one. `{"error":"running"}`: its server
+     has not ended yet, the same call again.
   3. `tools/backup.sh restore <snapshot> <dir>`: the changes shown, then asked, and the present state kept in a
      `pre-restore` snapshot. A deleted world: the same command on the folder it had.
-  4. `curl -s -X POST -d '{"begin":false}' $M/restore/<world id>`: the manager takes the folder in as it is now, and its
-     player can open it. `{"error":"owner"}`: something there is not the service's to write (the account's folder made
+  4. `curl -s -X POST -d '{"begin":false}' $M/restore/<world id>`: the manager takes the folder in as it is now — for
+     the account that has the world today, should another have had it then —, and its player can open it. `{"error":"owner"}`: something there is not the service's to write (the account's folder made
      again by the restore is root's): `chown -R --reference=<dir>/../.. <dir>/..`, then the same call again.
 - **FC2M2's world** (`/srv/minecraft_servers/server_pc/world`): see who plays first (`./rcon.py list` in its folder),
   `systemctl stop minecraft-pc`, `tools/backup.sh restore <id> /srv/minecraft_servers/server_pc/world`, then

@@ -230,11 +230,13 @@ export function ownersOf(req, user) {
 }
 
 /**
- * The names players chose, per version: { <manifest>: { <name without case>: { name, owner, at } } }, kept in `file`
+ * The names players chose, per version: { <manifest>: { <name without case>: { name, owner, account, at } } }, kept in `file`
  * (none: in memory only). A player — an Orthros account, else a browser — has one name, the last they chose: theirs
  * while they keep it, nobody else may take it; choosing another frees it. The names follow the accounts: one a browser
  * chose before its player had an account becomes the account's (`settle`), one of an account merged into another the
- * other's, unless it has one, and a deleted account's is free (`follow`; `purge`: those of accounts gone before). A reserved one (minecraft.reserved: the
+ * other's, unless it has one, and a deleted account's is free (`follow`; `purge`: those of accounts gone before). A guest
+ * account's keeps its browser's key as `owner`, whose it is said by `account`: the release before r25 knows such a player by
+ * that key only, and gives them their name back should it be put back in place. A reserved one (minecraft.reserved: the
  * servers' operators, say) only the Orthros account of the same name may take (the owner's rule, 2026-12-10).
  */
 export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
@@ -246,12 +248,16 @@ export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, names })); fs.renameSync(tmp, file);
   };
   const of = (version) => (names[version] ??= {});
+  /** Whose a name is. */
+  const ownerOf = (r) => r.account ?? r.owner, isMine = (r, who) => [who.account, who.guest].includes(ownerOf(r));
+  /** A name's owner as kept: the account — beside this browser's key for a guest account (it has no username) —, else the browser. */
+  const keeper = (who) => (who.account && who.guest && !who.username ? { owner: who.guest, account: who.account } : { owner: who.account ?? who.guest });
   /** The names `who` owns in a version, as chosen, the last chosen first. */
-  const mine = (version, who) => Object.values(names[version] ?? {}).filter((r) => r.owner === who.account || r.owner === who.guest).sort((a, b) => b.at - a.at).map((r) => r.name);
+  const mine = (version, who) => Object.values(names[version] ?? {}).filter((r) => isMine(r, who)).sort((a, b) => b.at - a.at).map((r) => r.name);
   /** The record of a name, or null. */
   const get = (version, name) => names[version]?.[nameKey(name)] ?? null;
   /** `who` may log in as `name`: theirs, exactly as chosen. */
-  const owns = (version, name, who) => { const r = get(version, name); return !!r && r.name === name && [who.account, who.guest].includes(r.owner) && r.owner !== null; };
+  const owns = (version, name, who) => { const r = get(version, name); return !!r && r.name === name && isMine(r, who); };
   /**
    * `who` takes `name` in a version: { name } — theirs now, the one they had before freed (a guest's moves to their
    * account once signed in) —, or { error }: 'name' (not a name the game takes), 'taken' (another player's, or of the form
@@ -260,39 +266,47 @@ export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
    */
   const claim = (version, name, who, { reserved = [] } = {}) => {
     if (typeof name !== 'string' || !NAME.test(name)) return { error: 'name' };
-    const owner = who.account ?? who.guest;
-    if (!owner) return { error: 'guest' };
+    if (!who.account && !who.guest) return { error: 'guest' };
     if (isGuestPlayer(name)) return { error: 'taken' };
     const table = of(version), key = nameKey(name), r = table[key];
-    if (r && r.owner !== who.account && r.owner !== who.guest) return { error: 'taken' };
+    if (r && !isMine(r, who)) return { error: 'taken' };
     if (!r && reserved.some((n) => nameKey(n) === key) && nameKey(who.username ?? '') !== key) return { error: 'reserved' };
     if (!r && Object.keys(table).length >= 20000) return { error: 'many' };
-    for (const [k, other] of Object.entries(table)) if (k !== key && (other.owner === who.account || other.owner === who.guest)) delete table[k];
-    table[key] = { name, owner, at: now() };
+    for (const [k, other] of Object.entries(table)) if (k !== key && isMine(other, who)) delete table[k];
+    table[key] = { name, ...keeper(who), at: now() };
     save();
     return { name };
   };
-  const hasOne = (table, owner) => Object.values(table).some((r) => r.owner === owner);
-  /** A signed-in player's name of before they were: this browser's becomes their account's, when it has none — on every computer. */
+  const hasOne = (table, owner) => Object.values(table).some((r) => ownerOf(r) === owner);
+  /**
+   * A signed-in player's name of before they were: this browser's becomes their account's, when it has none — on every
+   * computer —; a guest account's, once it is named, is kept by the account alone.
+   */
   const settle = (version, who) => {
-    const table = names[version]; if (!table || !who.account || !who.guest || hasOne(table, who.account)) return;
-    const [last, ...older] = Object.entries(table).filter(([, r]) => r.owner === who.guest).sort(([, a], [, b]) => b.at - a.at);
+    const table = names[version]; if (!table || !who.account) return;
+    if (hasOne(table, who.account)) {
+      if (!who.username) return;
+      const kept = Object.values(table).filter((r) => r.account === who.account); if (!kept.length) return;
+      for (const r of kept) { r.owner = who.account; delete r.account; }
+      save(); return;
+    }
+    const [last, ...older] = Object.entries(table).filter(([, r]) => who.guest && ownerOf(r) === who.guest).sort(([, a], [, b]) => b.at - a.at);
     if (!last) return;
-    last[1].owner = who.account; for (const [k] of older) delete table[k];
+    Object.assign(last[1], keeper(who)); for (const [k] of older) delete table[k];
     save();
   };
   /** Account `from` merged into `into`, or deleted (null). */
   const follow = (from, into) => {
     let changed = false;
     for (const table of Object.values(names)) for (const [k, r] of Object.entries(table)) {
-      if (r.owner !== from) continue;
-      if (into && !hasOne(table, into)) r.owner = into; else delete table[k];
+      if (ownerOf(r) !== from) continue;
+      if (into && !hasOne(table, into)) { r.owner = into; delete r.account; } else delete table[k];
       changed = true;
     }
     if (changed) save();
   };
   /** The names of accounts that are no more (`exists(owner)`), free. */
-  const purge = (exists) => { for (const from of new Set(Object.values(names).flatMap((table) => Object.values(table).map((r) => r.owner)))) if (from?.startsWith('u:') && !exists(from)) follow(from, null); };
+  const purge = (exists) => { for (const from of new Set(Object.values(names).flatMap((table) => Object.values(table).map(ownerOf)))) if (from?.startsWith('u:') && !exists(from)) follow(from, null); };
   return { claim, owns, mine, get, settle, follow, purge };
 }
 
@@ -432,7 +446,7 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
       // (a guest without this browser's key yet: one given, kept a year — sent to /api/minecraft and to the gateway's
       // /api/vm/net alike)
       const extra = {};
-      if (!who.account && !who.guest) {
+      if (!who.guest && !user) {
         const token = crypto.randomBytes(32).toString('hex'), secure = req.headers.origin?.startsWith('https:') || req.headers['x-forwarded-proto'] === 'https';
         who.guest = ownersOf({ headers: { cookie: `${GUEST_COOKIE}=${token}` } }, null).guest;
         extra['Set-Cookie'] = `${GUEST_COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000${secure ? '; Secure' : ''}`;

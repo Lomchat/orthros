@@ -1,6 +1,6 @@
 // What a player of a Minecraft private world would lose (tools/minecraft/worlds.mjs, src/server/ports/minecraft-world-player.js,
 // minecraft-world-hold.js): their pets at a change of name, their life in a paused world, their world at a click too soon
-// after leaving it, a whole copy of it in a backup.
+// after leaving it, a whole copy of it in a backup; and every player's worlds, after a manager killed at the wrong moment.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -80,22 +80,26 @@ async function freePorts(n) {
   for (let base = 21000 + process.pid % 30000; ; base += 211) if ((await Promise.all(Array.from({ length: n }, (_, i) => free(base + i)))).every(Boolean)) return base;
 }
 
-test('a private world\'s manager: a pause saves, then holds the server, and lets it go in order; a world being stopped is played again; a backup holds the saves and gives them back', async (t) => {
+test('a private world\'s manager: a pause saves, then holds the server, and lets it go in order; a world being stopped is played again; a backup holds the saves and gives them back; a place taken back leaves nobody waiting; a manager killed as it takes a pause starts again', async (t) => {
   const root = scratch(t), at = (...p) => path.join(root, ...p), base = await freePorts(110);
   fs.mkdirSync(at('games/mc/base'), { recursive: true }); fs.mkdirSync(at('games/mc/versions/v'), { recursive: true }); fs.mkdirSync(at('engines/server'), { recursive: true });
   fs.writeFileSync(at('games/mc/manifest.json'), JSON.stringify({ schemaVersion: 1, id: 'mc', name: 'MC', defaultVersion: 'mc-v', defaults: { runtime: 'minecraft' }, versions: [{ id: 'mc-v', dir: 'v', version: 'V',
-    minecraft: { engine: 'client', servers: [{ id: 'srv', name: 'S', port: 25565 }], clientVersions: ['26.4'], worlds: { server: 'server', clientVersion: '26.4', control: base, ports: [base + 1, base + 2] } } }] }));
+    minecraft: { engine: 'client', servers: [{ id: 'srv', name: 'S', port: 25565 }], clientVersions: ['26.4'], worlds: { server: 'server', clientVersion: '26.4', maxRunning: 1, control: base, ports: [base + 1, base + 2] } } }] }));
   fs.writeFileSync(at('engines/server/release.json'), JSON.stringify({ version: '26.4', dataVersion: 1, javaMajor: 25, mainClass: 'Main', classpath: [] }));
-  const manager = spawn(process.execPath, ['tools/minecraft/worlds.mjs', 'mc-v', '--games-dir', at('games'), '--engines-dir', at('engines'), '--state', at('state'), '--java', path.resolve('tests/fixtures/minecraft-server.mjs')],
-    { env: { ...process.env, ORTHROS_MINECRAFT_FLOOR_MB: '-1000000', ORTHROS_MINECRAFT_NOTICE: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let said = ''; for (const s of [manager.stdout, manager.stderr]) s.on('data', (d) => { said += d; });
+  let said = '', manager = null;
+  const manage = () => {
+    manager = spawn(process.execPath, ['tools/minecraft/worlds.mjs', 'mc-v', '--games-dir', at('games'), '--engines-dir', at('engines'), '--state', at('state'), '--java', path.resolve('tests/fixtures/minecraft-server.mjs')],
+      { env: { ...process.env, ORTHROS_MINECRAFT_FLOOR_MB: '-1000000', ORTHROS_MINECRAFT_NOTICE: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const s of [manager.stdout, manager.stderr]) s.on('data', (d) => { said += d; });
+    return until('the manager', () => ask('GET', '/inventory'));
+  };
   t.after(() => { if (manager.exitCode === null) manager.kill('SIGKILL'); });
-  const ask = async (method, where, body) => { const res = await fetch(`http://127.0.0.1:${base}${where}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }); return res.json(); };
+  const ask = async (method, where, body) => { const res = await fetch(`http://127.0.0.1:${base}${where}`, { method, signal: AbortSignal.timeout(10000), ...(body ? { body: JSON.stringify(body) } : {}) }); return res.json(); };
   const until = async (what, ok) => { for (let i = 0; i < 400; i++) { if (await ok().catch(() => false)) return; await new Promise((r) => { setTimeout(r, 25); }); } throw new Error(`never: ${what}\n${said}`); };
-  await until('the manager', () => ask('GET', '/inventory'));
-  const owner = 'u:1', make = async (name) => { const { world } = await ask('POST', '/worlds', { owner, world: { name } }); return { id: world.id, dir: at('state/worlds/u-1', world.id) }; };
+  await manage();
+  const make = async (name, owner = 'u:1') => { const { world } = await ask('POST', '/worlds', { owner, world: { name } }); return { id: world.id, owner, dir: at('state/worlds', owner.replace(':', '-'), world.id) }; };
   const one = await make('one'), two = await make('two');
-  const play = (w) => ask('POST', `/worlds/${w.id}/play`, { owner, player: 'Alice' }), state = async (w) => (await ask('GET', `/worlds/${w.id}?owner=${owner}`)).world.state;
+  const { owner } = one, play = (w) => ask('POST', `/worlds/${w.id}/play`, { owner: w.owner, player: 'Alice' }), view = async (w) => (await ask('GET', `/worlds/${w.id}?owner=${w.owner}`)).world, state = async (w) => (await view(w)).state;
   const commands = (w) => fs.readFileSync(path.join(w.dir, 'commands.log'), 'utf8').trim().split('\n').filter((c) => c !== 'list'), last = (w, n) => commands(w).slice(-n);
   await play(one); await until('the first world', async () => await state(one) === 'running');
   // (its player there: the pause of a world nobody is in is no pause)
@@ -115,8 +119,25 @@ test('a private world\'s manager: a pause saves, then holds the server, and lets
   await play(two); await until('the stop asked', async () => last(one, 1)[0] === 'stop');
   await play(one); await until('the first world again', async () => await state(one) === 'running');
   assert.deepEqual(last(one, 40).filter((c) => /^(stop|start)/.test(c)), ['start Alice', 'stop', 'stopped', 'start Alice']);
+  // (its place given to another player's, who asks for it, and taken back by its own meanwhile: the other is told so)
+  const other = await make('other', 'u:2');
+  await ask('POST', `/worlds/${one.id}/save`, { owner, quit: true }); assert.equal((await play(other)).world.state, 'starting');
+  await until('its place given', async () => last(one, 1)[0] === 'stop'); await play(one);
+  await until('the first world, a third time', async () => await state(one) === 'running'); await until('the other refused', async () => (await view(other)).error === 'full' && await state(other) === 'stopped');
   // (the manager stopped while a world is paused: closed as it was saved, not run again for it)
   assert.deepEqual(await pause(true, 5), { paused: true }); const saved = commands(one);
-  manager.kill('SIGTERM'); await new Promise((r) => { manager.once('exit', r); });
+  const ended = () => new Promise((r) => { manager.once('exit', r); });
+  manager.kill('SIGTERM'); await ended();
   assert.deepEqual(commands(one), saved);
+  // (killed while it takes a pause — the world's whitelist is the pipe then —, its server with it as systemd does)
+  await manage(); await play(one); await until('the first world, the manager started again', async () => await state(one) === 'running');
+  const list = path.join(one.dir, 'whitelist.json'); fs.writeFileSync(path.join(one.dir, 'busy'), ''); pause(true, 1).catch(() => {});
+  await until('the pause under way', async () => fs.statSync(list).isFIFO()); manager.kill('SIGKILL'); await ended();
+  for (const p of fs.readdirSync('/proc')) { try { if (/^\d+$/.test(p) && fs.readlinkSync(`/proc/${p}/cwd`) === one.dir) process.kill(Number(p), 'SIGKILL'); } catch { /* not ours */ } }
+  fs.rmSync(path.join(one.dir, 'busy')); assert.ok(fs.statSync(list).isFIFO());
+  await manage(); await play(one); await until('the world the pause was cut short in', async () => await state(one) === 'running');
+  // (a world being put back from a backup: nothing starts in its folder)
+  await ask('POST', `/restore/${one.id}`, { begin: true });
+  assert.deepEqual([await play(one), await ask('POST', `/worlds/${one.id}/optimize`, { owner })], [{ error: 'busy' }, { error: 'busy' }]);
+  manager.kill('SIGTERM'); await ended();
 });

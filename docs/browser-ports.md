@@ -11603,8 +11603,10 @@ no account of the game's publisher — single player (an Orthros account's priva
     connection — ends that count, whatever is left of it; one being stopped is started again, the client waiting
     (until r25 it could be stopped as they came in, 50 to 60 s after leaving it). **Places**: when `maxRunning` worlds
     run, or memory is short, the world nobody is in for the longest — its player quit it, or it has been empty for a
-    minute — is saved and closed for the player who asks (until r25 four worlds left by their players kept a fifth out
-    for five minutes). A player who does nothing for an hour is told so by the server and leaves their place
+    minute since it was ready, however long its start was — is saved and closed for the player who asks (until r25 four worlds
+    left by their players kept a fifth out for five minutes). Should its own player ask for it again while it closes, it has its
+    place back, and the other takes another empty world's or is told that too many are being played; of an account's own
+    worlds, the one asked for last starts. A player who does nothing for an hour is told so by the server and leaves their place
     (`player-idle-timeout=60`: an hour, since a farm watched from a chair is a way to play; nobody is put out earlier for
     another player). Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
     `orthros-world.json` (name, settings, owner, last played), the server's files written at each start
@@ -11736,7 +11738,13 @@ no account of the game's publisher — single player (an Orthros account's priva
       the same way, at once (0.5 s).
     - An export or a backup of a paused world reads it at once. A world paused while one reads it is held without being
       saved (nothing is written then); if it has to be closed, it goes on to save, once.
-    - Open to LAN: never held; opening it ends the pause. What the pause menu's options change (Simulation Distance) is
+    - A server that does not come to the pipe, or does not answer once let go, for 5 minutes hangs ("When something goes
+      wrong"); a stop waits 30 s for a pause under way, then has the process end by itself (SIGTERM).
+    - While a pause is taken — 1 to 34 ms, or as long as the tick under way — `whitelist.json` is the pipe. A manager killed
+      just then leaves it so, and whoever opens that file waits for ever: it is removed when the manager starts, when the world
+      stops and before it starts. The releases before r25 do not know of it: **when going back to one**, the manager stopped,
+      `find /var/lib/private/orthros-minecraft -name whitelist.json -type p -delete` before it is started.
+    - Open to LAN: never held, from the request that opens it on, even for a pause that crosses it; opening it ends the pause. What the pause menu's options change (Simulation Distance) is
       set when it goes on.
   - **Another name** (`src/server/ports/minecraft-world-player.js`; since r25). The server in offline mode knows a player by
     a UUID made of their name: another name on the page, a guest's account named, or merged into another, is another
@@ -12190,7 +12198,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   (FC2M2: false). The names follow the accounts (since r25): a guest account's
   is that account's, and stays its own on every computer once it is named; a name a browser chose before its player had
   an account becomes the account's at its next visit; merged into another account, a name goes with it unless that one has
-  one; a deleted account's is free again (`follow`, `purge` at the server's start for those deleted before). `guests: false` keeps a version for accounts. Players who join a server
+  one; a deleted account's is free again (`follow`, `purge` at the server's start for those deleted before). A guest account's
+  is kept under its browser's key as before (`owner`), its account beside it (`account`), until it is named: the release before,
+  put back in place, finds its guests' names. `guests: false` keeps a version for accounts. Players who join a server
   directly with a regular game client (its port opened to the internet) are not covered: the owner chose to keep it open
   as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare relays
   the web, not the game's protocol) to the machine, port 25565 open in fleet.toml and in chalco's iptables `INPUT` chain

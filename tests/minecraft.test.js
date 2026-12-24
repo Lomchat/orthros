@@ -160,6 +160,9 @@ test('names: one a player, theirs while they keep it — whatever the case —, 
   // browser's of before its player had an account is the account's, wherever they sign in)
   names.follow('u:3', null); assert.deepEqual(names.claim('v', 'steve', bob), { name: 'steve' });
   names.settle('v', { account: 'u:4', guest: 'g:b' }); assert.deepEqual([names.mine('v', { account: 'u:4', guest: null }), names.mine('v', bob)], [['steve'], []]);
+  // (a guest account's stays under its browser's key for the release before r25, the only one it knows, until it is named)
+  const guest = { account: 'u:6', guest: 'g:c' }; names.claim('v', 'Kevin', guest); assert.deepEqual([names.get('v', 'kevin').owner, names.mine('v', { account: 'u:7', guest: 'g:c' })], ['g:c', []]);
+  names.settle('v', { ...guest, username: 'kevin' }); assert.equal(names.get('v', 'kevin').owner, 'u:6');
   names.follow('u:4', 'u:5'); assert.deepEqual(names.mine('v', { account: 'u:5', guest: null }), ['steve']);
   names.follow('u:5', 'u:1'); assert.equal(names.get('v', 'steve'), null); assert.deepEqual(names.mine('v', alice), ['Alex']);
   assert.deepEqual(openingOf(loginBytes('Steve').subarray(0, 10)), null); // (more to come)

@@ -67,7 +67,8 @@
 // and for whoever looks after them (docs/backups.md):
 //   GET  /inventory                            every world: whose, its player's name, its folder, its state
 //   POST /backup { hold }                      the running worlds' saves held while tools/backup.sh reads them, given back
-//   POST /restore/<id> { begin }               one world closed while its folder is put back from a backup, then taken in
+//   POST /restore/<id> { begin }               one world closed while its folder is put back from a backup (409 busy to all that
+//                                              starts, writes, reads or removes there meanwhile), then taken in
 // Its port is written in $STATE_DIRECTORY/control.json.
 // A world's console is its RCON on 127.0.0.1:<its port + 100> (a new password at each start).
 // Usage: node tools/minecraft/worlds.mjs <manifest> [--games-dir <dir>] [--engines-dir <dir>] [--state <dir>] [--java <path>]
@@ -118,6 +119,7 @@ const QUOTA_STOP = 1.5, QUOTA_STEP = 0.05, QUOTA_MOST = 3;
 const PAUSE_CLOSE = Number(process.env.ORTHROS_MINECRAFT_PAUSE_CLOSE ?? 600); // (seconds: a world paused this long is closed, saved, its place given back)
 const HUNG = Number(process.env.ORTHROS_MINECRAFT_HUNG ?? 300); // (seconds without an answer of its console: a server that hangs, stopped)
 const NOTICE = Number(process.env.ORTHROS_MINECRAFT_NOTICE ?? 10); // (seconds between the chat's word and the worlds' stop, when this manager stops)
+const TURN_WAIT = 30; // (seconds a stop waits for a pause under way)
 const EMPTY_FIRST = 60; // (seconds a world must have been empty to give its place to another, unless its player quit it)
 const BACKUP_HOLD = 900; // (seconds the saves are held for a backup at most, whatever becomes of it)
 const DISK_FLOOR = 10 * 1073741824; // (the disk left free by a world's copy)
@@ -157,6 +159,9 @@ let importing = null;
 let backup = null;
 /** The worlds being put back from a backup by hand, by id: until when they are not started (restoreWorld). */
 const restoring = new Map();
+const beingRestored = (w) => (restoring.get(w.id) ?? 0) > Date.now();
+/** The world each account asked for last (play, optimize): the only one of its own that starts. */
+const lastAsked = new Map();
 
 const ownerDir = (owner) => owner.replace(/[^a-zA-Z0-9]/g, '-');
 const readMeta = (dir) => JSON.parse(fs.readFileSync(path.join(dir, META), 'utf8'));
@@ -170,7 +175,7 @@ const writeMeta = (w) => {
  */
 const settle = (w) => {
   const dir = path.join(root, ownerDir(w.owner), w.id), from = path.dirname(w.dir);
-  if (w.dir === dir || w.child || w.pending || w.quiet || w.optimizing) return;
+  if (w.dir === dir || w.child || w.pending || w.quiet || w.optimizing || beingRestored(w)) return;
   try { fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.renameSync(w.dir, dir); w.dir = dir; } catch (e) { console.error(`${w.dir}: ${e.message}`); return; }
   try { fs.rmdirSync(from); } catch { /* other worlds in it */ }
 };
@@ -183,7 +188,7 @@ const readLevel = (w) => {
   try { return levelDatVersion(gz) ?? { dataVersion: -1, name: null }; } catch (e) { console.error(`world ${w.id}: level.dat: ${e.message}`); return { dataVersion: -1, name: null }; }
 };
 /** The world in folder `dir`, stopped, as its files have it, taken in. */
-const takeIn = (wid, dir) => { const meta = readMeta(dir), w = { id: wid, owner: meta.owner, dir, meta, state: 'stopped', child: null, size: null, quiet: 0 }; w.level = readLevel(w); worlds.set(wid, w); return w; };
+const takeIn = (wid, dir) => { if (!args.includes('--report')) dropPipe(dir); const meta = readMeta(dir), w = { id: wid, owner: meta.owner, dir, meta, state: 'stopped', child: null, size: null, quiet: 0 }; w.level = readLevel(w); worlds.set(wid, w); return w; };
 for (const o of fs.existsSync(root) ? fs.readdirSync(root) : []) {
   for (const wid of fs.readdirSync(path.join(root, o))) {
     const dir = path.join(root, o, wid);
@@ -213,7 +218,7 @@ const guests = new Set([...worlds.values()].filter((w) => w.meta.guest).map((w) 
 function noteGuest(owner, guest) {
   if (typeof owner !== 'string' || typeof guest !== 'boolean' || guests.has(owner) === guest) return;
   if (guest) guests.add(owner); else guests.delete(owner);
-  for (const w of worlds.values()) if (w.owner === owner && !!w.meta.guest !== guest) { w.meta.guest = guest || undefined; writeMeta(w); }
+  for (const w of worlds.values()) if (w.owner === owner && !!w.meta.guest !== guest && !beingRestored(w)) { w.meta.guest = guest || undefined; writeMeta(w); }
 }
 /** An account's most worlds and its disk, in bytes. */
 const limitsOf = (owner) => { const l = guests.has(owner) ? W.guest : W; return { maxWorlds: l.maxWorlds, quota: l.quotaMB * 1048576 }; };
@@ -332,6 +337,8 @@ function launch(w, player, { upgrade = false, optimize = null } = {}) {
   if (fresh && settings.type === 'single_biome_surface' && settings.biome) writeBiomePack(path.join(w.dir, 'world'), settings.biome);
   fs.writeFileSync(path.join(w.dir, 'eula.txt'), 'eula=true\n');
   fs.writeFileSync(path.join(w.dir, 'server.properties'), serverProperties({ ...w.meta.settings, difficulty: w.meta.difficulty ?? w.meta.settings.difficulty, name: w.meta.name }, { port, rconPort: port + 100, rconPassword: password, viewDistance: W.viewDistance, simulation: w.simulation, managementSecret }), { mode: 0o600 });
+  // (first of all: what a pause cut short may have left under the whitelist's name)
+  dropPipe(w.dir);
   fs.writeFileSync(path.join(w.dir, 'whitelist.json'), JSON.stringify(player && !optimize ? [{ uuid, name: player }] : [], null, 2));
   fs.writeFileSync(path.join(w.dir, 'ops.json'), JSON.stringify(player && w.meta.settings.cheats ? [{ uuid, name: player, level: 4, bypassesPlayerLimit: false }] : [], null, 2));
   // (no ban outlives a session: an operator's /ban or /ban-ip — a LAN guest's, its owner's — forgotten at the next start)
@@ -399,8 +406,11 @@ async function halt(w, why, { save = true, farewell = null } = {}) {
   const { child } = w; if (!child || w.stopping) return;
   w.stopping = true; w.state = 'stopping';
   console.log(`world ${w.id} "${w.meta.name}": ${why}, stopping`);
-  // (a pause under way ends first: it sees the stop and goes no further)
-  if (save) await w.turning;
+  // (a pause under way ends first: it sees the stop and goes no further — unless its server hangs: the signal then)
+  if (save && w.turning) {
+    let late; const ended = await Promise.race([w.turning.then(() => true), new Promise((r) => { late = setTimeout(r, TURN_WAIT * 1000, false); })]); clearTimeout(late);
+    if (!ended) { await stopChild(child, { graceMs: 60000 }); return; }
+  }
   const { rcon, held } = w;
   if (held) {
     if (save && !held.saved) { held.release('stop').catch(() => {}); await exited(child, 60000); }
@@ -421,8 +431,8 @@ async function halt(w, why, { save = true, farewell = null } = {}) {
   }
   await stopChild(child, { signal: save ? 'SIGTERM' : 'SIGKILL', graceMs: save ? 60000 : 1000 });
 }
-/** Once `child` has exited, `ms` at most. */
-const exited = (child, ms) => (child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => { const t = setTimeout(resolve, ms); child.once('exit', () => { clearTimeout(t); resolve(); }); }));
+/** Once `child` has exited, `ms` at most when given. */
+const exited = (child, ms) => (child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => { const t = ms && setTimeout(resolve, ms); child.once('exit', () => { clearTimeout(t); resolve(); }); }));
 function keepDifficulty(w, answer) { const d = /difficulty is (\w+)/i.exec(answer)?.[1]?.toLowerCase(); if (d && ['peaceful', 'easy', 'normal', 'hard'].includes(d)) w.meta.difficulty = d; }
 /** A line of the chat for a world's player, in their language (worldText's key and values). */
 const tell = (w, ...text) => (w.rcon && !w.held ? w.rcon.command(`tellraw @a[name=${w.meta.player}] ${JSON.stringify({ text: worldText(w.language, ...text), color: 'yellow' })}`).catch(() => {}) : undefined);
@@ -433,11 +443,16 @@ const tell = (w, ...text) => (w.rcon && !w.held ? w.rcon.command(`tellraw @a[nam
  * request that crosses another leaves the world as the last one asked.
  */
 function pause(w, wanted) {
-  w.wantHeld = wanted;
+  // (never one open to LAN, nor being opened)
+  w.wantHeld = wanted && !w.lan;
+  const { child } = w;
   w.turning ??= (async () => {
     try {
       while (w.child && w.rcon && !w.stopping && w.wantHeld !== !!w.held) if (w.wantHeld) await hold(w); else await letGo(w);
-    } catch (e) { w.wantHeld = !!w.held; console.error(`world ${w.id}: pause: ${e.message}`); }
+    } catch (e) {
+      w.wantHeld = !!w.held; console.error(`world ${w.id}: pause: ${e.message}`);
+      if (w.child && w.child === child && Date.now() - w.heard >= HUNG * 1000) hung(w, e.message);
+    }
   })().finally(() => { w.turning = null; });
   return w.turning;
 }
@@ -447,8 +462,9 @@ async function hold(w) {
   keepDifficulty(w, await rcon.command('difficulty'));
   // (its files being read, by an export or a backup: nothing written now; it saves when it closes)
   const saved = !w.quiet && /Saved the game/i.test(await rcon.command('save-all flush'));
+  w.heard = Date.now();
   if (!wanted()) return;
-  const held = await holdServer({ dir: w.dir, console: rcon, aside: w.aside, wanted });
+  const held = await holdServer({ dir: w.dir, console: rcon, aside: w.aside, wanted, limit: HUNG * 1000 });
   if (held && w.child === child) w.held = { at: Date.now(), saved, gone: 0, ...held }; else held?.drop();
 }
 async function letGo(w) {
@@ -568,7 +584,8 @@ async function probe(w) {
     }
     if (gone()) return;
     w.management.port = managementPort(logOf(w) ?? '');
-    w.state = 'running'; w.progress = undefined; w.stage = null; w.heard = Date.now();
+    // (empty from now on, not from its launch: its player, who waits for it, is on their way in)
+    w.state = 'running'; w.progress = undefined; w.stage = null; w.heard = w.idleSince = Date.now();
     // (its data in this server's release now: the server saved its level.dat once it had loaded it)
     w.level = readLevel(w);
     console.log(`world ${w.id} "${w.meta.name}" running on ${w.port} (${((Date.now() - w.since) / 1000).toFixed(1)} s)`);
@@ -699,29 +716,34 @@ function versionCheck(w, { copy = false } = {}) {
   return { level, upgrade, upgradeCopy };
 }
 
+/** The account's other worlds that run. */
+const othersOf = (w) => running().filter((o) => o.owner === w.owner && o !== w);
 /**
- * A world's turn to run (play's and optimize's): the account's other worlds, those empty that leave it their place — and
- * this one, if it runs — stopped, saved; room asked again; a copy kept first when `copy` (an upgrade's, or the player's own choice: `reason`); then
- * `start`. Its failures end in the world's state and error.
+ * A world's turn to run (play's and optimize's), `steps` one after the other — a copy kept first, its player's files moved,
+ * then its server's start. Before each: the account's other worlds, those empty that leave it their place — and this one,
+ * if it runs — stopped, saved; and room, since others start meanwhile: a world being stopped for this one may be asked for
+ * again by its player; the first of the two to start has the place, the other takes another's or is refused (`full`), never
+ * left waiting for that player to leave. Its failures end in the world's state and error.
  */
-function startTurn(w, { others, copy, reason, why, start, failed }) {
+function startTurn(w, { steps, why, failed }) {
+  const { owner } = w, end = (error) => { if (error) { w.error = error; console.log(`world ${w.id}: not started (${error})`); } failed(); };
   (async () => {
-    await Promise.all([...others, ...(w.child ? [w] : [])].map((o) => halt(o, o === w ? why : o.owner === w.owner ? 'its owner plays another world' : 'empty, its place given to a player who asks for one')));
-    for (const o of [...others, w]) if (o.child) await new Promise((r) => o.child.once('exit', r));
-    if (shuttingDown) return;
-    // (deleted meanwhile: its folder is gone, not made again by its copy or its start)
-    if (worlds.get(w.id) !== w) { failed(); return; }
-    // (asked again, the others stopped: worlds of other accounts may have started meanwhile — maxRunning holds)
-    const late = room(0);
-    if (late) { w.error = late; console.log(`world ${w.id}: not started (${late})`); failed(); return; }
-    if (copy) {
-      w.stage = 'backup';
-      await makeBackup(w, reason);
-      if (shuttingDown || worlds.get(w.id) !== w) { failed(); return; }
-      const afterCopy = room(0);
-      if (afterCopy) { w.error = afterCopy; failed(); return; }
+    for (const step of steps) {
+      for (;;) {
+        // (deleted meanwhile: its folder is gone, not made again by its copy or its start; another of its player's asked for since)
+        if (shuttingDown || worlds.get(w.id) !== w) { end(); return; }
+        if (lastAsked.get(owner) !== w) { end('busy'); return; }
+        const going = [...roomFor(w, othersOf(w)).stop, ...(w.child ? [w] : [])], children = going.map((o) => o.child);
+        if (!going.length) break;
+        await Promise.all(going.map((o) => halt(o, o === w ? why : o.owner === w.owner ? 'its owner plays another world' : 'empty, its place given to a player who asks for one')));
+        // (the servers there were: one of these worlds may run again by now)
+        await Promise.all(children.map((child) => exited(child)));
+        await w.turning;
+      }
+      const none = room(0);
+      if (none) { end(none); return; }
+      await step();
     }
-    await start();
   })().catch((e) => { w.state = 'failed'; w.error = e.error ?? 'start'; console.error(`world ${w.id}: ${e.message}`); failed(); })
     .finally(() => { w.pending = false; if (!w.child) w.stage = null; });
 }
@@ -733,7 +755,8 @@ function startTurn(w, { others, copy, reason, why, start, failed }) {
 async function play(w, player, simulation, language) {
   if (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player)) return [400, { error: 'player' }];
   if (shuttingDown) return [503, { error: 'offline' }];
-  if (w.optimizing || (restoring.get(w.id) ?? 0) > Date.now()) return [409, { error: 'busy' }];
+  if (w.optimizing || beingRestored(w)) return [409, { error: 'busy' }];
+  lastAsked.set(w.owner, w);
   if (language) w.language = worldLanguage(language);
   // (the player's Simulation Distance: its server's from its start, or now when it runs already)
   if (Number.isInteger(simulation)) { w.simulation = simulation; if (w.child && w.state === 'running') await simulate(w); }
@@ -745,13 +768,13 @@ async function play(w, player, simulation, language) {
   const { error, upgrade, upgradeCopy } = versionCheck(w);
   if (error) { console.log(`world ${w.id}: not started (${error})`); return [409, { error }]; }
   // (one of an account's worlds at a time: the game runs one; another of its own stopped first, saved)
-  const others = running().filter((o) => o.owner === w.owner && o !== w);
-  const { stop, why } = roomFor(w, others);
+  const { why } = roomFor(w, othersOf(w));
   if (why) { console.log(`world ${w.id}: not started (${why})`); return [503, { error: why }]; }
   w.pending = true; w.error = null; w.progress = 0; w.optimize = undefined;
-  startTurn(w, { others: stop, copy: upgradeCopy, reason: 'upgrade', why: 'its player changed names', start: async () => { await rename(w, player); if (!shuttingDown && worlds.get(w.id) === w) launch(w, player, { upgrade }); }, failed: () => {} });
+  startTurn(w, { steps: [...(upgradeCopy ? [copyStep(w, 'upgrade')] : []), () => rename(w, player), () => launch(w, player, { upgrade })], why: 'its player changed names', failed: () => {} });
   return [202, { world: view(w) }];
 }
+const copyStep = (w, reason) => () => { w.stage = 'backup'; return makeBackup(w, reason); };
 /** A running world's player on their way into it: its pause ended, no stop under way of being counted. */
 async function comeBack(w) {
   w.quitAt = 0; w.idleSince = Date.now(); if (w.lan) w.lan.away = 0;
@@ -774,20 +797,19 @@ async function simulate(w) {
  * percent } in its view. A world never played has nothing to optimize: done at once.
  */
 function optimizeWorld(w, { backup, eraseCache }) {
-  if (w.pending || w.optimizing || w.exporting || shuttingDown) return [409, { error: 'busy' }];
+  if (w.pending || w.optimizing || w.exporting || beingRestored(w) || shuttingDown) return [409, { error: 'busy' }];
   const { error, level, upgrade, upgradeCopy } = versionCheck(w, { copy: backup });
   if (error) return [409, { error }];
   if (!w.child && !level) { w.optimize = { state: 'done', status: 'optimizeWorld.stage.finished', done: 0, total: 0, percent: 100 }; return [200, { world: view(w) }]; }
-  const others = running().filter((o) => o.owner === w.owner && o !== w);
-  const { stop, why } = roomFor(w, others);
+  const { why } = roomFor(w, othersOf(w));
   if (why) return [503, { error: why }];
+  lastAsked.set(w.owner, w);
   const copy = backup || upgradeCopy;
   w.pending = true; w.optimizing = true; w.error = null; w.progress = 0; w.stage = copy ? 'backup' : 'optimize';
   w.optimize = { state: 'running', status: 'optimizeWorld.stage.counting', done: 0, total: 0, percent: 0 };
   console.log(`world ${w.id} "${w.meta.name}": optimization asked (${copy ? 'copied first' : 'no copy'}${eraseCache ? ', cached data erased' : ''})`);
   startTurn(w, {
-    others: stop, copy, reason: upgradeCopy ? 'upgrade' : 'optimize', why: 'its owner optimizes it',
-    start: () => launch(w, w.meta.player, { upgrade, optimize: { eraseCache: eraseCache === true } }),
+    steps: [...(copy ? [copyStep(w, upgradeCopy ? 'upgrade' : 'optimize')] : []), () => launch(w, w.meta.player, { upgrade, optimize: { eraseCache: eraseCache === true } })], why: 'its owner optimizes it',
     failed: () => { if (w.optimizing) { w.optimizing = false; Object.assign(w.optimize, { state: 'failed', status: 'optimizeWorld.stage.failed' }); } },
   });
   return [202, { world: view(w) }];
@@ -799,8 +821,8 @@ function optimizeWorld(w, { backup, eraseCache }) {
  * world at a time. [status, json] when it could not start, else undefined once `res` is answered.
  */
 async function exportZip(w, res) {
-  // (an optimization rewrites its files: not read meanwhile)
-  if (w.exporting || w.optimizing) return [409, { error: 'busy' }];
+  // (an optimization rewrites its files, a restore replaces them: not read meanwhile)
+  if (w.exporting || w.optimizing || beingRestored(w)) return [409, { error: 'busy' }];
   w.exporting = true;
   // (the download given up — the player's browser, or the Orthros server's timeout —, at any moment: zip stopped, not left
   // blocked on its full pipe)
@@ -1002,6 +1024,8 @@ async function restoreWorld(wid, begin) {
     if (w.pending || w.optimizing || w.quiet) return [409, { error: 'busy' }];
     restoring.set(wid, Date.now() + 30 * 60000);
     if (w.child) { const { child } = w; await halt(w, 'to be put back from a backup', { farewell: ['restore'] }); await exited(child, 60000); }
+    // (still there: its folder is not free)
+    if (w.child) { restoring.delete(wid); return [409, { error: 'running' }]; }
     return [200, { dir: w.dir, name: w.meta.name, player: w.meta.player ?? null }];
   }
   if (worlds.get(wid)?.child) return [409, { error: 'running' }];
@@ -1009,10 +1033,13 @@ async function restoreWorld(wid, begin) {
   if (!dir) return [404, { error: 'none' }];
   // (files restored as root, or by an older number of this service: it could not play them)
   try { for (const f of [path.dirname(dir), dir, path.join(dir, META), path.join(dir, 'world')]) if (fs.existsSync(f)) fs.accessSync(f, fs.constants.W_OK); } catch { return [409, { error: 'owner', dir }]; }
-  const w = takeIn(wid, dir); if (w.meta.guest) guests.add(w.owner);
-  restoring.delete(wid);
+  // (its owner is who has it now: the account it was of in that backup may have been merged since)
+  const known = worlds.get(wid), w = takeIn(wid, dir);
+  if (known && known.owner !== w.owner) { w.owner = known.owner; Object.assign(w.meta, { owner: w.owner, guest: guests.has(w.owner) || undefined }); writeMeta(w); }
+  if (w.meta.guest) guests.add(w.owner);
+  restoring.delete(wid); settle(w);
   console.log(`world ${wid} "${w.meta.name}" (${w.owner}) put back from a backup`);
-  return [200, { world: view(w), dir }];
+  return [200, { world: view(w), dir: w.dir }];
 }
 /** Every world this manager has (GET /inventory), for whoever looks after them: whose it is, its player's name, its folder. */
 const inventory = () => [...worlds.values()].map((w) => ({ id: w.id, name: w.meta.name, owner: w.owner, player: w.meta.player ?? null, state: view(w).state, paused: !!w.held, players: w.players ?? 0, lastPlayed: w.meta.lastPlayed ?? null, size: worldSize(w), dir: w.dir, ...(w.meta.ended ? { ended: w.meta.ended } : {}) }));
@@ -1075,6 +1102,8 @@ const control = controlServer(W.control, async (req, url, res) => {
   if (req.method !== 'POST' || !action || action === 'export' || action === 'options') return [405, { error: 'method' }];
   const body = await readJson(req, action === 'icon' ? 131072 : 1024), w = own(wid, body?.owner);
   noteGuest(w.owner, body.guest);
+  // (its folder being put back from a backup: nothing starts, writes nor is removed there)
+  if (beingRestored(w)) return [409, { error: 'busy' }];
   if (action === 'play') return play(w, body.player, body.simulation, body.language);
   if (action === 'icon') {
     // (icon.png in the world's folder, as the game keeps it: exported and copied with it)
@@ -1099,12 +1128,27 @@ const control = controlServer(W.control, async (req, url, res) => {
     // (the game's pause menu in single player: all of it stopped while it is open — not a world open to LAN. `page`, `n`: a
     // page's requests in their order: one overtaken by the next on the way changes nothing)
     const { page = '', n = 0 } = body;
-    if (w.lan) return [200, { paused: false }];
+    if (w.lan) { await pause(w, false); return [200, { paused: !!w.held }]; }
     if (page && w.pausePage === page && n <= w.pauseN) return [200, { paused: w.wantHeld }];
     w.pausePage = page; w.pauseN = n;
     // (nobody in it: a page that closes says so last)
     if (body.paused === true && connected(w.port) === false) return [200, { paused: false }];
     await pause(w, body.paused === true); return [200, { paused: !!w.held }];
+  }
+  if (action === 'lan') {
+    // (the game's Open to LAN: once — its settings kept until the world stops —, its guests' game mode the server's default
+    // from now on (a new guest starts in it), commands for its owner too, its pause menu no longer stopping it: open from
+    // this request on, for a pause that crosses it)
+    if (!LAN_GAME_MODES.includes(body.gameMode) || typeof body.commands !== 'boolean') return [400, { error: 'request' }];
+    if (!w.lan) {
+      const lan = w.lan = { gameMode: body.gameMode, commands: body.commands, applied: new Set(), away: 0 };
+      await pause(w, false);
+      if (!w.rcon || w.held || w.lan !== lan) { if (w.lan === lan) w.lan = null; return [409, { error: 'stopped' }]; }
+      if (w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`defaultgamemode ${body.gameMode}`).catch(() => {});
+      if (body.commands && !w.meta.settings.cheats) await w.rcon?.command(`op @a[name=${w.meta.player},limit=1]`).catch(() => {});
+      console.log(`world ${w.id} "${w.meta.name}" open to LAN (${body.gameMode}${body.commands ? ', commands' : ''})`);
+    }
+    return [200, { world: view(w) }];
   }
   // (paused, it is saved already, and goes on only if it is played again)
   if (action === 'save' && w.held?.saved) { if (body.quit === true) w.quitAt = Date.now(); return [200, { saved: true }]; }
@@ -1115,18 +1159,6 @@ const control = controlServer(W.control, async (req, url, res) => {
     if (!Number.isInteger(body.distance)) return [400, { error: 'request' }];
     w.simulation = body.distance;
     return await simulate(w) ? [200, { simulationDistance: simulationDistance(w.simulation, W.viewDistance) }] : [503, { error: 'offline' }];
-  }
-  if (action === 'lan') {
-    // (the game's Open to LAN: once — its settings kept until the world stops —, its guests' game mode the server's default
-    // from now on (a new guest starts in it), commands for its owner too, its pause menu no longer freezing it)
-    if (!LAN_GAME_MODES.includes(body.gameMode) || typeof body.commands !== 'boolean') return [400, { error: 'request' }];
-    if (!w.lan) {
-      w.lan = { gameMode: body.gameMode, commands: body.commands, applied: new Set(), away: 0 };
-      if (w.meta.settings.gameMode !== 'hardcore') await w.rcon.command(`defaultgamemode ${body.gameMode}`).catch(() => {});
-      if (body.commands && !w.meta.settings.cheats) await w.rcon.command(`op @a[name=${w.meta.player},limit=1]`).catch(() => {});
-      console.log(`world ${w.id} "${w.meta.name}" open to LAN (${body.gameMode}${body.commands ? ', commands' : ''})`);
-    }
-    return [200, { world: view(w) }];
   }
   if (action === 'admit') {
     // (a guest of a world open to LAN, its name checked by the Orthros server: on the whitelist — written at each start
@@ -1154,7 +1186,7 @@ const control = controlServer(W.control, async (req, url, res) => {
   if (body.quit === true) w.quitAt = Date.now();
   return [200, { saved: true }];
 });
-control.on('listening', () => { try { fs.writeFileSync(path.join(state, 'control.json'), JSON.stringify({ port: W.control })); } catch (e) { console.error(`control.json: ${e.message}`); } });
+control.on('listening', () => { try { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(path.join(state, 'control.json'), JSON.stringify({ port: W.control })); } catch (e) { console.error(`control.json: ${e.message}`); } });
 control.on('error', (e) => { console.error(`control: ${e.message}`); process.exit(1); });
 
 /**
