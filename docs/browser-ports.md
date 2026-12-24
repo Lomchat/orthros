@@ -5289,7 +5289,9 @@ copied; and what was cut in slices was cut in slices of 6 ms (columns) and 30 ms
   sections around every one the light engine published was compared with every such edit: 28 % of the page's thread in r24, 54 % once the
   land came faster, in a flight in Chromium. `lighting/coordinator/neighborhoodMap.ts` knows it at once. So is the nearest column still missing
   looked for once for all those that wait for it, not once each (5 %).
-- **A column that goes** takes its own 26 section keys out of the tables, instead of a dozen searches through every section of the world.
+- **A column that goes** takes its own 26 section keys out of the tables, instead of a dozen searches through every section of the world, and
+  no longer writes a line in the console for each section still being meshed (10 % of the page's thread in a fast flight in Chromium,
+  the browser driven by a tool that reads them).
 - **The column under the camera** is meshed first and alone (the others wait for its first mesh, 250 ms at most); a mesher makes one
   column at a time and sends it at once, where four were made before the first was sent; a changed block's meshes leave before the land's
   are begun. It
@@ -5315,6 +5317,10 @@ three alternated passes, the machine at a load of 23 to 77, CPU time of the thre
 | the same, 12 blocks changed a second meanwhile | 22.7 ms | 10.9 ms |
 | a mesher's time, a chunk | 261 ms | 213 ms |
 | a join: the camera's section / 81 columns drawn | 0.49 / 11.7 s | 0.42 / 9.1 s |
+| flying 25 s at 20 blocks a second, 8 chunks of view: columns shown, of the 49 nearest (when it stops) | 33 (11) | 44 (44) |
+| the same: the 49 all shown, once stopped | 4.0 s | 1.1 s |
+| the same: page's thread in all, longest task | 6.0 s, 51 ms | 2.4 s, 14 ms |
+| 20 s at 10.9 blocks a second, 6 chunks (the 49 always shown): the same two | 2.6 s, 36 ms | 1.3 s, 11 ms |
 | 21 columns unloaded, 324 loaded (p95) | 8.0 ms (16) | 2.3 ms (3) |
 | a frame's entities, 100 mobs, 80 out of sight (p95) | 1.0 ms (1.7) | 0.4 ms (0.7) |
 
@@ -5327,7 +5333,8 @@ turns to them.
 In Chromium (SwiftShader, French, the shared server's copy, one run each against r24): 8 chunks of view all drawn 54 s after the page opened,
 where 217 of 234 columns were at 118 s. Over new sea the player fell into it and ended elsewhere each time, so those runs' pictures do not
 compare (nor their long tasks: 158, 11.7 s in all, against 42 and 11, 8.6 and 3.3 s); their profiles tell what the thread did: the edits'
-neighbourhoods, 13 % of it in the r24 run here, are gone from the new one's. Among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
+neighbourhoods, 13 % of it in an r24 run, are gone from the new one's. The flights of the table are the ones to trust: the same route in Node, with the real
+workers. Among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
 ends both versions' connection). No error in the page.
 
 Limits: nothing was measured on a real graphics card nor over the owner's link. The packets themselves are still read in the page's thread (0.4 ms a chunk), several in one task when they come in one
