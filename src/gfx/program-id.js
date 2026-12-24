@@ -26,13 +26,13 @@ export function programSourceId(vs, fs, attrs) {
  * that sources an older translator produced are not compiled ahead for nothing. tests/program-version.test.js fails
  * when the GLSL generated for its corpus changes while this stays the same.
  */
-export const PROGRAM_GLSL_VERSION = 2;
+export const PROGRAM_GLSL_VERSION = 3;
 
 /**
- * Is this the program key of a fixed-function draw with an FVF layout (`ff:f<fvf>:...|ff:...[|flat]`)? Its sources
+ * Is this the program key of a fixed-function draw with an FVF layout (`ff:f<fvf>:...|ff:...[|flat][|z0]`)? Its sources
  * follow from the key alone (d3d8-shaders.js ffProgramFromKey): learned ones are rebuilt by the current translator.
  */
-export function ffKeyRegenerable(key) { return typeof key === 'string' && /^ff:f[^:|]*:[^|]*\|ff:[^|]*(\|flat)?$/.test(key); }
+export function ffKeyRegenerable(key) { return typeof key === 'string' && /^ff:f[^:|]*:[^|]*\|ff:[^|]*(\|flat)?(\|z0)?$/.test(key); }
 
 /**
  * A Direct3D 9 shader program's inputs (`r` of a learned program: d3d8-webgl.js programRecipe), from which any later
@@ -42,7 +42,7 @@ export function ffKeyRegenerable(key) { return typeof key === 'string' && /^ff:f
  */
 export function programRecipe(r) {
   return !!r && typeof r === 'object' && typeof r.vs === 'string' && typeof r.ps === 'string' && r.vs.length <= 32768 && r.ps.length <= 32768 && /^[A-Za-z0-9+/=]*$/.test(r.vs + r.ps)
-    && typeof r.c === 'string' && r.c.length <= 512 && typeof r.e === 'string' && /^(?:[0-7][124]){0,16}$/.test(r.e) && Number.isInteger(r.fog) && Number.isInteger(r.at) && (r.f === 0 || r.f === 1);
+    && typeof r.c === 'string' && r.c.length <= 512 && typeof r.e === 'string' && /^(?:[0-7][124]){0,16}$/.test(r.e) && Number.isInteger(r.fog) && Number.isInteger(r.at) && (r.f === 0 || r.f === 1) && (r.z === undefined || r.z === 0 || r.z === 1);
 }
 /** shader code (32-bit tokens) as base64, and back */
 export function codeToText(code) { const b = new Uint8Array(code.buffer, code.byteOffset, code.length * 4); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); }

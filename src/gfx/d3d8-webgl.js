@@ -1912,18 +1912,10 @@ export class WebGLDevice {
       }
     }
     const par = this.parallelExt ?? (this.parallelExt = this.gl.getExtension('KHR_parallel_shader_compile') ?? false);
+    if (!par) return null; // Never compile batching variants synchronously mid-frame without parallel shader compile.
     const h = this.startProgram(vsSrc, fsSrc, attrNames);
-    if (par) {
-      cache.set(srcKey, { building: h, polledFrame: this.frame, rec: undefined });
-      return undefined;
-    }
-    const r = resolveProgram(this.gl, h, key, attrNames, vsSrc, fsSrc, this.log);
-    if (!r.ok) { this.stats.errors++; cache.set(srcKey, { building: null, polledFrame: -1, rec: null }); return null; }
-    r.rec.ctxShared = true; r.rec.ownerDev = this; r.rec.varSrcKey = srcKey; r.rec.refs = 0;
-    this.gs.prog = h.prog;
-    this.stats.programs++;
-    cache.set(srcKey, { building: null, polledFrame: -1, rec: r.rec });
-    return r.rec;
+    cache.set(srcKey, { building: h, polledFrame: this.frame, rec: undefined });
+    return undefined;
   }
   /** Get or build a TEXTURE_2D_ARRAY variant of `P` for `varStages[0..varN-1]`. */
   getTexArrayProg(P, varStages, varN) {
@@ -2188,7 +2180,8 @@ export class WebGLDevice {
     return {
       pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
       shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
-      quadOpt: globalThis.ORTHROS_GL_QUAD_OPT !== 0,
+      // Opt-in only: quad-uniform shortcuts rely on fine derivatives and can diverge across D3D11 GPUs with coarse derivatives.
+      quadOpt: globalThis.ORTHROS_GL_QUAD_OPT === 1,
       // Opt-in only: SwiftShader's explicit-gradient textureGrad path is ~2x slower than texture()
       lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
     };
@@ -2204,7 +2197,7 @@ export class WebGLDevice {
       | (this.hasUbo && globalThis.ORTHROS_GL_SHADER_OPT !== 0 && !this.uniformCheck ? 32 : 0)
       | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX === 1 && !this.uniformCheck ? 64 : 0)
       | (this.useUboConst ? 128 : 0)
-      | (this.hasUbo && globalThis.ORTHROS_GL_QUAD_OPT !== 0 && !this.uniformCheck ? 256 : 0);
+      | (this.hasUbo && globalThis.ORTHROS_GL_QUAD_OPT === 1 && !this.uniformCheck ? 256 : 0);
     if (this.shaderMode === undefined) this.shaderMode = mode;
     if (mode !== this.shaderMode) { this.shaderMode = mode; this.programs.clear(); this.progBySig?.clear(); this.lastProgram = null; this.log(`d3d-webgl: shader mode ${mode} (lean ${mode & 1 ? 'on' : 'off'}${mode & 2 ? ', flat-color pixel shaders' : ''}${mode & 4 ? ', ubo' : ''})`); }
     const cwZero = zOnlyOn && (this.rs(RS.COLORWRITEENABLE, 0xf) & 0xf) === 0 ? 1 : 0;
@@ -4118,7 +4111,9 @@ function recipeSources(r) {
   try {
     const cube = [], volume = [], projected = [], ch = [];
     for (let i = 0; i < r.e.length; i += 2) { const f = +r.e[i]; cube.push((f & 1) !== 0); volume.push((f & 2) !== 0); projected.push((f & 4) !== 0); ch.push(+r.e[i + 1]); }
-    return sources9(vertexShader9(codeFromText(r.vs), new Set(r.c ? r.c.split(',') : [])), codeFromText(r.ps), { cube, volume, projected, ch, fog: r.fog, alphaTest: r.at }, r.f === 1);
+    const s = sources9(vertexShader9(codeFromText(r.vs), new Set(r.c ? r.c.split(',') : [])), codeFromText(r.ps), { cube, volume, projected, ch, fog: r.fog, alphaTest: r.at }, r.f === 1);
+    if (r.z === 1 && !r.at && canUseZOnlyFs(s.fs)) s.fs = ZONLY_FS;
+    return s;
   } catch { return null; }
 }
 
@@ -4344,18 +4339,21 @@ function prewarmPrograms(gl, pc, built) {
     // (a fixed-function program: rebuilt from its key by this translator, whatever sources it was learned with; a shader
     // program learned with its recipe: rebuilt from it; any other: its sources, unless another translator version made
     // them — no draw builds those any more)
-    const ff = ffProgramFromKey(e.key) ?? recipeSources(e.r);
+    const isZ0 = typeof e.key === 'string' && e.key.endsWith('|z0');
+    const ff = ffProgramFromKey(isZ0 ? e.key.slice(0, -3) : e.key) ?? recipeSources(e.r);
     let vs = ff ? ff.vs : e.vs, fs = ff ? ff.fs : e.fs; const attrs = ff ? ff.attrs : e.attrs;
     if (typeof vs !== 'string' || typeof fs !== 'string' || !Array.isArray(attrs)) continue;
     if (!ff && e.v != null && e.v !== PROGRAM_GLSL_VERSION) { pc.stale = (pc.stale ?? 0) + 1; continue; }
     if (ff) {
       pc.regenerated = (pc.regenerated ?? 0) + 1;
+      const hasUbo = (gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8;
+      if (isZ0 && hasUbo && globalThis.ORTHROS_GL_ZONLY !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0) && canUseZOnlyFs(fs)) fs = ZONLY_FS;
       if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs, globalThis.ORTHROS_GL_UBO_CONST === 1));
-      if (((gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8) && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
+      if (hasUbo && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
         ({ vs, fs } = optimizeProgramSources(vs, fs, {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
           shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
-          quadOpt: globalThis.ORTHROS_GL_QUAD_OPT !== 0,
+          quadOpt: globalThis.ORTHROS_GL_QUAD_OPT === 1,
           lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
         }));
       }

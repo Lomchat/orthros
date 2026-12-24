@@ -1520,7 +1520,7 @@ export function optimizeProgramSources(vsSrc, fsSrc, opts = {}) {
   if (opts.lazyTex === true) {
     const optFs = lazyTexOptimize(fs);
     if (optFs !== fs) fs = dceShader(optFs, true);
-  } else if (opts.quadOpt !== false) {
+  } else if (opts.quadOpt === true) {
     const optFs = quadOptFragment(fs);
     if (optFs !== fs) fs = dceShader(optFs, true);
   }
