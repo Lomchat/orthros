@@ -21,6 +21,7 @@ import { gpuInfo, gpuClass } from './gpu-class.js';
 import { vkOfCode } from '../win32/vk-scan.js';
 import { displayModes, parseMode as screenParam } from '../win32/display-modes.js';
 import { pickCappedMode } from '../gfx/render-scale.js';
+import { resolveGlOverrides } from '../gfx/gl-overrides.js';
 import { profileIniUsesMode } from '../vfs/profile-ini.js';
 import { PerfSession } from './perf-page.js';
 import { TimerHelper, browserVariants, createWaitProbe } from './timer-helper.js';
@@ -170,6 +171,7 @@ async function main() {
   const config = await fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   state.telemetry = !!config.telemetry && !headless;
   state.version = config.version ?? null; // (the served build: telemetry is read with it)
+  state.glOverrides = config.glOverrides ?? null; // (remote WebGL kill-switch, no redeploy needed: src/gfx/gl-overrides.js)
   state.encodedRanges = !!config.encodedRanges && params.get('encoded') !== '0';
   state.programCache = !!config.programCache && params.get('programs') !== '0';
   state.regionCache = !!config.regionCache && params.get('regions') !== '0'; // (code regions of earlier sessions translated while the game waits; ?regions=0: off) // (GL programs of earlier sessions compiled ahead; ?programs=0: off)
@@ -319,7 +321,14 @@ async function start(name, language = null) {
   // Cap automatic first-launch display mode on software (~1024x768) and integrated (~1920x1080) GPUs while preferring
   // a comparable-area mode matching the player's screen aspect ratio; discrete GPUs stay uncapped (opt-out: ?capres=0 / ORTHROS_CAP_AUTO_RES=0).
   const capAutoRes = params.get('capres') !== '0' && !/(?:^|,)ORTHROS_CAP_AUTO_RES=0(?:,|$)/.test(opts.dbg);
-  const gpuKind = capAutoRes && !params.has('screen') ? gpuClass(gpuInfo().renderer) : 'discrete';
+  const gInfo = gpuInfo(), detectedGpuClass = gpuClass(gInfo.renderer);
+  const gpuKind = capAutoRes && !params.has('screen') ? detectedGpuClass : 'discrete';
+  // Apply remote WebGL kill-switch rules from /api/config (all flags are HOST_ONLY_DBG, so snapshots stay valid).
+  const glOv = resolveGlOverrides(state.glOverrides, { renderer: gInfo.renderer, vendor: gInfo.vendor, gpuClass: detectedGpuClass, ua: navigator.userAgent }, opts.dbg);
+  if (glOv.dbg) opts.dbg = [opts.dbg, glOv.dbg].filter(Boolean).join(',');
+  state.glSummary = glOv.summary;
+  if (state.env) state.env.gl = glOv.summary;
+  if (glOv.matched.length) log('loader', `GL overrides (${glOv.matched.join(', ')}): ${glOv.dbg || 'unchanged'}`);
   const availModes = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? displayModes({ width: gw, height: gh, nominal: [gw, gh], screenSize: screenPx }) : null;
   opts.displayMode = availModes ? pickCappedMode(availModes, screenPx, gpuKind).join('x') : '';
   // (this browser's snapshot of the game, docs/snapshot.md: the machine goes on from it)
@@ -918,7 +927,7 @@ addEventListener('pagehide', () => { if (state.telemetry) { sendCompat(true); fl
  */
 function environment() {
   const { renderer: gpu, vendor: gpuVendor } = gpuInfo();
-  return { version: state.version ?? null, ua: navigator.userAgent, gpu, gpuVendor, cores: navigator.hardwareConcurrency ?? null, memGB: navigator.deviceMemory ?? null, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, window: `${innerWidth}x${innerHeight}`, coi: !!globalThis.crossOriginIsolated, audioDecoder: typeof globalThis.AudioDecoder === 'function', audioWorklet: typeof globalThis.AudioWorkletNode === 'function' }; // (audioDecoder: WebCodecs, the MP3 of movies and streams)
+  return { version: state.version ?? null, ua: navigator.userAgent, gpu, gpuVendor, cores: navigator.hardwareConcurrency ?? null, memGB: navigator.deviceMemory ?? null, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, window: `${innerWidth}x${innerHeight}`, coi: !!globalThis.crossOriginIsolated, audioDecoder: typeof globalThis.AudioDecoder === 'function', audioWorklet: typeof globalThis.AudioWorkletNode === 'function', ...(state.glSummary ? { gl: state.glSummary } : {}) }; // (audioDecoder: WebCodecs, the MP3 of movies and streams)
 }
 /** environment() with the WebGPU adapter's description when the browser has one (asked once, 2 s at most). */
 async function machine() {

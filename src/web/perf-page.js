@@ -148,7 +148,7 @@ export class PerfSession {
   send(r) {
     if (!this.envCache) { try { this.envCache = this.o.env ? this.o.env() : portEnv(this.meter?.gl ?? null); } catch { this.envCache = null; } if (this.envCache && !this.envCache.gpuClass) this.envCache = { ...this.envCache, gpuClass: gpuClass(this.envCache.gpu) }; }
     r.tier = this.o.tier?.() ?? null;
-    if (this.envCache) { const e = this.envCache; r.env = withStorage({ gpu: e.gpu ?? null, gpuVendor: e.gpuVendor ?? null, gpuClass: e.gpuClass ?? null, cores: e.cores ?? null, memGB: e.memGB ?? null, ua: e.ua ?? null, screen: e.screen ?? null }, this.storage.state); }
+    if (this.envCache) { const e = this.envCache; r.env = withStorage({ gpu: e.gpu ?? null, gpuVendor: e.gpuVendor ?? null, gpuClass: e.gpuClass ?? null, cores: e.cores ?? null, memGB: e.memGB ?? null, ua: e.ua ?? null, screen: e.screen ?? null, ...(e.gl ? { gl: e.gl } : {}) }, this.storage.state); }
     try { this.sendFn(r); } catch { /* lost */ }
     this.storage.read(); // (the next record's: the usage grows as the game data comes)
   }

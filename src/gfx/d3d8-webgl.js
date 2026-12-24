@@ -351,7 +351,13 @@ export class WebGLDevice {
     };
     this.swAvgRender = 0; this.swLastBusy = 0; this.swShadowPeriod = 1;
     this.probe = opts.probe ?? null; // (GPU time and GL calls per frame: gpu-probe.js, shared by the context's devices)
-    if (this.probe) { this.stats.gpu = this.probe.stats.gpu; this.stats.glCalls = this.probe.stats.glCalls; }
+    this.realGl = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    if (this.probe) {
+      this.stats.gpu = this.probe.stats.gpu; this.stats.glCalls = this.probe.stats.glCalls;
+      this.stats.gpu.optFallbacks ??= 0;
+      this.stats.gpu.glErrors ??= 0;
+      this.stats.gpu.lastGlError ??= 0;
+    }
     this.tmp = { v4: new Float32Array(4) };
     this.fvfCache = new Map();
     this.frameDraws = 0; this.sinceFlush = 0; this.fakeFlicker = 0; this.fakeN = 0;
@@ -1462,6 +1468,10 @@ export class WebGLDevice {
       if (first) this.fbos.set(ids[ids.length - 1], first); else this.fbos.delete(ids[ids.length - 1]);
     }
     gl.flush(); this.sinceFlush = 0; this.frame++;
+    if (this.realGl && this.frame % 60 === 1) {
+      const e = gl.getError();
+      if (e) { this.noteGlError(e); if ((this.glErrLogs = (this.glErrLogs ?? 0) + 1) <= 16) this.log(`d3d-webgl: GL error 0x${e.toString(16)} at frame ${this.frame}`); }
+    }
     if (!!globalThis.ORTHROS_FLOAT_RGBA !== this.floatRgba) this.switchFloatStorage(!!globalThis.ORTHROS_FLOAT_RGBA); // (measurement: floatStore)
     // (the GL call counter keeps away from the probes that wrap or replace GL methods themselves)
     if (this.probe) this.probe.busy = !!(globalThis.ORTHROS_GL_TIME || this.glTime || this.glNull || globalThis.ORTHROS_GL_NULL || this.capturing || this.countLeft || this.captureAt > this.frame || this.glCallCounts || this.probe.flicker?.recording);
@@ -1961,7 +1971,7 @@ export class WebGLDevice {
         if (!this.buildDone(entry.building.prog)) return undefined;
         const r = resolveProgram(this.gl, entry.building, key, attrNames, vsSrc, fsSrc, this.log);
         entry.building = null;
-        if (!r.ok) { this.stats.errors++; entry.rec = null; return null; }
+        if (!r.ok) { this.noteGlError(0); entry.rec = null; return null; }
         r.rec.ctxShared = true; r.rec.ownerDev = this; r.rec.varSrcKey = srcKey; r.rec.refs = 0;
         this.gs.prog = r.rec.prog;
         this.stats.programs++;
@@ -2502,7 +2512,7 @@ export class WebGLDevice {
   /** The program record of a started build (resolveProgram), the GL state cache told of its useProgram (a linked one only). */
   finishProgram(h, key, attrNames, vsSrc, fsSrc) {
     const r = resolveProgram(this.gl, h, key, attrNames, vsSrc, fsSrc, this.log);
-    if (!r.ok) this.stats.errors++;
+    if (!r.ok) this.noteGlError(0);
     else this.gs.prog = h.prog;
     return r.rec;
   }
@@ -2541,7 +2551,7 @@ export class WebGLDevice {
     if (performance.now() - b.t0 < b.ms && (b.polled === this.frame || ((b.polled = this.frame), !this.buildDone(b.h.prog)))) { this.stats.buildingDraws = (this.stats.buildingDraws ?? 0) + 1; return false; }
     const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
     let r; try { r = resolveProgram(this.gl, b.h, P.key, P.attrNames, b.vsSrc, b.fsSrc, this.log); } finally { acct.leave(ap); }
-    if (!r.ok) this.stats.errors++; else this.gs.prog = b.h.prog;
+    if (!r.ok) this.noteGlError(0); else this.gs.prog = b.h.prog;
     Object.assign(P, r.rec); P.building = null;
     const ms = acct.stamp() - t0, pc = this.pc;
     if (!b.learn) this.stats.prewarmTakeMs = (this.stats.prewarmTakeMs ?? 0) + ms; // (a learned or predicted one, as takePrewarmed times it)
@@ -2565,7 +2575,7 @@ export class WebGLDevice {
     // (resolved ahead, when the GPU process had caught up: no query at all; else the link status query waits for a
     // build the GPU process has not finished, and for the commands queued before it: timed apart from full builds)
     let p;
-    if (e.rec) { p = e.rec; p.key = key; if (e.ok) pc.resolvedHits = (pc.resolvedHits ?? 0) + 1; else this.stats.errors++; }
+    if (e.rec) { p = e.rec; p.key = key; if (e.ok) pc.resolvedHits = (pc.resolvedHits ?? 0) + 1; else this.noteGlError(0); }
     else if (this.asyncBuildMs() && !this.buildDone(e.prog)) { pc.pending--; p = this.buildAsync(e, key, attrNames, vsSrc, fsSrc, this.asyncBuildMs(), false, null, fallback); }
     else {
       pc.pending--;
@@ -3840,9 +3850,18 @@ export class WebGLDevice {
         else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
       }
     } catch (err) {
-      this.stats.errors++;
-      if (this.stats.gpu) this.stats.gpu.glErrors = (this.stats.gpu.glErrors ?? 0) + 1;
+      this.noteGlError(0);
       this.log(`d3d-webgl: batch flush error: ${err?.message ?? err}`);
+    }
+  }
+  /** Record a GL/shader/batch error in device stats and mirror it into telemetry stats.gpu. */
+  noteGlError(code = 0) {
+    this.stats.errors++;
+    this.stats.glErrors = (this.stats.glErrors ?? 0) + 1;
+    if (code) this.stats.lastGlError = code;
+    if (this.stats.gpu) {
+      this.stats.gpu.glErrors = this.stats.glErrors;
+      if (code) this.stats.gpu.lastGlError = code;
     }
   }
 
@@ -3850,7 +3869,7 @@ export class WebGLDevice {
   checkErrors(where) {
     if (this.stats.draws > 64) return;
     const e = this.gl.getError();
-    if (e) { this.stats.errors++; this.log(`d3d-webgl: GL error 0x${e.toString(16)} after ${where} (draw ${this.stats.draws})`); }
+    if (e) { this.noteGlError(e); this.log(`d3d-webgl: GL error 0x${e.toString(16)} after ${where} (draw ${this.stats.draws})`); }
   }
   drawPrimitive(type, start, count) {
     if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
