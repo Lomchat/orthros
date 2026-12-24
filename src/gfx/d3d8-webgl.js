@@ -313,7 +313,9 @@ export class WebGLDevice {
     this.programs = new Map(); // program key -> record (several keys share a record when they build the same sources)
     this.programsBySrc = new Map(); // programSourceKey -> record: GL programs by what GL compiles (see program-id.js)
     this.textures = new Map(); // resource id -> { tex, target }
-    this.dxtCopyBytes = 0; // bounded budget for render-side S3TC copies used by TexArrayPool
+    this.dxtStaging = new Set(); // FIFO/LRU staging queue for unpooled DXT copies (bounded at 8 MiB)
+    this.dxtStagingBytes = 0;
+    this.dxtPooledBytes = 0; // 24 MiB budget reserved strictly for DXT textures currently pooled in growing TexArray slabs
     this.texGen = 0; // (moves when the GL textures are all dropped: records kept on resources, see glTexture)
     this.buffers = new Map(); // resource id -> { buf, size }
     this.fbos = new Map(); // surface id -> fbo
@@ -349,7 +351,13 @@ export class WebGLDevice {
     };
     this.swAvgRender = 0; this.swLastBusy = 0; this.swShadowPeriod = 1;
     this.probe = opts.probe ?? null; // (GPU time and GL calls per frame: gpu-probe.js, shared by the context's devices)
-    if (this.probe) { this.stats.gpu = this.probe.stats.gpu; this.stats.glCalls = this.probe.stats.glCalls; }
+    this.realGl = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    if (this.probe) {
+      this.stats.gpu = this.probe.stats.gpu; this.stats.glCalls = this.probe.stats.glCalls;
+      this.stats.gpu.optFallbacks ??= 0;
+      this.stats.gpu.glErrors ??= 0;
+      this.stats.gpu.lastGlError ??= 0;
+    }
     this.tmp = { v4: new Float32Array(4) };
     this.fvfCache = new Map();
     this.frameDraws = 0; this.sinceFlush = 0; this.fakeFlicker = 0; this.fakeN = 0;
@@ -510,7 +518,7 @@ export class WebGLDevice {
     this.floatExts();
     this.firstVertexConvention();
     this.programs.clear(); this.programsBySrc.clear(); this.progBySig?.clear(); this.lastProgram = null; if (this.pc) { this.pc.ready.clear(); this.pc.pending = 0; }
-    this.textures.clear(); this.dxtCopyBytes = 0; this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
+    this.textures.clear(); this.dxtStaging.clear(); this.dxtStagingBytes = 0; this.dxtPooledBytes = 0; this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
     this.staticPool?.reset(null); this.texArrPool?.reset(null);
     this.vaos?.clear(); this.vaosByBuf?.clear(); this.vaoGen = (this.vaoGen ?? 0) + 1; this.curVao = null; this.gamma = null;
     this.glCtx.uboPool = null; this.glCtx.uboGlobal = null; this.glCtx.uboFF = null; this.glCtx.uboInst = null; this.glCtx.uboVC = null; this.glCtx.uboPC = null;
@@ -545,7 +553,7 @@ export class WebGLDevice {
     const gl = this.gl;
     this.staticPool?.reset(gl); this.texArrPool?.reset(gl);
     for (const t of this.textures.values()) gl.deleteTexture(t.tex);
-    this.dxtCopyBytes = 0;
+    this.dxtStaging.clear(); this.dxtStagingBytes = 0; this.dxtPooledBytes = 0;
     for (const n of this.nullTex ?? []) if (n) gl.deleteTexture(n.tex);
     if (this.onesFbo) gl.deleteFramebuffer(this.onesFbo);
     for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb);
@@ -587,7 +595,7 @@ export class WebGLDevice {
     // a clear no longer drops the whole cache, so such entries would otherwise stay until the next drop)
     const t = this.textures.get(r.id);
     if (t) {
-      if (t.dxtCopyBytes) { this.dxtCopyBytes = Math.max(0, this.dxtCopyBytes - t.dxtCopyBytes); t.dxtCopy = null; t.dxtCopyBytes = 0; }
+      this.freeDxtCopy(t);
       gl.deleteTexture(t.tex); this.textures.delete(r.id);
       for (let i = 0; i < gs.tex.length; i++) if (gs.tex[i] === t.tex) gs.tex[i] = null;
     }
@@ -596,6 +604,68 @@ export class WebGLDevice {
     const levels = r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : []);
     for (const l of levels) { const f = this.fbos.get(l.id); if (f) { this.deleteTarget(f); this.fbos.delete(l.id); if (gs.fbo === f.fbo) gs.fbo = null; } }
     if (this.depths.size) this.dropDepths(levels.map((l) => l.id)); // (a depth surface's storages)
+  }
+  /** Release a texture's render-side DXT copy and return its bytes to staging or pooled budget. */
+  freeDxtCopy(g) {
+    if (!g) return;
+    if (g.dxtCopyBytes) {
+      if (g.dxtPooled) this.dxtPooledBytes = Math.max(0, this.dxtPooledBytes - g.dxtCopyBytes);
+      else this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes - g.dxtCopyBytes);
+    }
+    this.dxtStaging.delete(g);
+    g.dxtCopy = null; g.dxtCopyBytes = 0; g.dxtPooled = false;
+  }
+  /** Keep a render-side DXT level copy: unpooled textures share an 8 MiB FIFO staging cache; pooled textures get a dedicated 24 MiB budget. */
+  storeDxtLevel(g, level, data) {
+    const DXT_STAGING_MAX = 8 << 20, DXT_POOLED_MAX = 24 << 20;
+    const isPooled = g.dxtPooled || !!(g.res && this.texArrPool?.byTex.get(g.res));
+    const prevLen = g.dxtCopy?.[level]?.length ?? 0;
+    const delta = data.length - prevLen;
+    if (isPooled) {
+      if (!g.dxtPooled && g.dxtCopyBytes) {
+        this.dxtStaging.delete(g);
+        this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes - g.dxtCopyBytes);
+        this.dxtPooledBytes += g.dxtCopyBytes;
+        g.dxtPooled = true;
+      } else if (!g.dxtPooled) {
+        g.dxtPooled = true;
+      }
+      if (this.dxtPooledBytes + delta > DXT_POOLED_MAX) return;
+      g.dxtCopy ??= [];
+      g.dxtCopy[level] = data.slice();
+      g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + delta;
+      this.dxtPooledBytes = Math.max(0, this.dxtPooledBytes + delta);
+      return;
+    }
+    if (data.length > DXT_STAGING_MAX) return;
+    while (this.dxtStagingBytes + delta > DXT_STAGING_MAX && this.dxtStaging.size > 0) {
+      let victim = null;
+      for (const cand of this.dxtStaging) { if (cand !== g) { victim = cand; break; } }
+      if (!victim) break;
+      this.freeDxtCopy(victim);
+    }
+    if (this.dxtStagingBytes + delta > DXT_STAGING_MAX) return;
+    g.dxtCopy ??= [];
+    g.dxtCopy[level] = data.slice();
+    g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + delta;
+    this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes + delta);
+    this.dxtStaging.delete(g);
+    this.dxtStaging.add(g);
+  }
+  /** Move a DXT texture's copy from staging to the pooled budget once pooled, or drop it if its slab can no longer grow. */
+  promoteDxtCopy(g, keepForGrow) {
+    if (!g?.dxtCopy) return;
+    if (!keepForGrow) { this.freeDxtCopy(g); return; }
+    if (g.dxtPooled) return;
+    const bytes = g.dxtCopyBytes ?? 0;
+    this.dxtStaging.delete(g);
+    this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes - bytes);
+    if (this.dxtPooledBytes + bytes <= (24 << 20)) {
+      g.dxtPooled = true;
+      this.dxtPooledBytes += bytes;
+    } else {
+      g.dxtCopy = null; g.dxtCopyBytes = 0; g.dxtPooled = false;
+    }
   }
   /** GL texture for a texture resource, uploading dirty levels. */
   glTexture(t) {
@@ -692,13 +762,7 @@ export class WebGLDevice {
         const data = this.mem.bytes(s.mem, surfaceBytes(s.fmt, s.width, s.height));
         this.uploadCompressedTex(alloc[slot] === glf, target, level, 0, 0, s.width, s.height, glf, data);
         alloc[slot] = glf;
-        if (keepDxt && (g.dxtCopy?.[level] || this.dxtCopyBytes + data.length <= (24 << 20))) {
-          g.dxtCopy ??= [];
-          const prevLen = g.dxtCopy[level]?.length ?? 0;
-          g.dxtCopy[level] = data.slice();
-          g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + data.length - prevLen;
-          this.dxtCopyBytes = Math.max(0, this.dxtCopyBytes + data.length - prevLen);
-        }
+        if (keepDxt) this.storeDxtLevel(g, level, data);
         return;
       }
       // rows of blocks of the rectangle: one view when they span whole block rows, else packed
@@ -1404,6 +1468,12 @@ export class WebGLDevice {
       if (first) this.fbos.set(ids[ids.length - 1], first); else this.fbos.delete(ids[ids.length - 1]);
     }
     gl.flush(); this.sinceFlush = 0; this.frame++;
+    // (getError waits for the GPU process to run everything queued: 10-20 ms behind an integrated GPU — the first frames, then
+    // about once a minute)
+    if (this.realGl && (this.frame <= 3 || this.frame === 60 || this.frame === 300 || this.frame % 1800 === 0)) {
+      const e = gl.getError();
+      if (e) { this.noteGlError(e); if ((this.glErrLogs = (this.glErrLogs ?? 0) + 1) <= 16) this.log(`d3d-webgl: GL error 0x${e.toString(16)} at frame ${this.frame}`); }
+    }
     if (!!globalThis.ORTHROS_FLOAT_RGBA !== this.floatRgba) this.switchFloatStorage(!!globalThis.ORTHROS_FLOAT_RGBA); // (measurement: floatStore)
     // (the GL call counter keeps away from the probes that wrap or replace GL methods themselves)
     if (this.probe) this.probe.busy = !!(globalThis.ORTHROS_GL_TIME || this.glTime || this.glNull || globalThis.ORTHROS_GL_NULL || this.capturing || this.countLeft || this.captureAt > this.frame || this.glCallCounts || this.probe.flicker?.recording);
@@ -1903,7 +1973,7 @@ export class WebGLDevice {
         if (!this.buildDone(entry.building.prog)) return undefined;
         const r = resolveProgram(this.gl, entry.building, key, attrNames, vsSrc, fsSrc, this.log);
         entry.building = null;
-        if (!r.ok) { this.stats.errors++; entry.rec = null; return null; }
+        if (!r.ok) { this.noteGlError(0); entry.rec = null; return null; }
         r.rec.ctxShared = true; r.rec.ownerDev = this; r.rec.varSrcKey = srcKey; r.rec.refs = 0;
         this.gs.prog = r.rec.prog;
         this.stats.programs++;
@@ -1919,6 +1989,7 @@ export class WebGLDevice {
   }
   /** Get or build a TEXTURE_2D_ARRAY variant of `P` for `varStages[0..varN-1]`. */
   getTexArrayProg(P, varStages, varN) {
+    if (P.isFallback) return null;
     const k = varN === 1 ? varStages[0] : (1 << 10) | (varStages[0] << 5) | varStages[1];
     const map = P.taProgs ?? (P.taProgs = new Map());
     if (map.has(k)) return map.get(k);
@@ -1931,6 +2002,7 @@ export class WebGLDevice {
   }
   /** Get or build an auto-instanced SM2 VS variant of `P` reading u_vc[r0..r0+K-1] from uniform vec4 u_inst[]. */
   getInstVcProg(P, r0, K) {
+    if (P.isFallback) return null;
     const k = (r0 << 5) | K;
     const map = P.instProgs ?? (P.instProgs = new Map());
     if (map.has(k)) return map.get(k);
@@ -1942,6 +2014,7 @@ export class WebGLDevice {
   }
   /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from uniform vec4 u_inst[]. */
   getInstFfProg(P) {
+    if (P.isFallback) return null;
     if (P.instFfProg !== undefined) return P.instFfProg;
     const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc, this.instMaxVec4s) : null;
     if (!vs) { P.instFfProg = null; return null; }
@@ -2428,6 +2501,8 @@ export class WebGLDevice {
     this.log(`d3d-webgl: optimized program failed, falling back to unoptimized sources (key ${String(key).slice(0, 160)})`);
     const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
     let p; try { p = this.finishProgram(this.startProgram(fallback.vs, fallback.fs, attrNames), key, attrNames, fallback.vs, fallback.fs); } finally { acct.leave(ap); }
+    p.isFallback = true;
+    p.ffCanInst = false;
     this.stats.programs++;
     const ms = performance.now() - t0;
     this.stats.programMs = (this.stats.programMs ?? 0) + ms;
@@ -2439,7 +2514,7 @@ export class WebGLDevice {
   /** The program record of a started build (resolveProgram), the GL state cache told of its useProgram (a linked one only). */
   finishProgram(h, key, attrNames, vsSrc, fsSrc) {
     const r = resolveProgram(this.gl, h, key, attrNames, vsSrc, fsSrc, this.log);
-    if (!r.ok) this.stats.errors++;
+    if (!r.ok) this.noteGlError(0);
     else this.gs.prog = h.prog;
     return r.rec;
   }
@@ -2478,7 +2553,7 @@ export class WebGLDevice {
     if (performance.now() - b.t0 < b.ms && (b.polled === this.frame || ((b.polled = this.frame), !this.buildDone(b.h.prog)))) { this.stats.buildingDraws = (this.stats.buildingDraws ?? 0) + 1; return false; }
     const ap = acct.enter(ACCT.prog), t0 = acct.stamp();
     let r; try { r = resolveProgram(this.gl, b.h, P.key, P.attrNames, b.vsSrc, b.fsSrc, this.log); } finally { acct.leave(ap); }
-    if (!r.ok) this.stats.errors++; else this.gs.prog = b.h.prog;
+    if (!r.ok) this.noteGlError(0); else this.gs.prog = b.h.prog;
     Object.assign(P, r.rec); P.building = null;
     const ms = acct.stamp() - t0, pc = this.pc;
     if (!b.learn) this.stats.prewarmTakeMs = (this.stats.prewarmTakeMs ?? 0) + ms; // (a learned or predicted one, as takePrewarmed times it)
@@ -2502,7 +2577,7 @@ export class WebGLDevice {
     // (resolved ahead, when the GPU process had caught up: no query at all; else the link status query waits for a
     // build the GPU process has not finished, and for the commands queued before it: timed apart from full builds)
     let p;
-    if (e.rec) { p = e.rec; p.key = key; if (e.ok) pc.resolvedHits = (pc.resolvedHits ?? 0) + 1; else this.stats.errors++; }
+    if (e.rec) { p = e.rec; p.key = key; if (e.ok) pc.resolvedHits = (pc.resolvedHits ?? 0) + 1; else this.noteGlError(0); }
     else if (this.asyncBuildMs() && !this.buildDone(e.prog)) { pc.pending--; p = this.buildAsync(e, key, attrNames, vsSrc, fsSrc, this.asyncBuildMs(), false, null, fallback); }
     else {
       pc.pending--;
@@ -3429,14 +3504,14 @@ export class WebGLDevice {
     }
     // Branch B: SM2 vsConst-only same-mesh auto-instancing (kind 1 [n=1] -> 4 or kind 4 -> 4)
     if (((B.kind === 1 && B.n === 1) || B.kind === 4) && globalThis.ORTHROS_GL_INST !== 0
-      && this.useUbo && dev.api9 && dev.vsObj && !P.hasIbOrBump && ((P.uboMask & 8) || P.cs?.[0] || B.progDeferred)
+      && this.useUbo && !P.isFallback && dev.api9 && dev.vsObj && !P.hasIbOrBump && ((P.uboMask & 8) || P.cs?.[0] || B.progDeferred)
       && dev.stateVersion === B.sv && dev.transformVersion === B.tv && dev.psConstVersion === B.psCv) {
       if (this.tryExtendInstVc(B, dev, start, vc, baseVertex)) return true;
       if (B.kind === 4) return false;
     }
     // Branch C: FF world[0]-only same-mesh auto-instancing (kind 1 [n=1] -> 5 or kind 5 -> 5)
     if (((B.kind === 1 && B.n === 1) || B.kind === 5) && globalThis.ORTHROS_GL_INST !== 0
-      && this.useUbo && P.ffCanInst
+      && this.useUbo && !P.isFallback && P.ffCanInst
       && dev.stateVersion === B.sv && dev.constVersion === B.cv) {
       if (this.tryExtendInstFf(B, dev, start, vc, baseVertex)) return true;
     }
@@ -3450,8 +3525,13 @@ export class WebGLDevice {
     if (!vb || !ib || stride !== B.stride || stride <= 0 || (vbOff % stride) !== 0) return false;
     if ((vb.dirty && this.buffers.has(vb.id)) || (ib.dirty && this.buffers.has(ib.id))) return false;
     if (!sp.canPoolVb(vb, stride) || !sp.canPoolIb(ib)) return false;
+    const idxBytes1 = ib.fmt === FMT.INDEX16 ? 2 : 4;
+    if (start < 0 || vc <= 0 || (start + vc) * idxBytes1 > ib.length) return false;
     if (B.kind === 1) {
       if (!sp.canPoolVb(B.vb0, stride) || !sp.canPoolIb(B.ib) || (B.vb0Off % stride) !== 0) return false;
+      for (let k = 0; k < B.n; k++) {
+        if (B.counts[k] <= 0 || B.offsets[k] < 0 || B.offsets[k] + B.counts[k] * B.idxBytes > B.ib.length) return false;
+      }
     }
     const svDiff = dev.stateVersion !== B.sv;
     if (svDiff) {
@@ -3464,7 +3544,7 @@ export class WebGLDevice {
     let vTex0 = curVarTex0, vTex1 = curVarTex1;
     let newN = 0, newS0 = -1, newS1 = -1, newKey0 = '', newKey1 = '', newT0_0 = null, newT1_0 = null, newT0_1 = null, newT1_1 = null;
     let anyTexDiff = false;
-    const allowTa = globalThis.ORTHROS_GL_TEX_ARRAY !== 0 && this.useUbo && !P.hasIbOrBump && ta.maxLayers >= 16;
+    const allowTa = globalThis.ORTHROS_GL_TEX_ARRAY !== 0 && this.useUbo && !P.isFallback && !P.hasIbOrBump && ta.maxLayers >= 16;
     for (let i = 0; i < B.texN; i++) {
       const s = B.texStages[i];
       if (((sm?.[s]?.ver) | 0) !== B.texSampVer[i]) return false;
@@ -3497,10 +3577,16 @@ export class WebGLDevice {
     }
     // If stateVersion moved without any active texture changing, treat as a real state change and flush.
     if (svDiff && !anyTexDiff) return false;
-    // Ensure static IB render-side copy exists (uploads & acks fresh IB without flushing the open batch)
-    if (B.kind === 1 && !this.buffers.get(B.ib.id)?.ibCopy) return false;
+    // Ensure static IB render-side copy exists and covers the requested index spans (uploads & acks fresh IB without flushing the open batch)
+    if (B.kind === 1) {
+      const gIb0 = this.buffers.get(B.ib.id);
+      if (!gIb0?.ibCopy) return false;
+      for (let k = 0; k < B.n; k++) {
+        if (B.offsets[k] + B.counts[k] * B.idxBytes > gIb0.ibCopy.byteLength) return false;
+      }
+    }
     const gIb = this.glBuffer(ib, 'ib');
-    if (!gIb?.ibCopy) return false;
+    if (!gIb?.ibCopy || (start + vc) * idxBytes1 > gIb.ibCopy.byteLength) return false;
     // Ensure static VBs in same slab
     let e0 = null, slab = B.kind === 3 ? B.spSlab : null, bias0 = 0;
     if (B.kind === 1) {
@@ -3706,61 +3792,78 @@ export class WebGLDevice {
     const B = this.batch;
     if (!B || !B.kind) return;
     const kind = B.kind, n = B.n, deferred = B.progDeferred;
+    const upBytes = B.upBytes, upVerts = B.upVerts;
+    const spCount = B.spCount, varN = B.varN;
+    const instN = B.instN;
     B.kind = 0; B.n = 0; B.progDeferred = false;
+    B.upBytes = 0; B.upVerts = 0;
+    B.spCount = 0; B.spVbLayers.clear(); B.varN = 0;
+    B.instN = 0;
     if (this.glCtx.batchDev === this) this.glCtx.batchDev = null;
     const gl = this.gl, gs = this.gs;
-    if (this.probe?.hot) this.probe.draw();
-    if (kind === 1) {
-      if (B.P && gs.prog !== B.P.prog) { gl.useProgram(B.P.prog); gs.prog = B.P.prog; }
-      if (deferred && B.P) this.syncSnapConsts(B.P, B, -1, 0);
-      if (n === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
-      else if (n > 1) this.multiDraw.multiDrawElementsWEBGL(B.mode, B.counts, 0, B.idxType, B.offsets, 0, n);
-    } else if (kind === 2 && B.upBytes > 0) {
-      const bytes = B.upBytes, verts = B.upVerts;
-      B.upBytes = 0; B.upVerts = 0;
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.upVbo);
-      this.streamData(gl.ARRAY_BUFFER, B.upBuf.subarray(0, bytes), bytes);
-      if (this.bindAttributes(B.upP, B.upL, B.upStride)) gl.drawArrays(gl.TRIANGLES, 0, verts);
-    } else if (kind === 3 && B.spCount > 0) {
-      const count = B.spCount, items = B.spItems, slab = B.spSlab, varN = B.varN;
-      B.spCount = 0; B.spVbLayers.clear(); B.varN = 0;
-      const P = varN > 0 ? B.varProg : B.P;
-      if (varN > 0) {
-        for (let i = 0; i < count; i++) this.staticPool.ensureLayers(this, items[i].entry, items[i].l0, items[i].l1);
-        if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
-        if (!(P.uboMask & 24)) { if (deferred) this.syncSnapConsts(P, B, -1, 0); else this.syncAltConsts(P, B.P, -1, 0); }
-        for (let k = 0; k < varN; k++) {
-          const s = B.varStages[k], arrTex = B.varSlab[k].tex;
-          if (gs.tex[s] !== arrTex) {
-            if (gs.active !== s) { gl.activeTexture(gl.TEXTURE0 + s); gs.active = s; }
-            gl.bindTexture(gl.TEXTURE_2D_ARRAY, arrTex);
-            gs.tex[s] = arrTex;
+    try {
+      if (this.probe?.hot) this.probe.draw();
+      if (kind === 1) {
+        if (B.P && gs.prog !== B.P.prog) { gl.useProgram(B.P.prog); gs.prog = B.P.prog; }
+        if (deferred && B.P) this.syncSnapConsts(B.P, B, -1, 0);
+        if (n === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
+        else if (n > 1) this.multiDraw.multiDrawElementsWEBGL(B.mode, B.counts, 0, B.idxType, B.offsets, 0, n);
+      } else if (kind === 2 && upBytes > 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.upVbo);
+        this.streamData(gl.ARRAY_BUFFER, B.upBuf.subarray(0, upBytes), upBytes);
+        if (this.bindAttributes(B.upP, B.upL, B.upStride)) gl.drawArrays(gl.TRIANGLES, 0, upVerts);
+      } else if (kind === 3 && spCount > 0) {
+        const items = B.spItems, slab = B.spSlab;
+        const P = varN > 0 ? B.varProg : B.P;
+        if (varN > 0) {
+          for (let i = 0; i < spCount; i++) this.staticPool.ensureLayers(this, items[i].entry, items[i].l0, items[i].l1);
+          if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
+          if (!(P.uboMask & 24)) { if (deferred) this.syncSnapConsts(P, B, -1, 0); else this.syncAltConsts(P, B.P, -1, 0); }
+          for (let k = 0; k < varN; k++) {
+            const s = B.varStages[k], arrTex = B.varSlab[k].tex;
+            if (gs.tex[s] !== arrTex) {
+              if (gs.active !== s) { gl.activeTexture(gl.TEXTURE0 + s); gs.active = s; }
+              gl.bindTexture(gl.TEXTURE_2D_ARRAY, arrTex);
+              gs.tex[s] = arrTex;
+            }
           }
+        } else {
+          if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
+          if (deferred && !(P.uboMask & 24)) this.syncSnapConsts(P, B, -1, 0);
         }
-      } else {
-        if (gs.prog !== P.prog) { gl.useProgram(P.prog); gs.prog = P.prog; }
-        if (deferred && !(P.uboMask & 24)) this.syncSnapConsts(P, B, -1, 0);
+        const poolVao = this.staticPool.getVao(this, slab, P, B.L, B.s0Attrs, varN > 0);
+        if (gs.vao !== poolVao.vao) { gl.bindVertexArray(poolVao.vao); gs.vao = poolVao.vao; }
+        this.curVao = poolVao;
+        const rec = this.staticPool.getMergedIb(this, slab, poolVao, items, spCount);
+        if (rec) {
+          if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
+          gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
+        }
+      } else if ((kind === 4 || kind === 5) && instN > 0) {
+        const floats = instN * B.instK * 4, P_inst = B.instProg;
+        if (gs.prog !== P_inst.prog) { gl.useProgram(P_inst.prog); gs.prog = P_inst.prog; }
+        const uInstLoc = P_inst.u('u_inst[0]');
+        if (uInstLoc) gl.uniform4fv(uInstLoc, B.instF32, 0, floats);
+        if (kind === 4 && !(P_inst.uboMask & 24)) {
+          if (deferred) this.syncSnapConsts(P_inst, B, B.instR0, B.instK);
+          else this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
+        }
+        if (instN === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
+        else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
       }
-      const poolVao = this.staticPool.getVao(this, slab, P, B.L, B.s0Attrs, varN > 0);
-      if (gs.vao !== poolVao.vao) { gl.bindVertexArray(poolVao.vao); gs.vao = poolVao.vao; }
-      this.curVao = poolVao;
-      const rec = this.staticPool.getMergedIb(this, slab, poolVao, items, count);
-      if (rec) {
-        if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
-        gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
-      }
-    } else if ((kind === 4 || kind === 5) && B.instN > 0) {
-      const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg;
-      B.instN = 0;
-      if (gs.prog !== P_inst.prog) { gl.useProgram(P_inst.prog); gs.prog = P_inst.prog; }
-      const uInstLoc = P_inst.u('u_inst[0]');
-      if (uInstLoc) gl.uniform4fv(uInstLoc, B.instF32, 0, floats);
-      if (kind === 4 && !(P_inst.uboMask & 24)) {
-        if (deferred) this.syncSnapConsts(P_inst, B, B.instR0, B.instK);
-        else this.syncAltConsts(P_inst, B.P, B.instR0, B.instK);
-      }
-      if (instN === 1) gl.drawElements(B.mode, B.counts[0], B.idxType, B.offsets[0]);
-      else gl.drawElementsInstanced(B.mode, B.counts[0], B.idxType, B.offsets[0], instN);
+    } catch (err) {
+      this.noteGlError(0);
+      this.log(`d3d-webgl: batch flush error: ${err?.message ?? err}`);
+    }
+  }
+  /** Record a GL/shader/batch error in device stats and mirror it into telemetry stats.gpu. */
+  noteGlError(code = 0) {
+    this.stats.errors++;
+    this.stats.glErrors = (this.stats.glErrors ?? 0) + 1;
+    if (code) this.stats.lastGlError = code;
+    if (this.stats.gpu) {
+      this.stats.gpu.glErrors = this.stats.glErrors;
+      if (code) this.stats.gpu.lastGlError = code;
     }
   }
 
@@ -3768,7 +3871,7 @@ export class WebGLDevice {
   checkErrors(where) {
     if (this.stats.draws > 64) return;
     const e = this.gl.getError();
-    if (e) { this.stats.errors++; this.log(`d3d-webgl: GL error 0x${e.toString(16)} after ${where} (draw ${this.stats.draws})`); }
+    if (e) { this.noteGlError(e); this.log(`d3d-webgl: GL error 0x${e.toString(16)} after ${where} (draw ${this.stats.draws})`); }
   }
   drawPrimitive(type, start, count) {
     if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
@@ -3861,7 +3964,7 @@ export class WebGLDevice {
     const vb0Peek = s0Peek ? this.comImpl(s0Peek.vb) : null;
     const deferProg = inst < 0 && singleStream0 && this.canBatch()
       && (type === PT.TRIANGLELIST || type === PT.LINELIST)
-      && dev.api9 && dev.vsObj && this.useUbo && (P.uboMask & 1) !== 0 && (P.uboMask & 2) === 0
+      && dev.api9 && dev.vsObj && this.useUbo && !P.isFallback && (P.uboMask & 1) !== 0 && (P.uboMask & 2) === 0
       && !P.hasIbOrBump && !P.usedStaticPool && P.instProgs?.size > 0
       && !(ib.usage & 0x200) && !(vb0Peek && (vb0Peek.usage & 0x200))
       && !this.noStateCache && !this.uniformCheck && !this.glValidate && this.dprobe === null && !this.capturing;
@@ -4108,8 +4211,18 @@ function sources9(v, psCode, env, flat) {
 }
 /** the stages' texture kinds as a recipe keeps them (program-id.js programRecipe `e`): per stage a digit of flags (1 cube, 2 volume, 4 projected), then its channels */
 const stageEnv = (stages) => stages.map((s) => `${(s.cube ? 1 : 0) | (s.volume ? 2 : 0) | (s.projected ? 4 : 0)}${s.ch}`).join('');
+/** Apply the v3 backend source passes (optional Z-only FS, UBO block rewrite, GLSL optimizer) to raw translated sources. */
+export function upgradeProgramSources(vs, fs, { zOnly = false, useUbo = true, useUboConst = false, opt = null } = {}) {
+  if (zOnly && canUseZOnlyFs(fs)) fs = ZONLY_FS;
+  if (useUbo) ({ vs, fs } = applyUboBlocks(vs, fs, useUboConst));
+  if (opt !== false) {
+    ({ vs, fs } = optimizeProgramSources(vs, fs, opt ?? { pruneVary: true, shaderOpt: true, quadOpt: false, lazyTex: false }));
+  }
+  return { vs, fs };
+}
+
 /** a learned program's sources rebuilt from its recipe (`r`) by this translator, or null (none, or one that does not parse) */
-function recipeSources(r) {
+export function recipeSources(r) {
   if (!programRecipe(r)) return null;
   try {
     const cube = [], volume = [], projected = [], ch = [];
@@ -4351,16 +4464,17 @@ function prewarmPrograms(gl, pc, built) {
     if (ff) {
       pc.regenerated = (pc.regenerated ?? 0) + 1;
       const hasUbo = (gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8;
-      if (isZ0 && hasUbo && globalThis.ORTHROS_GL_ZONLY !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0) && canUseZOnlyFs(fs)) fs = ZONLY_FS;
-      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs, globalThis.ORTHROS_GL_UBO_CONST === 1));
-      if (hasUbo && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
-        ({ vs, fs } = optimizeProgramSources(vs, fs, {
+      ({ vs, fs } = upgradeProgramSources(vs, fs, {
+        zOnly: isZ0 && hasUbo && globalThis.ORTHROS_GL_ZONLY !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0),
+        useUbo: uboAvailable(gl),
+        useUboConst: globalThis.ORTHROS_GL_UBO_CONST === 1,
+        opt: hasUbo && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0) ? {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
           shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
           quadOpt: globalThis.ORTHROS_GL_QUAD_OPT === 1,
           lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
-        }));
-      }
+        } : false,
+      }));
     }
     const srcKey = programSourceKey(vs, fs, attrs);
     if (pc.ready.has(srcKey) || built?.has(srcKey)) continue;

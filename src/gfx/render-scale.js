@@ -121,6 +121,20 @@ export function pickCappedMode(modes, screenPx, gpuKind) {
     }
   }
   if (bestAspect) return bestAspect;
+  // Wide / ultra-wide display (e.g. 21:9, 32:9) whose exact aspect ratio has no mode in the capped area band:
+  // prefer the closest widescreen mode (e.g. 1280x720 on software, 1920x1080 on integrated) over a 4:3 mode.
+  if (scrAspect > 1.5) {
+    let bestWide = null, bestRatioDiff = Infinity, bestAreaDist = Infinity;
+    for (const m of modes) {
+      const area = m[0] * m[1], aspect = m[0] / m[1];
+      if (area < aspectMinPx || area > aspectMaxPx || aspect < 1.5) continue;
+      const ratioDiff = Math.abs(aspect / scrAspect - 1), areaDist = Math.abs(area - capPx);
+      if (!bestWide || ratioDiff < bestRatioDiff - 0.02 || (Math.abs(ratioDiff - bestRatioDiff) <= 0.02 && areaDist < bestAreaDist)) {
+        bestWide = m; bestRatioDiff = ratioDiff; bestAreaDist = areaDist;
+      }
+    }
+    if (bestWide) return bestWide;
+  }
   const under = modes.filter((m) => m[0] * m[1] <= capPx);
   if (under.length) {
     let best = null;

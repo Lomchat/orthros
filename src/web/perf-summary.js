@@ -19,6 +19,7 @@ function counters(m) {
   return {
     d3dFrames: d?.frames, draws: d?.draws,
     gpuState: gpu?.state ?? null, gpuFrames: gpu?.frames, gpuMs: gpu?.ms, gpuOver33: gpu?.over33, gpuDisjoint: gpu?.disjoint, gpuLost: gpu?.lost, gpuHist: gpu?.hist ? Array.from(gpu.hist) : null, gpuMax: gpu?.max,
+    optFallbacks: gpu?.optFallbacks ?? 0, gpuGlErrors: gpu?.glErrors ?? 0, gpuLastGlError: gpu?.lastGlError ?? 0,
     gpuRun: gpu?.runHist ? { n: gpu.runFrames, ms: gpu.runMs, hist: Array.from(gpu.runHist) } : null, gpuFence: gpu?.fenceHist ? { n: gpu.fenceN, ms: gpu.fenceMs, hist: Array.from(gpu.fenceHist) } : null,
     glState: gc?.state ?? null, glFrames: gc?.frames, glCalls: gc?.calls, glDraws: gc?.draws,
     rwWaitMs: g?.gpuWaitMs, rwFenceMs: g?.fenceMs, rwFrameMs: g?.frameMs, rwReplayMs: g?.replayMs, rwReadbackMs: g?.readbackMs,
@@ -97,6 +98,9 @@ export class PerfWindow {
         out.gpu[k] = { n, mean: r2(grow(a?.ms, z.ms) / n), p50: hq(hh, 0.5, Infinity), p99: hq(hh, 0.99, Infinity) };
       }
     } else out.gpu = { state: l.gpuState ?? 'none' }; // ('unavailable': no timer query extension; 'none': no Direct3D device)
+    const fb = grow(b.optFallbacks, l.optFallbacks), ge = grow(b.gpuGlErrors, l.gpuGlErrors);
+    if (fb > 0) out.gpu.optFallbacks = fb;
+    if (ge > 0) { out.gpu.glErrors = ge; if (l.gpuLastGlError) out.gpu.lastGlError = l.gpuLastGlError; }
     // flicker: sampled frame triples whose pixels went A-B-A (gfx/flicker-probe.js, counted in ppm), as percentages: the
     // mean of all A-B-A (a scroll's included) and of the still ones (the flicker), this window's largest still share (its
     // samples among the probe's last ones), the alternating samples (`alt`: still; `abaAlt`: while the picture moved;
