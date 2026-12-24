@@ -157,7 +157,7 @@ const player = async (key, options = {}) => {
     frames: (count = 3) => ev((count) => new Promise((r) => { const t = performance.now(); let k = count; const go = () => { if (k-- > 0) requestAnimationFrame(go); else r(Math.round((performance.now() - t) / count)); }; go(); }), count),
     cursor: () => ev(() => { const c = bot.mouse?.getCursorState?.(); return { block: c?.cursorBlock && [c.cursorBlock.name, ...Object.values(c.cursorBlock.position)], entity: c?.entity?.name }; }),
     block: (x, y, z) => ev(([x, y, z]) => { const b = bot.blockAt(new (bot.entity.position.constructor)(x, y, z)); return b && b.name + JSON.stringify(b.getProperties()); }, [x, y, z]),
-    persp: (p) => ev((p) => { appViewer.playerState.reactive.perspective = p; }, p),
+    persp: (p) => ev((p) => { appViewer.playerState.reactive.perspective = ['first_person', 'third_person_back', 'third_person_front'][p] ?? p; }, p),
     use: async (x, y, z, ms = 150) => { await P.look(x + 0.5, y + 0.5, z + 0.5); await P.frames(3); const c = await P.cursor(); await P.btn('right', ms); return c; },
     chat: async (text) => { await page.keyboard.press('KeyT'); await wait(() => window.activeModalStack.some((m) => m.reactType === 'chat'), null, 10_000); await sleep(200); await page.keyboard.type(text); await page.keyboard.press('Enter'); await sleep(500); },
     /** a slot of the open window (the inventory: 0-4 crafting, 5-8 armour, 9-35, 36-44 hotbar, 45 off-hand): its middle on screen */

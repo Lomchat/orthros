@@ -9,7 +9,7 @@
 #   stand.sh rcon <n> <command>            FC2M2's copy's console
 #   stand.sh status <n>
 #   stand.sh stop <n> [--rm]
-# Stand n (1-9): the site on http://127.0.0.1:<8700+10n>, whose Minecraft page is /ports/minecraft/<version>/; the
+# Stand n (1-19): the site on http://127.0.0.1:<8700+10n>, whose Minecraft page is /ports/minecraft/<version>/; the
 # manager on 26000+200n, its worlds on +1..+8 (their consoles on +101..+108); FC2M2's copy on +50 (its console on +60).
 # --engine: the web client's release instead of the live manifest's (dev.sh serve's build: --engine
 # minecraft-web-client-dev --engines /tmp/orthros-scratch/mcdev/<tree>/engines). --worlds: settings of the private worlds
@@ -18,8 +18,8 @@
 # FC2M2's copy needs a folder first: tools/backup.sh restore <snapshot> /srv/minecraft_servers/server_pc --to <dir>.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd) live=/srv/orthros
-cmd=${1:?usage: stand.sh start|restart|rcon|status|stop <n> …}; n=${2:?a stand number, 1 to 9}; shift 2
-case $n in [1-9]) ;; *) echo "a stand is 1 to 9" >&2; exit 2 ;; esac
+cmd=${1:?usage: stand.sh start|restart|rcon|status|stop <n> …}; n=${2:?a stand number, 1 to 19}; shift 2
+case $n in [1-9]|1[0-9]) ;; *) echo "a stand is 1 to 19" >&2; exit 2 ;; esac
 D=/tmp/orthros-scratch/mcstand/$n site=$((8700 + 10 * n)) base=$((26000 + 200 * n))
 engine='' engines='' fc2m2='' heap=1536 rm=0 what='' worlds='' force=0
 if [ "$cmd" = rcon ]; then
