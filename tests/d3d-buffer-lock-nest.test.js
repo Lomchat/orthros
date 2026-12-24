@@ -77,4 +77,15 @@ test('D3D9: a buffer locked again and again without Unlock keeps a bounded list;
   assert.equal(ups.length, N);
   // every locked range is inside a range written back (merged ones are wider, never lost)
   for (let i = 0; i < N; i++) { const lo = (i % 400) * 240; assert.ok(ups.some(([, o, n]) => o <= lo && o + n >= lo + 240), `range of lock ${i} written back`); }
+  // LIFO order for the most recent LOCK_NEST locks after overflow: unlocking immediately flushes the latest locks,
+  // not the 16th-oldest entry while the newest ones wait buried in the oldest bucket
+  seen.length = 0;
+  for (let i = 0; i < 20; i++) assert.equal(b.Lock(ctx([bp, i * 100, 100, p, i ? NOOVERWRITE : DISCARD])), 0);
+  for (let i = 19; i >= 4; i--) {
+    seen.length = 0;
+    assert.equal(b.Unlock(ctx([bp])), 0);
+    assert.deepEqual(seen, [['updated', i * 100, 100]], `unlock of recent lock ${i} flushes its own range immediately`);
+  }
+  for (let i = 0; i < 4; i++) assert.equal(b.Unlock(ctx([bp])), 0);
+  assert.equal(b.locked, false);
 });

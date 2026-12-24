@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: true, apiInline: false, x87Bounds: false, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, x87Bounds: false, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -555,8 +555,8 @@ const SMC_GROUP_SPAN = 0x1000;
 /** True when `insn` writes register 5 (EBP). */
 function writesEbp(insn) {
   const op = insn.op;
-  if (op === OP.LEAVE || op === OP.POPA || NC_CLOBBER_ALL.has(op) || !HANDLERS[op] || insn.inlineApi || insn.libInline) return true;
-  if (op === OP.POP || op === OP.XCHG) return insn.ops.some((o) => o.t === OT.REG && o.r === 5);
+  if (op === OP.LEAVE || op === OP.ENTER || op === OP.POPA || NC_CLOBBER_ALL.has(op) || !HANDLERS[op] || insn.inlineApi || insn.libInline) return true;
+  if (op === OP.POP || op === OP.XCHG || op === OP.XADD) return insn.ops.some((o) => o.t === OT.REG && o.r === 5);
   const o0 = insn.ops[0];
   if (o0 && o0.t === OT.REG && o0.r === 5 && op !== OP.CMP && op !== OP.TEST && op !== OP.BT && op !== OP.PUSH) return true;
   return false;
@@ -565,40 +565,6 @@ function writesEbp(insn) {
 function isMovEbpEsp(insn) {
   return insn.op === OP.MOV && insn.ops.length === 2 && insn.ops[0].t === OT.REG && insn.ops[0].r === 5 && insn.ops[0].size === 4
     && insn.ops[1].t === OT.REG && insn.ops[1].r === 4 && insn.ops[1].size === 4;
-}
-/** Compute `b.ebpIn` across the region's blocks: true iff EBP is proven to hold a stack frame pointer on every entry path. */
-function regionEbpStack(blocks, byEip, entry) {
-  const preds = new Map();
-  for (const b of blocks) { preds.set(b.index, []); b.ebpIn = false; }
-  for (const b of blocks) {
-    if (b.term === TERM_CALL && !byEip.has(b.target)) continue;
-    for (const a of [b.target, b.fallthrough]) {
-      const t = a !== undefined ? byEip.get(a) : null;
-      if (t) preds.get(t.index).push(b);
-    }
-  }
-  const transfer = (b, inVal) => {
-    let v = inVal;
-    for (const insn of b.insns) {
-      if (isMovEbpEsp(insn)) v = true;
-      else if (writesEbp(insn)) v = false;
-    }
-    return v;
-  };
-  const out = new Uint8Array(blocks.length);
-  for (const b of blocks) out[b.index] = transfer(b, false) ? 1 : 0;
-  for (let pass = 0; pass < 4; pass++) {
-    let changed = false;
-    for (const b of blocks) {
-      if (b.eip === entry) continue;
-      const ps = preds.get(b.index);
-      const nextIn = ps.length > 0 && ps.every((p) => out[p.index] === 1);
-      if (nextIn !== b.ebpIn) { b.ebpIn = nextIn; changed = true; }
-      const nextOut = transfer(b, nextIn) ? 1 : 0;
-      if (nextOut !== out[b.index]) { out[b.index] = nextOut; changed = true; }
-    }
-    if (!changed) break;
-  }
 }
 
 function planSmcGroups(insns, ebpIn = false) {
@@ -1419,7 +1385,6 @@ class Emitter {
     this.byEip = byEip;
     if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip);
     if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub);
-    if (this.smcEbp) regionEbpStack(blocks, byEip, entry);
     /** x87 region: the register stack, tag word and precision control live in locals (L_ST0..) */
     this.usesX87 = blocks.some((b) => b.insns.some(touchesFpu));
     if (!this.usesX87) this.fpcAssume = this.topAssume = null; // (nothing to specialize; L_FPC is not even loaded)
@@ -2888,8 +2853,9 @@ class Emitter {
     this.fpcStatic = this.fpcAssume; // (entries and in-region transfers are checked: see fpuModeGuard)
     const ifc = this.ifcvt && b.term === TERM_JCC ? this.ifcvtPlan(b) : null;
     this.ncPlan = this.nullPage ? planNullChecks(b.insns, this.smc, this.nullPage) : null;
-    this.ebpStack = !!(this.smcEbp && b.ebpIn);
-    this.smcPlan = this.smcGroup ? planSmcGroups(b.insns, this.ebpStack) : null;
+    // (intra-block only: any block in blockMap can be entered externally with arbitrary EBP)
+    this.ebpStack = false;
+    this.smcPlan = this.smcGroup ? planSmcGroups(b.insns, false) : null;
     for (const insn of b.insns) {
       this.insnIdx++;
       if (ifc && this.insnIdx === b.insns.length) { this.emitIfcvt(insn, b, ifc); this.c.site = -1; return; } // (it jumps to the merge)

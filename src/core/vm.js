@@ -631,7 +631,7 @@ export class Vm {
         if (typeof fn === 'function') {
           const r = fn.call(lastObj.impl, ctx, lastObj);
           if (typeof r === 'number' && (r >>> 0) >= 0x80000000) com.failed(ctx, cm.iface, cm.iface.methods[cm.index], r);
-        } else { ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc; com.dispatch(ctx, cm.iface, cm.index); }
+        } else { ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc; com.dispatch(ctx, cm.iface, cm.index); lastFns = lastObj?.fns; }
       } else if (cm !== null && cm !== undefined && !apiOpt.off) com.callQueued(ctx, u32[q + 2], cm.iface, cm.index);
       else def.fn(ctx);
       p += 4 * (2 + argc + words);

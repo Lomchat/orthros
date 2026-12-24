@@ -130,10 +130,13 @@ test('D3DXMatrixMultiply/Transpose/Scaling/Translation and D3DXVec*Transform/Cro
     ['D3DXVec3Transform', 3], ['D3DXVec3TransformCoord', 3], ['D3DXVec3TransformNormal', 3],
     ['D3DXVec4Transform', 3], ['D3DXVec3Cross', 3], ['D3DXVec3Normalize', 2],
   ]) {
-    for (let iter = 0; iter < 200; iter++) {
-      const a = Array.from({ length: 16 }, () => (rnd() - 0.5) * 40);
-      const b = Array.from({ length: 16 }, () => (rnd() - 0.5) * 40);
+    for (let iter = 0; iter < 250; iter++) {
+      const special = iter >= 200;
+      const a = Array.from({ length: 16 }, () => (special ? value() : (rnd() - 0.5) * 40));
+      const b = Array.from({ length: 16 }, () => (special ? value() : (rnd() - 0.5) * 40));
       if (iter % 20 === 0) { a[0] = a[1] = a[2] = 0; }
+      if (iter === 201) { a[0] = Infinity; a[1] = NaN; a[2] = 0; }
+      if (iter === 202) { a[0] = -0; a[1] = -0; a[2] = -0; b.fill(0); }
       const out = iter % 3 === 0 ? A : OUT;
       const args = argc === 2 ? [out, A] : [out, A, B];
       const init = (mem) => { writeF(mem, A, a); writeF(mem, B, b); for (let i = 0; i < 16; i++) mem.write32(OUT + 4 * i, 0xdeadbeef); };

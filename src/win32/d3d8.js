@@ -564,7 +564,7 @@ export function d3dCore(vm) {
       // (zeroed, as fresh pages are: contents never written read the same whatever memory was released before — the
       // allocator reuses blocks without clearing them, and a render worker releases memory later than the device does)
       if (this.mem) mem.fill(this.mem, Math.max(length, 16), 0);
-      this.locked = false; this.dirty = false; this.lockStack = null; // (the locks open under the latest, see Lock)
+      this.locked = false; this.dirty = false; this.lockStack = null; this.lockHead = 0; this.lockCount = 0; // (ring of open locks under the latest, see Lock)
     }
     free() { if (this.mem) { const a = this.mem; this.mem = 0; if (!this.dev.gfx?.deferFree?.(this, a)) resFree(this.dev.proc, a); } }
     /**
@@ -574,7 +574,8 @@ export function d3dCore(vm) {
      * each Unlock ends one). Refusing it failed every later Lock of a buffer a game leaves locked (BFME 1.08: a
      * dynamic vertex buffer locked once with DISCARD and never unlocked, then locked ~290 times per frame with
      * NOOVERWRITE, never unlocked either). Each Unlock ends the latest lock still open (its range written back); the
-     * earlier ones wait under it (`lockStack`).
+     * earlier ones wait under it (`lockStack`, a bounded O(1) ring preserving LIFO order for the top LOCK_NEST locks
+     * and merging only the two oldest entries when full).
      */
     Lock(c) {
       const off = c.arg(1), size = c.arg(2), pp = c.arg(3), flags = c.arg(4);
@@ -582,13 +583,23 @@ export function d3dCore(vm) {
       this.dev.gfx?.lockBuffer?.(this, flags, off, size);
       mem.write32(pp, this.mem + off);
       if (this.locked) {
-        // (the latest lock goes under the new one: [offset, size, flags, locks] — past LOCK_NEST entries merge into the
-        // oldest entry in place without shifting the whole array on every NOOVERWRITE lock)
+        // (the latest lock goes under the new one: [offset, size, flags, locks] in a fixed LOCK_NEST ring — when full,
+        // merge the two oldest entries in place so Unlock still pops the most recent locks in exact LIFO order in O(1))
         const st = this.lockStack ??= [];
-        if (st.length >= 4 * LOCK_NEST) {
-          const lo = Math.min(st[0], this.lockOff), hi = Math.max(st[0] + st[1], this.lockOff + this.lockSize);
-          st[0] = lo; st[1] = hi - lo; st[2] = (st[2] & this.lockFlags & 0x10) | ((st[2] | this.lockFlags) & ~0x10); st[3]++;
-        } else st.push(this.lockOff, this.lockSize, this.lockFlags, 1);
+        let slot;
+        if (this.lockCount >= LOCK_NEST) {
+          const h0 = this.lockHead * 4, nextHead = (this.lockHead + 1) & (LOCK_NEST - 1), h1 = nextHead * 4;
+          const lo = Math.min(st[h0], st[h1]), hi = Math.max(st[h0] + st[h0 + 1], st[h1] + st[h1 + 1]);
+          st[h1] = lo; st[h1 + 1] = hi - lo;
+          st[h1 + 2] = (st[h0 + 2] & st[h1 + 2] & 0x10) | ((st[h0 + 2] | st[h1 + 2]) & ~0x10);
+          st[h1 + 3] += st[h0 + 3];
+          this.lockHead = nextHead;
+          slot = h0;
+        } else {
+          slot = ((this.lockHead + this.lockCount) & (LOCK_NEST - 1)) * 4;
+          this.lockCount++;
+        }
+        st[slot] = this.lockOff; st[slot + 1] = this.lockSize; st[slot + 2] = this.lockFlags; st[slot + 3] = 1;
       }
       this.locked = true; this.lockOff = off; this.lockSize = size ? Math.min(size, this.length - off) : this.length - off; this.lockFlags = flags;
       return D3D_OK;
@@ -596,10 +607,11 @@ export function d3dCore(vm) {
     Unlock() {
       if (!this.locked) return D3DERR_INVALIDCALL;
       if (!(this.lockFlags & 0x10)) { this.dirty = true; this.dev.gfx?.bufferUpdated?.(this, this.lockOff, this.lockSize); }
-      const st = this.lockStack, n = st?.length ?? 0;
-      if (n) {
-        this.lockOff = st[n - 4]; this.lockSize = st[n - 3]; this.lockFlags = st[n - 2];
-        if (st[n - 1] > 1) st[n - 1]--; else st.length = n - 4; // (a merged entry: one of its locks ends at each Unlock)
+      if (this.lockCount > 0) {
+        const st = this.lockStack, slot = ((this.lockHead + this.lockCount - 1) & (LOCK_NEST - 1)) * 4;
+        this.lockOff = st[slot]; this.lockSize = st[slot + 1]; this.lockFlags = st[slot + 2];
+        if (st[slot + 3] > 1) st[slot + 3]--;
+        else if (--this.lockCount === 0) this.lockHead = 0;
       } else this.locked = false;
       return D3D_OK;
     }

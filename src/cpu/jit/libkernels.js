@@ -794,6 +794,8 @@ function emitMemcpy(c, fallback) {
     c.get(b).i32(0x10000).lt_u().br_if(fallback);
     c.get(b).i32(0x7fff0000).get(L_LEN).sub().gt_u().br_if(fallback);
   }
+  // destination overlapping the saved ebp/edi/esi frame [S - 12, S): pop would read overwritten words
+  c.get(L_B1).get(L_S).lt_u().get(L_B1).get(L_LEN).add().get(L_S).i32(12).sub().gt_u().and().br_if(fallback);
   // the destination's pages (SMC detection, write watches, pages never mapped)
   c.get(L_LEN);
   const some = c.if_();

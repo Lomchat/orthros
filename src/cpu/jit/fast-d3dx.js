@@ -128,7 +128,7 @@ export function emitD3dxFast(c, fid, L) {
       c.set(R + j);
     }
     if (isCoord) {
-      c.get(R + 3).f64c(0).f64eq();
+      c.get(R + 3).f64c(0).f64ne().eqz(); // (0, -0, or NaN -> 1, matching JS `r[3] || 1`)
       const zeroW = c.if_(); c.f64c(1).set(R + 3); c.end(); void zeroW;
       for (let j = 0; j < 3; j++) c.get(A0).get(R + j).get(R + 3).f64div().f32demote().f32store(4 * j);
     } else {
