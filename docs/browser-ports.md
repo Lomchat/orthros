@@ -4834,7 +4834,7 @@ nothing for the light, a pane of glass (prismarine-chunk made it with no sky lig
 beside a lamp. Checked by opening with r22's server and client worlds this one saved (rock over a cave, a torch on it; 1.21.4, 1.18.2, 1.16.5 and
 1.12.2): the light is right there (in 1.17.1 r22 draws its own worlds wrong already). 36 generated chunks: 5.7 KB each, 3.5 ms to save, as on r22.
 
-**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning, no crops, no random
+**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning (the animals born with the land since r24: below), no crops, no random
 ticks, no mob burning by day; its spawners still ignore light, as their own comment says: rules not written, not light's defect.
 
 **On the client**, the light of these worlds, 1.14 and later, is drawn as the server tells it: `ServerLightSession` (minecraft-renderer,
@@ -4879,6 +4879,106 @@ it in the drawing; a torch 0.5 and 0.6 to 4; a `/fill` of 32,768 blocks 7 to 22 
 and the meshes; 1.5 s and 0.42 on r22); TNT 14.6 and 8.2 over its whole explosion; a generated chunk 0.7 (median of 25; 13.8 at most, the first ones); a lamp blinking at
 the corner of four chunks 0.3 to 0.6 and 0.6 to 2.8 at each change, 1.8.8 to 1.20.4 alike. Reading a chunk's light in the client takes 2.8 ms less (a copy of its bytes, no longer each block set). Single player's
 chunk is 3.6 KB more in brotli (261.4), the title screen 648.5 and a join 1,780.0 KB (ceilings 667 and 1,825).
+
+### Single player: the animals born with the land
+
+Since r24 a browser world's new land has its animals, as the game's. There was no natural spawning at all: no animal but by an egg, a
+command or a spawner. Space Squid's dependency patch, `dist/lib/creatures/` and `modules/creatures.js`; `patches/minecraft-worldgen.patch`
+gives a chunk the biomes of the cells beside it (`biomesAround`).
+
+**Born as the game makes them** (`creatures/worldSpawn.js`: `NoiseBasedChunkGenerator.spawnOriginalMobs`, `NaturalSpawner.
+spawnMobsForChunkGeneration`, 1.21.4). One chunk in ten, as it is made, gets a herd of its biome's. All of it is drawn from the world's seed and the
+chunk's place, by two of the game's own random sources, so it is not only alike: **on the same land they are the same animals**, at the
+same places, turned the same way, with the same coats, the same young ones, the same fox with the same egg in its mouth and
+the same horse's health, speed and jump. On the land a vanilla 1.21.4 server had made (2,832 chunks around its 38 biomes with
+creatures, 314 animals), ours are its own, to the last bit.
+The biomes' lists, weights, groups, chances, the blocks each is born on and the biomes that give a coat are the vanilla data pack's
+(`creatures/tables.json`, `tools/minecraft/creature-tables.mjs`; a version before 1.20.5 has the lists of then), what a block is to an animal that looks for a place
+worked out from its shape (`creatures/placement.js`: the game's answer for the 27,866 states of 1.21.4). None in a flat world (`FlatLevelSource`), in the
+End, nor in a chunk a world already has: a world of r23 keeps its empty land, its new land has them. None either with the rule
+`spawn_mobs` off: 1.21.4 made them all the same, the game has listened to the rule since (26.4's `NaturalSpawner`).
+
+**Which ones**: sheep, pigs, chickens, cows, horses, rabbits, wolves, mooshrooms, and those Space Squid did not play: **llamas, goats, foxes, pandas,
+parrots, ocelots, turtles, polar bears, frogs and armadillos** (their life is a wandering animal's: health, drops, experience, voices, coats; no
+taming, no charge, no nest, no swimming home; a parrot walks). That is every creature a biome of 1.21.4 gives its new land but two: the donkey — made as soon
+as `MOB_DEFS` has it, its draws are there — and the Nether's strider, which walks on lava. Not born with the land in the game either, and not played: axolotls,
+squids and fish (they come with time), bees (their nests), camels and cats (villages), sniffers, allays.
+
+**Saved once.** A chunk's animals go to its record in `entities/` as it is made, whoever asked for it, before anybody has the chunk
+(`entityStore.js` `keepGenerated`; the mineshafts' chest minecarts with them: those of a chunk made and put away before a player had it were lost). A page closed
+before the land itself was written makes the land again and not them. The record says so (`flyingsquidGenerated` 2; 1: its carts alone, r22 and r23's), and
+the copy of the world to an account (`WorldImportTerrain.java`) makes those chunks with the game's own rule off: the browser's animals, not
+those and the game's beside them (where our land gave a chunk none and the game's own gives it some — a tree elsewhere —, it has the game's). A world saved by r24 opens
+in r23, where the kinds r23 does not play stand still, and back.
+
+**Nor lost nor doubled by a page that closes** while the entities are written, one chunk after the other. One that had walked from a chunk to the next was, for the time of a save, in two
+records or in none, and nothing sorted it out: r23 did the same, few of its worlds had anything that walks. Now the chunk an entity came to is written before the one it left
+(`entityStore.js` `inOrder`; two chunks that exchanged some: one is written with both, then again), chunks let go together included, and what is read is only who is not in the world already nor was
+written elsewhere since (`onlyHere`; `PersistentEntitySectionManager.addEntityUuid`): a file cut between two writes may have an animal twice, the world opened from it has it once, and
+the file too at its next save. Minecarts, their riders and stacks on the ground alike. Before 1.17, entities are in their chunk's own record: written in that order inside a region
+file, but two chunks that exchange some at the same save are not covered.
+In the page, what is written to a region file is one thing and the browser's storage another: each file goes there whole, by itself, after it. So the chunk somebody left waits for the file
+of the one they came to when that is another region's (its `stat` waits for its copy: `browserfs.ts`). And three faults of older releases that a page closed at the wrong moment met — of the blocks'
+files as of the entities' —: a file that grew while it was copied was stored with its new size and its bytes of before, and **opened no more** (`browserfs`' patch: a page thrown away in the browser session
+below lost its sixteen animals so; one already in that state opens again with the bytes it has); a chunk that moved to free sectors had its offset written before itself, and the sectors it
+left were free before that (`prismarine-provider-anvil`'s: now as `RegionFile.write`). A young animal sent (`/tp`) to land nobody has was never put away, nor
+who was with it in that chunk, so lost with the world left: its age counted as a birth to come. Now whoever is in a chunk nobody has goes to its file a second later, and at once when the
+whole world is saved.
+
+**Their days** (`creatures/life.js`), after the game's goals, without its paths: mostly they stand; a stroll one tick in 120 to a place within ten blocks, on grass
+if there is some, never into water nor off a cliff nor into what it cannot jump; a look at a player or about; a run when hurt, from who did it (nothing ran before); a young one after its elders, grown up
+in 20 minutes; a wolf and those who saw it, a polar bear, a zombified piglin struck strike back (no mob had answered a blow). Their own voices, a hurt's and a death's in place of the player's.
+One an egg, a spawner or a bare `/summon` makes has a coat of its own; one of a saved world or of a `/summon`'s NBT the coat it says (`creatures/looks.js`, by
+each version's indexes). A sheep leaves its colour's wool, a shorn one none, a young one nothing; a fox what it holds, whole, whoever killed it (`Fox.dropAllDeathLoot`).
+
+**A fence holds them**, as a wall and a shut gate do. Every mob went over: it jumped twice (what told it it was on the ground was the last tick's: `onFloor` now, set as it moves), 1.59 blocks high where
+the game's reach 1.25, and the top half of a fence did not exist for who was over its block (`entityPhysics.js` `collisionBoxes` looks a block lower). And a stroll stops before a column
+higher than a jump, 1.125 (`life.js` `isShut`; the game's paths do not enter one), as before two blocks: 26 animals of 13 kinds were all out of a pen within 200 seconds, none is after 600, at ticks
+of 30 to 100 ms, struck or not, in 1.8.8, 1.12.2 and 1.21.4. Before 1.13 a state does not say what a fence, a wall or a
+pane is joined to, and what is thin went between two posts: they are joined for the mobs as the game's are (`joinedBlock`). A young one grown up against a fence is moved off it (`Entity.fudgePositionAfterSizeChange`), not lifted onto it,
+in the middle of a step too (the move of its small body is dropped), and a quarter of a block further than the game looks when it must: between two posts of a wall. Where it has no room at all it stays young until it has some (the game leaves it in
+the blocks; here what is in a block is lifted out through it). 800 young ones grown up in small pens of fence and of wall: none out. On hilly land their strolls go a third
+farther than before, up as often as down.
+
+**Beside land that is not there** nothing moves: an animal, a stack, an orb that stands over the border of a chunk nobody has keeps still until that chunk is there (`entityPhysics.js` `stepBody`; the game
+does not tick an entity beside one either). What is not there was full blocks up to the sky, and the rule that lifts a body out of the block it is in lifted it through them, six blocks a tick: with the client's own
+distances (simulation 12, render 10) an animal in seventy of a three-minute walk went up to y 1,378, and died of it or was saved up there. r23 did the same to the few animals it had, and **those it saved in the sky
+still fall when their chunk is read**: nothing tells them from one that a player put there. Now none: 272 cows over the borders in 1.21.4, 72 in 1.8.8, a walk away and back, the world closed and opened again; nor of 229 wild ones over two such walks.
+
+**Out of a pond** level with its bank they climb, the monsters too: one that swims against what stops it, free and out of the water 0.6 higher, rises by 0.3 a tick (`life.js` `climbOut`; `LivingEntity.travelInFluid`, `Entity.isFree`). None did: sixteen of sixteen
+do within three minutes, as on a vanilla 1.21.4 server with the same pond and animals. Out of one a block lower than its bank none does, there or here: a ditch of water still holds them.
+
+**What they cost.** Further than 32 blocks from every player an animal is asleep, as in the game (`Mob.checkDespawn`'s `noActionTime`); one that stands
+still is not moved, only the blocks that hold it are looked at: the floor dug under it, it falls at the next tick. A move no longer looks at every entity of the world to find
+the players, nor builds a block object for each block it meets. In Node, 250 cows cost a tick 10.1 ms in r23, 0.35 now. A survival world in a savanna: 62 animals
+with a render distance of 8 chunks (289), 0.3 ms a tick for them all; 102 with 12 (625), 0.45. In the page (SwiftShader, 2 to 4 frames a second, so all of it cold):
+a tick of 1.5 ms with 150 to 250 of them about the player (0.2 without), and 250 in sight cost a frame 10 ms of script (5 to 8 without, 16 with), 60 of them the same within what
+such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 10 KB more in brotli (277.7), the title screen and a join as in r23 (648.4 and 1,780.0 KB).
+
+`max-entities` (100, given by the client) stops nothing here: only Space Squid's own `/summonMany` and `/pile` read it.
+
+**What a player's client has of them** is kept one entity at a time (`spawn.js` `updateAndSpawn`): each one that came near made his list anew, and those left behind
+since — put away with their chunk after he was sent far — were never told gone: on coming back he found them beside themselves, still. He is told of what is about him as soon as he
+is there, not at his next step.
+
+**In the client** (real servers too): before 1.21.5 a frog and a cat were drawn by the later registries' order (a cold frog warm, a warm one temperate), and a wolf of 1.20.5
+to 1.21.4 always pale (`mobVariants.ts`).
+
+Not done: the climates' coats of 1.21.5's cows, pigs, chickens and sheep (their registries are not sent in single player). **The monsters and the later spawns**
+(`NaturalSpawner.spawnForChunk`, each tick), left to the owner: since r23 there is the light they need (`light/`: `getRawBrightness`), and
+`creatures/placement.js` answers for their places. They would still need: the mob caps by category and by player (`SpawnState`, `LocalMobCapCalculator`: 70 monsters over 289 chunks), the biomes'
+monster lists and their costs in the tables, each monster's own rule (`Monster.isDarkEnoughToSpawn`, a slime's chunk, a drowned's river), a search for paths — a zombie that
+walks straight into a wall is no danger —, burning by day, and the spawners' light rules; the despawn is there. Peaceful, the default difficulty and
+the night's bed already know monsters.
+
+Checked by `tools/minecraft/squid-creatures-check.mjs` (75 s, three processes) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
+made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's: a try refused by a leaf, and the next draws are others): 52 animals in 293 chunks, the
+game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves, and the files as a browser keeps them after each copy it makes; an animal's days, two minutes of twenty in a pen; cows over the borders of chunks let go and back; the packets of ten versions; the cost.
+The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd).
+In a browser (SwiftShader, one page, fr-FR), a new world of the seed 12345: pigs among sunflowers, eight armadillos of a savanna, cows and pale wolves in a taiga, brown ones in a
+forest; 70 blocks gone by the keyboard, the client's animals the server's all along; the world left and opened again with the same ones, none twice; sixteen animals of eight kinds in a pen over the corner of four region files, all in it after
+150 seconds of the server's ticks, the page thrown away nine times in the middle of its saves and opened again with the same sixteen each time; six animals out of a pond beside it, 224 blocks gone and come back, the twenty-two of them the same ones, none higher than it had jumped; no page error, no request
+outside the site. Not seen: a real GPU, a second browser.
 
 ### Minecraft client r22
 

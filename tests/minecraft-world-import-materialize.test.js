@@ -147,7 +147,7 @@ test('the server reads all a survival player had in the browser world, and a ref
     assert.deepEqual([furnace.lit_time_remaining, furnace.cooking_time_spent, Object.values(furnace.RecipesUsed), box.id, box.Items[0].components], [1234, 50, [10], 'minecraft:shulker_box', { 'minecraft:damage': 9 }]);
     assert.deepEqual([sign.front_text.messages[0], sign.front_text.color, sign.front_text.has_glowing_text, sign.back_text.messages[0], sign.is_waxed, lectern.Book.components['minecraft:written_book_content'].title.raw, banner.patterns[0].pattern, banner.CustomName],
       ['"Bonjour"', 'red', 1, '"Au dos"', 1, 'Livre', 'minecraft:creeper', '"Drapeau"'], 'a sign\'s two sides, a lectern\'s book, a banner\'s patterns');
-    const chunksOf = async (file, rx = 0) => { const data = await fs.readFile(`${dir}/world/dimensions/minecraft/${file}/r.${rx}.0.mca`); return Array.from({ length: 1024 }, (_, i) => data.readUInt32BE(i * 4)).filter(Boolean).map((loc) => { const start = (loc >>> 8) * 4096; return readNbt(inflateSync(data.subarray(start + 5, start + 4 + data.readUInt32BE(start)))); }); };
+    const chunksOf = async (file, rx = 0, rz = 0) => { const data = await fs.readFile(`${dir}/world/dimensions/minecraft/${file}/r.${rx}.${rz}.mca`); return Array.from({ length: 1024 }, (_, i) => data.readUInt32BE(i * 4)).filter(Boolean).map((loc) => { const start = (loc >>> 8) * 4096; return readNbt(inflateSync(data.subarray(start + 5, start + 4 + data.readUInt32BE(start)))); }); };
     assert.deepEqual((await chunksOf('overworld/entities')).flatMap((c) => c.Entities.map((e) => [e.id, e.Health])), [['minecraft:cow', 7]]);
     await fs.rm(dir + '/world', { recursive: true });
     // Land the game makes: a flat forest, its leaf litter — air in the browser — nowhere over what was dug or under a floor; a
@@ -186,6 +186,15 @@ test('the server reads all a survival player had in the browser world, and a ref
     const inCarts = (await chunksOf('overworld/entities', 1)).filter((c) => CARTS.some(([x, z]) => c.Position[0] === x && c.Position[1] === z))
       .flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:chest_minecart').map((e) => [Math.floor(e.Pos[0]), e.LootTable, e.LootTableSeed === 5n]));
     assert.deepEqual(inCarts.sort(), [[649, 'minecraft:chests/abandoned_mineshaft', false], [660, 'minecraft:chests/abandoned_mineshaft', true]], 'each chest minecart once, as the browser world left it');
+    await fs.rm(dir + '/world', { recursive: true });
+    // (the animals born with the land: a chunk whose browser world has had them, since r24 — one left —, has no other; one
+    // marked by r23, for its carts alone, has the game's: this seed gives both a herd)
+    const HERD = [-30, 46], OTHER = [-30, 44];
+    const herds = [[HERD, 2], [OTHER, 1]].map(([at, by]) => ({ at, record: { DataVersion: I(4189), Position: [11, at], flyingsquidGenerated: B(by), Entities: list(10, by === 2 ? [entity('pig', [at[0] * 16 + 8, 100, at[1] * 16 + 8], { Health: F(3) })] : []) } }));
+    await materializeBrowserWorld(source({ generatorName: S('default'), RandomSeed: [4, 12345], MapFeatures: B(0) }, { files: [[`entities/r.${HERD[0] >> 5}.${HERD[1] >> 5}.mca`, region(herds.map(({ record }) => record), herds.map(({ at: [x, z] }) => (x & 31) + (z & 31) * 32))]] }), dir + '/world', options);
+    const inHerds = (await chunksOf('overworld/entities', HERD[0] >> 5, HERD[1] >> 5)).filter((c) => herds.some(({ at }) => c.Position[0] === at[0] && c.Position[1] === at[1]));
+    assert.deepEqual(inHerds.filter((c) => c.Position[0] === HERD[0] && c.Position[1] === HERD[1]).flatMap((c) => c.Entities.map((e) => [e.id, e.Health])), [['minecraft:pig', 3]], 'the browser world\'s own, no other beside it');
+    assert.ok(inHerds.filter((c) => c.Position[0] === OTHER[0] && c.Position[1] === OTHER[1]).flatMap((c) => c.Entities).length > 1, 'the game\'s where the browser world never had any');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
