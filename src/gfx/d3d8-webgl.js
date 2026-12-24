@@ -14,6 +14,7 @@ import { GpuProbe } from './gpu-probe.js';
 import { FlickerProbe } from './flicker-probe.js';
 import { RenderScale, glRect, glEdgeX, glEdgeY, scaledSize, scaledLevel, resampleRgba } from './render-scale.js';
 import { StaticGeoPool, TexArrayPool, UBO_INST_VEC4S, buildTexArraySources, buildInstVcSources, buildInstFfSources } from './gl-batch-pools.js';
+import { optimizeProgramSources, canUseZOnlyFs, ZONLY_FS } from './gl-shader-opt.js';
 import { gpuInfo, gpuClass } from '../web/gpu-class.js';
 
 /** the depth formats with stencil bits: D15S1, D24S8, D24X4S4, D24FS8 (83; 82 is D32F_LOCKABLE: none) */
@@ -2044,42 +2045,56 @@ export class WebGLDevice {
     if (dirtyLight || this.noStateCache) this.uploadUboRange(u, 268, 516);
   }
 
+  /** Shader optimization flags active for this device (host-only switches; enabled on real WebGL2 contexts). */
+  shaderOptFlags() {
+    if (!this.hasUbo || this.uniformCheck) return { pruneVary: false, shaderOpt: false, lazyTex: false };
+    return {
+      pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
+      shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
+      lazyTex: globalThis.ORTHROS_GL_LAZY_TEX !== 0,
+    };
+  }
   // ---------------------------------------------------------------- programs
   program() {
     const dev = this.dev;
     // (the translators' switches, debug globals that may move within a session — lean shaders, the flat-color probe,
-    // shared UBOs: the programs by key are dropped, those by sources kept, so that switching back costs no compile)
-    const mode = (leanShaders() ? 1 : 0) | (globalThis.ORTHROS_GL_FLATFS ? 2 : 0) | (this.useUbo ? 4 : 0);
+    // shared UBOs, linked shader optimizer: programs by key are dropped, those by sources kept, so switching back costs no compile)
+    const zOnlyOn = this.hasUbo && globalThis.ORTHROS_GL_ZONLY !== 0 && !this.uniformCheck;
+    const mode = (leanShaders() ? 1 : 0) | (globalThis.ORTHROS_GL_FLATFS ? 2 : 0) | (this.useUbo ? 4 : 0)
+      | (zOnlyOn ? 8 : 0) | (this.hasUbo && globalThis.ORTHROS_GL_PRUNE_VARY !== 0 && !this.uniformCheck ? 16 : 0)
+      | (this.hasUbo && globalThis.ORTHROS_GL_SHADER_OPT !== 0 && !this.uniformCheck ? 32 : 0)
+      | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX !== 0 && !this.uniformCheck ? 64 : 0);
     if (this.shaderMode === undefined) this.shaderMode = mode;
     if (mode !== this.shaderMode) { this.shaderMode = mode; this.programs.clear(); this.progBySig?.clear(); this.lastProgram = null; this.log(`d3d-webgl: shader mode ${mode} (lean ${mode & 1 ? 'on' : 'off'}${mode & 2 ? ', flat-color pixel shaders' : ''}${mode & 4 ? ', ubo' : ''})`); }
+    const cwZero = zOnlyOn && (this.rs(RS.COLORWRITEENABLE, 0xf) & 0xf) === 0 ? 1 : 0;
     // nothing that feeds the key changed since the last draw (programVersion: the states of the key only; the
     // stages' texture objects are read from the device at bind time)
-    if (this.lastProgram && this.lastProgramVersion === dev.programVersion && this.lastProgramDev === dev) return this.lastProgram;
+    if (this.lastProgram && this.lastProgramVersion === dev.programVersion && this.lastProgramDev === dev && this.lastProgramCwZero === cwZero) return this.lastProgram;
     // the key inputs as integers: a combination seen before (states toggled back and forth between draws) is found by
     // hash and array comparison, without building the key strings again
     const sig = this.sigBuf ?? (this.sigBuf = new Int32Array(512));
-    const n = this.programSignature(sig);
+    const n = this.programSignature(sig, cwZero);
     let h = 0x811c9dc5;
     for (let i = 0; i < n; i++) h = Math.imul(h ^ sig[i], 0x01000193);
     const bySig = this.progBySig ?? (this.progBySig = new Map());
     let list = bySig.get(h), r = null;
     if (list) for (const e of list) { if (e.dev !== dev || e.n !== n) continue; let i = 0; while (i < n && e.sig[i] === sig[i]) i++; if (i === n) { r = e.info; break; } }
     if (!r) {
-      r = this.programUncached();
+      r = this.programUncached(cwZero);
       if (!list) bySig.set(h, (list = []));
       list.push({ dev, n, sig: sig.slice(0, n), info: r });
     }
-    this.lastProgram = r; this.lastProgramVersion = dev.programVersion; this.lastProgramDev = dev;
+    this.lastProgram = r; this.lastProgramVersion = dev.programVersion; this.lastProgramDev = dev; this.lastProgramCwZero = cwZero;
     return r;
   }
   /**
    * Every input of programUncached as integers into `sig` (the same reads, defaults and stage loop; objects by
    * identity): equal signatures give the same program and draw info. Returns the length.
    */
-  programSignature(sig) {
+  programSignature(sig, cwZero = 0) {
     const dev = this.dev;
     let n = 0;
-    sig[n++] = dev.api9 ? 1 : 0;
+    sig[n++] = (dev.api9 ? 1 : 0) | (cwZero << 1);
     if (dev.api9) { sig[n++] = this.objId(dev.vertexDecl); sig[n++] = dev.fvf | 0; sig[n++] = this.objId(dev.vsObj); }
     else { sig[n++] = dev.vertexShader | 0; sig[n++] = this.objId(dev.vertexShaders.get(dev.vertexShader)); }
     const ps = dev.api9 ? dev.psObj : dev.pixelShaders.get(dev.pixelShader);
@@ -2133,7 +2148,7 @@ export class WebGLDevice {
     if (!id) ids.set(o, (id = (this.nextObjId = (this.nextObjId ?? 0) + 1)));
     return id;
   }
-  programUncached() {
+  programUncached(cwZero = 0) {
     const dev = this.dev;
     const L = this.currentLayout();
     const rhw = !!L.layout.rhw;
@@ -2160,12 +2175,13 @@ export class WebGLDevice {
     const fsKey = ps ? `ps${dev.api9 ? 9 : 8}:${ps.handle}:${stages.map((s) => (s.cube ? 'c' : s.volume ? 'v' : s.projected ? 'p' : 't') + (s.ch < 4 ? s.ch : '')).join('')}:${fog}:${alphaTest}` : `ff:${stages.map((s) => `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},${s.projected ? 1 : 0},${s.bound ? 1 : 0}${s.ch < 4 ? ',' + s.ch : ''}`).join(';')}:${alphaTest}:${this.rs(RS.SPECULARENABLE, 0)}:${fog}`;
     // D3DSHADE_FLAT: the colors of a triangle's first vertex (flat varyings; the first-vertex convention is set once)
     const flat = this.rs(RS.SHADEMODE, 2) === 1;
-    const key = vsKey + '|' + fsKey + (flat ? '|flat' : '');
+    const key = vsKey + '|' + fsKey + (flat ? '|flat' : '') + (cwZero && !alphaTest ? '|z0' : '');
     let p = this.programs.get(key);
     if (p) return { p, L, stages, lighting, fog, lightTypes, ps };
     let vsSrc, attrNames, bgra = null;
     // (fixed function over an FVF layout: the sources from the key, as a later session regenerates a learned program)
-    const ff = !L.code && !ps && !L.shader && !L.layout.dx9 ? ffProgramFromKey(key) : null;
+    const baseKey = cwZero && !alphaTest ? vsKey + '|' + fsKey + (flat ? '|flat' : '') : key;
+    const ff = !L.code && !ps && !L.shader && !L.layout.dx9 ? ffProgramFromKey(baseKey) : null;
     if (ff) {
       vsSrc = ff.vs; attrNames = ff.attrs;
     } else if (L.code && L.dx9) {
@@ -2188,7 +2204,9 @@ export class WebGLDevice {
     // (measurement, dbg ORTHROS_GL_FLATFS=1: every pixel shader replaced by a constant color — what the pixels' shading,
     // texture sampling and interpolation cost a software rasterizer, against depth tests, blending and vertex work)
     if (globalThis.ORTHROS_GL_FLATFS) fsSrc = '#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(0.5, 0.5, 0.5, 1.0); }';
+    else if (cwZero && !alphaTest && canUseZOnlyFs(fsSrc)) fsSrc = ZONLY_FS;
     if (this.useUbo) ({ vs: vsSrc, fs: fsSrc } = applyUboBlocks(vsSrc, fsSrc));
+    if (!globalThis.ORTHROS_GL_FLATFS) ({ vs: vsSrc, fs: fsSrc } = optimizeProgramSources(vsSrc, fsSrc, this.shaderOptFlags()));
     // the same sources as a program built for another key (another shader object with the same code, a state the
     // key records but these sources ignore): that program, without a new compile and link
     const srcKey = programSourceKey(vsSrc, fsSrc, attrNames);
@@ -2395,6 +2413,7 @@ export class WebGLDevice {
     for (let i = 0; i < 16; i++) { const c = k?.[i]; ch[i] = !c ? 4 : c[1] > c[4] && c[1] >= c[2] ? 1 : c[2] > c[4] ? 2 : 4; }
     const s = sources9(v.src, q.p.code, { cube: no, volume: no, projected: no, ch, fog: q.fog, alphaTest: q.at }, false);
     if (this.useUbo) { const u = applyUboBlocks(s.vs, s.fs); s.vs = u.vs; s.fs = u.fs; }
+    { const o = optimizeProgramSources(s.vs, s.fs, this.shaderOptFlags()); s.vs = o.vs; s.fs = o.fs; }
     return s;
   }
 
@@ -4139,7 +4158,17 @@ function prewarmPrograms(gl, pc, built) {
     let vs = ff ? ff.vs : e.vs, fs = ff ? ff.fs : e.fs; const attrs = ff ? ff.attrs : e.attrs;
     if (typeof vs !== 'string' || typeof fs !== 'string' || !Array.isArray(attrs)) continue;
     if (!ff && e.v != null && e.v !== PROGRAM_GLSL_VERSION) { pc.stale = (pc.stale ?? 0) + 1; continue; }
-    if (ff) { pc.regenerated = (pc.regenerated ?? 0) + 1; if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs)); }
+    if (ff) {
+      pc.regenerated = (pc.regenerated ?? 0) + 1;
+      if (uboAvailable(gl)) ({ vs, fs } = applyUboBlocks(vs, fs));
+      if (((gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8) && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0)) {
+        ({ vs, fs } = optimizeProgramSources(vs, fs, {
+          pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
+          shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
+          lazyTex: globalThis.ORTHROS_GL_LAZY_TEX !== 0,
+        }));
+      }
+    }
     const srcKey = programSourceKey(vs, fs, attrs);
     if (pc.ready.has(srcKey) || built?.has(srcKey)) continue;
     pc.ready.set(srcKey, { ...startProgram(gl, vs, fs, attrs), id: typeof e.id === 'string' ? e.id : null, vsSrc: vs, fsSrc: fs, attrs, rec: null, ok: false, r: !!e.r });
