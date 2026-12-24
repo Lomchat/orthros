@@ -708,7 +708,7 @@ index 71deb88..e00a016 100644
  index c864d1e5e2b4b99e849f55c911872854261ac307..0f560b0daf8e1324d8dbb58ee90d99720c906464 100644
  --- a/src/physics/settings/entityPhysicsCtx.ts
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index cd4d0d9..41dc2fb 100644
+index cd4d0d9..c82cf18 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -153,7 +153,7 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..471aeb05a752a33f1927756af20b522f
@@ -1898,7 +1898,7 @@ index cd4d0d9..41dc2fb 100644
           "mirror": true
 +diff --git a/src/three/entity/boatRocking.ts b/src/three/entity/boatRocking.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..c185caf9229548a0ea0db657020c60dea84496bb
++index 0000000000000000000000000000000000000000..7a25bd695fb5c4c0d217bf94cdbdea18a0563709
 +--- /dev/null
 ++++ b/src/three/entity/boatRocking.ts
 +@@ -0,0 +1,66 @@
@@ -1954,8 +1954,8 @@ index cd4d0d9..41dc2fb 100644
 ++    rock.hit = time > 0 ? { time, direction, damage, at: now } : undefined
 ++  }
 ++  const roll = rock.hit ? minecartHitRoll(rock.hit, (now - rock.hit.at) / 50) : 0
-++  // (not under water: AbstractBoat.isUnderWater, whose water patch is not drawn then)
-++  const sway = entity.userData.renderHints?.boatWaterPatchVisible === false ? 0 : rock.before + (rock.angle - rock.before) * (now / 50 - Math.floor(now / 50))
+++  // (not under water: AbstractBoat.isUnderWater)
+++  const sway = entity.userData.renderHints?.boatUnderWater === true ? 0 : rock.before + (rock.angle - rock.before) * (now / 50 - Math.floor(now / 50))
 ++  if (!roll && !sway) {
 ++    applyMeshPose(mesh, null)
 ++    if (!rock.hit && !rock.force) entity.userData._boatRock = undefined
@@ -2346,11 +2346,11 @@ index cd4d0d9..41dc2fb 100644
  diff --git a/src/three/world/breakingCracks.ts b/src/three/world/breakingCracks.ts
  new file mode 100644
 -index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659a0d9aac3
-+index 0000000000000000000000000000000000000000..9548c0fbef903c79cc42194056836208ed61c292
++index 0000000000000000000000000000000000000000..0fa3f288b27ad44d131936adf18c3866062a5c70
  --- /dev/null
  +++ b/src/three/world/breakingCracks.ts
 -@@ -0,0 +1,328 @@
-+@@ -0,0 +1,335 @@
++@@ -0,0 +1,337 @@
  +//@ts-nocheck
  +// Orthros: the breaking cracks as the game draws them (ClientLevel.destroyBlockProgress, LevelRenderer
  +// submitBlockDestroyAnimation): one entry per breaker — the player's own and each other player's
@@ -2362,7 +2362,7 @@ index cd4d0d9..41dc2fb 100644
  +import type { BlockShape } from '../../playerState/types'
  +import type { WorldRendererThree } from '../worldRendererThree'
  +
-@@ -46885,8 +47230,9 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
+@@ -46885,12 +47230,15 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
  +}
  +
  +/** the crack's geometry for a block: its model's quads with decal UVs; a box per shape when the model is not known.
@@ -2374,7 +2374,13 @@ index cd4d0d9..41dc2fb 100644
  +  let positions: ArrayLike<number> | undefined
  +  let normals: ArrayLike<number> | undefined
  +  let indices: ArrayLike<number> | undefined
-@@ -46911,6 +47257,11 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
+ +  let split = false
+++  // (before 1.13 the grass block is `grass`, the short grass's name in the versions after: only the grass block may be snowy)
+++  if (block?.name === 'grass' && 'snowy' in block.properties) block = { ...block, name: 'grass_block' }
+ +  const resources = worldRenderer.resourcesManager?.currentResources
+ +  const provider = resources?.worldBlockProvider
+ +  if (block && provider) {
+@@ -46911,6 +47259,11 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
  +        const attr = renderBlockThreeAttr(models, undefined, 'plains', resources.mcData)
  +        if (attr.positions.length > 0) {
  +          positions = attr.positions
@@ -2386,7 +2392,7 @@ index cd4d0d9..41dc2fb 100644
  +          normals = attr.normals
  +          indices = attr.indices
  +        }
-@@ -47013,8 +47364,8 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
+@@ -47013,8 +47366,8 @@ index 0000000000000000000000000000000000000000..b154e5a7be9db9fc26813fe1ecb44659
  +    }
  +    if (!crack) {
  +      const split = !!movingPartKind(block)
@@ -2397,7 +2403,7 @@ index cd4d0d9..41dc2fb 100644
  +      if (!made && !partGeometry) {
  +        this.remove(id)
  +        return
-@@ -47345,7 +47696,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+@@ -47345,7 +47698,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
   }
   
  diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
@@ -2406,7 +2412,7 @@ index cd4d0d9..41dc2fb 100644
  --- a/src/three/worldRendererThree.ts
  +++ b/src/three/worldRendererThree.ts
  @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
-@@ -47379,7 +47730,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47379,7 +47732,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   import { getItemUv } from './appShared'
   import { Entities } from './entities'
   import {
@@ -2415,7 +2421,7 @@ index cd4d0d9..41dc2fb 100644
   } from './entity/interpolationPolicy'
   import { ThreeJsSound } from './threeJsSound'
   import { CameraShake } from './cameraShake'
-@@ -47421,10 +47772,11 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47421,10 +47774,11 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   /** the futuristic reveal: edges first, then the blocks (longer than the plain fade) */
   const FUTURISTIC_REVEAL_SECONDS = 1.4
  +const IMPROVED_FOG_SINCE = versionToNumber('26.4')
@@ -2428,7 +2434,7 @@ index cd4d0d9..41dc2fb 100644
     directionalLight = new THREE.DirectionalLight(0xff_ff_ff, 0.5 * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT)
     entities = new Entities(this, (globalThis as any).mcData)
     entityLightController?: EntityLightController
-@@ -47475,7 +47827,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47475,7 +47829,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     onRender: Array<(deltaTime: number) => void> = []
     private lastRenderTime = 0
     private animatedFov = 0
@@ -2437,7 +2443,7 @@ index cd4d0d9..41dc2fb 100644
     private static readonly FOV_TRANSITION_MS = 200
     cameraShake: CameraShake
     cameraContainer!: THREE.Object3D
-@@ -47490,7 +47842,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47490,7 +47844,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     /**
      * Three.js camera used for rendering.
      *
@@ -2446,7 +2452,7 @@ index cd4d0d9..41dc2fb 100644
       }
     }
     fountains: Fountain[] = []
-@@ -47552,7 +47904,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47552,7 +47906,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
     /** Whether we've warned about camera.position access (one-time dev warning) */
     private _cameraPositionAccessWarned = false
@@ -2455,7 +2461,7 @@ index cd4d0d9..41dc2fb 100644
     private readonly _tpAxisX = new THREE.Vector3(1, 0, 0)
     private readonly _tpAxisY = new THREE.Vector3(0, 1, 0)
     private readonly _tpChunkWorldPos = new THREE.Vector3()
-@@ -47562,7 +47914,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47562,7 +47916,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
     get tilesRendered() {
       return this.chunkMeshManager.getTotalTiles()
@@ -2464,7 +2470,7 @@ index cd4d0d9..41dc2fb 100644
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
       this.entityLightController = new EntityLightController({
         getLight: (x, y, z) => this.rendererLightCache.getLight(x, y, z),
-@@ -47572,7 +47924,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47572,7 +47926,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         getColumnRevision: (cx, cz) => this.rendererLightCache.getColumnRevision(cx, cz),
         getGlobalRevision: () => this.rendererLightCache.getGlobalRevision(),
         lightingEnabled: () => this.worldRendererConfig.enableLighting !== false && this.worldRendererConfig.enableEntityLighting !== false
@@ -2473,7 +2479,7 @@ index cd4d0d9..41dc2fb 100644
         this.chunkMeshManager.updateViewDistance(viewDistance)
       }
   
-@@ -47592,7 +47944,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47592,7 +47946,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.cursorBlock = new CursorBlock(this)
       this.holdingBlock = createHoldingBlock(this)
@@ -2482,7 +2488,7 @@ index cd4d0d9..41dc2fb 100644
   
       this.soundSystem = new ThreeJsSound(this)
       this.cameraShake = new CameraShake(this, this.onRender)
-@@ -47614,7 +47966,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47614,7 +47968,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       // this.fountain = new Fountain(this.scene, this.scene, {
       //   position: new THREE.Vector3(0, 10, 0),
@@ -2491,7 +2497,7 @@ index cd4d0d9..41dc2fb 100644
       this.initializeModules()
     }
   
-@@ -47726,7 +48078,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47726,7 +48080,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     /**
      * Register a renderer module
      */
@@ -2500,7 +2506,7 @@ index cd4d0d9..41dc2fb 100644
         // Clear waypoints
         this.waypoints.clear()
         // Stop any running cinematic scripts
-@@ -47758,7 +48110,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47758,7 +48112,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     updateEntity(e, isPosUpdate = false) {
@@ -2509,7 +2515,7 @@ index cd4d0d9..41dc2fb 100644
       this.cameraWorldPos.x = 0
       this.cameraWorldPos.y = 0
       this.cameraWorldPos.z = 0
-@@ -47766,7 +48118,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47766,7 +48120,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.scene.matrixAutoUpdate = false // for perf
       this.scene.background = new THREE.Color(this.initOptions.config.sceneBackground)
@@ -2518,7 +2524,7 @@ index cd4d0d9..41dc2fb 100644
       this.onReactivePlayerStateUpdated('waterBreathing', value => {
         this.skyboxRenderer.updateWaterState(this.playerStateReactive.inWater, value)
       })
-@@ -47779,7 +48131,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47779,7 +48133,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.onReactivePlayerStateUpdated('ambientLight', value => {
         if (!value) return
         this.ambientLight.intensity = value * WorldRendererThree.LEGACY_TO_PHYSICAL_LIGHT
@@ -2527,7 +2533,7 @@ index cd4d0d9..41dc2fb 100644
         if (value && (value.stage == null || value.stage === 0) && isClientLightTraceEnabled()) {
           recordClientLightTrace({ phase: 'inputClick', sectionKey: `${value.x},${value.y},${value.z}` })
         }
-@@ -47788,7 +48140,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47788,7 +48142,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       })
       this.onReactivePlayerStateUpdated('perspective', value => {
         // Update camera perspective when it changes
@@ -2536,7 +2542,7 @@ index cd4d0d9..41dc2fb 100644
       this.onReactiveConfigUpdated('showChunkBorders', value => {
         this.updateShowChunksBorder(value)
       })
-@@ -47806,7 +48158,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47806,7 +48160,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.onReactiveConfigUpdated('shaderCubeDebugMode', () => {
         this.chunkMeshManager.syncCubeShaderUniforms()
         this.chunkMeshManager.syncLegacyShaderUniforms()
@@ -2545,7 +2551,7 @@ index cd4d0d9..41dc2fb 100644
       this.onReactiveDebugUpdated('disableEntities', () => {
         this.entities.syncSceneAttachment()
       })
-@@ -47816,7 +48168,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47816,7 +48170,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       let currentHandRenderer = this.displayOptions.inWorldRenderingConfig.handRenderer
       this.onReactiveConfigUpdated('handRenderer', value => {
@@ -2554,7 +2560,7 @@ index cd4d0d9..41dc2fb 100644
       }
     }
   
-@@ -47829,7 +48181,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47829,7 +48183,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       } else {
         holdingBlock.stopSwing()
       }
@@ -2563,7 +2569,7 @@ index cd4d0d9..41dc2fb 100644
       const texture = loadThreeJsTextureFromBitmap(resources.blocksAtlasImage!)
       texture.needsUpdate = true
       texture.flipY = false
-@@ -47845,7 +48197,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47845,7 +48199,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       const itemsTexture = loadThreeJsTextureFromBitmap(resources.itemsAtlasImage!)
       itemsTexture.needsUpdate = true
@@ -2572,7 +2578,7 @@ index cd4d0d9..41dc2fb 100644
       }
     }
   
-@@ -47926,7 +48278,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47926,7 +48280,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.blockAnimations?.dispose()
       this.blockAnimations = undefined
       if (!resources.blockAnimationAssets) return
@@ -2581,7 +2587,7 @@ index cd4d0d9..41dc2fb 100644
         const { animations, framesImage } = resources.blockAnimationAssets
         const replaced = new Set(resources.replacedBlockTextures)
         this.blockAnimations = createAnimatedBlockTextures({
-@@ -47936,7 +48288,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47936,7 +48290,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
           atlasJson: resources.blocksAtlasJson,
           version: resources.texturesVersion,
           animations,
@@ -2590,7 +2596,7 @@ index cd4d0d9..41dc2fb 100644
       }
   
       this.skyboxRenderer.updateTime(newTime)
-@@ -47945,15 +48297,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47945,15 +48299,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     moonPhaseUpdated(phase: number): void {
@@ -2612,7 +2618,7 @@ index cd4d0d9..41dc2fb 100644
  -  protected onDayCycleSkyLightChanged(_skyLight: number): void {
  -    // Sky cap is driven by u_skyLevel uniform; no remesh on day/night.
  +  /** What the lightmap reads each game tick: the player state the client fills (src/mineflayer/lightmapInputs.ts), options, time. */
-@@ -47977,6 +48332,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -47977,6 +48334,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
  +      brightness: cfg?.brightness ?? 0.5,
  +      darknessEffectScale: cfg?.darknessEffectScale ?? 1,
  +      hideLightningFlashes: cfg?.hideLightningFlashes === true,
@@ -2620,7 +2626,7 @@ index cd4d0d9..41dc2fb 100644
  +      // (Orthros) the game's clocks (src/mineflayer/lightmapInputs.ts): the player's tickCount, the level's default clock
  +      ...gameClockTicks(state, Date.now())
  +    }
-@@ -48030,7 +48386,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48030,7 +48388,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
@@ -2629,7 +2635,7 @@ index cd4d0d9..41dc2fb 100644
       if (this.debugOverlayAdded) return
       this.debugOverlayAdded = true
       const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
-@@ -48040,7 +48396,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48040,7 +48398,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         pane.setVisibility(this.displayAdvancedStats)
         if (this.displayAdvancedStats) {
           const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
@@ -2638,7 +2644,7 @@ index cd4d0d9..41dc2fb 100644
           this.backendInfoReport = text
         }
       }, 200)
-@@ -48048,7 +48404,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48048,7 +48406,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     /**
@@ -2647,7 +2653,7 @@ index cd4d0d9..41dc2fb 100644
         if (!this.chunkMeshManager.sectionHasRenderableContent(update.geometry)) {
           this.chunkMeshManager.releaseSection(update.key)
           this.chunkMeshManager.registerSectionOcclusion(update.key, update.geometry)
-@@ -48056,7 +48412,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48056,7 +48414,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
           continue
         }
   
@@ -2656,7 +2662,7 @@ index cd4d0d9..41dc2fb 100644
           // the mesher made the same mesh the section shows: keep it. If what is shown is not the mesh it compared with (replaced or dropped
           // meanwhile, or a newer one is buffered), ask for the full mesh.
           if (this.installedGeometryIds.get(data.key) !== data.sameAs || this.pendingSectionUpdates.has(data.key)) this.requestFullGeometry(data.key)
-@@ -48064,7 +48420,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48064,7 +48422,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
           return
         }
   
@@ -2665,7 +2671,7 @@ index cd4d0d9..41dc2fb 100644
         if (!this.chunkMeshManager.sectionHasRenderableContent(data.geometry)) {
           this.chunkMeshManager.releaseSection(data.key)
           this.chunkMeshManager.registerSectionOcclusion(data.key, data.geometry)
-@@ -48072,7 +48428,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48072,7 +48430,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
           return
         }
         this.chunkMeshManager.updateSection(data.key, data.geometry)
@@ -2674,7 +2680,7 @@ index cd4d0d9..41dc2fb 100644
       return (target ?? this._tmpCameraPos).set(this.cameraWorldPos.x, this.cameraWorldPos.y, this.cameraWorldPos.z)
     }
   
-@@ -48130,7 +48486,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48130,7 +48488,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     getSectionCameraPosition() {
       const pos = this.getCameraPosition()
       return new Vec3(Math.floor(pos.x / 16), Math.floor(pos.y / 16), Math.floor(pos.z / 16))
@@ -2683,7 +2689,7 @@ index cd4d0d9..41dc2fb 100644
         this.debugRaycast(pos, direction, distance)
       }
   
-@@ -48148,7 +48504,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48148,7 +48506,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       /** Swept-sphere radius for third-person camera collision (baked into voxel AABB expansion). */
       const CAMERA_COLLISION_RADIUS = 0.25
       /** Hard floor only guards zero/negative; never clamp up past a hit distance. */
@@ -2692,7 +2698,7 @@ index cd4d0d9..41dc2fb 100644
     }
   
     private updateSmoothFov(): void {
-@@ -48157,7 +48513,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48157,7 +48515,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       const baseFov = this.displayOptions.inWorldRenderingConfig.fov
       const mult = this.playerStateReactive.fovMultiplier
@@ -2701,7 +2707,7 @@ index cd4d0d9..41dc2fb 100644
       }
       this.lastFovAnimTime = now
   
-@@ -48178,7 +48534,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48178,7 +48536,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         return
       }
   
@@ -2710,7 +2716,7 @@ index cd4d0d9..41dc2fb 100644
           this.currentCameraMovementMode = movementMode
           this.currentPosTween?.stop()
           if (instant || tweenDelay === 0) {
-@@ -48203,7 +48559,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48203,7 +48561,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
               .start()
           }
         }
@@ -2719,7 +2725,7 @@ index cd4d0d9..41dc2fb 100644
       }
     }
   
-@@ -48297,11 +48653,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48297,11 +48655,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
  +    }
  +    // (the camera's fluid and the effects' fog: their blend factors change every tick)
  +    readCameraEffects(this.playerStateReactive, this.skyboxRenderer.effects)
@@ -2734,7 +2740,7 @@ index cd4d0d9..41dc2fb 100644
       }
       this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
       this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
-@@ -48335,7 +48693,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48335,7 +48695,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
         globalLegacyBlendBuffer.uploadDirtyIndexRange()
       }
@@ -2743,7 +2749,7 @@ index cd4d0d9..41dc2fb 100644
       const postEffects = this.syncPostEffectSettings()
       this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
       this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
-@@ -48380,7 +48738,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48380,7 +48740,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
         this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
       }
@@ -2752,7 +2758,7 @@ index cd4d0d9..41dc2fb 100644
       }
   
       this.waypoints.render()
-@@ -48389,7 +48747,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48389,7 +48749,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.postProcessing.end(this.renderer)
   
       for (const onRender of this.onRender) {
@@ -2761,7 +2767,7 @@ index cd4d0d9..41dc2fb 100644
       s.godRays = cfg.godRays
       s.vignette = cfg.vignette
       s.motionBlur = cfg.motionBlur
-@@ -48413,7 +48771,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48413,7 +48773,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
       const cfg = this.worldRendererConfig
       const info = (this.postFrameInfo ??= {
@@ -2770,7 +2776,7 @@ index cd4d0d9..41dc2fb 100644
       info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
       info.inWater = this.playerStateReactive.inWater
       sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
-@@ -48432,7 +48790,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48432,7 +48792,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       }
       return info
     }
@@ -2779,7 +2785,7 @@ index cd4d0d9..41dc2fb 100644
       this.blockEffects.updateSectionFade(nowMs)
     }
   
-@@ -48476,7 +48834,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48476,7 +48836,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     lightUpdate(chunkX: number, chunkZ: number) {
       const sectionHeight = this.getSectionHeight()
       for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
@@ -2788,7 +2794,7 @@ index cd4d0d9..41dc2fb 100644
       this.chunkMeshManager.updateAllBoxHelpers(value)
     }
   
-@@ -48547,7 +48905,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48547,7 +48907,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
   
       // Clean up debug objects
@@ -2797,7 +2803,7 @@ index cd4d0d9..41dc2fb 100644
   
     removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
       super.removeColumn(x, z, opts)
-@@ -48555,7 +48913,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48555,7 +48915,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.clearPendingSectionUpdatesForChunk(x, z)
       this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
@@ -2806,7 +2812,7 @@ index cd4d0d9..41dc2fb 100644
     }
   
     worldStop() {
-@@ -48596,7 +48954,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48596,7 +48956,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     shouldObjectVisible(object: THREE.Object3D) {
@@ -2815,7 +2821,7 @@ index cd4d0d9..41dc2fb 100644
     }
   
     handleUserClick(button: 'left' | 'right') {
-@@ -48636,7 +48994,7 @@ index 9757aff7050eb61ff9cf57f4da502361e24c6d51..595404e19efaa6cb760581bc48012356
+@@ -48636,7 +48996,7 @@ index 9757aff7050eb61ff9cf57f4da502361e24c6d51..595404e19efaa6cb760581bc48012356
             if (stateId && stateId !== 0) blockCount++
           } catch (err) {
  diff --git a/src/wasm-mesher/bridge/render-from-wasm.ts b/src/wasm-mesher/bridge/render-from-wasm.ts
@@ -2824,7 +2830,7 @@ index cd4d0d9..41dc2fb 100644
  --- a/src/wasm-mesher/bridge/render-from-wasm.ts
  +++ b/src/wasm-mesher/bridge/render-from-wasm.ts
  @@ -2,7 +2,6 @@
-@@ -48647,7 +49005,11 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48647,7 +49007,11 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   import { isClientLightProbeBlock } from '../../lighting/debug/clientLightProbe'
   import worldBlockProviderModule, { WorldBlockProvider } from 'mc-assets/dist/worldBlockProvider'
   import blocksAtlasesJson from 'mc-assets/dist/blocksAtlases.json'
@@ -2837,7 +2843,7 @@ index cd4d0d9..41dc2fb 100644
   import { buildShaderCubesFromWords, getShaderCubeResources, tryBuildShaderCubeInstances } from './shaderCubeBridge'
   import { appendGeometryIndices } from './geometryIndices'
   import { getBlockPosKey } from '../../lib/simpleUtils'
-@@ -48699,7 +49061,30 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48699,7 +49063,30 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   // Cached model definition with precomputed matrices
   interface CachedBlockModel {
     blockName: string
@@ -2869,7 +2875,7 @@ index cd4d0d9..41dc2fb 100644
     }
   }
   
-@@ -48737,7 +49122,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48737,7 +49124,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   const ALWAYS_WATERLOGGED = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column'])
   
   const isBlockWaterlogged = (block: any) => {
@@ -2878,7 +2884,7 @@ index cd4d0d9..41dc2fb 100644
     return props?.waterlogged === true || props?.waterlogged === 'true' || ALWAYS_WATERLOGGED.has(block?.name)
   }
   
-@@ -48879,10 +49264,11 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48879,10 +49266,11 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
  +/** Biome colours for a section meshed without a world (tests): the defaults (plains). */
  +const NO_TINT_WORLD = { getColumn: () => undefined, biomeCache: {} }
  +const WHITE_TINT = [1, 1, 1] as const
@@ -2891,7 +2897,7 @@ index cd4d0d9..41dc2fb 100644
     const PrismarineBlock = PrismarineBlockLoader(version)
   
     let blockProvider: WorldBlockProvider
-@@ -48907,7 +49293,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48907,7 +49295,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   
     const positions: number[] = []
     const normals: number[] = []
@@ -2900,7 +2906,7 @@ index cd4d0d9..41dc2fb 100644
     const liquidUvs: number[] = []
     const liquidIndices: number[] = []
   
-@@ -48926,7 +49312,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48926,7 +49314,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   
     const sectionHeight = options?.sectionHeight ?? SECTION_HEIGHT
     const shaderCubesEnabled = options?.shaderCubes !== false
@@ -2909,7 +2915,7 @@ index cd4d0d9..41dc2fb 100644
   
       const prismBlock = PrismarineBlock.fromStateId(blockStateId, 1)
   
-@@ -48962,7 +49348,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48962,7 +49350,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
         }
   
         if (prismBlock.name === 'water' || prismBlock.name === 'lava') {
@@ -2918,7 +2924,7 @@ index cd4d0d9..41dc2fb 100644
               }
               if (
                 neighborStateId !== null &&
-@@ -48971,7 +49357,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48971,7 +49359,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
               ) {
                 forceCullMask |= 1 << faceIdx
               }
@@ -2927,7 +2933,7 @@ index cd4d0d9..41dc2fb 100644
             {
               sectionOrigin: { x: sectionOx, y: sectionOy, z: sectionOz },
               sectionHeight,
-@@ -48979,7 +49365,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -48979,7 +49367,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
               tintPalette: shaderResources.tintPalette,
               textureIndexMapping: shaderResources.textureIndexMapping,
               doAO,
@@ -2936,7 +2942,7 @@ index cd4d0d9..41dc2fb 100644
       if (!models || models.length == 0) continue
   
       const routeToBlend = prismBlock.transparent && isSemiTransparentBlockName(cachedModel.blockName)
-@@ -49003,7 +49389,16 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49003,7 +49391,16 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   
       const faceNameToIndex: Record<string, number> = {
         up: 0,
@@ -2954,7 +2960,7 @@ index cd4d0d9..41dc2fb 100644
         // Mirror JS mesher: doAO = model.ao ?? block.boundingBox !== 'empty'.
         // When false, faces skip AO but still use flat block/sky light from the
         // neighbor cell (see models.ts baseChannels), not full-bright defaults.
-@@ -49021,7 +49416,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49021,7 +49418,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
           let localMatrix = null as any
           let localShift = null as any
           if (element.rotation) {
@@ -2963,7 +2969,7 @@ index cd4d0d9..41dc2fb 100644
                   { stateId: blockStateId, name: prismBlock.name },
                   blockProvider,
                   transformedDirI,
-@@ -49031,7 +49426,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49031,7 +49428,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
                 )
               ) {
                 continue
@@ -2972,7 +2978,7 @@ index cd4d0d9..41dc2fb 100644
             const uvcs = Math.cos((r * Math.PI) / 180)
             const uvsn = -Math.sin((r * Math.PI) / 180)
   
-@@ -49043,7 +49438,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49043,7 +49440,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   
             const useModelLighting = (!cachedModel.isCube || globalMatrix != null) && world
             if (isClientLightProbeBlock(bx, by, bz)) {
@@ -2981,7 +2987,7 @@ index cd4d0d9..41dc2fb 100644
               return vecadd3(matmul3(globalMatrix, vecadd3(matmul3(localMatrix, vertex), localShift)), globalShift).map(v => v / 16)
             })
             const lightCell = faceLightCellOffset(transformedDirI, faceVertices)
-@@ -49056,7 +49451,16 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49056,7 +49453,16 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
   
             const baseIndex = tgtPos.length / 3
             const computedAoValues = [3, 3, 3, 3]
@@ -2999,7 +3005,7 @@ index cd4d0d9..41dc2fb 100644
                 }
               }
   
-@@ -49065,7 +49469,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49065,7 +49471,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
               tgtCol.push(tintAo[0], tintAo[1], tintAo[2])
               tgtSky.push(skyLightNorm)
               tgtBlock.push(blockLightNorm)
@@ -3008,7 +3014,7 @@ index cd4d0d9..41dc2fb 100644
           }
         }
       }
-@@ -49109,7 +49513,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
+@@ -49109,7 +49515,7 @@ index 1e6550b9de6c0be4def651f06d2383af631a2af5..202d71b6bd842c0a5dff45f00d408512
       }
     }
   
@@ -3017,6 +3023,112 @@ index cd4d0d9..41dc2fb 100644
             }
           }
         : {}),
+diff --git a/src/boatRenderHints.test.ts b/src/boatRenderHints.test.ts
+index f2efed9..d1086dc 100644
+--- a/src/boatRenderHints.test.ts
++++ b/src/boatRenderHints.test.ts
+@@ -49,6 +49,20 @@ const boatEntity = {
+   height: 0.5625,
+ }
+ 
++test('a boat over a field of bubble columns is on the water, not under it: it sways', () => {
++  const column = { ...makeBlock(300, { drag: true }), name: 'bubble_column' }
++  const hints = (y: number, surface: number) => buildEntityRenderHints({ ...boatEntity, position: new Vec3(0.5, y, 0.5) }, {
++    localVehicle: null,
++    localBoatStatus: null,
++    horseControllerActive: false,
++    world: { getBlock: pos => pos.y <= surface ? column : makeBlock(airId) },
++    waterIds: { waterId, flowingWaterId },
++    version: '26.3',
++  })
++  expect(hints(62.45, 62)).toMatchObject({ boatWaterPatchVisible: true, boatUnderWater: false })
++  expect(hints(62.45, 70)).toMatchObject({ boatWaterPatchVisible: false, boatUnderWater: true })
++})
++
+ test('local boat patch visible only in IN_WATER status', () => {
+   expect(getLocalBoatWaterPatchVisible(BoatStatus.IN_WATER)).toBe(true)
+   expect(getLocalBoatWaterPatchVisible(BoatStatus.UNDER_WATER)).toBe(false)
+diff --git a/src/boatRenderHints.ts b/src/boatRenderHints.ts
+index 2ef34ad..c2006de 100644
+--- a/src/boatRenderHints.ts
++++ b/src/boatRenderHints.ts
+@@ -14,7 +14,7 @@ type VehicleEntityLike = {
+   passengers?: Array<{ id?: number }>
+ }
+ 
+-type BlockLike = Pick<Block, 'type' | 'getProperties'>
++type BlockLike = Pick<Block, 'type' | 'getProperties'> & { name?: string }
+ 
+ type WorldLike = {
+   getBlock: (pos: Vec3) => BlockLike | null
+@@ -42,6 +42,8 @@ export type VehicleRenderHints = {
+   /** (Orthros) a minecart moved with the Minecart Improvements experiment: its own angles turn it (minecartImprovements.ts cartOwnTurn) */
+   minecartOwnTurn?: 'yRot' | 'spawn'
+   boatWaterPatchVisible?: boolean
++  /** (Orthros) under water (AbstractBoat.isUnderWater): a bubble column does not sway it there (the renderer's boatRocking.ts) */
++  boatUnderWater?: boolean
+   boatPaddleLeft?: boolean
+   boatPaddleRight?: boolean
+   /** @deprecated Use passengerIds */
+@@ -87,22 +89,26 @@ function getEntityBB (entity: VehicleEntityLike) {
+   }
+ }
+ 
++// (Orthros: always water, with no `waterlogged` to say it)
++const ALWAYS_WATER = new Set(['bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass'])
++const holdsWater = (block: BlockLike) => ALWAYS_WATER.has(block.name ?? '') || !!block.getProperties?.().waterlogged
++
+ function isWaterBlock (block: BlockLike | null | undefined, ids: WaterIds): block is BlockLike {
+   if (!block) return false
+   if (block.type === ids.waterId) return true
+   if (ids.flowingWaterId !== null && ids.flowingWaterId !== undefined && block.type === ids.flowingWaterId) return true
+-  return !!block.getProperties?.().waterlogged
++  return holdsWater(block)
+ }
+ 
+ function isSourceWater (block: BlockLike, ids: WaterIds): boolean {
+-  if (block.getProperties?.().waterlogged) return true
++  if (holdsWater(block)) return true
+   if (block.type !== ids.waterId) return false
+   return Number(block.getProperties?.().level ?? 0) === 0
+ }
+ 
+ function getFluidHeight (block: BlockLike, world: WorldLike, pos: Vec3, ids: WaterIds): number {
+   const above = world.getBlock(pos.offset(0, 1, 0))
+-  if (above && isWaterBlock(above, ids) && (above.type === block.type || above.getProperties?.().waterlogged)) {
++  if (above && isWaterBlock(above, ids)) {
+     return 1
+   }
+   if (isWaterBlock(block, ids)) {
+@@ -184,6 +190,11 @@ export function getRemoteBoatWaterPatchVisible (
+   return inWater
+ }
+ 
++/** (Orthros) AbstractBoat.isUnderWater, for a boat the player does not drive */
++export function isRemoteBoatUnderWater (entity: VehicleEntityLike, world: WorldLike, ids: WaterIds): boolean {
++  return isUnderwater(getEntityBB(entity), world, ids) === true
++}
++
+ export function getLocalBoatWaterPatchVisible (status: BoatStatus | null | undefined): boolean {
+   return status === BoatStatus.IN_WATER
+ }
+@@ -297,9 +308,13 @@ export function buildEntityRenderHints (
+     renderHints.passengerLayout = 'boat'
+     Object.assign(renderHints, resolveBoatPaddleHints(entity, renderHints.localVehicle === true, options))
+     // (Orthros: the local boat physics are the driver's: its passenger's boat is as any other)
+-    renderHints.boatWaterPatchVisible = renderHints.localVehicle && typeof options.localBoatStatus === 'number'
+-      ? getLocalBoatWaterPatchVisible(options.localBoatStatus)
+-      : getRemoteBoatWaterPatchVisible(entity, options.world, options.waterIds)
++    const localStatus = renderHints.localVehicle && typeof options.localBoatStatus === 'number' ? options.localBoatStatus : undefined
++    renderHints.boatWaterPatchVisible = localStatus === undefined
++      ? getRemoteBoatWaterPatchVisible(entity, options.world, options.waterIds)
++      : getLocalBoatWaterPatchVisible(localStatus)
++    renderHints.boatUnderWater = localStatus === undefined
++      ? !renderHints.boatWaterPatchVisible && isRemoteBoatUnderWater(entity, options.world, options.waterIds)
++      : localStatus === BoatStatus.UNDER_WATER || localStatus === BoatStatus.UNDER_FLOWING_WATER
+     return renderHints
+   }
+ 
 diff --git a/src/entityDefaultAttributes.ts b/src/entityDefaultAttributes.ts
 new file mode 100644
 index 0000000..5687c23
@@ -3210,17 +3322,19 @@ index 0000000..4fdf80e
 +{"version":"26.4","shapes":[[2,0,2,14,12,14],[7,13,7,9,16,9],[7,0,7,9,16,9],[7,10,7,9,16,9],[7,7,7,9,16,9],[7,3,7,9,16,9],[0,0,0,16,2,16],[0,0,0,16,8,16],[0,0,0,16,16,16],[2,0,2,14,13,14],[0,0,0,16,13,16],[2,0,2,14,10,14],[1,0,1,15,16,15],[2,0,2,14,16,14],[5,0,5,11,10,11],[5,0,5,11,6,11],[6,0,6,10,10,10],[5.5,3,11,10.5,13,16],[5.5,3,0,10.5,13,5],[11,3,5.5,16,13,10.5],[0,3,5.5,5,13,10.5],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,16,16,15,0,1,16,16,15,1,15,1,15,16,15],[0,0,0,16,16,1,0,0,15,16,16,16,15,0,1,16,16,15,0,15,1,15,16,15],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,16,16,15,0,1,16,16,15],[0,0,0,16,16,1,0,0,15,16,16,16,15,0,1,16,16,15],[0,0,0,1,16,16,1,0,0,16,16,1,15,0,1,16,16,16,1,15,1,15,16,16],[0,0,0,16,16,1,15,0,1,16,16,16,0,15,1,15,16,16],[0,0,0,1,16,16,1,0,0,16,16,1,15,0,1,16,16,16],[0,0,0,16,16,1,15,0,1,16,16,16],[0,0,0,1,16,16,1,0,15,16,16,16,15,0,0,16,16,15,1,15,0,15,16,15],[0,0,15,16,16,16,15,0,0,16,16,15,0,15,0,15,16,15],[0,0,0,1,16,16,1,0,15,16,16,16,15,0,0,16,16,15],[0,0,15,16,16,16,15,0,0,16,16,15],[0,0,0,1,16,16,15,0,0,16,16,16,1,15,0,15,16,16],[15,0,0,16,16,16,0,15,0,15,16,16],[0,0,0,1,16,16,15,0,0,16,16,16],[15,0,0,16,16,16],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,16,16,1,15,1,16,16,15],[0,0,0,16,16,1,0,0,15,16,16,16,0,15,1,16,16,15],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,16,16],[0,0,0,16,16,1,0,0,15,16,16,16],[0,0,0,1,16,16,1,0,0,16,16,1,1,15,1,16,16,16],[0,0,0,16,16,1,0,15,1,16,16,16],[0,0,0,1,16,16,1,0,0,16,16,1],[0,0,0,16,16,1],[0,0,0,1,16,16,1,0,15,16,16,16,1,15,0,16,16,15],[0,0,15,16,16,16,0,15,0,16,16,15],[0,0,0,1,16,16,1,0,15,16,16,16],[0,0,15,16,16,16],[0,0,0,1,16,16,1,15,0,16,16,16],[0,15,0,16,16,16],[0,0,0,1,16,16],[0,0,0,16,1,16],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,0,13,16,1,3,1,15,13,16,16,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,0,13,16,1,3,1,15,13,16,16,15,1,3,16,16,13],[3,0,0,13,1,16,13,0,3,16,1,13,3,1,0,13,16,1,3,1,15,13,16,16,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,0,13,16,1,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,0,13,16,1,15,1,3,16,16,13],[3,0,0,13,1,16,13,0,3,16,1,13,3,1,0,13,16,1,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,0,1,3,1,16,13,3,1,0,13,16,1,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,1,0,13,16,1,15,1,3,16,16,13],[3,0,0,13,1,13,13,0,3,16,1,13,3,1,0,13,16,1,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,15,13,16,16,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,15,13,16,16,15,1,3,16,16,13],[3,0,0,13,1,16,13,0,3,16,1,13,3,1,15,13,16,16,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,15,1,3,16,16,13],[3,0,0,13,1,16,13,0,3,16,1,13,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,0,1,3,1,16,13,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,15,1,3,16,16,13],[3,0,0,13,1,13,13,0,3,16,1,13,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,13,13,1,16,0,1,3,1,16,13,3,1,15,13,16,16,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,13,13,1,16,3,1,15,13,16,16,15,1,3,16,16,13],[3,0,3,13,1,16,13,0,3,16,1,13,3,1,15,13,16,16,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,13,13,1,16,0,1,3,1,16,13,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,13,13,1,16,15,1,3,16,16,13],[3,0,3,13,1,16,13,0,3,16,1,13,15,1,3,16,16,13],[0,0,3,16,1,13,0,1,3,1,16,13,15,1,3,16,16,13],[0,0,3,16,1,13,15,1,3,16,16,13],[3,0,3,16,1,13,15,1,3,16,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,0,13,16,1,3,1,15,13,16,16],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,0,13,16,1,3,1,15,13,16,16],[3,0,0,13,1,16,13,0,3,16,1,13,3,1,0,13,16,1,3,1,15,13,16,16],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,0,13,16,1],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,0,13,16,1],[3,0,0,13,1,16,13,0,3,16,1,13,3,1,0,13,16,1],[0,0,3,16,1,13,3,0,0,13,1,3,0,1,3,1,16,13,3,1,0,13,16,1],[0,0,3,16,1,13,3,0,0,13,1,3,3,1,0,13,16,1],[3,0,0,13,1,13,13,0,3,16,1,13,3,1,0,13,16,1],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,15,13,16,16],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,15,13,16,16],[3,0,0,13,1,16,13,0,3,16,1,13,3,1,15,13,16,16],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13],[0,0,3,16,1,13,3,0,0,13,1,3,3,0,13,13,1,16],[3,0,0,13,1,16,13,0,3,16,1,13],[0,0,3,16,1,13,3,0,0,13,1,3,0,1,3,1,16,13],[0,0,3,16,1,13,3,0,0,13,1,3],[3,0,0,13,1,13,13,0,3,16,1,13],[0,0,3,16,1,13,3,0,13,13,1,16,0,1,3,1,16,13,3,1,15,13,16,16],[0,0,3,16,1,13,3,0,13,13,1,16,3,1,15,13,16,16],[3,0,3,13,1,16,13,0,3,16,1,13,3,1,15,13,16,16],[0,0,3,16,1,13,3,0,13,13,1,16,0,1,3,1,16,13],[0,0,3,16,1,13,3,0,13,13,1,16],[3,0,3,13,1,16,13,0,3,16,1,13],[0,0,3,16,1,13,0,1,3,1,16,13],[0,0,3,16,1,13],[3,0,3,16,1,13],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,0,13,16,1,3,1,15,13,16,16],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,0,13,16,1,3,1,15,13,16,16],[3,0,0,13,1,16,3,1,0,13,16,1,3,1,15,13,16,16],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,0,13,16,1],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,0,13,16,1],[3,0,0,13,1,16,3,1,0,13,16,1],[0,0,3,13,1,13,3,0,0,13,1,3,0,1,3,1,16,13,3,1,0,13,16,1],[0,0,3,13,1,13,3,0,0,13,1,3,3,1,0,13,16,1],[3,0,0,13,1,13,3,1,0,13,16,1],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13,3,1,15,13,16,16],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,3,1,15,13,16,16],[3,0,0,13,1,16,3,1,15,13,16,16],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16,0,1,3,1,16,13],[0,0,3,13,1,13,3,0,0,13,1,3,3,0,13,13,1,16],[3,0,0,13,1,16],[0,0,3,13,1,13,3,0,0,13,1,3,0,1,3,1,16,13],[0,0,3,13,1,13,3,0,0,13,1,3],[3,0,0,13,1,13],[0,0,3,13,1,13,3,0,13,13,1,16,0,1,3,1,16,13,3,1,15,13,16,16],[0,0,3,13,1,13,3,0,13,13,1,16,3,1,15,13,16,16],[3,0,3,13,1,16,3,1,15,13,16,16],[0,0,3,13,1,13,3,0,13,13,1,16,0,1,3,1,16,13],[0,0,3,13,1,13,3,0,13,13,1,16],[3,0,3,13,1,16],[0,0,3,13,1,13,0,1,3,1,16,13],[0,0,3,13,1,13],[3,0,3,13,1,13],[0,0,0,16,4,16],[0,0,0,16,6,16],[0,0,0,16,10,16],[0,0,0,16,12,16],[0,0,0,16,14,16],[4,0,4,12,16,12],[0,4.5,14,16,12.5,16],[0,4.5,0,16,12.5,2],[14,4.5,0,16,12.5,16],[0,4.5,0,2,12.5,16],[1,0,7,15,10,9],[3,0,3,13,16,13],[7,0,1,9,10,15],[1,0,7,15,10,9,0,14,6,16,16,10],[7,0,1,9,10,15,6,14,0,10,16,16],[5,0,4,11,6,12],[4,0,5,12,6,11],[5,4,10,11,12,16],[5,4,0,11,12,6],[10,4,5,16,12,11],[0,4,5,6,12,11],[5,10,4,11,16,12],[4,10,5,12,16,11],[1,0,1,15,0.5,15],[1,0,1,15,1,15],[5,0,6,11,1,10],[5,0,6,11,2,10],[6,0,5,10,1,11],[6,0,5,10,2,11],[5,6,15,11,10,16],[5,6,14,11,10,16],[5,6,0,11,10,1],[5,6,0,11,10,2],[15,6,5,16,10,11],[14,6,5,16,10,11],[0,6,5,1,10,11],[0,6,5,2,10,11],[5,15,6,11,16,10],[5,14,6,11,16,10],[6,15,5,10,16,11],[6,14,5,10,16,11],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12],[],[0,0,5,11,14,11],[0,0,5,11,16,11],[4,0,4,12,16,12,5,0,12,11,14,16],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,14,16,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,14,16],[5,0,5,11,14,16],[0,0,5,11,14,11,5,0,11,11,14,16],[0,0,5,11,16,11,5,0,11,11,14,16],[4,0,4,12,16,12,5,0,12,11,16,16],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,16,16,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,16,16],[5,0,5,11,16,16],[0,0,5,11,14,11,5,0,11,11,16,16,5,14,5,11,16,11],[0,0,5,11,16,11,5,0,11,11,16,16],[4,0,4,12,16,12,5,0,0,11,14,4],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4],[5,0,0,11,14,11],[0,0,5,11,14,11,5,0,0,11,14,5],[0,0,5,11,16,11,5,0,0,11,14,5],[4,0,4,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16],[5,0,0,11,14,16],[0,0,5,11,14,11,5,0,0,11,14,5,5,0,11,11,14,16],[0,0,5,11,16,11,5,0,0,11,14,5,5,0,11,11,14,16],[4,0,4,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16],[5,0,0,11,14,16,5,14,5,11,16,16],[0,0,5,11,14,11,5,0,0,11,14,5,5,0,11,11,16,16,5,14,5,11,16,11],[0,0,5,11,16,11,5,0,0,11,14,5,5,0,11,11,16,16],[4,0,4,12,16,12,5,0,0,11,16,4],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4],[5,0,0,11,16,11],[0,0,5,11,14,11,5,0,0,11,16,5,5,14,5,11,16,11],[0,0,5,11,16,11,5,0,0,11,16,5],[4,0,4,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16],[5,0,0,11,14,16,5,14,0,11,16,11],[0,0,5,11,14,11,5,0,0,11,16,5,5,0,11,11,14,16,5,14,5,11,16,11],[0,0,5,11,16,11,5,0,0,11,16,5,5,0,11,11,14,16],[4,0,4,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16],[0,0,5,12,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16,4,14,5,12,16,11],[0,0,5,12,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16],[5,0,0,11,16,16],[0,0,5,11,14,11,5,0,0,11,16,5,5,0,11,11,16,16,5,14,5,11,16,11],[0,0,5,11,16,11,5,0,0,11,16,5,5,0,11,11,16,16],[4,0,4,12,16,12,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,0,14,5,12,16,11],[5,0,5,16,14,11],[0,0,5,16,14,11],[0,0,5,16,14,11,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,12,11,14,16,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,14,16,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,14,16,0,14,5,12,16,11],[5,0,5,11,14,16,11,0,5,16,14,11],[0,0,5,16,14,11,5,0,11,11,14,16],[0,0,5,16,14,11,5,0,11,11,14,16,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,12,11,16,16,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,16,16,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,16,16,0,14,5,12,16,11],[5,0,5,11,16,16,11,0,5,16,14,11],[0,0,5,16,14,11,5,0,11,11,16,16,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,11,11,16,16,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,0,11,14,4,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,0,14,5,12,16,11],[5,0,0,11,14,11,11,0,5,16,14,11],[0,0,5,16,14,11,5,0,0,11,14,5],[0,0,5,16,14,11,5,0,0,11,14,5,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16,0,14,5,12,16,11],[5,0,0,11,14,16,11,0,5,16,14,11],[0,0,5,16,14,11,5,0,0,11,14,5,5,0,11,11,14,16],[0,0,5,16,14,11,5,0,0,11,14,5,5,0,11,11,14,16,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16,0,14,5,12,16,11],[5,0,0,11,14,16,11,0,5,16,14,11,5,14,5,11,16,16],[0,0,5,16,14,11,5,0,0,11,14,5,5,0,11,11,16,16,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,0,11,14,5,5,0,11,11,16,16,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,0,11,16,4,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,0,14,5,12,16,11],[5,0,0,11,16,11,11,0,5,16,14,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16,0,14,5,12,16,11],[5,0,0,11,14,16,11,0,5,16,14,11,5,14,0,11,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,0,11,11,14,16,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,0,11,11,14,16,0,14,5,11,16,11],[4,0,4,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16,12,0,5,16,14,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16,4,14,5,12,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16,0,14,5,12,16,11],[5,0,0,11,16,16,11,0,5,16,14,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,0,11,11,16,16,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,0,11,11,16,16,0,14,5,11,16,11],[4,0,4,12,16,12,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12],[5,0,5,16,16,11],[0,0,5,16,14,11,5,14,5,16,16,11],[0,0,5,16,16,11],[4,0,4,12,16,12,5,0,12,11,14,16,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,14,16,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,14,16],[5,0,5,11,14,16,11,0,5,16,16,11,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,11,11,14,16,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,11,11,14,16],[4,0,4,12,16,12,5,0,12,11,16,16,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,16,16,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,12,11,16,16],[5,0,5,11,16,16,11,0,5,16,16,11],[0,0,5,16,14,11,5,0,11,11,16,16,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,11,11,16,16],[4,0,4,12,16,12,5,0,0,11,14,4,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4],[5,0,0,11,14,11,11,0,5,16,16,11,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,0,11,14,5,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,0,11,14,5],[4,0,4,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,14,16],[5,0,0,11,14,16,11,0,5,16,16,11,5,14,5,11,16,11],[0,0,5,16,14,11,5,0,0,11,14,5,5,0,11,11,14,16,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,0,11,14,5,5,0,11,11,14,16],[4,0,4,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,14,4,5,0,12,11,16,16],[5,0,0,11,14,16,11,0,5,16,16,11,5,14,5,11,16,16],[0,0,5,16,14,11,5,0,0,11,14,5,5,0,11,11,16,16,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,0,11,14,5,5,0,11,11,16,16],[4,0,4,12,16,12,5,0,0,11,16,4,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4],[5,0,0,11,16,11,11,0,5,16,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,0,11,16,5],[4,0,4,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,14,16],[5,0,0,11,14,16,11,0,5,16,16,11,5,14,0,11,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,0,11,11,14,16,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,0,11,16,5,5,0,11,11,14,16],[4,0,4,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16,12,0,5,16,16,11],[0,0,5,16,14,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16,4,14,5,16,16,11],[0,0,5,16,16,11,4,0,4,12,16,5,4,0,11,12,16,12,5,0,0,11,16,4,5,0,12,11,16,16],[5,0,0,11,16,16,11,0,5,16,16,11],[0,0,5,16,14,11,5,0,0,11,16,5,5,0,11,11,16,16,5,14,5,16,16,11],[0,0,5,16,16,11,5,0,0,11,16,5,5,0,11,11,16,16],[1,0,1,15,12,15],[0,0,6,16,16,10,6,0,0,10,16,6,6,0,10,10,16,16],[6,0,0,10,16,16,10,0,6,16,16,10],[0,0,6,16,16,10,6,0,0,10,16,6],[6,0,0,10,16,10,10,0,6,16,16,10],[0,0,6,16,16,10,6,0,10,10,16,16],[6,0,6,10,16,16,10,0,6,16,16,10],[0,0,6,16,16,10],[6,0,6,16,16,10],[0,0,6,10,16,10,6,0,0,10,16,6,6,0,10,10,16,16],[6,0,0,10,16,16],[0,0,6,10,16,10,6,0,0,10,16,6],[6,0,0,10,16,10],[0,0,6,10,16,10,6,0,10,10,16,16],[6,0,6,10,16,16],[0,0,6,10,16,10],[6,0,6,10,16,10],[6,0,0,10,10,10],[6,0,6,10,10,16],[0,0,6,10,10,10],[6,0,6,16,10,10],[7,0,7,9,2,9],[7,0,7,9,4,9],[7,0,7,9,6,9],[7,0,7,9,8,9],[7,0,7,9,10,9],[7,0,7,9,12,9],[7,0,7,9,14,9],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,16,16,15,1,1,16,16,15,1,15,1,15,16,15],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,16,16,15,1,1,16,16,15,0,15,1,15,16,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,16,16,15,1,1,16,16,15],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,16,16,15,1,1,16,16,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,15,1,1,16,16,16,1,15,1,15,16,16],[0,0,0,16,1,16,0,1,0,16,16,1,15,1,1,16,16,16,0,15,1,15,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,15,1,1,16,16,16],[0,0,0,16,1,16,0,1,0,16,16,1,15,1,1,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,16,16,15,1,0,16,16,15,1,15,0,15,16,15],[0,0,0,16,1,16,0,1,15,16,16,16,15,1,0,16,16,15,0,15,0,15,16,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,16,16,15,1,0,16,16,15],[0,0,0,16,1,16,0,1,15,16,16,16,15,1,0,16,16,15],[0,0,0,16,1,16,0,1,0,1,16,16,15,1,0,16,16,16,1,15,0,15,16,16],[0,0,0,16,1,16,15,1,0,16,16,16,0,15,0,15,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,15,1,0,16,16,16],[0,0,0,16,1,16,15,1,0,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,16,16,1,15,1,16,16,15],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,16,16,0,15,1,16,16,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,16,16],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,15,1,16,16,16],[0,0,0,16,1,16,0,1,0,16,16,1,0,15,1,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1],[0,0,0,16,1,16,0,1,0,16,16,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,16,16,1,15,0,16,16,15],[0,0,0,16,1,16,0,1,15,16,16,16,0,15,0,16,16,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,16,16],[0,0,0,16,1,16,0,1,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,15,0,16,16,16],[0,0,0,16,1,16,0,15,0,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16],[0,0,6,16,13,10],[6,0,0,10,13,16],[0,0,0,16,5,16],[0,0,0,16,11,16],[0,6,0,16,12,16],[5,0,10,11,10,16],[5,0,0,11,10,6],[10,0,5,16,10,11],[0,0,5,6,10,11],[0,1,0,16,2.5,16],[0,0,0,16,3,16],[0,0,0,16,7,16],[0,0,0,16,9,16],[4,0,4,12,8.5,12],[0,0,14,16,12.5,16],[0,0,0,16,12.5,2],[14,0,0,16,12.5,16],[0,0,0,2,12.5,16],[5,-1,5,11,3,11],[3,-1,3,13,14,13],[3,-1,3,13,16,13],[3,0,3,13,11,13],[3,0,3,13,15,13],[5,5,5,11,11,11],[2,0,2,14,15,14],[2,0,2,14,4,14],[0,4,5,16,12,16],[0,4,0,16,12,11],[5,4,0,16,12,16],[0,4,0,11,12,16],[4,0,4,12,12,12],[5,0,5,11,16,11],[0,0,0,16,2,16,0,2,0,2,16,2,0,2,14,2,16,16,14,2,0,16,16,2,14,2,14,16,16,16,0,14,2,16,16,14,2,14,0,14,16,2,2,14,14,14,16,16],[0,0,0,2,16,2,0,0,14,2,16,16,14,0,0,16,16,2,14,0,14,16,16,16,0,14,2,16,16,14,2,14,0,14,16,2,2,14,14,14,16,16],[0,0,0,16,2,16,4,2,4,12,14,12,0,10,1,4,14,5.3333,4,10,1,16,14,4,12,10,4,16,14,5.3333,0,12,5.3333,4,16,9.6667,12,12,5.3333,16,16,9.6667,0,14,9.6667,16,18,14,4,14,5.3333,12,16,9.6667],[0,0,0,16,2,16,4,2,4,12,14,12,0,10,10.6667,4,14,15,4,10,12,16,14,15,12,10,10.6667,16,14,12,0,12,6.3333,4,16,10.6667,12,12,6.3333,16,16,10.6667,0,14,2,16,18,6.3333,4,14,6.3333,12,16,10.6667],[0,0,0,16,2,16,4,2,4,12,14,12,1,10,0,4,14,16,4,10,0,5.3333,14,4,4,10,12,5.3333,14,16,5.3333,12,0,9.6667,16,4,5.3333,12,12,9.6667,16,16,5.3333,14,4,14,16,12,9.6667,14,0,14,18,4,9.6667,14,12,14,18,16,9.6667,16,4,14,18,12],[0,0,0,16,2,16,4,2,4,12,14,12,10.6667,10,0,15,14,4,10.6667,10,12,15,14,16,12,10,4,15,14,12,6.3333,12,0,10.6667,16,4,6.3333,12,12,10.6667,16,16,2,14,0,6.3333,18,16,6.3333,14,4,10.6667,16,12],[3,0,3,13,8,13],[4,0,4,12,9,12],[2,0,2,14,3,14],[4,9,4,12,16,12],[4,0,4,12,15,12],[0,0,0,16,2,16,0,2,0,2,16,16,2,2,0,16,16,2,2,2,14,16,16,16,14,2,2,16,16,14],[0,0,0,16,3,16,0,3,0,2,16,16,2,3,0,16,16,2,2,3,14,16,16,16,14,3,2,16,16,14],[0,0,0,16,5,16,0,5,0,2,16,16,2,5,0,16,16,2,2,5,14,16,16,16,14,5,2,16,16,14],[0,0,0,16,7,16,0,7,0,2,16,16,2,7,0,16,16,2,2,7,14,16,16,16,14,7,2,16,16,14],[0,0,0,16,9,16,0,9,0,2,16,16,2,9,0,16,16,2,2,9,14,16,16,16,14,9,2,16,16,14],[0,0,0,16,11,16,0,11,0,2,16,16,2,11,0,16,16,2,2,11,14,16,16,16,14,11,2,16,16,14],[0,0,0,16,13,16,0,13,0,2,16,16,2,13,0,16,16,2,2,13,14,16,16,16,14,13,2,16,16,14],[0,0,0,16,15,16,0,15,0,2,16,16,2,15,0,16,16,2,2,15,14,16,16,16,14,15,2,16,16,14],[5,0,5,11,11,11],[5,5,5,11,16,11],[2,13,2,14,16,14],[0,0,0,8,3,8],[0,0,0,8,3,16],[8,0,8,16,3,16],[8,0,0,16,3,16],[0,0,8,8,3,16],[0,0,8,16,3,16],[8,0,0,16,3,8],[0,0,0,16,3,8],[0,0,0,8,1,8],[0,0,0,8,1,16],[8,0,8,16,1,16],[8,0,0,16,1,16],[0,0,8,8,1,16],[0,0,8,16,1,16],[8,0,0,16,1,8],[0,0,0,16,1,8],[5,0,9,11,15,15,0,11,0,5,15,16,5,11,0,16,15,9,5,11,15,16,15,16,11,11,9,16,15,15],[5,0,9,11,13,15,0,11,0,5,13,16,5,11,0,16,13,9,5,11,15,16,13,16,11,11,9,16,13,15],[5,0,9,11,13,15],[5,0,1,11,15,7,0,11,0,5,15,16,5,11,0,16,15,1,5,11,7,16,15,16,11,11,1,16,15,7],[5,0,1,11,13,7,0,11,0,5,13,16,5,11,0,16,13,1,5,11,7,16,13,16,11,11,1,16,13,7],[5,0,1,11,13,7],[9,0,5,15,15,11,0,11,0,9,15,16,9,11,0,16,15,5,9,11,11,16,15,16,15,11,5,16,15,11],[9,0,5,15,13,11,0,11,0,9,13,16,9,11,0,16,13,5,9,11,11,16,13,16,15,11,5,16,13,11],[9,0,5,15,13,11],[1,0,5,7,15,11,0,11,0,1,15,16,1,11,0,16,15,5,1,11,11,16,15,16,7,11,5,16,15,11],[1,0,5,7,13,11,0,11,0,1,13,16,1,11,0,16,13,5,1,11,11,16,13,16,7,11,5,16,13,11],[1,0,5,7,13,11],[5,0,9,11,16,15],[5,0,1,11,16,7],[9,0,5,15,16,11],[1,0,5,7,16,11],[2,10,2,14,16,14],[0,0,0,16,1.5,16],[0,0,0,16,1,16,0,1,0,1,10,16],[0,0,0,16,1,16,0,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,15,16,16,16,0,10,15,1,16,16],[0,0,0,16,1,16,0,1,0,16,10,1],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1],[0,0,0,16,1,16,0,1,0,16,10,1,0,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,1,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,1,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,16,10,1,0,1,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,1,1,15,16,16,16,0,10,15,1,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,1,1,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,0,10,0,1,16,1],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,1,1,15,16,10,16,0,10,0,1,16,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,1,1,15,16,16,16,0,10,0,1,16,1,0,10,15,1,16,16],[0,0,0,16,1,16,15,1,0,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,15,1,0,16,10,16],[0,0,0,16,1,16,0,1,0,1,16,16,15,1,0,16,10,16],[0,0,0,16,1,16,0,1,15,16,10,16,15,1,0,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,15,16,10,16,15,1,0,16,10,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,10,16,15,1,0,16,10,15],[0,0,0,16,1,16,0,1,15,16,16,16,15,1,0,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,15,16,16,16,15,1,0,16,10,15,0,10,15,1,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,16,16,15,1,0,16,10,15],[0,0,0,16,1,16,0,1,0,16,10,1,15,1,1,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,15,1,1,16,10,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,15,1,1,16,10,16],[0,0,0,16,1,16,0,1,0,16,10,1,0,1,15,16,10,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,1,1,15,16,10,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,1,1,15,16,10,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,16,10,1,0,1,15,16,16,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,1,1,15,16,16,16,15,1,1,16,10,15,0,10,15,1,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,1,1,15,16,16,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,16,16,1,15,1,1,16,10,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,15,1,1,16,10,16,0,10,0,1,16,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,15,1,1,16,10,16],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,10,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,1,1,15,16,10,16,15,1,1,16,10,15,0,10,0,1,16,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,10,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,16,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,1,1,15,16,16,16,15,1,1,16,10,15,0,10,0,1,16,1,0,10,15,1,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,16,16,15,1,1,16,10,15],[0,0,0,16,1,16,0,1,0,1,10,16,15,1,0,16,16,16],[0,0,0,16,1,16,0,1,15,16,10,16,15,1,0,16,16,15,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,15,16,10,16,15,1,0,16,16,15,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,15,16,10,16,15,1,0,16,16,15,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,15,16,16,16,15,1,0,16,16,15,0,10,15,1,16,16],[0,0,0,16,1,16,0,1,0,16,10,1,15,1,1,16,16,16,15,10,0,16,16,1],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,15,1,1,16,16,16,15,10,0,16,16,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,15,1,1,16,16,16,15,10,0,16,16,1],[0,0,0,16,1,16,0,1,0,16,10,1,0,1,15,16,10,16,15,1,1,16,16,15,15,10,0,16,16,1,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,1,1,15,16,10,16,15,1,1,16,16,15,15,10,0,16,16,1,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,1,1,15,16,10,16,15,1,1,16,16,15,15,10,0,16,16,1,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,16,10,1,0,1,15,16,16,16,15,1,1,16,16,15,15,10,0,16,16,1],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,10,1,1,1,15,16,16,16,15,1,1,16,16,15,0,10,15,1,16,16,15,10,0,16,16,1],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,10,1,1,1,15,16,16,16,15,1,1,16,16,15,15,10,0,16,16,1],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,15,1,1,16,16,16,0,10,0,1,16,1],[0,0,0,16,1,16,0,1,0,16,16,1,0,1,15,16,10,16,15,1,1,16,16,15,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,1,1,15,16,10,16,15,1,1,16,16,15,0,10,0,1,16,1,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,16,16,1,1,0,16,16,1,1,1,15,16,10,16,15,1,1,16,16,15,15,10,15,16,16,16],[0,0,0,16,1,16,0,1,0,1,10,16,1,1,0,16,16,1,1,1,15,16,16,16,15,1,1,16,16,15,0,10,0,1,16,1,0,10,15,1,16,16],[0,0,0,1,10,16],[0,0,15,16,10,16],[0,0,0,1,10,16,1,0,15,16,10,16],[0,0,0,1,16,16,1,0,15,16,10,16],[0,0,0,1,10,16,1,0,15,16,16,16,0,10,15,1,16,16],[0,0,0,16,10,1],[0,0,0,1,10,16,1,0,0,16,10,1],[0,0,0,1,16,16,1,0,0,16,10,1],[0,0,0,16,10,1,0,0,15,16,10,16],[0,0,0,1,10,16,1,0,0,16,10,1,1,0,15,16,10,16],[0,0,0,1,16,16,1,0,0,16,10,1,1,0,15,16,10,16],[0,0,0,16,10,1,0,0,15,16,16,16],[0,0,0,1,10,16,1,0,0,16,10,1,1,0,15,16,16,16,0,10,15,1,16,16],[0,0,0,1,16,16,1,0,0,16,10,1,1,0,15,16,16,16],[0,0,0,1,10,16,1,0,0,16,16,1,0,10,0,1,16,1],[0,0,0,16,16,1,0,0,15,16,10,16],[0,0,0,1,10,16,1,0,0,16,16,1,1,0,15,16,10,16,0,10,0,1,16,1],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,10,16],[0,0,0,1,10,16,1,0,0,16,16,1,1,0,15,16,16,16,0,10,0,1,16,1,0,10,15,1,16,16],[15,0,0,16,10,16],[0,0,0,1,10,16,15,0,0,16,10,16],[0,0,0,1,16,16,15,0,0,16,10,16],[0,0,15,16,10,16,15,0,0,16,10,15],[0,0,0,1,10,16,1,0,15,16,10,16,15,0,0,16,10,15],[0,0,0,1,16,16,1,0,15,16,10,16,15,0,0,16,10,15],[0,0,15,16,16,16,15,0,0,16,10,15],[0,0,0,1,10,16,1,0,15,16,16,16,15,0,0,16,10,15,0,10,15,1,16,16],[0,0,0,1,16,16,1,0,15,16,16,16,15,0,0,16,10,15],[0,0,0,16,10,1,15,0,1,16,10,16],[0,0,0,1,10,16,1,0,0,16,10,1,15,0,1,16,10,16],[0,0,0,1,16,16,1,0,0,16,10,1,15,0,1,16,10,16],[0,0,0,16,10,1,0,0,15,16,10,16,15,0,1,16,10,15],[0,0,0,1,10,16,1,0,0,16,10,1,1,0,15,16,10,16,15,0,1,16,10,15],[0,0,0,1,16,16,1,0,0,16,10,1,1,0,15,16,10,16,15,0,1,16,10,15],[0,0,0,16,10,1,0,0,15,16,16,16,15,0,1,16,10,15],[0,0,0,1,10,16,1,0,0,16,10,1,1,0,15,16,16,16,15,0,1,16,10,15,0,10,15,1,16,16],[0,0,0,1,16,16,1,0,0,16,10,1,1,0,15,16,16,16,15,0,1,16,10,15],[0,0,0,16,16,1,15,0,1,16,10,16],[0,0,0,1,10,16,1,0,0,16,16,1,15,0,1,16,10,16,0,10,0,1,16,1],[0,0,0,1,16,16,1,0,0,16,16,1,15,0,1,16,10,16],[0,0,0,16,16,1,0,0,15,16,10,16,15,0,1,16,10,15],[0,0,0,1,10,16,1,0,0,16,16,1,1,0,15,16,10,16,15,0,1,16,10,15,0,10,0,1,16,1],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,10,16,15,0,1,16,10,15],[0,0,0,16,16,1,0,0,15,16,16,16,15,0,1,16,10,15],[0,0,0,1,10,16,1,0,0,16,16,1,1,0,15,16,16,16,15,0,1,16,10,15,0,10,0,1,16,1,0,10,15,1,16,16],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,16,16,15,0,1,16,10,15],[0,0,0,1,10,16,15,0,0,16,16,16],[0,0,15,16,10,16,15,0,0,16,16,15,15,10,15,16,16,16],[0,0,0,1,10,16,1,0,15,16,10,16,15,0,0,16,16,15,15,10,15,16,16,16],[0,0,0,1,16,16,1,0,15,16,10,16,15,0,0,16,16,15,15,10,15,16,16,16],[0,0,0,1,10,16,1,0,15,16,16,16,15,0,0,16,16,15,0,10,15,1,16,16],[0,0,0,16,10,1,15,0,1,16,16,16,15,10,0,16,16,1],[0,0,0,1,10,16,1,0,0,16,10,1,15,0,1,16,16,16,15,10,0,16,16,1],[0,0,0,1,16,16,1,0,0,16,10,1,15,0,1,16,16,16,15,10,0,16,16,1],[0,0,0,16,10,1,0,0,15,16,10,16,15,0,1,16,16,15,15,10,0,16,16,1,15,10,15,16,16,16],[0,0,0,1,10,16,1,0,0,16,10,1,1,0,15,16,10,16,15,0,1,16,16,15,15,10,0,16,16,1,15,10,15,16,16,16],[0,0,0,1,16,16,1,0,0,16,10,1,1,0,15,16,10,16,15,0,1,16,16,15,15,10,0,16,16,1,15,10,15,16,16,16],[0,0,0,16,10,1,0,0,15,16,16,16,15,0,1,16,16,15,15,10,0,16,16,1],[0,0,0,1,10,16,1,0,0,16,10,1,1,0,15,16,16,16,15,0,1,16,16,15,0,10,15,1,16,16,15,10,0,16,16,1],[0,0,0,1,16,16,1,0,0,16,10,1,1,0,15,16,16,16,15,0,1,16,16,15,15,10,0,16,16,1],[0,0,0,1,10,16,1,0,0,16,16,1,15,0,1,16,16,16,0,10,0,1,16,1],[0,0,0,16,16,1,0,0,15,16,10,16,15,0,1,16,16,15,15,10,15,16,16,16],[0,0,0,1,10,16,1,0,0,16,16,1,1,0,15,16,10,16,15,0,1,16,16,15,0,10,0,1,16,1,15,10,15,16,16,16],[0,0,0,1,16,16,1,0,0,16,16,1,1,0,15,16,10,16,15,0,1,16,16,15,15,10,15,16,16,16],[0,0,0,1,10,16,1,0,0,16,16,1,1,0,15,16,16,16,15,0,1,16,16,15,0,10,0,1,16,1,0,10,15,1,16,16],[1,2,1,15,16,15]],"tables":[{"p":["age","hanging"],"s":{"0,true":1,"0,false":2,"1,true":3,"1,false":2,"2,true":4,"2,false":2,"3,true":5,"3,false":2,"4,true":2,"4,false":2}},{"p":["shape"],"s":{"north_south":6,"east_west":6,"ascending_east":7,"ascending_west":7,"ascending_north":7,"ascending_south":7}},{"p":["facing"],"s":{"north":17,"south":18,"west":19,"east":20}},{"p":["east","north","south","up","west"],"s":{"true,true,true,true,true":21,"true,true,true,true,false":22,"true,true,true,false,true":23,"true,true,true,false,false":24,"true,true,false,true,true":25,"true,true,false,true,false":26,"true,true,false,false,true":27,"true,true,false,false,false":28,"true,false,true,true,true":29,"true,false,true,true,false":30,"true,false,true,false,true":31,"true,false,true,false,false":32,"true,false,false,true,true":33,"true,false,false,true,false":34,"true,false,false,false,true":35,"true,false,false,false,false":36,"false,true,true,true,true":37,"false,true,true,true,false":38,"false,true,true,false,true":39,"false,true,true,false,false":40,"false,true,false,true,true":41,"false,true,false,true,false":42,"false,true,false,false,true":43,"false,true,false,false,false":44,"false,false,true,true,true":45,"false,false,true,true,false":46,"false,false,true,false,true":47,"false,false,true,false,false":48,"false,false,false,true,true":49,"false,false,false,true,false":50,"false,false,false,false,true":51,"false,false,false,false,false":52}},{"p":["east","north","south","west"],"s":{"up,up,up,up":53,"up,up,up,side":54,"up,up,up,none":55,"up,up,side,up":56,"up,up,side,side":57,"up,up,side,none":58,"up,up,none,up":59,"up,up,none,side":60,"up,up,none,none":61,"up,side,up,up":62,"up,side,up,side":63,"up,side,up,none":64,"up,side,side,up":65,"up,side,side,side":66,"up,side,side,none":67,"up,side,none,up":68,"up,side,none,side":69,"up,side,none,none":70,"up,none,up,up":71,"up,none,up,side":72,"up,none,up,none":73,"up,none,side,up":74,"up,none,side,side":75,"up,none,side,none":76,"up,none,none,up":77,"up,none,none,side":78,"up,none,none,none":79,"side,up,up,up":80,"side,up,up,side":81,"side,up,up,none":82,"side,up,side,up":83,"side,up,side,side":84,"side,up,side,none":85,"side,up,none,up":86,"side,up,none,side":87,"side,up,none,none":88,"side,side,up,up":89,"side,side,up,side":90,"side,side,up,none":91,"side,side,side,up":92,"side,side,side,side":93,"side,side,side,none":94,"side,side,none,up":95,"side,side,none,side":96,"side,side,none,none":97,"side,none,up,up":98,"side,none,up,side":99,"side,none,up,none":100,"side,none,side,up":101,"side,none,side,side":102,"side,none,side,none":103,"side,none,none,up":104,"side,none,none,side":105,"side,none,none,none":106,"none,up,up,up":107,"none,up,up,side":108,"none,up,up,none":109,"none,up,side,up":110,"none,up,side,side":111,"none,up,side,none":112,"none,up,none,up":113,"none,up,none,side":114,"none,up,none,none":115,"none,side,up,up":116,"none,side,up,side":117,"none,side,up,none":118,"none,side,side,up":119,"none,side,side,side":120,"none,side,side,none":121,"none,side,none,up":122,"none,side,none,side":123,"none,side,none,none":124,"none,none,up,up":125,"none,none,up,side":126,"none,none,up,none":127,"none,none,side,up":128,"none,none,side,side":129,"none,none,side,none":130,"none,none,none,up":131,"none,none,none,side":132,"none,none,none,none":133}},{"p":["age"],"s":{"0":6,"1":134,"2":135,"3":7,"4":136,"5":137,"6":138,"7":8}},{"p":["shape"],"s":{"north_south":6,"east_west":6,"ascending_east":7,"ascending_west":7,"ascending_north":7,"ascending_south":7,"south_east":6,"south_west":6,"north_west":6,"north_east":6}},{"p":["facing"],"s":{"north":140,"south":141,"west":142,"east":143}},{"p":["rotation"],"s":{"0":144,"1":145,"2":145,"3":145,"4":146,"5":145,"6":145,"7":145,"8":144,"9":145,"10":145,"11":145,"12":146,"13":145,"14":145,"15":145}},{"p":["facing"],"s":{"north":147,"south":147,"west":148,"east":148}},{"p":["face","facing"],"s":{"floor,north":149,"floor,south":149,"floor,west":150,"floor,east":150,"wall,north":151,"wall,south":152,"wall,west":153,"wall,east":154,"ceiling,north":155,"ceiling,south":155,"ceiling,west":156,"ceiling,east":156}},{"p":["powered"],"s":{"true":157,"false":158}},{"p":["face","facing","powered"],"s":{"floor,north,true":159,"floor,north,false":160,"floor,south,true":159,"floor,south,false":160,"floor,west,true":161,"floor,west,false":162,"floor,east,true":161,"floor,east,false":162,"wall,north,true":163,"wall,north,false":164,"wall,south,true":165,"wall,south,false":166,"wall,west,true":167,"wall,west,false":168,"wall,east,true":169,"wall,east,false":170,"ceiling,north,true":171,"ceiling,north,false":172,"ceiling,south,true":171,"ceiling,south,false":172,"ceiling,west,true":173,"ceiling,west,false":174,"ceiling,east,true":173,"ceiling,east,false":174}},{"p":["layers"],"s":{"1":6,"2":134,"3":135,"4":7,"5":136,"6":137,"7":138,"8":8}},{"p":["east","north","south","up","west"],"s":{"none,none,none,true,none":139,"none,none,none,true,low":175,"none,none,none,true,tall":176,"none,none,none,false,none":177,"none,none,none,false,low":178,"none,none,none,false,tall":179,"none,none,low,true,none":180,"none,none,low,true,low":181,"none,none,low,true,tall":182,"none,none,low,false,none":183,"none,none,low,false,low":184,"none,none,low,false,tall":185,"none,none,tall,true,none":186,"none,none,tall,true,low":187,"none,none,tall,true,tall":188,"none,none,tall,false,none":189,"none,none,tall,false,low":190,"none,none,tall,false,tall":191,"none,low,none,true,none":192,"none,low,none,true,low":193,"none,low,none,true,tall":194,"none,low,none,false,none":195,"none,low,none,false,low":196,"none,low,none,false,tall":197,"none,low,low,true,none":198,"none,low,low,true,low":199,"none,low,low,true,tall":200,"none,low,low,false,none":201,"none,low,low,false,low":202,"none,low,low,false,tall":203,"none,low,tall,true,none":204,"none,low,tall,true,low":205,"none,low,tall,true,tall":206,"none,low,tall,false,none":207,"none,low,tall,false,low":208,"none,low,tall,false,tall":209,"none,tall,none,true,none":210,"none,tall,none,true,low":211,"none,tall,none,true,tall":212,"none,tall,none,false,none":213,"none,tall,none,false,low":214,"none,tall,none,false,tall":215,"none,tall,low,true,none":216,"none,tall,low,true,low":217,"none,tall,low,true,tall":218,"none,tall,low,false,none":219,"none,tall,low,false,low":220,"none,tall,low,false,tall":221,"none,tall,tall,true,none":222,"none,tall,tall,true,low":223,"none,tall,tall,true,tall":224,"none,tall,tall,false,none":225,"none,tall,tall,false,low":226,"none,tall,tall,false,tall":227,"low,none,none,true,none":228,"low,none,none,true,low":229,"low,none,none,true,tall":230,"low,none,none,false,none":231,"low,none,none,false,low":232,"low,none,none,false,tall":233,"low,none,low,true,none":234,"low,none,low,true,low":235,"low,none,low,true,tall":236,"low,none,low,false,none":237,"low,none,low,false,low":238,"low,none,low,false,tall":239,"low,none,tall,true,none":240,"low,none,tall,true,low":241,"low,none,tall,true,tall":242,"low,none,tall,false,none":243,"low,none,tall,false,low":244,"low,none,tall,false,tall":245,"low,low,none,true,none":246,"low,low,none,true,low":247,"low,low,none,true,tall":248,"low,low,none,false,none":249,"low,low,none,false,low":250,"low,low,none,false,tall":251,"low,low,low,true,none":252,"low,low,low,true,low":253,"low,low,low,true,tall":254,"low,low,low,false,none":255,"low,low,low,false,low":256,"low,low,low,false,tall":257,"low,low,tall,true,none":258,"low,low,tall,true,low":259,"low,low,tall,true,tall":260,"low,low,tall,false,none":261,"low,low,tall,false,low":262,"low,low,tall,false,tall":263,"low,tall,none,true,none":264,"low,tall,none,true,low":265,"low,tall,none,true,tall":266,"low,tall,none,false,none":267,"low,tall,none,false,low":268,"low,tall,none,false,tall":269,"low,tall,low,true,none":270,"low,tall,low,true,low":271,"low,tall,low,true,tall":272,"low,tall,low,false,none":273,"low,tall,low,false,low":274,"low,tall,low,false,tall":275,"low,tall,tall,true,none":276,"low,tall,tall,true,low":277,"low,tall,tall,true,tall":278,"low,tall,tall,false,none":279,"low,tall,tall,false,low":280,"low,tall,tall,false,tall":281,"tall,none,none,true,none":282,"tall,none,none,true,low":283,"tall,none,none,true,tall":284,"tall,none,none,false,none":285,"tall,none,none,false,low":286,"tall,none,none,false,tall":287,"tall,none,low,true,none":288,"tall,none,low,true,low":289,"tall,none,low,true,tall":290,"tall,none,low,false,none":291,"tall,none,low,false,low":292,"tall,none,low,false,tall":293,"tall,none,tall,true,none":294,"tall,none,tall,true,low":295,"tall,none,tall,true,tall":296,"tall,none,tall,false,none":297,"tall,none,tall,false,low":298,"tall,none,tall,false,tall":299,"tall,low,none,true,none":300,"tall,low,none,true,low":301,"tall,low,none,true,tall":302,"tall,low,none,false,none":303,"tall,low,none,false,low":304,"tall,low,none,false,tall":305,"tall,low,low,true,none":306,"tall,low,low,true,low":307,"tall,low,low,true,tall":308,"tall,low,low,false,none":309,"tall,low,low,false,low":310,"tall,low,low,false,tall":311,"tall,low,tall,true,none":312,"tall,low,tall,true,low":313,"tall,low,tall,true,tall":314,"tall,low,tall,false,none":315,"tall,low,tall,false,low":316,"tall,low,tall,false,tall":317,"tall,tall,none,true,none":318,"tall,tall,none,true,low":319,"tall,tall,none,true,tall":320,"tall,tall,none,false,none":321,"tall,tall,none,false,low":322,"tall,tall,none,false,tall":323,"tall,tall,low,true,none":324,"tall,tall,low,true,low":325,"tall,tall,low,true,tall":326,"tall,tall,low,false,none":327,"tall,tall,low,false,low":328,"tall,tall,low,false,tall":329,"tall,tall,tall,true,none":330,"tall,tall,tall,true,low":331,"tall,tall,tall,true,tall":332,"tall,tall,tall,false,none":333,"tall,tall,tall,false,low":334,"tall,tall,tall,false,tall":335}},{"p":["east","north","south","west"],"s":{"true,true,true,true":337,"true,true,true,false":338,"true,true,false,true":339,"true,true,false,false":340,"true,false,true,true":341,"true,false,true,false":342,"true,false,false,true":343,"true,false,false,false":344,"false,true,true,true":345,"false,true,true,false":346,"false,true,false,true":347,"false,true,false,false":348,"false,false,true,true":349,"false,false,true,false":350,"false,false,false,true":351,"false,false,false,false":352}},{"p":["axis"],"s":{"x":343,"z":346}},{"p":["facing"],"s":{"north":353,"south":354,"west":355,"east":356}},{"p":["age"],"s":{"0":357,"1":358,"2":359,"3":360,"4":361,"5":362,"6":363,"7":2}},{"p":["east","north","south","up","west"],"s":{"true,true,true,true,true":21,"true,true,true,true,false":22,"true,true,true,false,true":23,"true,true,true,false,false":24,"true,true,false,true,true":25,"true,true,false,true,false":26,"true,true,false,false,true":27,"true,true,false,false,false":28,"true,false,true,true,true":29,"true,false,true,true,false":30,"true,false,true,false,true":31,"true,false,true,false,false":32,"true,false,false,true,true":33,"true,false,false,true,false":34,"true,false,false,false,true":35,"true,false,false,false,false":36,"false,true,true,true,true":37,"false,true,true,true,false":38,"false,true,true,false,true":39,"false,true,true,false,false":40,"false,true,false,true,true":41,"false,true,false,true,false":42,"false,true,false,false,true":43,"false,true,false,false,false":44,"false,false,true,true,true":45,"false,false,true,true,false":46,"false,false,true,false,true":47,"false,false,true,false,false":48,"false,false,false,true,true":49,"false,false,false,true,false":50,"false,false,false,false,true":51,"false,false,false,false,false":8}},{"p":["down","east","north","south","up","west"],"s":{"true,true,true,true,true,true":364,"true,true,true,true,true,false":365,"true,true,true,true,false,true":366,"true,true,true,true,false,false":367,"true,true,true,false,true,true":368,"true,true,true,false,true,false":369,"true,true,true,false,false,true":370,"true,true,true,false,false,false":371,"true,true,false,true,true,true":372,"true,true,false,true,true,false":373,"true,true,false,true,false,true":374,"true,true,false,true,false,false":375,"true,true,false,false,true,true":376,"true,true,false,false,true,false":377,"true,true,false,false,false,true":378,"true,true,false,false,false,false":379,"true,false,true,true,true,true":380,"true,false,true,true,true,false":381,"true,false,true,true,false,true":382,"true,false,true,true,false,false":383,"true,false,true,false,true,true":384,"true,false,true,false,true,false":385,"true,false,true,false,false,true":386,"true,false,true,false,false,false":387,"true,false,false,true,true,true":388,"true,false,false,true,true,false":389,"true,false,false,true,false,true":390,"true,false,false,true,false,false":391,"true,false,false,false,true,true":392,"true,false,false,false,true,false":393,"true,false,false,false,false,true":394,"true,false,false,false,false,false":52,"false,true,true,true,true,true":21,"false,true,true,true,true,false":22,"false,true,true,true,false,true":23,"false,true,true,true,false,false":24,"false,true,true,false,true,true":25,"false,true,true,false,true,false":26,"false,true,true,false,false,true":27,"false,true,true,false,false,false":28,"false,true,false,true,true,true":29,"false,true,false,true,true,false":30,"false,true,false,true,false,true":31,"false,true,false,true,false,false":32,"false,true,false,false,true,true":33,"false,true,false,false,true,false":34,"false,true,false,false,false,true":35,"false,true,false,false,false,false":36,"false,false,true,true,true,true":37,"false,false,true,true,true,false":38,"false,false,true,true,false,true":39,"false,false,true,true,false,false":40,"false,false,true,false,true,true":41,"false,false,true,false,true,false":42,"false,false,true,false,false,true":43,"false,false,true,false,false,false":44,"false,false,false,true,true,true":45,"false,false,false,true,true,false":46,"false,false,false,true,false,true":47,"false,false,false,true,false,false":48,"false,false,false,false,true,true":49,"false,false,false,false,true,false":50,"false,false,false,false,false,true":51,"false,false,false,false,false,false":8}},{"p":["facing","in_wall"],"s":{"north,true":395,"north,false":343,"south,true":395,"south,false":343,"west,true":396,"west,false":346,"east,true":396,"east,false":346}},{"p":["age"],"s":{"0":397,"1":7,"2":398,"3":138}},{"p":["facing"],"s":{"north":400,"south":401,"west":402,"east":403}},{"p":["attached"],"s":{"true":404,"false":7}},{"p":["age"],"s":{"0":6,"1":405,"2":134,"3":397,"4":135,"5":406,"6":7,"7":407}},{"p":["power"],"s":{"0":158,"1":157,"2":157,"3":157,"4":157,"5":157,"6":157,"7":157,"8":157,"9":157,"10":157,"11":157,"12":157,"13":157,"14":157,"15":157}},{"p":["facing"],"s":{"north":409,"south":410,"west":411,"east":412}},{"p":["age"],"s":{"0":15,"1":14}},{"p":["age","half"],"s":{"0,upper":177,"0,lower":413,"1,upper":177,"1,lower":414,"2,upper":177,"2,lower":415,"3,upper":416,"3,lower":415,"4,upper":417,"4,lower":415}},{"p":["age"],"s":{"0":6,"1":134,"2":135,"3":7}},{"p":["facing"],"s":{"north":421,"south":422,"west":423,"east":424}},{"p":["leaves"],"s":{"none":426,"small":426,"large":145}},{"p":["bottom"],"s":{"true":427,"false":428}},{"p":["facing"],"s":{"north":429,"south":430,"west":431,"east":432}},{"p":["age"],"s":{"0":433,"1":12,"2":12,"3":8}},{"p":["level"],"s":{"0":438,"1":439,"2":440,"3":441,"4":442,"5":443,"6":444,"7":445,"8":445}},{"p":["thickness","vertical_direction"],"s":{"tip_merge,up":426,"tip_merge,down":426,"tip,up":446,"tip,down":447,"frustum,up":139,"frustum,down":139,"middle,up":145,"middle,down":145,"base,up":13,"base,down":13}},{"p":["facing","flower_amount"],"s":{"north,1":449,"north,2":450,"north,3":405,"north,4":405,"south,1":451,"south,2":452,"south,3":405,"south,4":405,"west,1":453,"west,2":454,"west,3":405,"west,4":405,"east,1":455,"east,2":456,"east,3":405,"east,4":405}},{"p":["facing","segment_amount"],"s":{"north,1":457,"north,2":458,"north,3":52,"north,4":52,"south,1":459,"south,2":460,"south,3":52,"south,4":52,"west,1":461,"west,2":462,"west,3":52,"west,4":52,"east,1":463,"east,2":464,"east,3":52,"east,4":52}},{"p":["facing","tilt"],"s":{"north,none":465,"north,unstable":465,"north,partial":466,"north,full":467,"south,none":468,"south,unstable":468,"south,partial":469,"south,full":470,"west,none":471,"west,unstable":471,"west,partial":472,"west,full":473,"east,none":474,"east,unstable":474,"east,partial":475,"east,full":476}},{"p":["facing"],"s":{"north":477,"south":478,"west":479,"east":480}},{"p":["bottom","east","north","south","west"],"s":{"true,none,none,none,none":52,"true,none,none,none,low":483,"true,none,none,none,tall":394,"true,none,none,low,none":484,"true,none,none,low,low":485,"true,none,none,low,tall":486,"true,none,none,tall,none":391,"true,none,none,tall,low":487,"true,none,none,tall,tall":390,"true,none,low,none,none":488,"true,none,low,none,low":489,"true,none,low,none,tall":490,"true,none,low,low,none":491,"true,none,low,low,low":492,"true,none,low,low,tall":493,"true,none,low,tall,none":494,"true,none,low,tall,low":495,"true,none,low,tall,tall":496,"true,none,tall,none,none":387,"true,none,tall,none,low":497,"true,none,tall,none,tall":386,"true,none,tall,low,none":498,"true,none,tall,low,low":499,"true,none,tall,low,tall":500,"true,none,tall,tall,none":383,"true,none,tall,tall,low":501,"true,none,tall,tall,tall":382,"true,low,none,none,none":502,"true,low,none,none,low":503,"true,low,none,none,tall":504,"true,low,none,low,none":505,"true,low,none,low,low":506,"true,low,none,low,tall":507,"true,low,none,tall,none":508,"true,low,none,tall,low":509,"true,low,none,tall,tall":510,"true,low,low,none,none":511,"true,low,low,none,low":512,"true,low,low,none,tall":513,"true,low,low,low,none":514,"true,low,low,low,low":515,"true,low,low,low,tall":516,"true,low,low,tall,none":517,"true,low,low,tall,low":518,"true,low,low,tall,tall":519,"true,low,tall,none,none":520,"true,low,tall,none,low":521,"true,low,tall,none,tall":522,"true,low,tall,low,none":523,"true,low,tall,low,low":524,"true,low,tall,low,tall":525,"true,low,tall,tall,none":526,"true,low,tall,tall,low":527,"true,low,tall,tall,tall":528,"true,tall,none,none,none":379,"true,tall,none,none,low":529,"true,tall,none,none,tall":378,"true,tall,none,low,none":530,"true,tall,none,low,low":531,"true,tall,none,low,tall":532,"true,tall,none,tall,none":375,"true,tall,none,tall,low":533,"true,tall,none,tall,tall":374,"true,tall,low,none,none":534,"true,tall,low,none,low":535,"true,tall,low,none,tall":536,"true,tall,low,low,none":537,"true,tall,low,low,low":538,"true,tall,low,low,tall":539,"true,tall,low,tall,none":540,"true,tall,low,tall,low":541,"true,tall,low,tall,tall":542,"true,tall,tall,none,none":371,"true,tall,tall,none,low":543,"true,tall,tall,none,tall":370,"true,tall,tall,low,none":544,"true,tall,tall,low,low":545,"true,tall,tall,low,tall":546,"true,tall,tall,tall,none":367,"true,tall,tall,tall,low":547,"true,tall,tall,tall,tall":366,"false,none,none,none,none":8,"false,none,none,none,low":548,"false,none,none,none,tall":51,"false,none,none,low,none":549,"false,none,none,low,low":550,"false,none,none,low,tall":551,"false,none,none,tall,none":48,"false,none,none,tall,low":552,"false,none,none,tall,tall":47,"false,none,low,none,none":553,"false,none,low,none,low":554,"false,none,low,none,tall":555,"false,none,low,low,none":556,"false,none,low,low,low":557,"false,none,low,low,tall":558,"false,none,low,tall,none":559,"false,none,low,tall,low":560,"false,none,low,tall,tall":561,"false,none,tall,none,none":44,"false,none,tall,none,low":562,"false,none,tall,none,tall":43,"false,none,tall,low,none":563,"false,none,tall,low,low":564,"false,none,tall,low,tall":565,"false,none,tall,tall,none":40,"false,none,tall,tall,low":566,"false,none,tall,tall,tall":39,"false,low,none,none,none":567,"false,low,none,none,low":568,"false,low,none,none,tall":569,"false,low,none,low,none":570,"false,low,none,low,low":571,"false,low,none,low,tall":572,"false,low,none,tall,none":573,"false,low,none,tall,low":574,"false,low,none,tall,tall":575,"false,low,low,none,none":576,"false,low,low,none,low":577,"false,low,low,none,tall":578,"false,low,low,low,none":579,"false,low,low,low,low":580,"false,low,low,low,tall":581,"false,low,low,tall,none":582,"false,low,low,tall,low":583,"false,low,low,tall,tall":584,"false,low,tall,none,none":585,"false,low,tall,none,low":586,"false,low,tall,none,tall":587,"false,low,tall,low,none":588,"false,low,tall,low,low":589,"false,low,tall,low,tall":590,"false,low,tall,tall,none":591,"false,low,tall,tall,low":592,"false,low,tall,tall,tall":593,"false,tall,none,none,none":36,"false,tall,none,none,low":594,"false,tall,none,none,tall":35,"false,tall,none,low,none":595,"false,tall,none,low,low":596,"false,tall,none,low,tall":597,"false,tall,none,tall,none":32,"false,tall,none,tall,low":598,"false,tall,none,tall,tall":31,"false,tall,low,none,none":599,"false,tall,low,none,low":600,"false,tall,low,none,tall":601,"false,tall,low,low,none":602,"false,tall,low,low,low":603,"false,tall,low,low,tall":604,"false,tall,low,tall,none":605,"false,tall,low,tall,low":606,"false,tall,low,tall,tall":607,"false,tall,tall,none,none":28,"false,tall,tall,none,low":608,"false,tall,tall,none,tall":27,"false,tall,tall,low,none":609,"false,tall,tall,low,low":610,"false,tall,tall,low,tall":611,"false,tall,tall,tall,none":24,"false,tall,tall,tall,low":612,"false,tall,tall,tall,tall":23}},{"p":["tip"],"s":{"true":613,"false":12}}],"blocks":{"oak_sapling":0,"spruce_sapling":0,"birch_sapling":0,"jungle_sapling":0,"acacia_sapling":0,"cherry_sapling":0,"dark_oak_sapling":0,"pale_oak_sapling":0,"mangrove_propagule":[0],"poplar_sapling":0,"powered_rail":[1],"detector_rail":[1],"cobweb":8,"short_grass":9,"fern":9,"dead_bush":9,"bush":10,"red_shrub":10,"short_dry_grass":11,"tall_dry_grass":12,"seagrass":0,"tall_seagrass":13,"dandelion":14,"golden_dandelion":14,"torchflower":14,"poppy":14,"blue_orchid":14,"allium":14,"azure_bluet":14,"red_tulip":14,"orange_tulip":14,"white_tulip":14,"pink_tulip":14,"oxeye_daisy":14,"cornflower":14,"wither_rose":14,"lily_of_the_valley":14,"brown_mushroom":15,"red_mushroom":15,"torch":16,"wall_torch":[2],"fire":[3],"soul_fire":52,"redstone_wire":[4],"wheat":[5],"oak_sign":139,"spruce_sign":139,"birch_sign":139,"acacia_sign":139,"cherry_sign":139,"jungle_sign":139,"dark_oak_sign":139,"pale_oak_sign":139,"mangrove_sign":139,"poplar_sign":139,"bamboo_sign":139,"rail":[6],"oak_wall_sign":[7],"spruce_wall_sign":[7],"birch_wall_sign":[7],"acacia_wall_sign":[7],"cherry_wall_sign":[7],"jungle_wall_sign":[7],"dark_oak_wall_sign":[7],"pale_oak_wall_sign":[7],"mangrove_wall_sign":[7],"poplar_wall_sign":[7],"bamboo_wall_sign":[7],"oak_hanging_sign":[8],"spruce_hanging_sign":[8],"birch_hanging_sign":[8],"acacia_hanging_sign":[8],"cherry_hanging_sign":[8],"jungle_hanging_sign":[8],"dark_oak_hanging_sign":[8],"pale_oak_hanging_sign":[8],"crimson_hanging_sign":[8],"warped_hanging_sign":[8],"mangrove_hanging_sign":[8],"poplar_hanging_sign":[8],"bamboo_hanging_sign":[8],"oak_wall_hanging_sign":[9],"spruce_wall_hanging_sign":[9],"birch_wall_hanging_sign":[9],"acacia_wall_hanging_sign":[9],"cherry_wall_hanging_sign":[9],"jungle_wall_hanging_sign":[9],"dark_oak_wall_hanging_sign":[9],"pale_oak_wall_hanging_sign":[9],"mangrove_wall_hanging_sign":[9],"poplar_wall_hanging_sign":[9],"crimson_wall_hanging_sign":[9],"warped_wall_hanging_sign":[9],"bamboo_wall_hanging_sign":[9],"lever":[10],"stone_pressure_plate":[11],"oak_pressure_plate":[11],"spruce_pressure_plate":[11],"birch_pressure_plate":[11],"jungle_pressure_plate":[11],"acacia_pressure_plate":[11],"cherry_pressure_plate":[11],"dark_oak_pressure_plate":[11],"pale_oak_pressure_plate":[11],"mangrove_pressure_plate":[11],"poplar_pressure_plate":[11],"bamboo_pressure_plate":[11],"redstone_torch":16,"redstone_wall_torch":[2],"stone_button":[12],"snow":[13],"snow_brick_wall":[14],"cactus":12,"cactus_flower":336,"sugar_cane":13,"oak_fence":[15],"soul_sand":8,"soul_torch":16,"soul_wall_torch":[2],"copper_torch":16,"copper_wall_torch":[2],"nether_portal":[16],"attached_pumpkin_stem":[17],"attached_melon_stem":[17],"pumpkin_stem":[18],"melon_stem":[18],"vine":[19],"glow_lichen":[20],"resin_clump":[20],"oak_fence_gate":[21],"resin_brick_wall":[14],"nether_brick_fence":[15],"nether_wart":[22],"end_portal":399,"tripwire_hook":[23],"tripwire":[24],"cobblestone_wall":[14],"mossy_cobblestone_wall":[14],"carrots":[25],"potatoes":[25],"oak_button":[12],"spruce_button":[12],"birch_button":[12],"jungle_button":[12],"acacia_button":[12],"cherry_button":[12],"dark_oak_button":[12],"pale_oak_button":[12],"mangrove_button":[12],"poplar_button":[12],"bamboo_button":[12],"dragon_head":408,"light_weighted_pressure_plate":[26],"heavy_weighted_pressure_plate":[26],"activator_rail":[1],"packed_ice_brick_wall":[14],"sunflower":8,"lilac":8,"rose_bush":8,"peony":8,"tall_grass":8,"large_fern":8,"white_banner":139,"orange_banner":139,"magenta_banner":139,"light_blue_banner":139,"yellow_banner":139,"lime_banner":139,"pink_banner":139,"gray_banner":139,"light_gray_banner":139,"cyan_banner":139,"purple_banner":139,"blue_banner":139,"brown_banner":139,"green_banner":139,"red_banner":139,"black_banner":139,"white_wall_banner":[27],"orange_wall_banner":[27],"magenta_wall_banner":[27],"light_blue_wall_banner":[27],"yellow_wall_banner":[27],"lime_wall_banner":[27],"pink_wall_banner":[27],"gray_wall_banner":[27],"light_gray_wall_banner":[27],"cyan_wall_banner":[27],"purple_wall_banner":[27],"blue_wall_banner":[27],"brown_wall_banner":[27],"green_wall_banner":[27],"red_wall_banner":[27],"black_wall_banner":[27],"spruce_fence_gate":[21],"birch_fence_gate":[21],"jungle_fence_gate":[21],"acacia_fence_gate":[21],"cherry_fence_gate":[21],"dark_oak_fence_gate":[21],"pale_oak_fence_gate":[21],"mangrove_fence_gate":[21],"poplar_fence_gate":[21],"bamboo_fence_gate":[21],"spruce_fence":[15],"birch_fence":[15],"jungle_fence":[15],"acacia_fence":[15],"cherry_fence":[15],"dark_oak_fence":[15],"pale_oak_fence":[15],"mangrove_fence":[15],"poplar_fence":[15],"bamboo_fence":[15],"torchflower_crop":[28],"pitcher_crop":[29],"pitcher_plant":8,"beetroots":[30],"end_gateway":8,"structure_void":418,"kelp":407,"kelp_plant":8,"dead_tube_coral":419,"dead_brain_coral":419,"dead_bubble_coral":419,"dead_fire_coral":419,"dead_horn_coral":419,"tube_coral":419,"brain_coral":419,"bubble_coral":419,"fire_coral":419,"horn_coral":419,"dead_tube_coral_fan":420,"dead_brain_coral_fan":420,"dead_bubble_coral_fan":420,"dead_fire_coral_fan":420,"dead_horn_coral_fan":420,"tube_coral_fan":420,"brain_coral_fan":420,"bubble_coral_fan":420,"fire_coral_fan":420,"horn_coral_fan":420,"dead_tube_coral_wall_fan":[31],"dead_brain_coral_wall_fan":[31],"dead_bubble_coral_wall_fan":[31],"dead_fire_coral_wall_fan":[31],"dead_horn_coral_wall_fan":[31],"tube_coral_wall_fan":[31],"brain_coral_wall_fan":[31],"bubble_coral_wall_fan":[31],"fire_coral_wall_fan":[31],"horn_coral_wall_fan":[31],"bamboo_sapling":425,"bamboo":[32],"brick_wall":[14],"prismarine_wall":[14],"red_sandstone_wall":[14],"mossy_stone_brick_wall":[14],"granite_wall":[14],"stone_brick_wall":[14],"mud_brick_wall":[14],"nether_brick_wall":[14],"andesite_wall":[14],"red_nether_brick_wall":[14],"sandstone_wall":[14],"end_stone_brick_wall":[14],"diorite_wall":[14],"scaffolding":[33],"lectern":[34],"sweet_berry_bush":[35],"warped_fungus":434,"warped_roots":9,"nether_sprouts":435,"crimson_fungus":434,"weeping_vines":436,"weeping_vines_plant":12,"twisting_vines":437,"twisting_vines_plant":139,"crimson_roots":9,"crimson_pressure_plate":[11],"warped_pressure_plate":[11],"crimson_fence":[15],"warped_fence":[15],"crimson_fence_gate":[21],"warped_fence_gate":[21],"crimson_button":[12],"warped_button":[12],"crimson_sign":139,"warped_sign":139,"crimson_wall_sign":[7],"warped_wall_sign":[7],"composter":[36],"honey_block":8,"blackstone_wall":[14],"polished_blackstone_brick_wall":[14],"polished_blackstone_pressure_plate":[11],"polished_blackstone_button":[12],"polished_blackstone_wall":[14],"tuff_wall":[14],"polished_tuff_wall":[14],"tuff_brick_wall":[14],"sulfur_wall":[14],"polished_sulfur_wall":[14],"sulfur_brick_wall":[14],"cinnabar_wall":[14],"polished_cinnabar_wall":[14],"cinnabar_brick_wall":[14],"calcite_wall":[14],"polished_calcite_wall":[14],"polished_calcite_brick_wall":[14],"powder_snow":8,"sculk_vein":[20],"sculk_shrieker":8,"pointed_dripstone":[37],"sulfur_spike":[37],"cave_vines":12,"cave_vines_plant":12,"spore_blossom":448,"pink_petals":[38],"wildflowers":[38],"leaf_litter":[39],"big_dripleaf":[40],"big_dripleaf_stem":[41],"small_dripleaf":9,"hanging_roots":481,"mud":8,"cobbled_deepslate_wall":[14],"polished_deepslate_wall":[14],"deepslate_tile_wall":[14],"deepslate_brick_wall":[14],"frogspawn":482,"pale_moss_carpet":[42],"pale_hanging_moss":[43],"open_eyeblossom":14,"closed_eyeblossom":14,"firefly_bush":8},"moves":["mangrove_propagule","dandelion","golden_dandelion","torchflower","poppy","blue_orchid","allium","azure_bluet","red_tulip","orange_tulip","white_tulip","pink_tulip","oxeye_daisy","cornflower","wither_rose","lily_of_the_valley","bamboo_sapling","bamboo","pointed_dripstone","sulfur_spike","open_eyeblossom","closed_eyeblossom"]}
 diff --git a/src/outlineShapes.test.ts b/src/outlineShapes.test.ts
 new file mode 100644
-index 0000000..bfb6998
+index 0000000..a9cea99
 --- /dev/null
 +++ b/src/outlineShapes.test.ts
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,47 @@
 +// Orthros: what is aimed at of a block (its outline, not its collision box), and the plants moved in their block by their
 +// place — drawn, aimed at and collided with alike: the numbers are the 26.4 server's (BlockState.getShape, getCollisionShape).
 +import { expect, it, vi } from 'vitest'
 +import minecraftData from 'minecraft-data'
 +import prismarineBlock from 'prismarine-block'
 +import { shapesOf } from '../node_modules/@nxg-org/mineflayer-physics-util/src/physics/info/blockOffset'
-+import { createOutlines } from './outlineShapes'
++import { Vec3 } from 'vec3'
++import { RaycastIterator } from 'prismarine-world/src/iterators'
++import { clipOutline, createOutlines, oldOutlines } from './outlineShapes'
 +import data from './outlineShapes.json'
 +
 +const near = (boxes: number[][], expected: number[][]) => {
@@ -3245,14 +3359,28 @@ index 0000000..bfb6998
 +    near(outlines(at('poppy', { x: 87, y: 12, z: 74 })), [[0.129_166_67, 0, 0.295_833_33, 0.504_166_67, 0.625, 0.670_833_33]])
 +    near(shapesOf(at('bamboo', { x: 87, y: 12, z: 74 })), [[0.222_916_67, 0, 0.389_583_33, 0.410_416_67, 1, 0.577_083_33]])
 +  }
++  // (1.12.2: a flower's box is moved, tall grass's stays: BlockFlower and BlockTallGrass getBoundingBox)
++  const old = (name: string) => ({ name, interactionShapes: [[0.3125, 0, 0.3125, 0.6875, 0.625, 0.6875]], position: { x: 87, y: 12, z: 74 } })
++  near(oldOutlines(old('red_flower')), [[0.129_166_67, 0, 0.295_833_33, 0.504_166_67, 0.625, 0.670_833_33]])
++  near(oldOutlines(old('tallgrass')), old('tallgrass').interactionShapes)
++})
++
++it('a cauldron aimed at from above through its opening is clicked by its top, its outside by its side', () => {
++  const block: any = (prismarineBlock as any)('26.3').fromStateId(minecraftData('26.3').blocksByName.cauldron.defaultState, 0)
++  block.position = new Vec3(0, 0, 0)
++  const boxes = createOutlines(data as any, '26.3')(block)
++  const face = (from: Vec3, to: Vec3) => clipOutline(new RaycastIterator(from, to.minus(from).normalize(), 5) as any, block, boxes)?.face
++  expect(face(new Vec3(0.5, 2, 0.5), new Vec3(0.875, 0.8, 0.5))).toBe(1)
++  expect(face(new Vec3(3, 0.6, 0.5), new Vec3(1, 0.6, 0.5))).toBe(5)
 +})
 diff --git a/src/outlineShapes.ts b/src/outlineShapes.ts
 new file mode 100644
-index 0000000..54586ac
+index 0000000..90ac560
 --- /dev/null
 +++ b/src/outlineShapes.ts
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,142 @@
 +import { getRenamedData } from 'flying-squid/dist/blockRenames'
++import type { Vec3 } from 'vec3'
 +import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
 +import { blockOffsetAt, blockOffsetKind } from 'minecraft-renderer/src/mesher-shared/blockOffset'
 +
@@ -3261,7 +3389,8 @@ index 0000000..54586ac
 + * its collision box — soul sand, mud and honey are aimed at whole, a fence one block high, a flower where its place moves it
 + * (blockOffset.ts). From outlineShapes.json, read from the 26.4 server by Orthros' tools/minecraft/outline-shapes.mjs (its
 + * header: the format; a block it leaves out has its collision boxes for outline), once the world has shown. Until then, and
-+ * before 1.13 (states not in the data: a fence's sides), the union of the collision boxes and interactionShapesGenerated.json's.
++ * before 1.13 (states not in the data: a fence's sides), the union of the collision boxes and interactionShapesGenerated.json's —
++ * a flower's moved by its place there too (BlockFlower.getBoundingBox, 1.12.2: tall grass and double plants are drawn moved only).
 + */
 +type Box = number[]
 +type OutlineData = {
@@ -3304,11 +3433,15 @@ index 0000000..54586ac
 +  }
 +  return (block: ShapedBlock): Box[] => {
 +    const outline = atRest(block)
-+    const kind = block.position && moves.has(block.name) ? blockOffsetKind(block.name) : undefined
-+    if (!kind) return outline
-+    const [x, y, z] = blockOffsetAt(kind, block.position!.x, block.position!.z)
-+    return outline.map(b => [b[0] + x, b[1] + y, b[2] + z, b[3] + x, b[4] + y, b[5] + z])
++    return moves.has(block.name) ? atItsPlace(block, outline) : outline
 +  }
++}
++
++const atItsPlace = (block: ShapedBlock, outline: Box[]): Box[] => {
++  const kind = block.position ? blockOffsetKind(block.name) : undefined
++  if (!kind) return outline
++  const [x, y, z] = blockOffsetAt(kind, block.position!.x, block.position!.z)
++  return outline.map(b => [b[0] + x, b[1] + y, b[2] + z, b[3] + x, b[4] + y, b[5] + z])
 +}
 +
 +const unionShapes = (block: ShapedBlock): Box[] => {
@@ -3316,36 +3449,80 @@ index 0000000..54586ac
 +  return [...block.shapes ?? [], ...block.interactionShapes ?? []]
 +}
 +
++/** Before 1.13 */
++export const oldOutlines = (block: ShapedBlock): Box[] => {
++  const outline = unionShapes(block)
++  return block.name === 'yellow_flower' || block.name === 'red_flower' ? atItsPlace(block, outline) : outline
++}
++
++const box = (...sixteenths: number[]): Box => sixteenths.map(v => v / 16)
++const CAULDRON_INSIDE = [box(2, 4, 2, 14, 16, 14)]
++const HOPPER_INSIDE = box(2, 11, 2, 14, 16, 14)
++const HOPPER_SPOUTS: Record<string, Box[]> = {
++  down: [HOPPER_INSIDE],
++  north: [HOPPER_INSIDE, box(6, 8, 0, 10, 10, 4)],
++  south: [HOPPER_INSIDE, box(6, 8, 12, 10, 10, 16)],
++  west: [HOPPER_INSIDE, box(0, 8, 6, 4, 10, 10)],
++  east: [HOPPER_INSIDE, box(12, 8, 6, 16, 10, 10)],
++}
++/** BlockBehaviour.getInteractionShape, for the blocks that have one: their hollow, whose side is the one clicked */
++const hollowOf = (block: ShapedBlock): Box[] | undefined => {
++  if (block.name === 'hopper') return HOPPER_SPOUTS[String(block.getProperties?.().facing)] ?? HOPPER_SPOUTS.down
++  if (block.name === 'composter' || block.name === 'scaffolding') return FULL
++  return block.name.endsWith('cauldron') ? CAULDRON_INSIDE : undefined
++}
++
++type Ray = { pos: Vec3, dir: Vec3, intersect: (shapes: Box[], offset: Vec3) => { pos: Vec3, face: number } | null }
++// (down, up, north, south, west, east: the first of the nearest, as Direction.getApproximateNearest)
++const faceToward = ({ x, y, z }: Vec3) => {
++  const along = [-y, y, -z, z, -x, x]
++  return along.indexOf(Math.max(...along))
++}
++
++/** BlockGetter.clipWithInteractionOverride: where the ray meets the block's outline, by the side of its hollow when that is nearer */
++export const clipOutline = (ray: Ray, block: ShapedBlock & { position: Vec3 }, boxes: Box[], hollow = hollowOf(block)) => {
++  const hit = ray.intersect(boxes, block.position)
++  const inner = hit && hollow && ray.intersect(hollow, block.position)
++  if (!inner) return hit
++  const eye = ray.pos.minus(block.position)
++  // (VoxelShape.clip: from inside a shape, the side facing the eye, at once)
++  const inside = hollow.some(b => eye.x > b[0] && eye.x < b[3] && eye.y > b[1] && eye.y < b[4] && eye.z > b[2] && eye.z < b[5])
++  const along = (at: Vec3) => at.minus(ray.pos).dot(ray.dir)
++  if (Math.max(along(inner.pos), 0) >= along(hit.pos)) return hit
++  return { pos: hit.pos, face: inside ? faceToward(ray.dir.scaled(-1)) : inner.face }
++}
++
 +let outlines: ((block: ShapedBlock) => Box[]) | undefined
 +
 +/** The boxes a block is aimed at by, in it (0 to 1), at its place when it has one */
 +export const outlineShapes = (block: ShapedBlock): Box[] => {
-+  // (LightBlock, ScaffoldingBlock: whole to who holds one)
-+  if ((block.name === 'light' || block.name === 'scaffolding') && [bot.heldItem, bot.inventory?.slots[45]].some(item => item?.name === block.name)) return FULL
++  // (LightBlock, ScaffoldingBlock: whole to who holds one in the main hand — EntityCollisionContext.isHoldingItem)
++  if ((block.name === 'light' || block.name === 'scaffolding') && bot.heldItem?.name === block.name) return FULL
 +  return outlines ? outlines(block) : unionShapes(block)
 +}
 +
 +/** Everything that aims at blocks given the outlines: the world's ray (bot.world.raycast without a test of its own) and the selection box */
 +export const useOutlineShapes = () => {
-+  outlines = undefined
++  const old = versionToNumber(bot.version) < versionToNumber('1.13')
++  outlines = old ? oldOutlines : undefined
 +  const forBot = bot
 +  const world = bot.world as any
 +  const { raycast } = world
 +  world.raycast = (from: unknown, direction: unknown, range: number, matcher?: unknown) => raycast.call(world, from, direction, range, matcher ?? ((block: any, ray: any) => {
-+    const hit = ray.intersect(outlineShapes(block), block.position)
++    const hit = old ? ray.intersect(outlineShapes(block), block.position) : clipOutline(ray, block, outlineShapes(block))
 +    if (!hit) return false
 +    block.face = hit.face
 +    block.intersect = hit.pos
 +    return true
 +  }))
 +  if (bot.mouse) bot.mouse.getBlockCursorShapes = outlineShapes as any
-+  if (versionToNumber(bot.version) < versionToNumber('1.13')) return
++  if (old) return
 +  void import('./outlineShapes.json').then(({ default: data }) => {
 +    if (bot === forBot) outlines = createOutlines(data as unknown as OutlineData, forBot.version)
 +  }).catch(err => console.warn('The blocks\' outlines could not be loaded:', err))
 +}
 diff --git a/src/particles/ambient.ts b/src/particles/ambient.ts
-index 84b4217..6c0d68d 100644
+index 84b4217..b982844 100644
 --- a/src/particles/ambient.ts
 +++ b/src/particles/ambient.ts
 @@ -10,6 +10,7 @@
@@ -3375,6 +3552,17 @@ index 84b4217..6c0d68d 100644
  }
  const pointedDripstone: Handler = (x, y, z, s, w) => {
    // (a free-hanging stalactite's tip)
+@@ -519,7 +521,9 @@ const HANDLERS: Record<string, Handler> = {
+     if (randInt(10) === 0) addParticle('mycelium', x + rand(), y + 1.1, z + rand())
+   },
+   wither_rose: (x, y, z) => {
+-    for (let i = 0; i < 3; i++) if (rand() < 0.5) addParticle('smoke', x + 0.5 + rand() / 5, y + (0.5 - rand()), z + 0.5 + rand() / 5)
++    // (WitherRoseBlock.animateTick: from its shape's middle, which its place moves)
++    const [ox, , oz] = blockOffsetAt(blockOffsetKind('wither_rose')!, x, z)
++    for (let i = 0; i < 3; i++) if (rand() < 0.5) addParticle('smoke', x + 0.5 + ox + rand() / 5, y + (0.5 - rand()), z + 0.5 + oz + rand() / 5)
+   },
+   firefly_bush: (x, y, z) => {
+     if (maxLocalBrightness(x, y, z) <= 13 && rand() <= 0.7) addParticle('firefly', x + rand() * 10 - 5, y + rand() * 5, z + rand() * 10 - 5)
 diff --git a/src/particles/events.ts b/src/particles/events.ts
 index e2db50d..e49c545 100644
 --- a/src/particles/events.ts
@@ -3441,7 +3629,7 @@ index 9d1520d..6f37449 100644
      hudBarsState.vehicleHealth = Number(vehicle.metadata?.[healthIndex] ?? maxHealth)
    }
 diff --git a/src/sounds/ambientSounds.ts b/src/sounds/ambientSounds.ts
-index 1b726f5..d8c5e7d 100644
+index 1b726f5..7bbf812 100644
 --- a/src/sounds/ambientSounds.ts
 +++ b/src/sounds/ambientSounds.ts
 @@ -1,7 +1,10 @@
@@ -3489,7 +3677,7 @@ index 1b726f5..d8c5e7d 100644
    }
  
    get moodiness () {
-@@ -114,6 +126,23 @@ export class AmbientSounds {
+@@ -114,6 +126,27 @@ export class AmbientSounds {
      this.tickUnderwater()
      this.tickBubbleColumn(position)
      this.tickBiome(position)
@@ -3505,7 +3693,11 @@ index 1b726f5..d8c5e7d 100644
 +    if (!clock) this.endFlashIn = -1
 +    if (this.endFlashIn >= 0 && this.endFlashIn-- === 0) {
 +      const { xAngle, yAngle } = this.endFlash
-+      this.endFlashSound = { sound: this.loops.start('weather.end_flash', { attenuation: 'none', once: true, category: 'weather' }), direction: lookVector(yAngle, xAngle).scaled(10) }
++      const direction = lookVector(yAngle, xAngle).scaled(10)
++      // (its place from its start, as its constructor sets it: its closed caption's arrow is told then)
++      const eye = gameCamera()
++      const position = eye && direction.offset(eye.x, eye.y, eye.z)
++      this.endFlashSound = { sound: this.loops.start('weather.end_flash', { attenuation: 'none', once: true, category: 'weather', position }), direction }
 +    }
 +    if (this.endFlashSound?.sound.stopped) this.endFlashSound = undefined
 +    const camera = this.endFlashSound && gameCamera()
