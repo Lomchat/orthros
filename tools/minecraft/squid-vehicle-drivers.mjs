@@ -478,13 +478,16 @@ export async function recordTraces(h, { vanillaDriver }, { server, scenarios, na
     writeTraces(file, by, recorded);
   }
 }
-/** the scenarios `names` played on Space Squid: what each has that the vanilla server's trace has not */
-export async function compareTraces({ squidDriver }, { scenarios, names, file, print }) {
+/** the scenarios `names` played on Space Squid: what each has that the vanilla server's trace has not; `chanceless`: those
+ * where nothing rare may happen by chance (Math.random held still) */
+export async function compareTraces({ squidDriver }, { scenarios, names, file, print, chanceless = [] }) {
   const recorded = readTraces(file), failures = [];
   for (const name of names) {
     const { d, trace, errors, stop } = await squidDriver(name);
     let broken;
-    try { await scenarios[name](d); } catch (e) { broken = e; } finally { await stop(); }
+    const { random } = Math;
+    if (chanceless.includes(name)) Math.random = () => 0.99993;
+    try { await scenarios[name](d); } catch (e) { broken = e; } finally { Math.random = random; await stop(); }
     const diff = recorded[name] ? traceDifference(trace(), unpackTrace(recorded[name])) : 'no vanilla trace recorded';
     if (broken) failures.push(`${name}: ${broken.stack}`);
     if (errors.length) failures.push(`${name}: ${errors[0]}`);

@@ -1001,7 +1001,7 @@ async function extras() {
   await player.teleport(at(8.5, Y, 30.5));
   await sleep(300);
 
-  // ---- saved on what is not ridden here (a world of the game's left on a horse, on a strider): nowhere else in the
+  // ---- saved on what is not ridden here (a world of the game's left on a camel, on a strider): nowhere else in the
   // world's data than the player's, it is put with its chunk's entities, once, whole, and stays there; so is a cart left far
   // behind (clients before r22 kept what a player was once saved on), the player where they were
   const nbt = req('prismarine-nbt');
@@ -1013,7 +1013,7 @@ async function extras() {
   const string = (value) => ({ type: 'string', value }), compound = (value) => ({ type: 'compound', value });
   const saddle = compound({ id: string('minecraft:saddle'), count: { type: 'int', value: 1 } });
   await leave();
-  for (const [n, vehicle] of [[1, { id: string('minecraft:horse'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:strider'), Saddle: { type: 'byte', value: 1 }, CustomName: string('"Braise"') }], [3, { id: string('minecraft:minecart') }]]) {
+  for (const [n, vehicle] of [[1, { id: string('minecraft:camel'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:strider'), Saddle: { type: 'byte', value: 1 }, CustomName: string('"Braise"') }], [3, { id: string('minecraft:minecart') }]]) {
     const data = await readPlayer();
     const UUID = { type: 'intArray', value: [11, 22, 33, n] };
     const here = data.value.Pos.value.value, far = n === 3 ? 90 : 0;
@@ -1486,7 +1486,8 @@ async function saves() {
         if (window.slots[slot] !== was) moved++;
         assert.deepEqual([w.sums(), errors], [all, []], `the key ${key + 1} over the slot ${slot} (click ${i})`);
       }
-      assert.ok(Date.now() - started < 20000, 'each at once');
+      // (18 to 20 s with nothing wrong, most of it the count of every stack after each click)
+      assert.ok(Date.now() - started < 60000, 'each at once');
       window.close();
       await sleep(50);
     }
@@ -1758,7 +1759,8 @@ async function main() {
   if (!only || only.includes('kinds')) await extrasKinds();
   if (!only || only.includes('saves')) await saves();
   if (!only || only.includes('versions')) await versions();
-  const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print') });
+  // (a horse gets a point of its health back one tick in 900, by chance: AbstractHorse.aiStep)
+  const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print'), chanceless: ['riderFalls'] });
   assert.deepEqual(failures, [], `Space Squid's minecarts are not the game's:\n${failures.join('\n')}`);
 }
 
