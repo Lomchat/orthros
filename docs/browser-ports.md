@@ -7025,7 +7025,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   browser itself keeps out of full screen (it needs real key presses: `tools/check/escape-check.mjs`).
 - **The Key Binds screen** (laid out as the game's since r25: a header and a footer of 33 interface pixels around
   `KeyBindsList`'s rows — 340 wide, 20 high, the key on a button 75 wide, Reset 50, the categories' names bold and
-  underlined —, Reset Keys and Done 150 wide; its
+  underlined, the client's gamepad column 60 with a gamepad —, Reset Keys, greyed while every key and gamepad button is
+  the default one, and Done 150 wide; its
   frame is the Options pages', `react/guiList.tsx`; before, a Reset button half the screen wide and the two buttons over
   the list. The client settings' Controls tab keeps its own rows.) (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
   `src/vanillaKeys.ts`, `src/react/KeybindingsScreen.tsx`, `src/react/parseKeybindingName.ts`; `src/cinematicCamera.ts`,
