@@ -182,6 +182,29 @@ index 28553f8..c88d745 100644
  /** Import refusals are shown in the existing Edit World screen, without exposing raw new server codes. */
  export const importErrorText = (error: string | undefined) => error === 'busy' ? tr('error.importBusy') : error === 'offline' ? tr('error.importOffline')
    : error && `error.${error}` in EN ? errorText(error) : tr('error.importFailed')
+diff --git a/src/react/MainMenu.tsx b/src/react/MainMenu.tsx
+index ba165aa..55050dd 100644
+--- a/src/react/MainMenu.tsx
++++ b/src/react/MainMenu.tsx
+@@ -193,7 +193,8 @@ const MainMenuBase = ({
+             onClick={() => mapsProvider && openURL(httpsRegex.test(mapsProvider) ? mapsProvider : 'https://' + mapsProvider, false)}
+           />
+ 
+-          <ButtonWithTooltip
++          {/* (Orthros: not where single player is the private worlds' only — localWorlds.ts) */}
++          {appConfig?.localWorlds !== false && <ButtonWithTooltip
+             data-test-id='select-file-folder'
+             aria-label={translateUi('Open a Java world save')}
+             icon={pixelartIcons.folder}
+@@ -202,7 +203,7 @@ const MainMenuBase = ({
+               content: 'Load any Java world save' + (haveDirectoryPicker() ? '' : ' (zip)!'),
+               placement: 'bottom-start',
+             }}
+-          />
++          />}
+         </div>
+         {/* (Orthros: the game's 26.x title screen — its row of icon buttons, the language's globe when the release has
+             languages and the Accessibility Settings' (TitleScreen: language, then accessibility; no friends), then
 diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
 index a874434..3330e72 100644
 --- a/src/react/Singleplayer.tsx
