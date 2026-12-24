@@ -515,14 +515,17 @@ const onThunk = (v, t, i) => {
 vm.dispatchThunk = (t, i) => onThunk(rootVm, t, i);
 // --child: follow each child process the game starts (a launcher's game: CreateProcess, core/procs.js) — the learned
 // heat, the JIT options and the reports are the newest child's from its start on (its parent keeps running as before)
+const followChild = (c) => {
+  vm = c; globalThis.__vm = c; jitSetup(c); packSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
+  if (bgWanted && c.jit) attachBg(c); // (its own background translator, fed the learned regions of its modules)
+  c.dispatchThunk = (t, i) => onThunk(c, t, i);
+  if (threadInsns) countThreads(c);
+};
 if (args.includes('--child')) {
   const spawn = Vm.prototype.spawnProcess;
   Vm.prototype.spawnProcess = function (o) {
     const c = spawn.call(this, o);
-    vm = c; globalThis.__vm = c; jitSetup(c); packSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
-    if (bgWanted && c.jit) attachBg(c); // (its own background translator, fed the learned regions of its modules)
-    c.dispatchThunk = (t, i) => onThunk(c, t, i);
-    if (threadInsns) countThreads(c);
+    followChild(c);
     console.log(`[child] following ${o?.exePath ?? 'a child process'}`);
     return c;
   };
@@ -579,7 +582,7 @@ if (snapIn) {
   const { restoreVm } = await import('../../src/core/vm-snapshot.js'), { decodeSnapshot } = await import('../../src/core/snapshot.js'), t = performance.now();
   restoreVm(vm, decodeSnapshot(new Uint8Array(fs.readFileSync(snapIn))));
   if (vm.restoring) await vm.restoring;
-  if (vm.group?.foreground && vm.group.foreground !== vm) { vm = vm.group.foreground; globalThis.__vm = vm; }
+  if (vm.group?.foreground && vm.group.foreground !== vm) followChild(vm.group.foreground);
   console.log(`[snap] restored in ${(performance.now() - t).toFixed(0)} ms`);
 } else // (as the page and the CLI start it: the manifest's patches of the game's code and its working directory included)
 vm.createProcess({ exePath: normalizeWin(manifest.mount + '\\' + manifest.exe), args: manifest.args, env: manifest.env, dllOverrides: manifest.dllOverrides, patches: manifest.patches, cwd: manifest.cwd ? normalizeWin(manifest.mount + '\\' + manifest.cwd) : undefined });
