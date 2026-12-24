@@ -16,25 +16,27 @@ export const UBO_INST_DECL = `layout(std140) uniform UboInst { vec4 u_inst[${UBO
 
 const isDxt = (f) => f === FMT.DXT1 || f === FMT.DXT2 || f === FMT.DXT3 || f === FMT.DXT4 || f === FMT.DXT5;
 
-/** Replace `texture(u_tex<s>, <coord>)` with `texture(u_tex<s>, vec3(<coord>, v_texArrL.<comp>))` respecting nested parens. */
+/** Replace `texture(u_tex<s>, <uv>)` and `textureGrad(u_tex<s>, <uv>, <dx>, <dy>)` with sampler2DArray `vec3(<uv>, v_texArrL.<comp>)`. */
 export function rewriteTex2DCallsToArray(src, stage, comp) {
-  const needle = `texture(u_tex${stage},`;
-  let out = '', pos = 0;
-  for (;;) {
-    const idx = src.indexOf(needle, pos);
-    if (idx < 0) { out += src.slice(pos); break; }
-    out += src.slice(pos, idx) + needle + ' vec3(';
-    let i = idx + needle.length, depth = 1;
+  const re = new RegExp(`\\b(texture|textureGrad)\\(u_tex${stage},`, 'g');
+  let out = '', pos = 0, m;
+  while ((m = re.exec(src)) !== null) {
+    const idx = m.index, fn = m[1], argStart = idx + m[0].length;
+    out += src.slice(pos, argStart) + ' vec3(';
+    let i = argStart, depth = 1, uvEnd = -1;
     while (i < src.length && depth > 0) {
       const ch = src.charCodeAt(i);
       if (ch === 40) depth++; // '('
-      else if (ch === 41) { depth--; if (depth === 0) break; } // ')'
+      else if (ch === 41) { depth--; if (depth === 0) { if (uvEnd < 0) uvEnd = i; break; } } // ')'
+      else if (ch === 44 && depth === 1 && fn === 'textureGrad' && uvEnd < 0) { uvEnd = i; break; } // ','
       i++;
     }
-    if (depth !== 0) return null;
-    out += src.slice(idx + needle.length, i).trim() + `, v_texArrL.${comp}))`;
-    pos = i + 1;
+    if (uvEnd < 0) return null;
+    out += src.slice(argStart, uvEnd).trim() + `, v_texArrL.${comp})`;
+    pos = uvEnd;
+    re.lastIndex = uvEnd;
   }
+  out += src.slice(pos);
   return out;
 }
 
@@ -46,8 +48,8 @@ export function buildTexArraySources(vsSrc, fsSrc, varStages) {
   const fBody = fs.slice(fm);
   for (const s of varStages) {
     if (!fs.includes(`uniform sampler2D u_tex${s};`)) return null;
-    if (new RegExp(`\\b(textureProj|textureLod|textureGrad|texelFetch)\\s*\\(\\s*u_tex${s}\\b`).test(fBody)) return null;
-    if (!fBody.includes(`texture(u_tex${s},`)) return null;
+    if (new RegExp(`\\b(textureProj|textureLod|texelFetch)\\s*\\(\\s*u_tex${s}\\b`).test(fBody)) return null;
+    if (!new RegExp(`\\b(texture|textureGrad)\\(u_tex${s},`).test(fBody)) return null;
   }
   const vEnd = vsSrc.lastIndexOf('}');
   if (vEnd < vm) return null;

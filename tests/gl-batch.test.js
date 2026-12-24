@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebGLDevice } from '../src/gfx/d3d8-webgl.js';
 import { buildTexArraySources, buildInstVcSources, buildInstFfSources } from '../src/gfx/gl-batch-pools.js';
+import { optimizeProgramSources, ZONLY_FS } from '../src/gfx/gl-shader-opt.js';
 import { FMT } from '../src/win32/d3d8.js';
 import { StateTable } from '../src/win32/state-table.js';
 const PT = { POINTLIST: 1, LINELIST: 2, LINESTRIP: 3, TRIANGLELIST: 4, TRIANGLESTRIP: 5, TRIANGLEFAN: 6 };
@@ -262,4 +263,62 @@ test('TexArray and Auto-Instancing source rewriters preserve static and relative
     false, true,
   );
   assert.ok(instFf && instFf.includes('UboInst') && instFf.includes('_imvp') && instFf.includes('_inmat'));
+});
+
+test('gl-shader-opt prunes varyings, fuses sqrt/pow guard, hoists lazy textureGrad and composes with TexArray', () => {
+  const vs = `#version 300 es
+precision highp float;
+in vec4 a_s0_0;
+layout(std140) uniform UboVC { vec4 u_vc[256]; };
+out vec4 v_color0; out vec4 v_color1; out float v_fog;
+out vec4 v_tex0; out vec4 v_tex1; out vec4 v_tex7;
+void main() {
+  vec4 oPos = a_s0_0, oD0 = vec4(1.0), oD1 = vec4(0.0), oFog = vec4(1.0);
+  vec4 oT0 = a_s0_0, oT1 = a_s0_0, oT7 = vec4(0.0);
+  oT7.x = (vec4(dot(a_s0_0, u_vc[5]))).x;
+  gl_Position = oPos;
+  v_color0 = oD0; v_color1 = oD1; v_fog = oFog.x;
+  v_tex0 = oT0; v_tex1 = oT1; v_tex7 = oT7;
+}`;
+  const fs = `#version 300 es
+precision highp float;
+in vec4 v_color0; in vec4 v_color1; in float v_fog;
+in vec4 v_tex0; in vec4 v_tex1; in vec4 v_tex7;
+uniform sampler2D u_tex0; uniform sampler2D u_tex2; uniform sampler2D u_tex4; uniform sampler2D u_tex5;
+out vec4 fragColor;
+void main() {
+  vec4 oC0 = vec4(0.0);
+  vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0), r5 = vec4(0.0), r6 = vec4(0.0);
+  vec4 t0 = v_tex0; vec4 t1 = v_tex1;
+  vec4 c0 = vec4(0.0, 1.0, 1200.0, 0.5);
+  r0 = texture(u_tex2, (t1.xyzw).xy);
+  r2 = texture(u_tex0, (t0.xyzw).xy);
+  r5 = texture(u_tex4, (t0.xyzw).xy);
+  r6 = texture(u_tex5, (t0.xyzw).xy);
+  r1.w = (vec4(inversesqrt(abs((r2.xxxx).x)))).w;
+  r1.z = (vec4(1.0 / (r1.wwww).x)).z;
+  r2.w = (vec4(pow(abs((r1.zzzz).x), (c0.zzzz).x))).w;
+  r5.xyz = (mix(r6.xyzw, r5.xyzw, vec4(greaterThanEqual(r2.wwww, vec4(0.0))))).xyz;
+  r1.xyz = (r5.xyzw * r2.xyzw).xyz;
+  r0.xyz = (r0.xxxx * r1.xyzw).xyz;
+  r0.w = (v_color0.wwww).w;
+  oC0 = r0.xyzw;
+  vec4 result = oC0;
+  fragColor = result;
+}`;
+  const opt = optimizeProgramSources(vs, fs, { pruneVary: true, shaderOpt: true, lazyTex: true });
+  // v_tex7, v_color1, v_fog pruned; v_color0 shrunk to float; v_tex0/1 shrunk to vec2; dead oT7 eliminated
+  assert.ok(!opt.vs.includes('v_tex7') && !opt.vs.includes('oT7') && !opt.vs.includes('v_fog'));
+  assert.ok(opt.vs.includes('out float v_color0;') && opt.vs.includes('out vec2 v_tex0;'));
+  // sqrt fusion, exact pow underflow guard, zero-mask early-out, conditional textureGrad
+  assert.ok(opt.fs.includes('sqrt(abs('), 'rsq+rcp fused to sqrt');
+  assert.ok(opt.fs.includes('0.917004'), 'IEEE-754 pow underflow guard present');
+  assert.ok(opt.fs.includes('_zmask.x == 0.0'), 'zero-mask early-out hoisted');
+  assert.ok(opt.fs.includes('textureGrad(u_tex4,') && opt.fs.includes('textureGrad(u_tex5,'), 'lazy conditional textureGrad');
+  // TexArray composes cleanly on top of textureGrad
+  const ta = buildTexArraySources(opt.vs, opt.fs, [0]);
+  assert.ok(ta && ta.fs.includes('uniform sampler2DArray u_tex0;') && ta.fs.includes('textureGrad(u_tex0, vec3('));
+  // Z-only empty FS strips all varyings
+  const z = optimizeProgramSources(vs, ZONLY_FS, { pruneVary: true, shaderOpt: true, lazyTex: true });
+  assert.ok(!z.vs.includes('out '), 'Z-only VS has 0 varyings');
 });
