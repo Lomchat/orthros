@@ -5291,7 +5291,7 @@ frame cost whatever it showed, and the automatic settings, `src-patches/0215-gra
   sharp), then the distance, to 4 chunks at least; the main thread's — the frame's own work and what delayed it — lower the distance
   at once, never the pixels. Up again, the resolution first, the distance once it is whole. A step up that fails is tried again after
   1, 2, 4… minutes; steps down that change nothing (a display or an energy saver at 30 images a second) are undone.
-- **A graphics card keeps everything**: no cap at 60 images a second any more after a few hitches (a 144 Hz laptop was held there), no
+- **A graphics card keeps everything**: no cap at 60 images a second any more after a few hitches (a faster display was held there), no
   distance lowered for hitches. Only frames slow one after the other lower its resolution, or its distance if the main thread is at fault.
 - `powerPreference: high-performance` is asked for. Chrome on Windows does not listen: Windows' own graphics settings say which card it uses.
 
