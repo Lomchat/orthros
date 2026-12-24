@@ -6516,7 +6516,16 @@ no account of the game's publisher — single player (an Orthros account's priva
   "moved wrongly", no page error; a wild camel (no Tame tag) walks with W (8.2 blocks) and dashes with a charged Space
   (14.7), its server position equal, the jump bar shown, no warning. The mount's hearts in the food bar's place are "The
   player's bars"', its inventory key "Screens the inventory library lacked"'. Boats' bubble columns: "Movement physics
-  leftovers". Not done: Space Squid single player (minecarts alone since r22).
+  leftovers". Since r24 a boat is driven so from 1.9 on (the game's since then; before 1.9 the server moves it by its
+  rider's keys, `steer_vehicle` alone sent: before r24 a boat stood still on every server from 1.8 to 1.17), its size
+  1.375 × 0.5625 in the versions whose minecraft-data has 1.8's, water that flows a block of its own before 1.13. In the
+  browser's single player: minecarts since r22, boats since r24 ("Single player boats"). What is driven is stopped by
+  entities too since r24 (`EntityPhysics.moveEntity`, `vehicleColliders` of `BoatPhysics` and `HorsePhysics`, the physics world's `getVehicleCollisions`, `entityCollisions.ts`
+  `vehicleCollisions`): a boat or raft by all that can be pushed (`AbstractBoat.canVehicleCollide`: boats, minecarts, living
+  entities but bats, armour stands and ridden horses, players but spectators), another mount by what stops a player (boats,
+  shulkers); each where it is drawn — three ticks behind, as the game's client has it — and where the server last told it
+  is; never who rides with it. Before, each move into a moored boat or a cow was refused by the server, without end, and it was never
+  pushed. A teleport of the vehicle ridden (`entity_teleport` from 1.21.2) sets its motion too, and is read in degrees by who does not drive it.
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
   bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency patch),
   which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
@@ -6708,9 +6717,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   set 40 20s`; in a frozen world (`/tick freeze`) a 10 s shrink holds the border at 60, and it moves on once unfrozen
   (56.4 after 2 s); a player dropped onto a boat stands on it (y = boat + 0.5625, on the ground, no correction); six
   cows standing still against it push it 0.75 block in 3 s. Not done: the camera's entity is always the player
-  (spectating another entity keeps the player's border warning), a baby's box is half its kind's (some kinds' babies are
-  smaller), and the `scale` attribute does not size other entities' boxes, nor do their metadata (a slime's or magma
-  cube's size, a pufferfish's puff, a phantom's size: their kind's base box).
+  (spectating another entity keeps the player's border warning). The entities' boxes are `entityDimensions.ts`'s since r24 (a
+  baby's was halved twice), and nothing without life pushes the player in the versions up to 1.16.5, whose minecraft-data
+  calls every entity a mob.
 - **The game's clock**: `/tick` and the pause as the game's client has them
   (`src-patches/0095-tick-freeze-and-pause.patch`, 2026-12-11; read in the 26.3 client jar with javap:
   `TickRateManager`, `DeltaTracker.Timer`, `Minecraft.tick`/`getTickTargetMillis`, `Gui.tick`, `Hud.tick`,
@@ -11086,7 +11095,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   broken container holds falls out as `Containers.dropContents` (10 to 30 items at a time, anywhere in its block), a dropper
   fills the first slot that takes its item, a hopper or a dispenser rolls the loot table of what nobody opened, a spectator
   takes nothing out of a window, `/kill` takes items away, `@s` is whatever runs the command.
-  `serv.vehicles` is what boats and mounts plug into: `kinds[name] = { item, interact, activate, tick, maxSpeed, slowdown,
+  `serv.vehicles` is what boats (r24, below) and mounts plug into: `kinds[name] = { item, interact, activate, tick, maxSpeed, slowdown,
   alongTrack, hurt, destroy, removed, analogOutput, data, save, load… }` (all described at the top of
   `vehicles/minecart.js`; `removed(cart, { destroyed })`: false when it is only put away with its chunk or its rider, what it
   holds staying in it; `container` or `commandBlock` true for a detector rail's comparator), `spawn(kind, world, position,
@@ -11139,8 +11148,68 @@ no account of the game's publisher — single player (an Orthros account's priva
   With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
   server refused was counted as walked; a `piston` pushing a cart. Not done: a hopper's cart under a furnace or a brewing stand
   (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
-  cart through a Nether portal (a rider does not go through either); boats and mounts;
+  cart through a Nether portal (a rider does not go through either); mounts;
   the experiment's own behaviour; a cart does not burn in the client's eyes.
+- **Single player boats** (r24, 2026-12-24: the dependency patch of `@zardoy/flying-squid`, its `dist/lib/vehicles/boat.js`,
+  `driven.js`, `oldBoat.js` and `outlines.js`, over the minecarts' riding, physics, tracker and saves; read in the 1.21.4
+  server's classes with their names given back, decompiled): Space Squid had none — an item that did nothing, an entity
+  thrown at random by `/summon`. Every boat, raft and chest boat of the version is now the game's.
+  *The boat nobody drives* (`boat.js`: `AbstractBoat.tick`): in the water (borne by how deep it is, slowed by a tenth a
+  tick), in a current, under water, on each ground by its mean friction (ice, packed, blue, slime), in the air, set down on
+  the water it falls into; over a column of bubbles, thrown up or sunk without its riders after 60 ticks; its riders put out
+  after 60 ticks under water; pushed by the boats, the carts and the entities around; the mobs that touch it get in, but fish,
+  creakings and those as wide as it. What it goes through acts on it: lily pads break and fall, cobwebs, honey's side,
+  cactus, fire, lava (`physics.js`, which now follows a move of a block or more block by block, `boxTraverseBlocks`).
+  *Driven* (`driven.js`: `ServerGamePacketListenerImpl.handleMoveVehicle`, `handlePaddleBoat`, for any kind that says who drives it —
+  `controller(vehicle)`): each `vehicle_move` made again by the server, taken as it was sent, or sent back when it goes too
+  fast (not the one whose world it is), ends elsewhere or in something; the paddles told to the others, their sounds; the
+  first rider drives, the next one when it leaves; `/tp` of a vehicle told at once to who rides it (`entity_teleport`; before
+  1.21.2 the game told nobody: `vehicle_move` to its driver), and none of its driver's moves taken until its client has confirmed its
+  place (`updateAwaitingTeleport`): before, one such teleport in two was undone; `boat_one_cm`; a rider looks within 105 degrees of the bow; it gets off
+  on the ground beside it the way it looks (`getDismountLocationForPassenger`), else over the boat. Saved with its rider
+  (`RootVehicle`), its pig behind, and back under them.
+  *Put down* by its item on the water, the ice or the ground looked at (`BoatItem`: the ray over the blocks' outlines —
+  grass, a snow layer, a rail: `outlines.js`, by hand from the classes; what hangs on a wall is looked through —, turned as the player,
+  nothing where there is no room), by a dispenser on or in the water, by `/summon`; broken as a cart is, its named item left.
+  *With a chest*: 27 slots as a chest minecart's (`variants.js` `container`): opened by sneaking, by who cannot get in and with the inventory
+  key aboard (`openInventory(vehicle, player)`), loot tables, hoppers, what it holds fallen out once.
+  *The versions*: exact in 1.21.4; from 1.21.2 a type for each, before one `boat` (and `chest_boat` from 1.19) with its wood in
+  its data and `Type`; before 1.21.2 a fall that breaks it into three planks and two sticks — from 1.9 only from the heights
+  where a tick ends just over the ground: 12, 13, 49, 51, 111, 114 blocks, as in the game —; before 1.9 (`oldBoat.js`) another
+  boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (1.8.8's own `EntityBoat` and
+  `ItemBoat`, decompiled; no trace of a 1.8 server compared).
+  Cost: nothing without a boat, 0.04 ms a tick for one, 0.24 for ten, 1.7 for fifty (Node); 7.0 KB in brotli in single player's
+  chunk (267.7 KB in r23, 274.7). What stops the boat driven: under 0.1 ms of the page a tick with 200 entities around, nothing on foot nor
+  for the items, orbs and lit TNT the client moves by itself (asked by `BoatPhysics` and `HorsePhysics` alone: were `EntityPhysics` to
+  ask, 400 items would take 22 ms a tick for 11, 1000 of them 78 for 15).
+  Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min): 20 scenarios whose every tick —
+  each boat's place, motion, rotation, ground and riders, each rider's place, the packets of a player nearby — is what a
+  vanilla 1.21.4 server did with the same commands, clicks and packets (`squid-boat-traces.json`, recorded by `--vanilla`), to
+  1e-6 of a block: still water, currents and a waterfall, nine grounds, falls, boats against each other and against carts, who gets in and where they sit,
+  bubbles both ways, a boat kept under water, lily pads, what hurts it, plates, a tripwire, pistons and a blast, put down by hand (13 looks) and by
+  dispensers, broken, over and under hoppers, driven by its rider's packets — into a wall, too fast, twice a tick, into another boat —, `/tp`ed under its rider, eight places to get off at. Then a boat driven by the client's own
+  physics (mineflayer's plugin with `@nxg-org/mineflayer-physics-util` and `entityCollisions.ts`, compiled from the client's sources: `squid-harness.mjs`
+  `physics: true`), in 1.21.4 and 1.16.5: through a stack afloat, past a moored boat and a cow it pushes away, its moves taken (130 refused with
+  the blocks alone in its way), no such boxes asked for what the client moves by itself, then `/tp`ed ten times under its driver; a world left
+  aboard and opened again, a chest boat's window and what it holds after a page closed, two players aboard, the driver leaving, the
+  world closed on both, `/tp` and `/kill`; and 1.21.6, 1.21.1, 1.20.4, 1.19.3, 1.16.5, 1.12.2, 1.9.4 and 1.8.8 — put down, afloat,
+  driven, saved aboard and in the world, hit, fallen, their packets written and read by each protocol. The two checks of vehicles
+  share their drivers (`squid-vehicle-drivers.mjs`). A world of r24 with two chest boats opened and saved by r23 keeps them; copied to an account
+  (`world-import-materialize.mjs`) it has them once, with what they hold, the player aboard.
+  Checked 2026-12-24 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, SwiftShader at 5 to 8 frames a second), one page
+  of 117 s in a creative superflat world with a lake dug by `/fill`: a boat put on the water with the right button and got on, across the
+  lake with W (0.396 blocks a tick, a lily pad broken on the way, picked up aboard), turned with A and D, backwards with S, off with Shift on
+  the far shore; a pig got in by itself and sailed behind the player, seen from outside; a chest boat opened with Shift and the right button and
+  with the inventory key aboard, 32 diamonds in it; Save and Quit aboard, opened again aboard, going on; the server's and the client's
+  places the same once at rest; 0.06 ms of the page's thread a tick for two boats. Then boats driven in 1.12.2, 1.16.5 (by the client, which stood still there before) and
+  1.8.8 (by the keys, broken by the shore at speed). Two pages, the world opened to LAN: the guest sees the host's boat sail, gets on behind them,
+  drives it once they are off; `/tp`ed with both aboard, both are where it is, and so when the guest drives. On the lake again, the host against a
+  moored boat: it pushes it 5 blocks ahead, slides past and goes on, no move refused; eight `/tp` aboard, none undone. No request outside the site; no page error but one seen in new worlds of 1.12.2 and 1.16.5 (the player's
+  file written twice at once as the world is made, `EEXIST`: r23's Space Squid writes it at the same moments).
+  With it: before 1.9 an item used in the air (a bucket too) is a `block_place` on no face, which Space Squid ignored; a world or a server
+  of 1.8 threw at every tick in `src/animateTick.ts` (its chunks ask a `Vec3`).
+  Not done: leads on boats; a boat through a portal; Space Squid's own mobs and stacks on the ground do not stand on a boat
+  (its physics looks at blocks alone); the kick of who floats a boat in the air.
 - **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
   `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
   `/help`, `/kick`, `/kill`, `/loot`, `/msg`, `/tell` and `/w`, `/particle`, `/playsound`, `/say`, `/seed`, `/setblock`, `/summon`,

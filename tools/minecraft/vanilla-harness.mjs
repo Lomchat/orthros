@@ -49,6 +49,16 @@ export const playerActions = (bot, Vec3) => {
       last = Date.now();
       // (the changes the use made: sent before its acknowledgement, read on the server itself anyway)
       await sleep(30);
+    },
+    /** the held item used in the air (use_item: where the player looks) */
+    async useItem(toYaw, toPitch) {
+      await sleep(Math.max(0, 20 - (Date.now() - last)));
+      const id = ++sequence;
+      look(toYaw, toPitch);
+      await sleep(20);
+      bot._client.write('use_item', { hand: 0, sequence: id, rotation: { x: toYaw, y: toPitch } });
+      last = Date.now();
+      await sleep(80);
     }
   };
 };
