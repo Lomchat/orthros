@@ -1383,6 +1383,16 @@ function pointer.
   load (`fixes-bfme1-load.txt`, `--bg --cold`, both arms at once, the server at load 60-80): 49.3 → 19.1 s, the emulator
   thread's CPU 45.8 → 16.2 s.
 
+### RefPack's decompressor, linked into the program (2026-12-24)
+
+Every file of a SAGE game's archives is compressed with Electronic Arts' RefPack; its decompressor is the same 444 bytes
+of code in the six programs here (BFME1, BFME2 1.06 and 1.09, RotWK 2.01 and 2.02, Age of the Ring), a byte copied at a
+time: 8.8 % of Age of the Ring's start (8.4 s of 95). The kernel (`refpack!decode`, libkernels.js emitRefpack) copies up
+to 16 bytes at once and is exact: the output, the consumed length, eax, ecx, edx; a stream it cannot follow (output past
+the announced length, a copy from before the output, a source inside it, an output page holding code) is left to the code
+from its entry, which writes the same bytes again. `tests/refpack-kernel.test.js`: random streams of every command, both
+headers, any alignment, output and source side by side, and streams of the kinds left to the code.
+
 ## The four 2026-11-12 branches combined, measured against main
 
 Merged together: the slot guard's pinning (Chrome against Node), exact SMC invalidation (on), the tier-2 prototype
