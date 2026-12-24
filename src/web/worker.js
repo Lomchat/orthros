@@ -230,7 +230,8 @@ async function start(m) {
   const workerOk = typeof Worker !== 'undefined' && !!globalThis.crossOriginIsolated && !m.opts.interp;
   const renderWorker = (glMode === '1' || glMode === 'compare-worker') && workerOk, remoteGl = glMode === '1' && workerOk;
   if ((glMode === '1' || glMode === 'compare-worker') && !workerOk) log('gfx', `render worker unavailable here (${m.opts.interp ? 'reference interpreter: no shared memory' : 'needs cross-origin isolation and shared memory'}): rendering in this thread`);
-  const threadBackend = () => { try { const g = createWebGLBackend(canvasGl, (msg) => log('gfx', msg), dump); if (!g) log('warn', 'WebGL2 unavailable: Direct3D will run without rendering'); return g; } catch (e) { log('warn', `WebGL2 init failed: ${e.message}`); return null; } };
+  const noRender = (why) => { log('warn', `${why}: nothing can draw the game`); post({ type: 'norender', reason: why }); return null; };
+  const threadBackend = () => { try { return createWebGLBackend(canvasGl, (msg) => log('gfx', msg), dump) ?? noRender('WebGL2 unavailable'); } catch (e) { return noRender(`WebGL2 init failed: ${e.message}`); } };
   let renderer = null; // (the render worker's link)
   if (renderWorker) renderer = createRemoteGfx({ log: (msg) => log('gfx', msg), workerUrl: new URL('../gfx/render-worker.js', import.meta.url), onFail: (reason, recorders) => (remoteGl ? renderInThread(recorders, threadBackend) : log('gfx', 'render compare: stopped (render worker gone)')) });
   if (remoteGl) { host.gfx = renderer; host.remoteGl = true; }

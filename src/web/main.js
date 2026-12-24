@@ -324,7 +324,9 @@ async function start(name, language = null) {
   // Cap automatic first-launch display mode on software (~1024x768) and integrated (~1920x1080) GPUs while preferring
   // a comparable-area mode matching the player's screen aspect ratio; discrete GPUs stay uncapped (opt-out: ?capres=0 / ORTHROS_CAP_AUTO_RES=0).
   const capAutoRes = params.get('capres') !== '0' && !/(?:^|,)ORTHROS_CAP_AUTO_RES=0(?:,|$)/.test(opts.dbg);
-  const gpuKind = capAutoRes && !params.has('screen') ? gpuClass(gpuInfo().renderer) : 'discrete';
+  // (no renderer name: no WebGL2 at all, the software renderer draws)
+  const gpuName = capAutoRes && !params.has('screen') ? gpuInfo().renderer : null;
+  const gpuKind = !capAutoRes || params.has('screen') ? 'discrete' : gpuName ? gpuClass(gpuName) : 'software';
   const availModes = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? displayModes({ width: gw, height: gh, nominal: [gw, gh], screenSize: screenPx }) : null;
   opts.displayMode = availModes ? pickCappedMode(availModes, screenPx, gpuKind).join('x') : '';
   // (this browser's snapshot of the game, docs/snapshot.md: the machine goes on from it)
@@ -577,6 +579,8 @@ function onWorkerMessage(m) {
     case 'cursor-set': state.cursor = m.id !== undefined ? { id: m.id } : { system: m.system }; applyCursor(); break;
     case 'gl': state.screenRec?.note('gl', !!m.active); $('gl').style.zIndex = m.active ? '2' : '0'; $('c2d').style.zIndex = m.active ? '1' : '2'; $('gl').style.visibility = m.active ? 'visible' : 'hidden'; break;
     case 'audio-voices': state.audioVoices = { type: 'voices', memory: m.memory, voices: m.voices }; state.audioNode?.port.postMessage(state.audioVoices); break; // (the AudioWorklet mixes the game's sound buffers itself)
+    // (nothing can draw the game: no WebGL2 and the software renderer did not start — said, not a black picture)
+    case 'norender': $('busy').classList.add('hidden'); hideLoader(true); telemetryEvent({ event: 'norender', reason: m.reason ?? null }); showStatus(TEXT.cannotRun, TEXT.noWebgl, null, true, true); break;
     case 'exit': $('busy').classList.add('hidden'); hideLoader(true); releaseGuestCursor(); sendCompat(true); telemetryEvent({ event: 'exit', code: m.code, reason: m.reason ?? null, report: m.report ? String(m.report).slice(0, 30000) : null, log: state.logs.slice(-80).map((l) => l.slice(0, 600)) }); if (m.report) log('crash', m.report); state.status = 'exited'; state.exitCode = m.code; state.perf?.end(); log('crash', `process exited with code ${m.code}${m.reason ? ` (${m.reason})` : ''}`); if (!headless) showStatus(TEXT.exited(state.title), TEXT.exitCode(m.code, m.reason), null, m.code !== 0, true); cloud?.push(); break;
     case 'crash': $('busy').classList.add('hidden'); hideLoader(true); releaseGuestCursor(); sendCompat(true); telemetryEvent({ event: 'crash', report: String(m.report).slice(0, 30000), log: state.logs.slice(-80).map((l) => l.slice(0, 600)) }); state.status = 'crashed'; state.crash = m.report; state.perf?.end(); log('crash', m.report); if (!headless) showStatus(TEXT.crashed(state.title), TEXT.crashDetail, m.report, true, true); break;
     case 'report': state.report = m.text; log('report', m.text); break;
