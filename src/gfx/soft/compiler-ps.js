@@ -163,13 +163,32 @@ export function analyzePsPipeline(desc) {
     }
     if (desc.fog === -1) offsets.add(OV.FOG_PTS);
     if (desc.fog === 1 || desc.fog === 2) usesMath = true;
-    addVec(OV.D0, 4);
     let needSpec = !!desc.specular;
     const stages = desc.stages ?? [];
+    // Only include OV.D0 (4 diffuse varyings!) when actually read by a stage or when no stages exist / alpha needs diffuse!
+    // Drops BFME1 terrain pass 2 (SELECTARG1(TEX)->MODULATE->MODULATE, cm=7) from 10 -> 6 varyings (activates hoistVaryings)!
+    const needAlphaOut = ((desc.colorMask & 8) !== 0) || (desc.alphaTest && desc.alphaTest !== 8) || desc.blendMode === 1 || desc.blendMode === 3 || desc.blendMode === 8;
+    let needD0 = !stages.length || !stages[0] || stages[0].colorOp === TOP.DISABLE;
+    if (!needD0 && needAlphaOut && stages[0].alphaOp === TOP.DISABLE) needD0 = true;
+    const argReads = (op, a1, a2, a0, target, isStage0) => {
+      if (op === TOP.DISABLE) return false;
+      const uses = [a1];
+      if (op !== TOP.SELECTARG1 && op !== TOP.PREMODULATE) uses.push(a2);
+      if (op === TOP.MULTIPLYADD || op === TOP.LERP) uses.push(a0);
+      if (op === TOP.BLENDDIFFUSEALPHA && target === TA.DIFFUSE) return true;
+      if (op === TOP.BLENDCURRENTALPHA && isStage0 && target === TA.DIFFUSE) return true;
+      for (const a of uses) {
+        const s = a & TA.SELECTMASK;
+        if (s === target || (isStage0 && target === TA.DIFFUSE && s === TA.CURRENT)) return true;
+      }
+      return false;
+    };
     for (let i = 0; i < stages.length; i++) {
       const st = stages[i];
       if (!st || st.colorOp === TOP.DISABLE) break;
       if (st.colorOp === TOP.BUMPENVMAP || st.colorOp === TOP.BUMPENVMAPLUMINANCE) usesBump = true;
+      if (argReads(st.colorOp, st.colorArg1, st.colorArg2, st.colorArg0, TA.DIFFUSE, i === 0)) needD0 = true;
+      if (needAlphaOut && argReads(st.alphaOp, st.alphaArg1, st.alphaArg2, st.alphaArg0, TA.DIFFUSE, i === 0)) needD0 = true;
       if (st.bound) {
         usedSamplers |= 1 << i;
         if (st.cube) { usesCube = true; addVec(OV.TEX0 + i * 16, 3); }
@@ -181,6 +200,7 @@ export function analyzePsPipeline(desc) {
         if ((a & TA.SELECTMASK) === TA.SPECULAR) needSpec = true;
       }
     }
+    if (needD0) addVec(OV.D0, 4);
     if (needSpec) addVec(OV.D1, 4);
     const sorted = [...offsets].sort((a, b) => a - b);
     const varOffs = new Int32Array(sorted);
@@ -410,9 +430,11 @@ function computeSmPlan(insns, desc) {
   const getKind = (sn) => samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
 
   // 1) Backward liveness pass (records `liveAfter[i]` snapshot for sinking verification!)
+  // Drop output alpha (.w) when COLORWRITEENABLE has no alpha, no alphaTest, and blend doesn't read srcA!
   const live = new Map();
   const outKey = sm2 ? (8 << 12) : 0; // oC0 for SM2+, r0 for SM1
-  live.set(outKey, 15);
+  const outAlphaLive = ((desc.colorMask & 8) !== 0) || (desc.alphaTest && desc.alphaTest !== 8) || desc.blendMode === 1 || desc.blendMode === 3 || desc.blendMode === 8;
+  live.set(outKey, outAlphaLive ? 15 : 7);
   const liveAfter = new Array(n);
 
   const markSrcLive = (tok, outMask) => {
@@ -1295,34 +1317,36 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
   // Pre-splat TFACTOR once outside the loop
   c.get(dsPtr).v128load32splat(DRAW_PS.TFACTOR_U32).set(tfPk);
 
-  // Hoist constant diffuse (when RHW_CONST and all 4 D0 slopes == 0 -> pack difPk ONCE per triangle!)
+  // Hoist constant diffuse (or skip completely when OV.D0 is unused — e.g. BFME1 terrain pass 2!)
   const d0Idx = [varIndex.get(OV.D0), varIndex.get(OV.D0 + 4), varIndex.get(OV.D0 + 8), varIndex.get(OV.D0 + 12)];
-  c.get(isRhwConst).if_();
-    let anyD0 = false;
+  const anyD0 = d0Idx.some((x) => x !== undefined);
+  if (!anyD0) {
     c.i32(1).set(difConst);
-    for (let m = 0; m < 4; m++) {
-      if (d0Idx[m] !== undefined) {
-        anyD0 = true;
-        c.get(difConst)
-          .get(varDxF[d0Idx[m]]).f32abs().f32c(1e-7).f32lt().and()
-          .get(varDyF[d0Idx[m]]).f32abs().f32c(1e-7).f32lt().and().set(difConst);
+    c.i32x4const(-1).set(difPk);
+  } else {
+    c.get(isRhwConst).if_();
+      c.i32(1).set(difConst);
+      for (let m = 0; m < 4; m++) {
+        if (d0Idx[m] !== undefined) {
+          c.get(difConst)
+            .get(varDxF[d0Idx[m]]).f32abs().f32c(1e-7).f32lt().and()
+            .get(varDyF[d0Idx[m]]).f32abs().f32c(1e-7).f32lt().and().set(difConst);
+        }
       }
-    }
-    if (!anyD0) c.i32(1).set(difConst);
-    c.get(difConst).if_();
-      // Pack constant difPk from varTileV[d0Idx] ONCE!
-      const packConstCh = (m) => {
-        if (d0Idx[m] !== undefined) c.get(varTileV[d0Idx[m]]).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s();
-        else c.i32x4const(255);
-      };
-      packConstCh(0);
-      packConstCh(1); c.i32(8).i32x4shl().v128or();
-      packConstCh(2); c.i32(16).i32x4shl().v128or();
-      packConstCh(3); c.i32(24).i32x4shl().v128or().set(difPk);
+      c.get(difConst).if_();
+        const packConstCh = (m) => {
+          if (d0Idx[m] !== undefined) c.get(varTileV[d0Idx[m]]).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s();
+          else c.i32x4const(255);
+        };
+        packConstCh(0);
+        packConstCh(1); c.i32(8).i32x4shl().v128or();
+        packConstCh(2); c.i32(16).i32x4shl().v128or();
+        packConstCh(3); c.i32(24).i32x4shl().v128or().set(difPk);
+      c.end();
+    c.else_();
+      c.i32(0).set(difConst);
     c.end();
-  c.else_();
-    c.i32(0).set(difConst);
-  c.end();
+  }
 
   // Hoist per-stage constant level descriptor when RHW_CONST (uses compact 5-arg fnLevel!)
   const stages = desc.stages ?? [];
@@ -2249,11 +2273,39 @@ function emitSMPixelShader(desc, env) {
     else { for (let m = 0; m < 4; m++) if (rawMask & (1 << m)) c.f32x4const(0).set(raw[m]); }
   };
 
-  /** Read ONLY the output lanes in `outMask` (1..15), loading ONLY the raw channels they swizzle from! */
+  /** Read ONLY the output lanes in `outMask` (1..15), bypassing t0..t3 for direct r#/c# loads! */
   const emitReadSrc = (tok, dst, snapKey, outMask = 15) => {
-    const raw = [t0, t1, t2, t3];
+    const rt = regType(tok), n = tok & 0x7ff;
     const swz = [(tok >> 16) & 3, (tok >> 18) & 3, (tok >> 20) & 3, (tok >> 22) & 3];
     const mod = (tok >> 24) & 0xf;
+    if ((mod === 0 || mod === 1) && (snapKey === undefined || regKey(tok) !== snapKey)) {
+      if (rt === 0) {
+        const v = rReg.get(n & 31);
+        for (let m = 0; m < 4; m++) if (outMask & (1 << m)) {
+          c.get(v[swz[m]]); if (mod === 1) c.f32x4neg(); c.set(dst[m]);
+        }
+        return;
+      }
+      if (rt === 2) {
+        if (defsF.has(n)) {
+          const vals = defsF.get(n);
+          for (let m = 0; m < 4; m++) if (outMask & (1 << m)) {
+            const val = mod === 1 ? -vals[swz[m]] : vals[swz[m]];
+            c.f32x4const(val).set(dst[m]);
+          }
+          return;
+        } else if (sm2) {
+          const off = (n & 31) * 16;
+          for (let m = 0; m < 4; m++) if (outMask & (1 << m)) {
+            c.get(psConstPtr).v128load32splat(off + swz[m] * 4);
+            if (mod === 1) c.f32x4neg();
+            c.set(dst[m]);
+          }
+          return;
+        }
+      }
+    }
+    const raw = [t0, t1, t2, t3];
     let rawMask = 0;
     for (let m = 0; m < 4; m++) if (outMask & (1 << m)) rawMask |= 1 << swz[m];
     if (mod === 9) rawMask |= 4;  // _dz needs raw[2]
@@ -2812,11 +2864,14 @@ function emitColorBlendAndWrite(desc, env) {
       c.get(resA).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().set(t3);
       c.get(t0).get(t1).i32(8).i32x4shl().v128or().get(t2).i32(16).i32x4shl().v128or().get(t3).i32(24).i32x4shl().v128or().set(srcPk);
     } else {
+      const needPackA = (cw & 8) !== 0 || desc.blendMode === 1 || desc.blendMode === 3 || desc.blendMode === 8;
       c.get(resR).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s()
         .get(resG).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().i32(8).i32x4shl().v128or()
-        .get(resB).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().i32(16).i32x4shl().v128or()
-        .get(resA).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().i32(24).i32x4shl().v128or()
-        .set(srcPk);
+        .get(resB).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().i32(16).i32x4shl().v128or();
+      if (needPackA) {
+        c.get(resA).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().i32(24).i32x4shl().v128or();
+      }
+      c.set(srcPk);
     }
   };
 

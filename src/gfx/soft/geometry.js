@@ -496,7 +496,7 @@ export function buildGeometryModule(shared) {
       c.get(k).get(varCount).lt_s().if_();
         const vlp = c.loop();
         c.get(varOffsPtr).get(k).i32(2).shl().add().i32load(0).set(off);
-        c.get(flags).i32(TRI_FLAG.FLAT).and().get(off).i32(16).ge_s().and().get(off).i32(48).lt_s().and().if_();
+        c.get(flags).i32(TRI_FLAG.FLAT).and().i32(0).ne().get(off).i32(16).ge_s().and().get(off).i32(48).lt_s().and().if_();
           c.get(4).get(off).add().f32load(0).set(q0);
           c.get(dstOff).get(q0).f32store(0);
           c.get(dstOff).f32c(0).f32store(4);

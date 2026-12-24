@@ -103,7 +103,7 @@ export function buildTileEngineModule(shared) {
   c.get(clrFlags).i32(1).and().eqz()
     .get(gammaPtr).eqz().and()
     .i32(0).i32load(PASS.TILE_ACTIVE_PTR * 4).get(tileId).add().i32load8u(0).eqz().and().if_();
-    c.get(clrFlags).i32(2).and().get(depthPtr).and().if_();
+    c.get(clrFlags).i32(2).and().i32(0).ne().get(depthPtr).i32(0).ne().and().if_();
       c.i32(0).i32load(PASS.CLEAR_Z * 4).set(pix);
       c.i32(0).set(qy);
       const dzLp = c.loop();
@@ -119,7 +119,7 @@ export function buildTileEngineModule(shared) {
       c.get(qy).i32(1).add().tee(qy).get(th).lt_s().br_if(dzLp);
       c.end();
     c.end();
-    c.get(clrFlags).i32(4).and().get(stencilPtr).and().if_();
+    c.get(clrFlags).i32(4).and().i32(0).ne().get(stencilPtr).i32(0).ne().and().if_();
       c.i32(0).i32load(PASS.CLEAR_STENCIL * 4).set(pix);
       c.i32(0).set(qy);
       const dsLp = c.loop();

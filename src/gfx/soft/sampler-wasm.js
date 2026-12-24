@@ -237,7 +237,7 @@ export function addSampleLevelRgba8(mod) {
   c.fma(() => c.get(4), () => c.get(0).v128load32splat(20), () => c.f32x4const(-128.0)).i32x4ftrunc_s().set(fy8);
 
   // Fast interior address modes: WRAP/WRAP + wrapPadReady (100% interior!) or CLAMP/CLAMP + clampReady (100% interior!)
-  c.get(1).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().and().if_();
+  c.get(1).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().i32(0).ne().and().if_();
     c.get(fx8).i32(8).i32x4shr_s().get(w).i32(1).sub().i32x4splat().v128and().set(ix0);
     c.get(fy8).i32(8).i32x4shr_s().get(h).i32(1).sub().i32x4splat().v128and().set(iy0);
   c.else_(); c.get(1).i32(0x3f).and().i32(0x1b).eq().get(meta).i32(1).and().and().if_();
@@ -362,7 +362,7 @@ export function addSampleLevelPairRgba8(mod, fnLevel) {
     c.return_();
   c.end();
 
-  c.get(2).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().and().if_();
+  c.get(2).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().i32(0).ne().and().if_();
     c.get(fx8).i32(8).i32x4shr_s().get(w).i32(1).sub().i32x4splat().v128and().set(ix0);
     c.get(fy8).i32(8).i32x4shr_s().get(h).i32(1).sub().i32x4splat().v128and().set(iy0);
   c.else_(); c.get(2).i32(0x3f).and().i32(0x1b).eq().get(meta).i32(1).and().and().if_();
@@ -499,8 +499,8 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
 
     if (HAS_RELAXED_DOT) {
       c.get(la).i32load(28).get(lb).i32load(28).and().set(meta);
-      c.get(2).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().and().set(modeWrap);
-      c.get(2).i32(128).and().get(la).i32load(12).tee(pitch).get(lb).i32load(12).eq().and()
+      c.get(2).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().i32(0).ne().and().set(modeWrap);
+      c.get(2).i32(128).and().i32(0).ne().get(la).i32load(12).tee(pitch).get(lb).i32load(12).eq().and()
         .get(modeWrap).get(2).i32(0x3f).and().i32(0x1b).eq().get(meta).i32(1).and().and().or().and().if_();
         c.get(la).i32load(4).set(w);
         c.get(la).i32load(8).set(h);
@@ -847,7 +847,7 @@ export function addSampleLevelTrilinRgba8(mod, fnLevel) {
     c.fma(() => c.get(5), () => c.get(lvlParam).v128load32splat(16), () => c.f32x4const(-128.0)).i32x4ftrunc_s().set(fx8);
     c.fma(() => c.get(6), () => c.get(lvlParam).v128load32splat(20), () => c.f32x4const(-128.0)).i32x4ftrunc_s().set(fy8);
 
-    c.get(2).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().and().if_();
+    c.get(2).i32(0x7f).and().i32(0x49).eq().get(meta).i32(2).and().i32(0).ne().and().if_();
       c.get(fx8).i32(8).i32x4shr_s().get(w).i32(1).sub().i32x4splat().v128and().set(ix0);
       c.get(fy8).i32(8).i32x4shr_s().get(h).i32(1).sub().i32x4splat().v128and().set(iy0);
     c.else_(); c.get(2).i32(0x3f).and().i32(0x1b).eq().get(meta).i32(1).and().and().if_();
@@ -1021,7 +1021,7 @@ export function addSample2dRgba8Packed(mod, fnLevel, fnTrilin) {
 
   // 1-BIT ISOTROPIC TRILINEAR FAST PATH (bit 28: aniso<=1, minF>=2, magF>=2, mipF==2, minLod==0, lodMode==0):
   // Skips all 6 bitfield extractions + aniso checks + instant lod<=0 mip-0 tail-exit!
-  c.get(4).eqz().get(sflags).i32(1 << 28).and().and().if_();
+  c.get(4).eqz().get(sflags).i32(1 << 28).and().i32(0).ne().and().if_();
     c.get(lvlFlags).i32(128).or().set(lvlFlags);
     c.get(desc).i32load(TD.W0).f32convert_i32_s().set(w0);
     c.get(desc).i32load(TD.H0).f32convert_i32_s().set(h0);
