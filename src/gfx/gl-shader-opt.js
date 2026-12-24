@@ -513,9 +513,9 @@ export function scalarizeAndFold(src) {
   };
 
   // 2. Per-statement scalarization & swizzle cleanup
-  const RE_DBL_XYZW = /\(([A-Za-z_]\w*(?:\[\d+\])?)\.xyzw\)\.([xyzw]{1,4})\b/g;
-  const RE_DBL_REP = /\(([A-Za-z_]\w*(?:\[\d+\])?)\.([xyzw])\2\2\2\)\.([xyzw])\b/g;
-  const RE_PAREN_VAR = /\(([A-Za-z_]\w*(?:\[\d+\])?)\)\.([xyzw]{1,4})\b/g;
+  const RE_DBL_XYZW = /\(([A-Za-z_]\w*(?:\[[^[\]]+\])?)\.xyzw\)\.([xyzw]{1,4})\b/g;
+  const RE_DBL_REP = /\(([A-Za-z_]\w*(?:\[[^[\]]+\])?)\.([xyzw])\2\2\2\)\.([xyzw])\b/g;
+  const RE_PAREN_VAR = /\(([A-Za-z_]\w*(?:\[[^[\]]+\])?)\)\.([xyzw]{1,4})\b/g;
 
   for (let i = 0; i < stmts.length; i++) {
     let s = stmts[i];
@@ -563,12 +563,12 @@ export function scalarizeAndFold(src) {
         let ok = true;
         // Count whether at least one operand is a genuine vector (not replicated 4-char swizzle)
         let hasVec = false;
-        const tokRe = /\b([A-Za-z_]\w*(?:\[\d+\])?)\.([xyzw]{4})\b/g;
+        const tokRe = /\b([A-Za-z_]\w*(?:\[[^[\]]+\])?)\.([xyzw]{4})\b/g;
         for (const tm of inner.matchAll(tokRe)) {
           const sw = tm[2];
           if (!(sw[0] === sw[1] && sw[0] === sw[2] && sw[0] === sw[3])) hasVec = true;
         }
-        // Only narrow if every bare identifier (not function/builtin) has a swizzle, or wsw.length === 1
+        // Only narrow if every 4-lane operand is safely narrowed and no vec4 token remains
         const narrowed = inner.replace(tokRe, (full, nm, sw) => {
           const p = pickSwizzle(sw, wsw);
           if (!p) { ok = false; return full; }
@@ -577,8 +577,8 @@ export function scalarizeAndFold(src) {
           if (isRep && hasVec && !hasFuncSameType) return constScalar(nm, sw[0]) ?? `${nm}.${sw[0]}`;
           return `${nm}.${p}`;
         });
-        // Reject if any un-swizzled vec4 register remains when wsw.length < 4
-        if (ok && !/\b(?:r\d+|t\d+|c\d+|v_color[01]|v_tex[0-7]|_p_v_\w+|a_s\d+_\d+|i_s\d+_\d+|u_[vp]c\[\d+\])(?![A-Za-z0-9_.\[])/.test(narrowed)) {
+        // Reject if any 4-char swizzle or un-swizzled vec4 register remains when wsw.length < 4
+        if (ok && !/\.[xyzw]{4}\b/.test(narrowed) && !/\b(?:r\d+|t\d+|c\d+|v_color[01]|v_tex[0-7]|_p_v_\w+|a_s\d+_\d+|i_s\d+_\d+|u_[vp]c\[[^[\]]+\])(?![A-Za-z0-9_.\[])/.test(narrowed)) {
           s = `${lhs}.${wsw} = ${narrowed};`;
         }
       }

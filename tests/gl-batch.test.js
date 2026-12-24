@@ -251,6 +251,7 @@ test('TexArray and Auto-Instancing source rewriters preserve static and relative
     [0, 1],
   );
   assert.ok(ta && ta.vs.includes('flat out vec2 v_texArrL;') && ta.fs.includes('uniform sampler2DArray u_tex0;') && ta.fs.includes('vec3(vec2(0.5), v_texArrL.x)') && ta.fs.includes('vec3(vec2(0.5), v_texArrL.y)'));
+  assert.ok(ta.fs.indexOf('precision highp sampler2DArray;') < ta.fs.indexOf('uniform sampler2DArray'), 'precision declared before sampler2DArray');
 
   const instRel = buildInstVcSources(
     '#version 300 es\nlayout(std140) uniform UboVC { vec4 u_vc[256]; };\nvoid main() {\n  ivec4 a0 = ivec4(0);\n  vec4 a = u_vc[19] + u_vc[clamp(10 + a0.w, 0, 255)] + u_vc[0];\n}',
@@ -259,10 +260,9 @@ test('TexArray and Auto-Instancing source rewriters preserve static and relative
   assert.ok(instRel && instRel.includes('u_inst[gl_InstanceID * 8 + 3]') && instRel.includes('_vc(clamp(10 + a0.w, 0, 255))') && instRel.includes('u_vc[0]'));
 
   const instFf = buildInstFfSources(
-    '#version 300 es\nlayout(std140) uniform UboFF { mat4 f_mvp; mat4 f_wv; vec4 f_nmat[3]; };\nvoid main() {\n  vec3 n = mat3(f_nmat[0].xyz, f_nmat[1].xyz, f_nmat[2].xyz) * vec3(0,1,0);\n  gl_Position = f_mvp * vec4(n, 1.0);\n}',
-    false, true,
+    '#version 300 es\nlayout(std140) uniform UboFF { mat4 f_world[4]; mat4 f_view; mat4 f_proj; };\nvoid main() {\n  vec4 posWorld = f_world[0] * vec4(0.0, 0.0, 0.0, 1.0);\n  gl_Position = f_proj * (f_view * posWorld);\n}',
   );
-  assert.ok(instFf && instFf.includes('UboInst') && instFf.includes('_imvp') && instFf.includes('_inmat'));
+  assert.ok(instFf && instFf.includes('UboInst') && instFf.includes('_iw0') && !instFf.includes('f_world[0]'));
 });
 
 test('gl-shader-opt prunes varyings, fuses sqrt/pow guard, hoists lazy textureGrad and composes with TexArray', () => {
@@ -321,4 +321,8 @@ void main() {
   // Z-only empty FS strips all varyings
   const z = optimizeProgramSources(vs, ZONLY_FS, { pruneVary: true, shaderOpt: true, lazyTex: true });
   assert.ok(!z.vs.includes('out '), 'Z-only VS has 0 varyings');
+  // Relative-indexed u_vc[clamp(...)] narrows cleanly without vec3/vec4 mismatch
+  const relVs = `#version 300 es\nprecision highp float;\nin vec4 a_s0_0;\nlayout(std140) uniform UboVC { vec4 u_vc[256]; };\nvoid main() {\n  ivec4 a0 = ivec4(0);\n  vec4 r0 = vec4(0.0), r1 = vec4(0.0);\n  r1.xyz = (r0.wwww * u_vc[clamp(0 + a0.x, 0, 255)].xyzw + a_s0_0.xyzw).xyz;\n  r0.w = (u_vc[clamp(23 + a0.w, 0, 255)].xxxx).w;\n  gl_Position = vec4(r1.xyz, r0.w);\n}`;
+  const relOpt = optimizeProgramSources(relVs, ZONLY_FS, { pruneVary: true, shaderOpt: true, lazyTex: false });
+  assert.ok(relOpt.vs.includes('u_vc[clamp(0 + a0.x, 0, 255)].xyz') && relOpt.vs.includes('u_vc[clamp(23 + a0.w, 0, 255)].x;'), relOpt.vs);
 });

@@ -61,7 +61,10 @@ export function buildTexArraySources(vsSrc, fsSrc, varStages) {
     fb = rewriteTex2DCallsToArray(fb, s, comp);
     if (!fb) return null;
   }
-  fs = fh + 'precision highp sampler2DArray;\nflat in vec2 v_texArrL;\n' + fb;
+  const vline = fh.indexOf('\n');
+  if (vline >= 0) fh = fh.slice(0, vline + 1) + 'precision highp sampler2DArray;\n' + fh.slice(vline + 1);
+  else fh = 'precision highp sampler2DArray;\n' + fh;
+  fs = fh + 'flat in vec2 v_texArrL;\n' + fb;
   return { vs, fs };
 }
 
@@ -90,23 +93,17 @@ export function buildInstVcSources(vsSrc, r0, K) {
   return vh + UBO_INST_DECL + '\n' + helper + vb2;
 }
 
-/** Build an auto-instanced FF VS variant reading f_mvp (and optional f_wv / f_nmat) from UboInst per instance. */
-export function buildInstFfSources(vsSrc, hasWv, hasNmat) {
+/** Build an auto-instanced FF VS variant reading f_world[0] per instance from UboInst (0.0 ULP exact gl_Position). */
+export function buildInstFfSources(vsSrc) {
   const vm = vsSrc.indexOf('void main');
-  if (vm < 0 || !vsSrc.includes('UboFF')) return null;
+  if (vm < 0 || !vsSrc.includes('UboFF') || !vsSrc.includes('f_world[0]')) return null;
   const vh = vsSrc.slice(0, vm);
   let vb = vsSrc.slice(vm);
-  const K = 4 + (hasWv ? 4 : 0) + (hasNmat ? 4 : 0);
-  const wvOff = 4, nmOff = hasWv ? 8 : 4;
   const brace = vb.indexOf('{');
   if (brace < 0) return null;
-  let init = `\n  int _ib = gl_InstanceID * ${K};\n  mat4 _imvp = mat4(u_inst[_ib], u_inst[_ib + 1], u_inst[_ib + 2], u_inst[_ib + 3]);`;
-  if (hasWv) init += `\n  mat4 _iwv = mat4(u_inst[_ib + ${wvOff}], u_inst[_ib + ${wvOff + 1}], u_inst[_ib + ${wvOff + 2}], u_inst[_ib + ${wvOff + 3}]);`;
-  if (hasNmat) init += `\n  mat3 _inmat = mat3(u_inst[_ib + ${nmOff}].xyz, u_inst[_ib + ${nmOff + 1}].xyz, u_inst[_ib + ${nmOff + 2}].xyz);`;
+  const init = '\n  int _ib = gl_InstanceID * 4;\n  mat4 _iw0 = mat4(u_inst[_ib], u_inst[_ib + 1], u_inst[_ib + 2], u_inst[_ib + 3]);';
   vb = vb.slice(0, brace + 1) + init + vb.slice(brace + 1);
-  vb = vb.replace(/\bf_mvp\b/g, '_imvp');
-  if (hasWv) vb = vb.replace(/\bf_wv\b/g, '_iwv');
-  if (hasNmat) vb = vb.replace(/mat3\(f_nmat\[0\]\.xyz,\s*f_nmat\[1\]\.xyz,\s*f_nmat\[2\]\.xyz\)/g, '_inmat');
+  vb = vb.replace(/\bf_world\[0\]/g, '_iw0');
   return vh + UBO_INST_DECL + '\n' + vb;
 }
 

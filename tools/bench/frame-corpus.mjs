@@ -62,7 +62,12 @@ try {
       }), { url: `/corpus/${fi}`, backend: c.backend, globals: c.globals, passes: Number(o.passes), shots, post: `/shot?key=${encodeURIComponent(key)}` });
       if (r.error) { console.log(`${key}: FAILED ${r.error}`); results.push({ corpus: label, cfg: c.name, error: r.error, logs: r.logs }); continue; }
       const measured = (r.passes.length > 1 ? r.passes.slice(1) : r.passes).flat(), ms = measured.map((f) => f.ms), cpu = measured.map((f) => f.cpuMs);
-      const res = { corpus: label, cfg: c.name, backend: c.backend, display: r.head.display, frames: measured.length, draws: Math.round(measured.reduce((n, f) => n + f.draws, 0) / measured.length), p50: q(ms, 0.5), p90: q(ms, 0.9), mean: ms.reduce((a, b) => a + b, 0) / ms.length, cpuP50: q(cpu, 0.5), scale: r.scale, stale: r.head.stale, compare: [], logs: r.logs };
+      const shaderErrors = r.logs.filter((l) => /shader compile error|link error|program GL did not link/i.test(String(l)));
+      const res = { corpus: label, cfg: c.name, backend: c.backend, display: r.head.display, frames: measured.length, draws: Math.round(measured.reduce((n, f) => n + f.draws, 0) / measured.length), p50: q(ms, 0.5), p90: q(ms, 0.9), mean: ms.reduce((a, b) => a + b, 0) / ms.length, cpuP50: q(cpu, 0.5), scale: r.scale, stale: r.head.stale, shaderErrors: shaderErrors.length, compare: [], logs: r.logs };
+      if (shaderErrors.length) {
+        process.exitCode = 1;
+        console.error(`${key}: SHADER ERROR (${shaderErrors.length}): ${String(shaderErrors[0]).split('\n')[0]}`);
+      }
       for (const f of shots) {
         const a = pictures.get(`${label}/${cfgs[0].name}/${f}`), b = pictures.get(`${key}/${f}`);
         if (!b) continue;

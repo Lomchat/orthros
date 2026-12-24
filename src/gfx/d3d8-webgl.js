@@ -167,47 +167,16 @@ const U_WORLD = names('u_world', 4), U_TEXMAT = names('u_texmat', 8), U_VCB = na
 
 // Shared std140 Uniform Buffer Objects (ORTHROS_GL_UBO=0 disables):
 // Binding 0 (UboGlobal, 128 B): viewport, 1/viewport, flipY, pointSize, depthRange, alphaRef, fog, tfactor, ambient.
-// Binding 1 (UboFF, 2064 B): CPU-precomputed mvp, wv, normalMat, plus world[4], view, proj, texmat[8], mat[5], ld[56], numLights.
+// Binding 1 (UboFF, 1888 B): world[4], view, proj, texmat[8], mat[5], ld[56], numLights (exact GPU transform order).
 // Binding 2 (UboInst, 16384 B): per-instance constants/matrices for auto-instancing.
 // Binding 3 (UboVC, 4096 B): shared D3D vertex shader float constants u_vc[256].
 // Binding 4 (UboPC, 512 B): shared D3D pixel shader float constants u_pc[32].
-const UBO_GLOBAL_FLOATS = 32, UBO_FF_FLOATS = 516, UBO_VC_FLOATS = 1024, UBO_PC_FLOATS = 128;
+const UBO_GLOBAL_FLOATS = 32, UBO_FF_FLOATS = 472, UBO_VC_FLOATS = 1024, UBO_PC_FLOATS = 128;
 const UBO_GLOBAL_DECL = 'layout(std140) uniform UboGlobal { vec4 g_viewport; vec4 g_vpAux; vec4 g_depthAlpha; vec4 g_fog; vec4 g_fogColor; vec4 g_tfactor; vec4 g_ambient; vec4 g_pad; };';
-const UBO_FF_DECL = 'layout(std140) uniform UboFF { mat4 f_mvp; mat4 f_wv; vec4 f_nmat[3]; mat4 f_world[4]; mat4 f_view; mat4 f_proj; mat4 f_texmat[8]; vec4 f_mat[5]; vec4 f_ld[56]; ivec4 f_info; };';
+const UBO_FF_DECL = 'layout(std140) uniform UboFF { mat4 f_world[4]; mat4 f_view; mat4 f_proj; mat4 f_texmat[8]; vec4 f_mat[5]; vec4 f_ld[56]; ivec4 f_info; };';
 const UBO_VC_DECL = 'layout(std140) uniform UboVC { vec4 u_vc[256]; };';
 const UBO_PC_DECL = 'layout(std140) uniform UboPC { vec4 u_pc[32]; };';
 const uboAvailable = (gl) => ((gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) | 0) >= 8) && globalThis.ORTHROS_GL_UBO !== 0 && !(globalThis.ORTHROS_GL_UNIFORM_CHECK > 0);
-
-/** Column-major 4x4 matrix multiply: out = a * b (out must not alias a or b). */
-function mulMat4(a, b, out) {
-  for (let c = 0; c < 4; c++) {
-    const bc = c << 2, b0 = b[bc], b1 = b[bc + 1], b2 = b[bc + 2], b3 = b[bc + 3];
-    out[bc] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
-    out[bc + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
-    out[bc + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
-    out[bc + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
-  }
-}
-/** Column-major transpose(inverse(mat3(m))) stored into 3 std140 vec4 slots at out[off..off+11]. */
-function normalMat3(m, out, off) {
-  const a00 = m[0], a10 = m[1], a20 = m[2];
-  const a01 = m[4], a11 = m[5], a21 = m[6];
-  const a02 = m[8], a12 = m[9], a22 = m[10];
-  const c0x = a11 * a22 - a21 * a12, c0y = a21 * a02 - a01 * a22, c0z = a01 * a12 - a11 * a02;
-  const c1x = a12 * a20 - a22 * a10, c1y = a22 * a00 - a02 * a20, c1z = a02 * a10 - a12 * a00;
-  const c2x = a10 * a21 - a20 * a11, c2y = a20 * a01 - a00 * a21, c2z = a00 * a11 - a10 * a01;
-  const det = a00 * c0x + a10 * c0y + a20 * c0z;
-  if (Math.abs(det) < 1e-20) {
-    out[off] = 1; out[off + 1] = 0; out[off + 2] = 0; out[off + 3] = 0;
-    out[off + 4] = 0; out[off + 5] = 1; out[off + 6] = 0; out[off + 7] = 0;
-    out[off + 8] = 0; out[off + 9] = 0; out[off + 10] = 1; out[off + 11] = 0;
-    return;
-  }
-  const inv = 1 / det;
-  out[off] = c0x * inv; out[off + 1] = c0y * inv; out[off + 2] = c0z * inv; out[off + 3] = 0;
-  out[off + 4] = c1x * inv; out[off + 5] = c1y * inv; out[off + 6] = c1z * inv; out[off + 7] = 0;
-  out[off + 8] = c2x * inv; out[off + 9] = c2y * inv; out[off + 10] = c2z * inv; out[off + 11] = 0;
-}
 
 /** Rewrite standalone shared/FF uniform declarations in VS/FS GLSL to use UboGlobal (binding 0) and UboFF (binding 1). */
 export function applyUboBlocks(vsSrc, fsSrc) {
@@ -236,18 +205,7 @@ export function applyUboBlocks(vsSrc, fsSrc) {
         .replace(/uniform vec4 u_mat\[5\];\s*/g, '')
         .replace(/uniform vec4 u_ld\[\d+\];\s*/g, '')
         .replace(/uniform int u_numLights;\s*/g, '');
-      // Non-skinned FF position: compute clip from CPU-precomputed f_mvp (invariant across all non-skinned FF passes),
-      // and omit posView entirely when nothing in the vertex shader reads it.
-      const nonSkin = '  vec4 posWorld = u_world[0] * vec4(a_pos, 1.0);\n  vec4 posView4 = u_view * posWorld; vec3 posView = posView4.xyz;';
-      if (vb.includes(nonSkin)) {
-        let rest = vb.replace(nonSkin, '').replace('  vec4 clip = u_proj * posView4;', '  vec4 clip = f_mvp * vec4(a_pos, 1.0);');
-        const needsPosView = /\bposView\b/.test(rest);
-        vb = vb
-          .replace(nonSkin, needsPosView ? '  vec3 posView = (f_wv * vec4(a_pos, 1.0)).xyz;' : '')
-          .replace('  vec4 clip = u_proj * posView4;', '  vec4 clip = f_mvp * vec4(a_pos, 1.0);')
-          .replace('  vec3 nView = transpose(inverse(mat3(u_view) * mat3(u_world[0]))) * a_normal;', '  vec3 nView = mat3(f_nmat[0].xyz, f_nmat[1].xyz, f_nmat[2].xyz) * a_normal;')
-          .replace('  vec3 nView = mat3(u_view) * mat3(u_world[0]) * a_normal;', '  vec3 nView = mat3(f_wv) * a_normal;');
-      }
+      // Keep exact GPU transform order (f_proj * (f_view * (f_world[0] * pos))) for 0.0 ULP gl_Position invariance.
       vb = vb
         .replace(/\bu_world\b/g, 'f_world')
         .replace(/\bu_view\b/g, 'f_view')
@@ -1764,7 +1722,7 @@ export class WebGLDevice {
       const p = this.ensureUboPool();
       const f32 = new Float32Array(UBO_FF_FLOATS), i32 = new Int32Array(f32.buffer), u32 = new Uint32Array(f32.buffer), u8 = new Uint8Array(f32.buffer);
       const gpuU32 = new Uint32Array(UBO_FF_FLOATS).fill(0xffffffff);
-      f = this.glCtx.uboFF = { buf: p.buf, byteOff: p.offFF, f32, i32, u32, u8, gpuU32, dev: null, tv: -1, lv: -1, viewVer: -1, w0Ver: -1, projVer: -1, nmatValid: false, slots: [], mat: new Float32Array(20).fill(NaN), wv: new Float32Array(16), mvp: new Float32Array(16), texVer: new Int32Array(8).fill(-1), wVer: new Int32Array(4).fill(-1) };
+      f = this.glCtx.uboFF = { buf: p.buf, byteOff: p.offFF, f32, i32, u32, u8, gpuU32, dev: null, tv: -1, lv: -1, viewVer: -1, projVer: -1, slots: [], mat: new Float32Array(20).fill(NaN), texVer: new Int32Array(8).fill(-1), wVer: new Int32Array(4).fill(-1) };
     }
     return f;
   }
@@ -1857,10 +1815,10 @@ export class WebGLDevice {
     map.set(k, rec);
     return rec;
   }
-  /** Get or build an auto-instanced FF VS variant of `P` reading per-instance MVP/WV/Nmat from UboInst. */
+  /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from UboInst. */
   getInstFfProg(P) {
     if (P.instFfProg !== undefined) return P.instFfProg;
-    const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc, P.ffHasWv, P.ffHasNmat) : null;
+    const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc) : null;
     P.instFfProg = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|instff`, P.attrNames) : null;
     return P.instFfProg;
   }
@@ -1965,57 +1923,39 @@ export class WebGLDevice {
     if (this.noStateCache) this.uploadUboRange(g, 0, 28);
     else if (hi > lo) this.uploadUboRange(g, lo, hi);
   }
-  /** Sync shared UboFF (binding 1) for fixed-function vertex shaders, with CPU-precomputed MVP, WV and normalMat. */
+  /** Sync shared UboFF (binding 1) for fixed-function vertex shaders (exact GPU transform order). */
   syncUboFF(P, info, dev, skipWorld0 = false) {
     const u = this.ensureUboFF(), f = u.f32;
     const sameDev = u.dev === dev && !this.noStateCache;
     if (this.noStateCache) u.gpuU32.fill(0xffffffff);
     const tsv = dev.transformSlotVersion, tall = dev.transformAllVersion;
     const viewVer = Math.max(tsv.get(TS_VIEW) ?? 0, tall);
-    let dirtyCore = false, dirtyWorld = false, dirtyTex = false, dirtyLight = false;
-    if (!skipWorld0 && (!sameDev || u.tv !== dev.transformVersion)) {
+    let dirtyWorld = false, dirtyTex = false, dirtyLight = false;
+    if (!sameDev || u.tv !== dev.transformVersion) {
       u.tv = dev.transformVersion;
-      const w0Ver = Math.max(tsv.get(TS_WORLD) ?? 0, tall);
-      const projVer = Math.max(tsv.get(TS_PROJECTION) ?? 0, tall);
-      if (!sameDev || u.w0Ver !== w0Ver || u.viewVer !== viewVer || u.projVer !== projVer) {
-        const w0 = dev.transforms.get(TS_WORLD) ?? IDENTITY;
-        const view = dev.transforms.get(TS_VIEW) ?? IDENTITY;
-        const proj = dev.transforms.get(TS_PROJECTION) ?? IDENTITY;
-        if (!sameDev || u.w0Ver !== w0Ver || u.viewVer !== viewVer) {
-          mulMat4(view, w0, u.wv);
-          f.set(u.wv, 16);
-          u.nmatValid = false;
-        }
-        mulMat4(proj, u.wv, u.mvp);
-        f.set(u.mvp, 0);
-        u.w0Ver = w0Ver; u.projVer = projVer;
-        dirtyCore = true;
-      }
-    }
-    if (P.uboNeedsWorld && (!sameDev || u.wTv !== dev.transformVersion)) {
-      u.wTv = dev.transformVersion;
-      for (let i = 0; i < 4; i++) {
+      const maxW = P.uboMultiWorld ? 4 : 1;
+      for (let i = skipWorld0 ? 1 : 0; i < maxW; i++) {
         const sv = Math.max(tsv.get(TS_WORLD + i) ?? 0, tall);
-        if (!sameDev || u.wVer[i] !== sv) { u.wVer[i] = sv; f.set(dev.transforms.get(TS_WORLD + i) ?? IDENTITY, 44 + (i << 4)); dirtyWorld = true; }
+        if (!sameDev || u.wVer[i] !== sv) { u.wVer[i] = sv; f.set(dev.transforms.get(TS_WORLD + i) ?? IDENTITY, i << 4); dirtyWorld = true; }
       }
-      if (!sameDev || u.wViewVer !== viewVer) { u.wViewVer = viewVer; f.set(dev.transforms.get(TS_VIEW) ?? IDENTITY, 108); dirtyWorld = true; }
-      if (!sameDev || u.wProjVer !== projVer) { u.wProjVer = projVer; f.set(dev.transforms.get(TS_PROJECTION) ?? IDENTITY, 124); dirtyWorld = true; }
+      if (!sameDev || u.viewVer !== viewVer) { f.set(dev.transforms.get(TS_VIEW) ?? IDENTITY, 64); dirtyWorld = true; }
+      const projVer = Math.max(tsv.get(TS_PROJECTION) ?? 0, tall);
+      if (!sameDev || u.projVer !== projVer) { u.projVer = projVer; f.set(dev.transforms.get(TS_PROJECTION) ?? IDENTITY, 80); dirtyWorld = true; }
     }
     if (P.uboTexMask) {
       for (let m = P.uboTexMask; m !== 0; m &= m - 1) {
         const i = 31 - Math.clz32(m & -m);
         const sv = Math.max(tsv.get(TS_TEXTURE0 + i) ?? 0, tall);
-        if (!sameDev || u.texVer[i] !== sv) { u.texVer[i] = sv; f.set(dev.transforms.get(TS_TEXTURE0 + i) ?? IDENTITY, 140 + (i << 4)); dirtyTex = true; }
+        if (!sameDev || u.texVer[i] !== sv) { u.texVer[i] = sv; f.set(dev.transforms.get(TS_TEXTURE0 + i) ?? IDENTITY, 96 + (i << 4)); dirtyTex = true; }
       }
     }
     if (info.lighting) {
-      if (!skipWorld0 && !u.nmatValid) { normalMat3(u.wv, f, 32); u.nmatValid = true; dirtyCore = true; }
       if (!sameDev || u.lv !== dev.lightVersion || u.lViewVer !== viewVer) {
         u.lv = dev.lightVersion; u.lViewVer = viewVer;
         const m = dev.material;
         if (!sameDev || !sameF32(u.mat, m, 17)) {
-          for (let k = 0; k < 17; k++) { u.mat[k] = m[k]; f[268 + k] = m[k]; }
-          f[285] = f[286] = f[287] = 0;
+          for (let k = 0; k < 17; k++) { u.mat[k] = m[k]; f[224 + k] = m[k]; }
+          f[241] = f[242] = f[243] = 0;
           dirtyLight = true;
         }
         let n = 0;
@@ -2025,7 +1965,7 @@ export class WebGLDevice {
           const slot = u.slots[n] ?? (u.slots[n] = { data: new Float32Array(26).fill(NaN), view: -1 });
           if (!sameDev || slot.view !== viewVer || !sameF32(slot.data, l, 26)) {
             slot.view = viewVer; for (let k = 0; k < 26; k++) slot.data[k] = l[k];
-            const o = 288 + n * 28;
+            const o = 244 + n * 28;
             for (let k = 0; k < 12; k++) f[o + k] = l[1 + k];
             const px = l[13], py = l[14], pz = l[15], dx = l[16], dy = l[17], dz = l[18];
             f[o + 12] = view[0] * px + view[4] * py + view[8] * pz + view[12]; f[o + 13] = view[1] * px + view[5] * py + view[9] * pz + view[13]; f[o + 14] = view[2] * px + view[6] * py + view[10] * pz + view[14]; f[o + 15] = l[0] | 0;
@@ -2035,14 +1975,13 @@ export class WebGLDevice {
           }
           n++;
         }
-        if (u.i32[512] !== n) { u.i32[512] = n; dirtyLight = true; }
+        if (u.i32[468] !== n) { u.i32[468] = n; dirtyLight = true; }
       }
     }
     u.viewVer = viewVer; u.dev = dev;
-    if (dirtyCore || this.noStateCache) this.uploadUboRange(u, 0, u.nmatValid ? 44 : 32);
-    if (dirtyWorld || this.noStateCache) this.uploadUboRange(u, 44, 140);
-    if (dirtyTex || this.noStateCache) this.uploadUboRange(u, 140, 268);
-    if (dirtyLight || this.noStateCache) this.uploadUboRange(u, 268, 516);
+    if (dirtyWorld || this.noStateCache) this.uploadUboRange(u, 0, 96);
+    if (dirtyTex || this.noStateCache) this.uploadUboRange(u, 96, 224);
+    if (dirtyLight || this.noStateCache) this.uploadUboRange(u, 224, 472);
   }
 
   /** Shader optimization flags active for this device (host-only switches; enabled on real WebGL2 contexts). */
@@ -2051,7 +1990,8 @@ export class WebGLDevice {
     return {
       pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
       shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
-      lazyTex: globalThis.ORTHROS_GL_LAZY_TEX !== 0,
+      // Opt-in only: SwiftShader's explicit-gradient textureGrad path is ~2x slower than texture()
+      lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
     };
   }
   // ---------------------------------------------------------------- programs
@@ -2063,7 +2003,7 @@ export class WebGLDevice {
     const mode = (leanShaders() ? 1 : 0) | (globalThis.ORTHROS_GL_FLATFS ? 2 : 0) | (this.useUbo ? 4 : 0)
       | (zOnlyOn ? 8 : 0) | (this.hasUbo && globalThis.ORTHROS_GL_PRUNE_VARY !== 0 && !this.uniformCheck ? 16 : 0)
       | (this.hasUbo && globalThis.ORTHROS_GL_SHADER_OPT !== 0 && !this.uniformCheck ? 32 : 0)
-      | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX !== 0 && !this.uniformCheck ? 64 : 0);
+      | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX === 1 && !this.uniformCheck ? 64 : 0);
     if (this.shaderMode === undefined) this.shaderMode = mode;
     if (mode !== this.shaderMode) { this.shaderMode = mode; this.programs.clear(); this.progBySig?.clear(); this.lastProgram = null; this.log(`d3d-webgl: shader mode ${mode} (lean ${mode & 1 ? 'on' : 'off'}${mode & 2 ? ', flat-color pixel shaders' : ''}${mode & 4 ? ', ubo' : ''})`); }
     const cwZero = zOnlyOn && (this.rs(RS.COLORWRITEENABLE, 0xf) & 0xf) === 0 ? 1 : 0;
@@ -3517,31 +3457,17 @@ export class WebGLDevice {
       const i = 31 - Math.clz32(m & -m);
       if (Math.max(tsv.get(TS_TEXTURE0 + i) ?? 0, tall) !== B.texMatVer[i]) return false;
     }
-    const hasWv = P.ffHasWv, hasNmat = P.ffHasNmat;
     if (B.kind === 1) {
       const P_inst = this.getInstFfProg(P);
       if (!P_inst) return false;
       const u = this.glCtx.uboFF;
       if (!u) return false;
-      const K = 4 + (hasWv ? 4 : 0) + (hasNmat ? 4 : 0);
-      B.instF32.set(u.mvp, 0);
-      if (hasWv) B.instF32.set(u.wv, 16);
-      if (hasNmat) {
-        if (!u.nmatValid) { normalMat3(u.wv, u.f32, 32); u.nmatValid = true; }
-        B.instF32.set(u.f32.subarray(32, 44), hasWv ? 32 : 16);
-      }
-      B.kind = 5; B.instN = 1; B.instK = K; B.instMax = (UBO_INST_VEC4S / K) | 0; B.instProg = P_inst;
+      B.instF32.set(u.f32.subarray(0, 16), 0);
+      B.kind = 5; B.instN = 1; B.instK = 4; B.instMax = (UBO_INST_VEC4S / 4) | 0; B.instProg = P_inst;
     }
     if (B.instN >= B.instMax) return false;
     const w0 = dev.transforms.get(TS_WORLD) ?? IDENTITY;
-    const view = dev.transforms.get(TS_VIEW) ?? IDENTITY;
-    const proj = dev.transforms.get(TS_PROJECTION) ?? IDENTITY;
-    const off = B.instN * B.instK * 4;
-    mulMat4(view, w0, this.tmpWv);
-    mulMat4(proj, this.tmpWv, this.tmpMvp);
-    B.instF32.set(this.tmpMvp, off);
-    if (hasWv) B.instF32.set(this.tmpWv, off + 16);
-    if (hasNmat) normalMat3(this.tmpWv, B.instF32, off + (hasWv ? 32 : 16));
+    B.instF32.set(w0, B.instN * 16);
     B.instN++;
     return true;
   }
@@ -4092,17 +4018,15 @@ function resolveProgram(gl, h, key, attrNames, vsSrc, fsSrc, log) {
     if (/\bg_tfactor\b/.test(bothBody)) uboGlobalBits |= 8;
     if (/\bg_ambient\b/.test(bothBody)) uboGlobalBits |= 16;
   }
-  const uboNeedsWorld = (uboMask & 2) !== 0 && /\bf_(world|view|proj)\b/.test(vsBody);
+  const uboMultiWorld = (uboMask & 2) !== 0 && /\bf_world\[[123]\]/.test(vsBody);
   let uboTexMask = 0;
   if (uboMask & 2) {
     for (const m of vsBody.matchAll(/\bf_texmat\[(\d+)\]/g)) uboTexMask |= 1 << Number(m[1]);
   }
   const hasRelVc = /\bu_vc\[(?!\d+\])/.test(vsBody);
   const hasIbOrBump = !!(u('u_vci[0]') || u('u_pci[0]') || U_VCB.some((n) => u(n)) || U_PCB.some((n) => u(n)) || U_BUMPENV.some((n) => u(n)));
-  const ffHasWv = (uboMask & 2) !== 0 && /\bf_wv\b/.test(vsBody);
-  const ffHasNmat = (uboMask & 2) !== 0 && /\bf_nmat\b/.test(vsBody);
-  const ffCanInst = (uboMask & 2) !== 0 && !uboNeedsWorld && /\bf_mvp\b/.test(vsBody);
-  return { rec: { prog, u, attrNames, key, locs: loc, vsSrc, fsSrc, constLim, uboMask, uboGlobalBits, uboNeedsWorld, uboTexMask, hasRelVc, hasIbOrBump, ffHasWv, ffHasNmat, ffCanInst, failed: false, building: null }, ok };
+  const ffCanInst = (uboMask & 2) !== 0 && !uboMultiWorld && /\bf_world\[0\]/.test(vsBody);
+  return { rec: { prog, u, attrNames, key, locs: loc, vsSrc, fsSrc, constLim, uboMask, uboGlobalBits, uboMultiWorld, uboTexMask, hasRelVc, hasIbOrBump, ffCanInst, failed: false, building: null }, ok };
 }
 /** The sampler uniforms of the program in use: stage i reads texture unit i. */
 function setSamplerUnits(gl, u) {
@@ -4165,7 +4089,7 @@ function prewarmPrograms(gl, pc, built) {
         ({ vs, fs } = optimizeProgramSources(vs, fs, {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
           shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
-          lazyTex: globalThis.ORTHROS_GL_LAZY_TEX !== 0,
+          lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
         }));
       }
     }
