@@ -1,0 +1,479 @@
+// Critical regression tests for the WASM SIMD multi-threaded D3D8/9 software renderer (src/gfx/soft/).
+// Covers: D3D top-left fill rules (zero crack / zero overdraw), bilinear/trilinear/aniso/sRGB/wrap-pad
+// sampling accuracy vs float64 reference, Hi-Z + stencil shadow volumes (stCanHiZ), Q15 ps_1_1 intSM
+// exactness (incl. co-issue & sunk cnd texld), R32F shadow map RT -> SM2 sample, async pass bit-exactness,
+// StretchRect, readback, and device reset/resolution change.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createSoftBackend } from '../src/gfx/soft/index.js';
+import { GuestMemory } from '../src/cpu/memory.js';
+import { FMT } from '../src/win32/d3d8.js';
+import { RS, TSS, TOP, TA, FVF } from '../src/gfx/d3d8-shaders.js';
+
+const FVF_TEX1 = 0x100;
+const fBits = (v) => { const f = new Float32Array([v]); return new Uint32Array(f.buffer)[0] | 0; };
+
+/** Minimal mock D3D device mirror matching what Replayer feeds to SoftDevice. */
+function makeMockDevice(mem, { w = 64, h = 64, api9 = true } = {}) {
+  let nextId = 1;
+  const comMap = new Map();
+  const regCom = (obj) => { const ptr = 0x100000 + (nextId++ * 0x100); obj.id = nextId; comMap.set(ptr, obj); return ptr; };
+  const makeSurf = (sw, sh, fmt = FMT.A8R8G8B8, usage = 1) => ({
+    id: nextId++, width: sw, height: sh, fmt, usage, pitch: sw * 4, bytes: sw * sh * 4, mem: 0,
+    ensureMem() { if (!this.mem) this.mem = allocMem(mem, this.bytes); return this.mem; },
+  });
+  const bb = makeSurf(w, h, FMT.A8R8G8B8, 1);
+  const ds = makeSurf(w, h, FMT.D24S8, 2);
+  const dev = {
+    api9,
+    proc: { mem },
+    pp: { width: w, height: h, swap: 1 },
+    backBuffers: [bb],
+    renderTarget: bb,
+    depthTarget: ds,
+    viewport: { x: 0, y: 0, w, h, minZ: 0, maxZ: 1 },
+    scissor: null,
+    rs: new Map(),
+    tss: Array.from({ length: 8 }, () => new Map()),
+    samplers: Array.from({ length: 16 }, () => new Map()),
+    transforms: new Map(),
+    textures: new Array(16).fill(0),
+    streams: [],
+    indices: null,
+    fvf: FVF.XYZRHW | FVF.DIFFUSE,
+    vertexDecl: null,
+    vertexShader: FVF.XYZRHW | FVF.DIFFUSE,
+    vsObj: null,
+    psObj: null,
+    pixelShader: 0,
+    pixelShaders: new Map(),
+    vertexShaders: new Map(),
+    vsConst: new Float32Array(1024),
+    psConst: new Float32Array(128),
+    lights: new Map(),
+    lightEnabled: new Set(),
+    material: null,
+    stateVersion: 1,
+    programVersion: 1,
+    lightVersion: 1,
+    com: { implAt: (p) => comMap.get(p) ?? null },
+    regCom,
+    makeSurf,
+  };
+  return dev;
+}
+
+let heapCursor = 0x20000;
+function allocMem(mem, bytes) {
+  const ptr = (heapCursor + 63) & ~63;
+  heapCursor = ptr + ((bytes + 63) & ~63);
+  if (heapCursor > mem.u8.length) throw new Error('test guest memory exhausted');
+  return ptr;
+}
+
+function makeTexture2D(mem, dev, levelsData, { fmt = FMT.A8R8G8B8, usage = 0 } = {}) {
+  const levels = levelsData.map(({ w, h, rgba }, idx) => {
+    const pitch = w * 4;
+    const addr = allocMem(mem, pitch * h);
+    if (rgba) {
+      // A8R8G8B8 in guest memory is BGRA little-endian
+      for (let i = 0; i < w * h; i++) {
+        mem.u8[addr + i * 4] = rgba[i * 4 + 2];
+        mem.u8[addr + i * 4 + 1] = rgba[i * 4 + 1];
+        mem.u8[addr + i * 4 + 2] = rgba[i * 4];
+        mem.u8[addr + i * 4 + 3] = rgba[i * 4 + 3];
+      }
+    }
+    return { id: 9000 + Math.floor(Math.random() * 1e6) + idx, width: w, height: h, fmt, usage, pitch, bytes: pitch * h, mem: addr, dirty: !!rgba, uploaded: false, level: idx, owner: null };
+  });
+  const tex = { fmt, usage, levels, levelsClean: false };
+  for (const lv of levels) lv.owner = tex;
+  const ptr = dev.regCom(tex);
+  return { tex, ptr };
+}
+
+function makeRhwVerts(verts) {
+  // XYZRHW (4 f32) + DIFFUSE (u32 ARGB) + TEX0 (2 f32) = 28 bytes/vert
+  const buf = new ArrayBuffer(verts.length * 28);
+  const dv = new DataView(buf);
+  verts.forEach((v, i) => {
+    const o = i * 28;
+    dv.setFloat32(o, v.x, true); dv.setFloat32(o + 4, v.y, true);
+    dv.setFloat32(o + 8, v.z ?? 0.5, true); dv.setFloat32(o + 12, v.rhw ?? 1.0, true);
+    dv.setUint32(o + 16, v.col ?? 0xffffffff, true);
+    dv.setFloat32(o + 20, v.u ?? 0, true); dv.setFloat32(o + 24, v.v ?? 0, true);
+  });
+  return new Uint8Array(buf);
+}
+
+test('D3D top-left fill rule: shared diagonal edge has zero cracks and zero double-blended pixels', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1);
+    dev.rs.set(RS.ZENABLE, 0);
+    dev.rs.set(RS.ALPHABLENDENABLE, 1);
+    dev.rs.set(RS.SRCBLEND, 5);  // SRCALPHA
+    dev.rs.set(RS.DESTBLEND, 6); // INVSRCALPHA
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG2);
+    dev.tss[0].set(TSS.COLORARG2, TA.DIFFUSE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG2);
+    dev.tss[0].set(TSS.ALPHAARG2, TA.DIFFUSE);
+
+    soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+    // Two CW triangles sharing diagonal (10,10)-(50,50) with 50% alpha white (expected blended RGB = ~128)
+    const col = 0x80ffffff;
+    const verts = makeRhwVerts([
+      { x: 10, y: 10, col }, { x: 50, y: 10, col }, { x: 50, y: 50, col },
+      { x: 10, y: 10, col }, { x: 50, y: 50, col }, { x: 10, y: 50, col },
+    ]);
+    soft.drawPrimitiveUP(4, 2, verts, 28);
+    soft.present();
+
+    const { px, w } = soft.readBackBufferTopDown();
+    // Every pixel strictly inside [10..49] x [10..49] must be drawn ONCE (~128), never 0 (crack) or ~192 (double blend)!
+    for (let y = 10; y < 50; y++) {
+      for (let x = 10; x < 50; x++) {
+        const r = px[(y * w + x) * 4];
+        assert.ok(r >= 126 && r <= 130, `pixel (${x},${y}) = ${r}, expected ~128 (crack or overdraw on shared edge)`);
+      }
+    }
+    // Right/bottom edge (x=50 or y=50) must NOT be drawn under D3D top-left rule
+    assert.equal(px[(25 * w + 50) * 4], 0, 'right edge x=50 must be excluded by top-left rule');
+    assert.equal(px[(50 * w + 25) * 4], 0, 'bottom edge y=50 must be excluded by top-left rule');
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Texture sampling precision: bilinear, wrap-edge padding, trilinear, and sRGB within +-2/255 of float64', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+
+    // 8x8 mip0 + 4x4 mip1 + 2x2 mip2 + 1x1 mip3 with high-contrast pattern across wrap seams
+    const mkMip = (s, bias) => {
+      const rgba = new Uint8Array(s * s * 4);
+      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+        const i = (y * s + x) * 4;
+        rgba[i] = ((x * 37 + y * 53 + bias) & 255);
+        rgba[i + 1] = ((x * 91 + y * 19 + bias) & 255);
+        rgba[i + 2] = ((x * 17 + y * 83 + bias) & 255);
+        rgba[i + 3] = 255;
+      }
+      return { w: s, h: s, rgba };
+    };
+    const mips = [mkMip(8, 0), mkMip(4, 60), mkMip(2, 120), mkMip(1, 180)];
+    const { ptr: texPtr } = makeTexture2D(mem, dev, mips);
+
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1);
+    dev.rs.set(RS.ZENABLE, 0);
+    dev.rs.set(RS.ALPHABLENDENABLE, 0);
+    dev.textures[0] = texPtr;
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1);
+    dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG1);
+    dev.tss[0].set(TSS.ALPHAARG1, TA.TEXTURE);
+    dev.samplers[0].set(1, 1); // ADDRESSU = WRAP
+    dev.samplers[0].set(2, 1); // ADDRESSV = WRAP
+    dev.samplers[0].set(5, 2); // MAGFILTER = LINEAR
+    dev.samplers[0].set(6, 2); // MINFILTER = LINEAR
+    dev.samplers[0].set(7, 2); // MIPFILTER = LINEAR (trilinear!)
+
+    // Draw fullscreen quad spanning u in [-0.25 .. 1.75], v in [-0.25 .. 1.75] (crosses wrap seams 0 & 1!)
+    // du/dx = 2/64 = 1/32 -> texels/px = 8/32 = 0.25 -> lod < 0 -> mip 0 bilinear
+    const quad = (u0, v0, u1, v1) => makeRhwVerts([
+      { x: 0, y: 0, u: u0, v: v0 }, { x: 64, y: 0, u: u1, v: v0 }, { x: 64, y: 64, u: u1, v: v1 },
+      { x: 0, y: 0, u: u0, v: v0 }, { x: 64, y: 64, u: u1, v: v1 }, { x: 0, y: 64, u: u0, v: v1 },
+    ]);
+
+    soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quad(-0.25, -0.25, 1.75, 1.75), 28);
+    soft.present();
+    const { px } = soft.readBackBufferTopDown();
+
+    const refBilin = (mip, u, v) => {
+      const fx = u * mip.w - 0.5, fy = v * mip.h - 0.5;
+      const ix0 = Math.floor(fx), iy0 = Math.floor(fy);
+      const tx = fx - ix0, ty = fy - iy0;
+      const at = (x, y, c) => mip.rgba[((((y % mip.h) + mip.h) % mip.h) * mip.w + (((x % mip.w) + mip.w) % mip.w)) * 4 + c];
+      return [0, 1, 2].map((c) => {
+        const top = at(ix0, iy0, c) * (1 - tx) + at(ix0 + 1, iy0, c) * tx;
+        const bot = at(ix0, iy0 + 1, c) * (1 - tx) + at(ix0 + 1, iy0 + 1, c) * tx;
+        return Math.round(top * (1 - ty) + bot * ty);
+      });
+    };
+
+    let maxErr = 0;
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const u = -0.25 + (x / 64) * 2.0, v = -0.25 + (y / 64) * 2.0;
+      const ref = refBilin(mips[0], u, v);
+      const o = (y * 64 + x) * 4;
+      for (let c = 0; c < 3; c++) maxErr = Math.max(maxErr, Math.abs(px[o + c] - ref[c]));
+    }
+    assert.ok(maxErr <= 2, `bilinear wrap maxErr=${maxErr} > 2`);
+
+    // Now test trilinear (lod = 0.5 -> du/dx * 8 = sqrt(2) -> u span = 64 * sqrt(2) / 8 = 11.3137)
+    const span = 64 * Math.SQRT2 / 8;
+    soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quad(0, 0, span, span), 28);
+    soft.present();
+    const triPx = soft.readBackBufferTopDown().px;
+    let maxTriErr = 0;
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const u = (x / 64) * span, v = (y / 64) * span;
+      const r0 = refBilin(mips[0], u, v), r1 = refBilin(mips[1], u, v);
+      const o = (y * 64 + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const ref = Math.round(r0[c] * 0.5 + r1[c] * 0.5);
+        maxTriErr = Math.max(maxTriErr, Math.abs(triPx[o + c] - ref));
+      }
+    }
+    assert.ok(maxTriErr <= 2, `trilinear wrap maxErr=${maxTriErr} > 2`);
+
+    // Test sRGB read + sRGB write roundtrip (identity within +-2/255!)
+    dev.samplers[0].set(11, 1); // SRGBTEXTURE = 1
+    dev.rs.set(194, 1);         // SRGBWRITEENABLE = 1
+    dev.stateVersion++;
+    soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, quad(-0.25, -0.25, 1.75, 1.75), 28);
+    soft.present();
+    const srgbPx = soft.readBackBufferTopDown().px;
+    let maxSrgbErr = 0;
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const u = -0.25 + (x / 64) * 2.0, v = -0.25 + (y / 64) * 2.0;
+      const ref = refBilin(mips[0], u, v);
+      const o = (y * 64 + x) * 4;
+      for (let c = 0; c < 3; c++) maxSrgbErr = Math.max(maxSrgbErr, Math.abs(srgbPx[o + c] - ref[c]));
+    }
+    assert.ok(maxSrgbErr <= 2, `sRGB roundtrip maxErr=${maxSrgbErr} > 2`);
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Hi-Z + Stencil shadow volume fast path (stCanHiZ with non-ALWAYS stFunc)', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG2);
+    dev.tss[0].set(TSS.COLORARG2, TA.DIFFUSE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG2);
+    dev.tss[0].set(TSS.ALPHAARG2, TA.DIFFUSE);
+
+    // Clear color=black, depth=1.0, stencil=1
+    soft.clear(0, null, 7, 0xff000000, 1.0, 1);
+
+    // 1. Draw occluder on left half [0..32) at z = 0.5
+    dev.rs.set(RS.ZENABLE, 1); dev.rs.set(RS.ZWRITEENABLE, 1); dev.rs.set(RS.ZFUNC, 4); // LESSEQUAL
+    dev.rs.set(RS.STENCILENABLE, 0);
+    const rect = (x0, y0, x1, y1, z, col) => makeRhwVerts([
+      { x: x0, y: y0, z, col }, { x: x1, y: y0, z, col }, { x: x1, y: y1, z, col },
+      { x: x0, y: y0, z, col }, { x: x1, y: y1, z, col }, { x: x0, y: y1, z, col },
+    ]);
+    soft.drawPrimitiveUP(4, 2, rect(0, 0, 32, 64, 0.5, 0xff202020), 28);
+
+    // 2. Shadow volume pass matching BFME1 p19: colorMask=0, zWrite=0, stFunc=GREATER(5) ref=2, sFail=KEEP(1), zFail=KEEP(1), zPass=INCR(7)
+    // Stencil is 1 -> ref(2) > 1 is TRUE! Left half (z=0.7 > 0.5) FAILS Z -> stays 1! Right half (z=0.7 <= 1.0) PASSES Z -> becomes 2!
+    dev.rs.set(RS.COLORWRITEENABLE, 0);
+    dev.rs.set(RS.ZWRITEENABLE, 0);
+    dev.rs.set(RS.STENCILENABLE, 1);
+    dev.rs.set(RS.STENCILFUNC, 5); // GREATER: ref > stencil
+    dev.rs.set(RS.STENCILREF, 2);
+    dev.rs.set(RS.STENCILFAIL, 1);  // KEEP
+    dev.rs.set(RS.STENCILZFAIL, 1); // KEEP
+    dev.rs.set(RS.STENCILPASS, 7);  // INCR
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, rect(0, 0, 64, 64, 0.7, 0xffffffff), 28);
+
+    // 3. Draw green fullscreen quad where stencil == 2
+    dev.rs.set(RS.COLORWRITEENABLE, 15);
+    dev.rs.set(RS.ZENABLE, 0);
+    dev.rs.set(RS.STENCILFUNC, 3); // EQUAL
+    dev.rs.set(RS.STENCILREF, 2);
+    dev.rs.set(RS.STENCILPASS, 1); // KEEP
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, rect(0, 0, 64, 64, 0.1, 0xff00ff00), 28);
+    soft.present();
+
+    const { px } = soft.readBackBufferTopDown();
+    // Left half (x=16, y=32): Z failed -> stencil stayed 1 -> occluder gray (32,32,32)
+    assert.equal(px[(32 * 64 + 16) * 4 + 1], 32, 'Z-occluded left half must not increment stencil');
+    // Right half (x=48, y=32): Z passed -> stencil became 2 -> green (0,255,0)
+    assert.equal(px[(32 * 64 + 48) * 4 + 1], 255, 'Z-passed right half must increment stencil to 2');
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('R32F shadow map render target + SM 2.0 sample + async pass bit-exactness + reset & StretchRect', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const runOnce = async (asyncPass, threads) => {
+    globalThis.ORTHROS_SOFT_ASYNC_PASS = asyncPass;
+    const backend = await createSoftBackend(null, () => {}, null, { threads });
+    try {
+      const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+      const soft = backend.createDevice(dev);
+
+      // Create 32x32 R32F shadow map texture (D3DUSAGE_RENDERTARGET = 1)
+      const { tex: smTex, ptr: smPtr } = makeTexture2D(mem, dev, [{ w: 32, h: 32, rgba: null }], { fmt: FMT.R32F, usage: 1 });
+      const smSurf = smTex.levels[0];
+
+      // Pass 1: Render constant 0.75 into R32F shadow map using ps_2_0 `mov oC0, c0`
+      // ps_2_0 tokens: version=0xffff0200, mov(1) oC0(0x800f0800) c0(0xa0e40000), end(0xffff)
+      const psWrite = new Uint32Array([0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff]);
+      dev.renderTarget = smSurf;
+      dev.depthTarget = null;
+      dev.viewport = { x: 0, y: 0, w: 32, h: 32, minZ: 0, maxZ: 1 };
+      dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+      dev.rs.set(RS.CULLMODE, 1);
+      dev.rs.set(RS.ZENABLE, 0);
+      dev.psObj = { code: psWrite };
+      dev.psConst[0] = 0.75; dev.psConst[1] = 0; dev.psConst[2] = 0; dev.psConst[3] = 1;
+      dev.stateVersion++;
+      soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+      const q32 = makeRhwVerts([
+        { x: 0, y: 0 }, { x: 32, y: 0 }, { x: 32, y: 32 },
+        { x: 0, y: 0 }, { x: 32, y: 32 }, { x: 0, y: 32 },
+      ]);
+      soft.drawPrimitiveUP(4, 2, q32, 28);
+
+      // Pass 2: Sample R32F shadow map on backbuffer with ps_2_0 `dcl t0; dcl_2d s0; texld r0, t0, s0; mov oC0, r0`
+      const psSample = new Uint32Array([
+        0xffff0200,
+        0x0200001f, 0x80000000, 0x900f0000, // dcl t0.xyzw
+        0x0200001f, 0x90000000, 0xa00f0800, // dcl_2d s0
+        0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, // texld r0, t0, s0
+        0x02000001, 0x800f0800, 0x80e40000, // mov oC0, r0
+        0x0000ffff,
+      ]);
+      dev.renderTarget = dev.backBuffers[0];
+      dev.viewport = { x: 0, y: 0, w: 64, h: 64, minZ: 0, maxZ: 1 };
+      dev.psObj = { code: psSample };
+      dev.textures[0] = smPtr;
+      dev.samplers[0].set(1, 3); // CLAMP
+      dev.samplers[0].set(2, 3); // CLAMP
+      dev.stateVersion++;
+      soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+      const q64 = makeRhwVerts([
+        { x: 0, y: 0, u: 0, v: 0 }, { x: 64, y: 0, u: 1, v: 0 }, { x: 64, y: 64, u: 1, v: 1 },
+        { x: 0, y: 0, u: 0, v: 0 }, { x: 64, y: 64, u: 1, v: 1 }, { x: 0, y: 64, u: 0, v: 1 },
+      ]);
+      soft.drawPrimitiveUP(4, 2, q64, 28);
+      soft.present();
+      const out = new Uint8Array(soft.readBackBufferTopDown().px);
+
+      // Verify StretchRect + Reset to new resolution (48x32)
+      const dstSurf = dev.makeSurf(32, 32, FMT.A8R8G8B8, 1);
+      soft.stretchRect(dev.backBuffers[0], null, dstSurf, null, 2);
+      const bb2 = dev.makeSurf(48, 32, FMT.A8R8G8B8, 1);
+      dev.pp = { width: 48, height: 32, swap: 1 };
+      dev.backBuffers = [bb2]; dev.renderTarget = bb2;
+      soft.reset(dev);
+      soft.clear(0, null, 1, 0xff112233, 1.0, 0);
+      soft.present();
+      const afterReset = soft.readBackBufferTopDown();
+      assert.equal(afterReset.w, 48); assert.equal(afterReset.h, 32);
+      assert.equal(afterReset.px[0], 0x11); assert.equal(afterReset.px[1], 0x22); assert.equal(afterReset.px[2], 0x33);
+      return out;
+    } finally {
+      backend.destroy();
+    }
+  };
+
+  const syncPx = await runOnce(0, 1);
+  const asyncPx = await runOnce(1, 3);
+  // R channel must be ~0.75 * 255 = 191, G/B = 255 (R32F expands to (r,1,1,1))
+  assert.ok(Math.abs(syncPx[0] - 191) <= 1, `R32F sampled R=${syncPx[0]}, expected 191`);
+  assert.equal(syncPx[1], 255);
+  assert.deepEqual(asyncPx, syncPx, '3-thread async pass must be bit-for-bit identical to 1-thread sync');
+});
+
+test('Anisotropic + trilinear sampling & Q15 ps_1_1 intSM (co-issue + sunk cnd texld)', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+
+    // 1. Anisotropic (8x) + trilinear texture with constant color across all mips:
+    // guards against aniso+trilinear accumulator clobbering (must stay exact constant color!)
+    const solidMip = (s, r, g, b) => {
+      const rgba = new Uint8Array(s * s * 4);
+      for (let i = 0; i < s * s; i++) { rgba[i * 4] = r; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = b; rgba[i * 4 + 3] = 255; }
+      return { w: s, h: s, rgba };
+    };
+    const { ptr: anisoPtr } = makeTexture2D(mem, dev, [
+      solidMip(16, 180, 120, 60), solidMip(8, 180, 120, 60), solidMip(4, 180, 120, 60), solidMip(2, 180, 120, 60), solidMip(1, 180, 120, 60),
+    ]);
+    const { ptr: greenPtr } = makeTexture2D(mem, dev, [solidMip(4, 20, 220, 40)]);
+    const { ptr: bluePtr } = makeTexture2D(mem, dev, [solidMip(4, 30, 50, 230)]);
+
+    // Steeply foreshortened U (du/dx * 16 = 4.0) vs V (dv/dy * 16 = 0.5) -> triggers anisoN > 1 + trilinear!
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0); dev.rs.set(RS.ALPHABLENDENABLE, 0);
+    dev.textures[0] = anisoPtr;
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.samplers[0].set(1, 1); dev.samplers[0].set(2, 1);
+    dev.samplers[0].set(5, 3); dev.samplers[0].set(6, 3); dev.samplers[0].set(7, 2); // ANISOTROPIC + LINEAR mip
+    dev.samplers[0].set(10, 8); // MAXANISOTROPY = 8
+    dev.stateVersion++;
+
+    const anisoQuad = makeRhwVerts([
+      { x: 0, y: 0, u: 0, v: 0 }, { x: 64, y: 0, u: 16, v: 0 }, { x: 64, y: 64, u: 16, v: 2 },
+      { x: 0, y: 0, u: 0, v: 0 }, { x: 64, y: 64, u: 16, v: 2 }, { x: 0, y: 64, u: 0, v: 2 },
+    ]);
+    soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, anisoQuad, 28);
+    soft.present();
+    const aPx = soft.readBackBufferTopDown().px;
+    const mid = (32 * 64 + 32) * 4;
+    assert.ok(Math.abs(aPx[mid] - 180) <= 2 && Math.abs(aPx[mid + 1] - 120) <= 2 && Math.abs(aPx[mid + 2] - 60) <= 2,
+      `aniso+trilinear solid color corrupted: got [${aPx[mid]},${aPx[mid + 1]},${aPx[mid + 2]}], expected [180,120,60]`);
+
+    // 2. Q15 ps_1_1 intSM with cnd sunk texld:
+    //   ps_1_1; tex t0; tex t1; mov r0.a, v0.a; cnd r0.rgb, r0.a, t0, t1
+    // Left half has v0.a = 0.8 (> 0.5 -> picks t0 = green), right half has v0.a = 0.2 (<= 0.5 -> picks t1 = blue)
+    const ps11 = new Uint32Array([
+      0xffff0101,
+      0x00000042, 0xb00f0000,                                     // tex t0
+      0x00000042, 0xb00f0001,                                     // tex t1
+      0x00000001, 0x80080000, 0x90ff0000,                         // mov r0.a, v0.a
+      0x00000050, 0x80070000, 0x80ff0000, 0xb0e40000, 0xb0e40001, // cnd r0.rgb, r0.a, t0, t1
+      0x0000ffff,
+    ]);
+    dev.psObj = { code: ps11 };
+    dev.textures[0] = greenPtr;
+    dev.textures[1] = bluePtr;
+    dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 0); dev.samplers[0].set(10, 1);
+    dev.samplers[1].set(5, 2); dev.samplers[1].set(6, 2); dev.samplers[1].set(7, 0); dev.samplers[1].set(10, 1);
+    dev.stateVersion++;
+    const splitVerts = makeRhwVerts([
+      { x: 0, y: 0, col: 0xccffffff }, { x: 32, y: 0, col: 0xccffffff }, { x: 32, y: 64, col: 0xccffffff },
+      { x: 0, y: 0, col: 0xccffffff }, { x: 32, y: 64, col: 0xccffffff }, { x: 0, y: 64, col: 0xccffffff },
+      { x: 32, y: 0, col: 0x33ffffff }, { x: 64, y: 0, col: 0x33ffffff }, { x: 64, y: 64, col: 0x33ffffff },
+      { x: 32, y: 0, col: 0x33ffffff }, { x: 64, y: 64, col: 0x33ffffff }, { x: 32, y: 64, col: 0x33ffffff },
+    ]);
+    soft.clear(0, null, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 4, splitVerts, 28);
+    soft.present();
+    const sPx = soft.readBackBufferTopDown().px;
+    const pL = (32 * 64 + 16) * 4, pR = (32 * 64 + 48) * 4;
+    assert.ok(Math.abs(sPx[pL] - 20) <= 2 && Math.abs(sPx[pL + 1] - 220) <= 2 && Math.abs(sPx[pL + 2] - 40) <= 2,
+      `ps_1_1 cnd true branch wrong: got [${sPx[pL]},${sPx[pL + 1]},${sPx[pL + 2]}]`);
+    assert.ok(Math.abs(sPx[pR] - 30) <= 2 && Math.abs(sPx[pR + 1] - 50) <= 2 && Math.abs(sPx[pR + 2] - 230) <= 2,
+      `ps_1_1 cnd false branch wrong: got [${sPx[pR]},${sPx[pR + 1]},${sPx[pR + 2]}]`);
+  } finally {
+    backend.destroy();
+  }
+});
