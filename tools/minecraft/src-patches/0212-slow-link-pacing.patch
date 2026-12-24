@@ -252,31 +252,34 @@ index eeedcf8..ee805b0 100644
  index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01edbc160404 100644
  --- a/lib/plugins/digging.js
 diff --git a/patches/net-browserify@0.2.4.patch b/patches/net-browserify@0.2.4.patch
-index 504f6ac..cbe535c 100644
+index 504f6ac..3924742 100644
 --- a/patches/net-browserify@0.2.4.patch
 +++ b/patches/net-browserify@0.2.4.patch
 @@ -1,5 +1,5 @@
  diff --git a/browser.js b/browser.js
 -index 62d624a06ed40dc6137c3aefff79a55a928d651a..d5e8ef7c0c9941cc4b3c0116ca383be0cdcb9456 100644
-+index 62d624a06ed40dc6137c3aefff79a55a928d651a..deda9bbffb749e460d7d86a11108a46c740a6b6a 100644
++index 62d624a06ed40dc6137c3aefff79a55a928d651a..c8a2c0ad8979ccbad65c29a6425c5e3c14e9a1d5 100644
  --- a/browser.js
  +++ b/browser.js
  @@ -249,7 +249,7 @@ Socket.prototype.destroy = function(exception) {
-@@ -22,3 +22,22 @@ index 62d624a06ed40dc6137c3aefff79a55a928d651a..d5e8ef7c0c9941cc4b3c0116ca383be0
+@@ -22,3 +22,25 @@ index 62d624a06ed40dc6137c3aefff79a55a928d651a..d5e8ef7c0c9941cc4b3c0116ca383be0
   };
   
   Socket.prototype.remoteAddress = null;
-+@@ -436,6 +438,9 @@ Socket.prototype._connectWebSocket = function (token, cb) {
++@@ -435,7 +437,11 @@ Socket.prototype._connectWebSocket = function (token, cb) {
++ 		return;
 + 	}
 + 
-+ 	this._ws = new WebSocket(getProxyOrigin() + getProxy().path + '/socket?token='+token);
++-	this._ws = new WebSocket(getProxyOrigin() + getProxy().path + '/socket?token='+token);
+++	// (Orthros: `pieces`: a client that takes many small messages in their order, src/server/ports/minecraft.js)
+++	this._ws = new WebSocket(getProxyOrigin() + getProxy().path + '/socket?token='+token+'&pieces=1');
 ++	// (Orthros: each message's bytes with its event. As blobs, each was read by a FileReader of its own: a task or
 ++	// more later, a page busy drawing took a frame for it, and nothing keeps several readers in their order)
 ++	this._ws.binaryType = 'arraybuffer';
 + 	this._handleWebsocket();
 + 
 + 	if (cb) {
-+@@ -514,6 +519,8 @@ Socket.prototype._handleWebsocket = function () {
++@@ -514,6 +520,8 @@ Socket.prototype._handleWebsocket = function () {
 + 				var buffer = new Buffer(contents);
 + 				processBuffer(buffer);
 + 			}

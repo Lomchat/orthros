@@ -1,5 +1,5 @@
 diff --git a/src/mineflayer/blockBreaking.test.ts b/src/mineflayer/blockBreaking.test.ts
-index b46a0cc..078058d 100644
+index b46a0cc..0c50cbb 100644
 --- a/src/mineflayer/blockBreaking.test.ts
 +++ b/src/mineflayer/blockBreaking.test.ts
 @@ -1,5 +1,5 @@
@@ -9,7 +9,16 @@ index b46a0cc..078058d 100644
  import { Vec3 } from 'vec3'
  import minecraftData from 'minecraft-data'
  import PrismarineBlock from 'prismarine-block'
-@@ -17,6 +17,14 @@ vi.mock('../sounds/soundMixer', () => ({ entitySoundCategory: () => 'neutral' })
+@@ -8,6 +8,8 @@ import { inject } from 'mineflayer-mouse/dist/mouse'
+ import digging from 'mineflayer/lib/plugins/digging'
+ import entities from 'mineflayer/lib/plugins/entities'
+ import { isEyeInWater, vanillaBlockBreaking } from './blockBreaking'
++import { installBlockStatePredictions } from './blockStatePrediction'
++import { digPace } from './digPacing'
+ import itemAttack from './itemAttack'
+ 
+ // (itemAttack.ts' sounds' source: the mixer reads the page's options)
+@@ -17,6 +19,14 @@ vi.mock('../sounds/soundMixer', () => ({ entitySoundCategory: () => 'neutral' })
  // break is mining itself — a dig starting over at each jump (the bug this replaced), a finish the server refuses as too early,
  // a block that never breaks — and the 5× slower mining with the eyes in water.
  
@@ -24,16 +33,32 @@ index b46a0cc..078058d 100644
  const registry = minecraftData('26.1')
  const Block = PrismarineBlock('26.1')
  const Item = PrismarineItem('26.1')
-@@ -33,6 +41,8 @@ const makeBot = () => {
+@@ -33,6 +43,9 @@ const makeBot = () => {
    const target = new Vec3(0, 65, -2)
    blocks.set(target.toString(), at('stone', target))
    const written: Array<{ status: number, tick: number }> = []
 +  /** every packet, by name (a dig's by its status) */
 +  const sent: string[] = []
++  let sequence = 0
    const bot = Object.assign(new EventEmitter(), {
      version: '26.1',
      registry,
-@@ -65,6 +75,7 @@ const makeBot = () => {
+@@ -48,7 +61,7 @@ const makeBot = () => {
+     getControlState: () => false,
+     canDigBlock: () => true,
+     swingArm () {},
+-    _nextSequence: () => 1,
++    _nextSequence: () => ++sequence,
+     blockAt: (pos: Vec3) => bot.world.getBlock(pos),
+     world: {
+       getBlock: (pos: Vec3) => blocks.get(pos.floored().toString()) ?? at('air', pos.floored()),
+@@ -60,11 +73,13 @@ const makeBot = () => {
+     _updateBlockState (pos: Vec3, stateId: number) {
+       const old = bot.world.getBlock(pos)
+       if (stateId === 0) blocks.delete(pos.toString())
++      else blocks.set(pos.toString(), Object.assign(Block.fromStateId(stateId, 0), { position: pos }))
+       bot.emit(`blockUpdate:${pos.toString()}`, old, bot.world.getBlock(pos))
+     },
      _client: new EventEmitter(),
    }) as any
    bot._client.write = (name: string, data: { status: number }) => {
@@ -41,7 +66,7 @@ index b46a0cc..078058d 100644
      if (name === 'block_dig') written.push({ status: data.status, tick: bot.mouse.tick })
    }
    digging(bot)
-@@ -72,7 +83,7 @@ const makeBot = () => {
+@@ -72,7 +87,7 @@ const makeBot = () => {
    bot.entities[bot.entity.id] = bot.entity
    inject(bot, {})
    vanillaBlockBreaking(bot)
@@ -50,7 +75,7 @@ index b46a0cc..078058d 100644
  }
  
  test('mining goes on through jumps and breaks after the progress of each tick; another held item starts it over', () => {
-@@ -83,17 +94,17 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
+@@ -83,17 +98,17 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
    expect(written).toEqual([{ status: 0, tick: 0 }])
  
    // on the ground 5 ticks, in the air 10 (5× slower), on the ground again: the game's float sum of each tick's progress
@@ -73,7 +98,7 @@ index b46a0cc..078058d 100644
    }
    // the finish at that tick (not one restart, not the timer of one rate), the block broken locally
    expect(written).toEqual([{ status: 0, tick: 0 }, { status: 2, tick: breakTick }])
-@@ -103,15 +114,15 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
+@@ -103,15 +118,15 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
    // a block in place of the one broken (gravel falling in), the button held: after the 5 ticks' delay it is dug on without a
    // start, finished on the earlier one (continueDestroyBlock asks sameDestroyTarget, not isDestroying)
    blocks.set(target.toString(), at('stone', target))
@@ -92,7 +117,7 @@ index b46a0cc..078058d 100644
    expect(written.slice(3).map(packet => packet.status)).toEqual([0])
  
    bot.leftClickEnd()
-@@ -130,6 +141,35 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
+@@ -130,6 +145,90 @@ test('mining goes on through jumps and breaks after the progress of each tick; a
    expect(bot.digProgress(stone)).toBe(plain)
  })
  
@@ -123,12 +148,67 @@ index b46a0cc..078058d 100644
 +  expect(slow.written.map(packet => packet.status)).toEqual([0])
 +  slow.bot._client.write('block_place', {})
 +  expect(slow.sent.slice(-2)).toEqual(['dig 2', 'block_place'])
++  // (the server held then gone on, a private world's pause: its ticks 50 ms again, 0.7 of the block after 7 with this pickaxe)
++  digPace(slow.bot)!.forget()
++  slow.blocks.set(target.toString(), at('stone', target))
++  slow.bot.heldItem = new Item(registry.itemsByName.stone_pickaxe.id, 1)
++  for (let i = 0; i < 30; i++) slow.bot.emit('physicsTick')
++  vi.advanceTimersByTime(500)
++  expect(slow.written.at(-1)!.status).toBe(2)
++})
++
++test('a server that hangs: the finish waits for its late answer to the start, and a second at most without', () => {
++  for (const answers of [true, false]) {
++    const { bot, written, target, blocks } = makeBot()
++    const answer = (sequenceId: number) => bot._client.emit('acknowledge_player_digging', { sequenceId })
++    const pass = (ms: number) => {
++      for (; ms > 0; ms -= 50) {
++        vi.advanceTimersByTime(50)
++        bot._client.write('tick_end', {})
++      }
++    }
++    // a dig answered in 100 ms, then one that is not: 0.7 of the block takes the server 7 ticks with this pickaxe
++    bot.leftClickStart()
++    pass(100)
++    answer(1)
++    for (let i = 0; i < 30 && blocks.has(target.toString()); i++) tick(bot)
++    answer(2)
++    blocks.set(target.toString(), at('stone', target))
++    bot.heldItem = new Item(registry.itemsByName.stone_pickaxe.id, 1)
++    for (let i = 0; i < 30; i++) bot.emit('physicsTick')
++    pass(900)
++    expect(written.map(packet => packet.status)).toEqual([0, 2, 0])
++    if (answers) answer(3)
++    pass(answers ? 250 : 100)
++    expect(written.length).toBe(answers ? 3 : 4)
++    pass(150)
++    expect(written.at(-1)!.status).toBe(2)
++  }
++})
++
++test('the player put back from the place of a block it broke finds it whole again; moved elsewhere, none comes back', () => {
++  for (const elsewhere of [false, true]) {
++    const { bot, written, target, blocks } = makeBot()
++    installBlockStatePredictions(bot)
++    bot.leftClickStart()
++    for (let i = 0; i < 30 && blocks.has(target.toString()); i++) tick(bot)
++    expect(written.map(packet => packet.status)).toEqual([0, 2])
++    // (the server found the finish too early, or refused it: the block still whole, waited for)
++    bot._client.emit('acknowledge_player_digging', { sequenceId: 2 })
++    // into its place, and the server puts the player back where it last was: it still has the block
++    const move = (z: number) => bot._client.write('position', { x: 0.5, y: 64, z })
++    for (const z of [-0.6, -0.8, -1]) move(z)
++    expect(blocks.has(target.toString())).toBe(false)
++    bot.entity.position = new Vec3(0.5, 64, elsewhere ? -0.7 : -0.6)
++    bot.emit('forcedMove')
++    expect(blocks.has(target.toString())).toBe(!elsewhere)
++  }
 +})
 +
  test('eyes in water: under the water surface of their block, as each version tests it', () => {
    const blocks = new Map<string, any>()
    const bot = (version: string) => ({ version, world: { getBlock: (pos: Vec3) => blocks.get(pos.toString()) ?? at('air', pos) } })
-@@ -164,7 +204,7 @@ test('a plain spear held at a block stabs and digs nothing (Minecraft.continueAt
+@@ -164,7 +263,7 @@ test('a plain spear held at a block stabs and digs nothing (Minecraft.continueAt
    bot.heldItem = new Item(registry.itemsByName.stone_spear.id, 1)
    itemAttack(bot)
    bot.leftClickStart()
@@ -215,7 +295,7 @@ index 7af5363..3e02d36 100644
 +  })
  })
 diff --git a/src/mineflayer/blockStatePrediction.ts b/src/mineflayer/blockStatePrediction.ts
-index 07e8e11..6a8f42a 100644
+index 07e8e11..2aad938 100644
 --- a/src/mineflayer/blockStatePrediction.ts
 +++ b/src/mineflayer/blockStatePrediction.ts
 @@ -2,7 +2,9 @@ import type { Bot } from 'mineflayer'
@@ -225,7 +305,7 @@ index 07e8e11..6a8f42a 100644
 -import { actionSent, actionsAcknowledged, blockCameBack, blockGone, blockPredicted } from '../playStats'
 +import { getPlayerActionIds } from 'mineflayer/lib/playerActionIds'
 +import { actionSent, actionsAcknowledged, blockBrokeLate, blockCameBack, blockGone, blockPredicted } from '../playStats'
-+import { digPace } from './digPacing'
++import { collides, digPace } from './digPacing'
  
  /**
   * (Orthros) The blocks the client predicts, as the game's client keeps them (BlockStatePredictionHandler, 26.3; 1.19+):
@@ -236,8 +316,8 @@ index 07e8e11..6a8f42a 100644
 + * One thing the game's client does not do: a block whose dig was finished, acknowledged while the server still has it,
 + * stays shown broken as long as the server may take to break it itself (digPacing.ts: a finish it found too early, a jump
 + * at the end of the dig) — it came back for a moment, or a second, and went. It comes back at once when the server names it
-+ * (its update of that block: a protected one, one it refuses), else at the end of that time, and the next ones with no wait
-+ * until the server breaks one (a protected place). Before 1.19 the same goes for
++ * (its update of that block: a protected one, one it refuses) or puts the player back from its place, else at the end of that
++ * time, and the next ones with no wait until the server breaks one (a protected place). Before 1.19 the same goes for
 + * the server's update that follows every finish it does not take (to 1.14.3), or its answer to the finish (to 1.18.2).
 + *
   * mineflayer's side (patches/mineflayer@8.0.0.patch, lib/plugins/blocks.js): block_change and multi_block_change go
@@ -290,7 +370,7 @@ index 07e8e11..6a8f42a 100644
        return
      }
      this.kept.set(key(pos), {
-@@ -49,37 +77,88 @@ export class BlockStatePredictions {
+@@ -49,37 +77,96 @@ export class BlockStatePredictions {
        sequence: this.currentSequence,
        stateId: serverStateId,
        playerPos: playerPos ? new Vec3(playerPos.x, playerPos.y, playerPos.z) : null,
@@ -344,6 +424,14 @@ index 07e8e11..6a8f42a 100644
 +    return { pos: known.pos, stateId: known.stateId, playerPos: this.lastTeleportSequence < sequence ? known.playerPos : null }
 +  }
 +
++  /** the server put the player back from the place of this block: it still has it — no longer waited for, nor once acknowledged */
++  stillThere (pos: Point): Rollback[] {
++    const known = this.kept.get(key(pos))
++    if (!known?.dig) return []
++    known.dig = false
++    return known.until === undefined ? [] : [this.end(known)]
++  }
++
 +  /** the blocks the server did not break in the time it had */
 +  overdue (now: number): Rollback[] {
 +    const over = [...this.kept.values()].filter(known => known.until !== undefined && known.until <= now)
@@ -385,7 +473,25 @@ index 07e8e11..6a8f42a 100644
    }
  }
  
-@@ -120,10 +199,10 @@ export function predictBlockState (bot: Bot, pos: Vec3, stateId: number) {
+@@ -90,17 +177,6 @@ type PredictionBot = Bot & {
+   _predictBlockState?: (point: Vec3, stateId: number) => void
+ }
+ 
+-/** Whether the player's box (its position, width and height) meets a block's collision boxes (Entity.isColliding) */
+-const collides = (bot: Bot, pos: Vec3, block: Block | null) => {
+-  const entity = bot.entity as (Bot['entity'] & { width?: number, height?: number }) | undefined
+-  if (!entity?.position || !block?.shapes?.length) return false
+-  const half = (entity.width ?? 0.6) / 2
+-  const height = entity.height ?? 1.8
+-  const { x, y, z } = entity.position
+-  return block.shapes.some(([x1, y1, z1, x2, y2, z2]) => x - half < pos.x + x2 && x + half > pos.x + x1
+-    && y < pos.y + y2 && y + height > pos.y + y1 && z - half < pos.z + z2 && z + half > pos.z + z1)
+-}
+-
+ const stores = new WeakMap<Bot, BlockStatePredictions>()
+ 
+ /** The predictions of this bot's world (installed by installBlockStatePredictions) */
+@@ -120,10 +196,10 @@ export function predictBlockState (bot: Bot, pos: Vec3, stateId: number) {
  export function installBlockStatePredictions (bot: Bot) {
    const b = bot as PredictionBot
    if (stores.has(bot) || !b._updateBlockState) return
@@ -398,7 +504,7 @@ index 07e8e11..6a8f42a 100644
    const set = b._updateBlockState.bind(bot)
  
    const next = b._nextSequence
-@@ -137,24 +216,20 @@ export function installBlockStatePredictions (bot: Bot) {
+@@ -137,24 +213,20 @@ export function installBlockStatePredictions (bot: Bot) {
  
    // (what the page counts of it: playStats.ts — a block broken leaves air, or the water it stood in)
    const isGone = (stateId: number) => /air$|^water$/.test((bot.registry as any).blocksByStateId?.[stateId]?.name ?? '')
@@ -429,8 +535,12 @@ index 07e8e11..6a8f42a 100644
  
    const roll = (ended: Rollback[]) => {
      for (const { pos, stateId, playerPos } of ended) {
-@@ -165,13 +240,61 @@ export function installBlockStatePredictions (bot: Bot) {
-       if (playerPos && collides(bot, pos, bot.world.getBlock(pos) as Block | null)) bot.entity.position.set(playerPos.x, playerPos.y, playerPos.z)
+@@ -162,17 +234,69 @@ export function installBlockStatePredictions (bot: Bot) {
+       if (!shown || shown.stateId === stateId) continue
+       blockCameBack(isGone(shown.stateId!), key(pos))
+       set(pos, stateId)
+-      if (playerPos && collides(bot, pos, bot.world.getBlock(pos) as Block | null)) bot.entity.position.set(playerPos.x, playerPos.y, playerPos.z)
++      if (playerPos && collides(bot, bot.world.getBlock(pos) as Block | null)) bot.entity.position.set(playerPos.x, playerPos.y, playerPos.z)
      }
    }
 -  // (no timer: as the game's client, a prediction lasts until its acknowledgement — every server acknowledges each action,
@@ -487,7 +597,7 @@ index 07e8e11..6a8f42a 100644
 +      const known = store.get(location)
 +      if (!known || known.until !== undefined || block === undefined || (status !== finishStatus && successful)) return
 +      known.stateId = block
-+      if (successful && !isGone(block)) known.until = lateBreak(known.pos)
++      if (known.dig && successful && !isGone(block)) known.until = lateBreak(known.pos)
 +      else roll([store.end(known)])
 +    }
 +    waitForLate()
@@ -495,14 +605,20 @@ index 07e8e11..6a8f42a 100644
 +  bot.on('chunkColumnLoad', ({ x, z }) => store.columnLoaded(x, z))
 +  bot.once('end', () => clearTimeout(timer))
    // (a teleport: syncBlockState no longer moves the player back; another level: a new store)
-   bot.on('forcedMove', () => store.onTeleport())
+-  bot.on('forcedMove', () => store.onTeleport())
++  bot.on('forcedMove', () => {
++    store.onTeleport()
++    // (put back from the place of a block shown broken: still waited for, the player fell in again and again)
++    for (const pos of digPace(bot)?.stoppedBy(bot.entity.position) ?? []) roll(store.stillThere(pos))
++  })
    bot.on('worldSwitch' as any, () => store.clear())
+ }
 diff --git a/src/mineflayer/digPacing.ts b/src/mineflayer/digPacing.ts
 new file mode 100644
-index 0000000..362a646
+index 0000000..96e01fb
 --- /dev/null
 +++ b/src/mineflayer/digPacing.ts
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,379 @@
 +import type { Bot } from 'mineflayer'
 +import type { Block } from 'prismarine-block'
 +import { getPlayerActionIds } from 'mineflayer/lib/playerActionIds'
@@ -523,6 +639,10 @@ index 0000000..362a646
 + * hole. Everything else that may change what the server computes, or whose order counts, sends what waits first — a use, an
 + * attack, a container's click, a drop, a swap, a command, a respawn, the end —: all packets but the player's moves and what
 + * no dig depends on (TICK, AHEAD).
++ *
++ * A server that hangs a moment, or a link, gets the start and the finish at once, however long the client left between them. From
++ * 1.19 on it acknowledges the start too: that answer overdue when the finish is due, the finish waits for it (a second at most),
++ * and the server's ticks count from there.
 + */
 +
 +/** the margin, in ms, over the ticks the server needs: a start delayed on the way more than its finish */
@@ -531,7 +651,7 @@ index 0000000..362a646
 +const SHORT_MARGIN_MS = 50
 +/** a start, or a move, waits behind a finish this long at most: past it, the server breaks the block late, by itself */
 +const BEHIND_WAIT_MS = 250
-+/** …unless it still has another such block to break: this finish would be forgotten */
++/** …unless it still has another such block to break — this finish would be forgotten —, or hangs: all that waits would come at once */
 +const LATE_WAIT_MS = 1000
 +/** a finish alone waits this long at most (the player in the air until it lands) */
 +const FINISH_WAIT_MS = 1000
@@ -566,6 +686,19 @@ index 0000000..362a646
 +
 +const keyOf = (pos: Position) => `${pos.x},${pos.y},${pos.z}`
 +
++/** Whether the player's box, at its position or another, is in a block's collision boxes (Entity.isColliding), not only against them, by
++ * the server's own slack (ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew) */
++export const collides = (bot: Bot, block: Block | null, at?: Position) => {
++  const entity = bot.entity as (Bot['entity'] & { width?: number, height?: number }) | undefined
++  if (!entity?.position || !block?.shapes?.length) return false
++  const { x, y, z } = at ?? entity.position
++  const { position: pos } = block
++  const half = (entity.width ?? 0.6) / 2 - 1e-5
++  const height = entity.height ?? 1.8
++  return block.shapes.some(([x1, y1, z1, x2, y2, z2]) => x - half < pos.x + x2 && x + half > pos.x + x1
++    && y + 1e-5 < pos.y + y2 && y + height - 1e-5 > pos.y + y1 && z - half < pos.z + z2 && z + half > pos.z + z1)
++}
++
 +/** The server's ticks between a start and its finish for the finish to be taken: progress × (ticks + 1) ≥ 0.7 */
 +export const ticksNeeded = (speed: number) => {
 +  let ticks = Math.max(0, Math.ceil(0.7 / speed) - 2)
@@ -591,6 +724,10 @@ index 0000000..362a646
 +    if (this.samples.length > 5) this.samples.shift()
 +  }
 +
++  forget () {
++    this.samples = []
++  }
++
 +  ms (now: number) {
 +    const last = this.samples.at(-1)
 +    if (!last || this.samples.length < 2) return 50
@@ -606,6 +743,11 @@ index 0000000..362a646
 +  lateBreak: (pos: Position) => number
 +  /** what waits, sent */
 +  flush: () => void
++  /** the server was held, or goes on (a private world's pause): what was measured says nothing of its pace */
++  forget: () => void
++  /** the server moved the player to `at`: the blocks of finished digs it put him back from — `at` is the last place it took, the move after
++   * it, the one it refused, goes into them. None for any other place: a teleport, a pearl, a respawn */
++  stoppedBy: (at: Position) => Position[]
 +}
 +const paces = new WeakMap<Bot, DigPace>()
 +export const digPace = (bot: Bot) => paces.get(bot)
@@ -613,23 +755,52 @@ index 0000000..362a646
 +/** `progress`: the progress a tick of digging makes on a block now (blockBreaking.ts) */
 +export function paceDigs (bot: Bot, progress: (block: Block) => number) {
 +  const client = bot._client as any
-+  const write = client.write.bind(client) as (name: string, params: any) => unknown
++  const writeNow = client.write.bind(client) as (name: string, params: any) => unknown
 +  const ids = getPlayerActionIds(bot)
 +  const ticks = new ServerTicks()
 +  const queue: Waiting[] = []
++  /** the player's last positions written */
++  const path: Position[] = []
++  const write = (name: string, params: any) => {
++    if (name === 'position' || name === 'position_look') {
++      path.push({ x: params.x, y: params.y, z: params.z })
++      if (path.length > 100) path.shift()
++    }
++    return writeNow(name, params)
++  }
 +  /** the digs whose finish the server may not have answered yet, by block */
 +  const digs = new Map<string, Dig>()
 +  let last: Dig | undefined
 +  /** until when the server may have a block of its own to break (hasDelayedDestroy) */
 +  let owed = 0
 +  let timer: ReturnType<typeof setTimeout> | undefined
++  /** a clock without the page's own stalls (it writes at each tick): an answer that waited for the page is not late */
++  let seen = performance.now()
++  let stalled = 0
++  const awake = () => {
++    const now = performance.now()
++    if (now - seen > 100) stalled += now - seen - 50
++    seen = now
++    return now - stalled
++  }
++  /** the starts and finishes the server has not acknowledged yet, in order: when each was written, by that clock */
++  const asked: Array<{ sequence: number, at: number, start?: Dig }> = []
++  /** the round trips of the last 8 starts; the usual one, their lower quartile: a hang now and then changes only the others */
++  const trips: number[] = []
++  const usualTrip = () => [...trips].sort((a, b) => a - b)[trips.length >> 2] ?? Infinity
++  /** an answer overdue: half a tick past the usual one (it goes at the end of one of the server's ticks) */
++  const overdue = (at: number, now: number) => awake() - at > usualTrip() + ticks.ms(now) / 2
++  /** the server, or the link, hangs: it may not have the start of this dig */
++  const hangs = (dig: Dig, now: number) => asked.some(({ start }) => start === dig) && overdue(asked[0].at, now)
++  /** until when what waits may wait, the server having hung for longer than that: each dig that waited still has its ticks to come */
++  let hung = 0
 +
 +  // (Space Squid takes a finish whenever it comes; in creative the start breaks the block)
 +  const paced = () => !(globalThis as any).miscUiState?.flyingSquid && bot.game?.gameMode !== 'creative'
 +  const inAir = () => bot.entity?.onGround === false
 +
-+  /** the time the server takes the finish, its margin left out */
-+  const takenAt = (dig: Dig, now: number) => (dig.start ?? now) + ticksNeeded(dig.speed) * ticks.ms(now)
++  /** the time the server takes the finish, its margin left out (hanging: none until it answers) */
++  const takenAt = (dig: Dig, now: number) => (hangs(dig, now) ? Infinity : (dig.start ?? now) + ticksNeeded(dig.speed) * ticks.ms(now))
 +
 +  const send = ({ name, params, start, finish }: Waiting) => {
 +    const now = performance.now()
@@ -640,7 +811,11 @@ index 0000000..362a646
 +      if (now < takenAt(finish, now)) owed = Math.min(Math.max(finish.start! + Math.ceil(1 / finish.best) * ticks.ms(now), inAir() ? now + 500 : 0) + SHORT_MARGIN_MS, now + LATE_BREAK_MAX_MS)
 +    }
 +    // (its answer is counted from now)
-+    if ((start || finish) && params.sequence) actionSent(params.sequence)
++    if ((start || finish) && params.sequence) {
++      actionSent(params.sequence)
++      asked.push({ sequence: params.sequence, at: awake(), start })
++      if (asked.length > 32) asked.shift()
++    }
 +    return write(name, params)
 +  }
 +
@@ -650,8 +825,10 @@ index 0000000..362a646
 +    if (!paced() || dig.start === undefined || dig.speed >= 1) return now
 +    const taken = takenAt(dig, now)
 +    const behind = queue.find(w => w.start ?? w.move)
-+    if (!behind) return Math.min(taken + (queue.length > 1 ? SHORT_MARGIN_MS : MARGIN_MS), since + FINISH_WAIT_MS)
++    if (!behind) return Math.min(taken + (queue.length > 1 ? SHORT_MARGIN_MS : MARGIN_MS), Math.max(since + FINISH_WAIT_MS, hung))
 +    const end = behind.since + BEHIND_WAIT_MS
++    if (taken === Infinity) return behind.since + LATE_WAIT_MS
++    if (hung > now) return Math.min(taken + SHORT_MARGIN_MS, hung)
 +    if (owed > now && !behind.move) return Math.min(taken + SHORT_MARGIN_MS, Math.max(owed, end), behind.since + LATE_WAIT_MS)
 +    // (too long for the next dig: the server breaks it by itself, both going on at once. In the air the landing may be near)
 +    return taken > end && dig.speed === dig.best ? now : Math.min(taken + SHORT_MARGIN_MS, end)
@@ -678,14 +855,6 @@ index 0000000..362a646
 +    pump()
 +  }
 +
-+  /** the player's box, at the position a move gives it, in the block of a dig (one it does not pass through) */
-+  const inBlock = ({ block }: Dig, at: Partial<Position>) => {
-+    if (at.x === undefined || at.y === undefined || at.z === undefined || !block.shapes?.length) return false
-+    const { x, y, z } = block.position
-+    const half = (bot.entity.width || 0.6) / 2
-+    return at.x + half > x && at.x - half < x + 1 && at.z + half > z && at.z - half < z + 1 && at.y < y + 1 && at.y + (bot.entity.height || 1.8) > y
-+  }
-+
 +  /**
 +   * A move goes. A finish goes before it if the server would no longer take it after: out of reach, off the ground. Into the
 +   * hole of a dig the server has not taken yet (the player walks or falls there at once, a stalled page's ticks in a burst)
@@ -700,7 +869,7 @@ index 0000000..362a646
 +    for (const [i, { finish }] of queue.entries()) {
 +      if (!finish) continue
 +      const taken = finish.start !== undefined && now >= takenAt(finish, now) + SHORT_MARGIN_MS
-+      if (inBlock(finish, params)) {
++      if (params.x !== undefined && collides(bot, finish.block, params)) {
 +        if (!taken) return wait()
 +        last = i
 +        continue
@@ -715,6 +884,7 @@ index 0000000..362a646
 +  }
 +
 +  client.write = (name: string, params: any) => {
++    awake()
 +    if (name === 'block_dig' && params?.location) {
 +      const key = keyOf(params.location)
 +      if (params.status === ids.start) {
@@ -766,26 +936,56 @@ index 0000000..362a646
 +      return end(...args)
 +    }
 +  }
-+  const forget = () => {
++  const reset = () => {
 +    clearTimeout(timer)
 +    digs.clear()
++    asked.length = 0
++    hung = 0
 +    last = undefined
 +    owed = 0
 +    return queue.splice(0)
 +  }
-+  client.on('end', forget)
++  client.on('end', reset)
 +  // (the server configures the client again: nothing of the game goes any more)
-+  client.on('start_configuration', forget)
++  client.on('start_configuration', reset)
 +  // (another world: a dig of the old one is lost, as for the server; the item in hand is not)
 +  client.on('respawn', () => {
-+    for (const waiting of forget()) if (waiting.name === 'held_item_slot') send(waiting)
++    for (const waiting of reset()) if (waiting.name === 'held_item_slot') send(waiting)
 +  })
 +  client.on('update_time', ({ age }: { age: bigint | [number, number] }) => {
 +    ticks.time(Array.isArray(age) ? Number(BigInt.asIntN(64, (BigInt(age[0]) << 32n) | BigInt(age[1] >>> 0))) : Number(age), performance.now())
 +  })
 +
++  client.prependListener('acknowledge_player_digging', ({ sequenceId }: { sequenceId?: number }) => {
++    const now = performance.now()
++    while (asked.length > 0 && asked[0].sequence <= sequenceId!) {
++      const { at, start, sequence } = asked.shift()!
++      if (!start) continue
++      if (overdue(at, now)) {
++        // (taken late: the server's ticks count from there, but for the delay the margin is there for)
++        start.start = Math.max(start.start!, now - usualTrip() - SHORT_MARGIN_MS)
++        if (awake() - at > usualTrip() + BEHIND_WAIT_MS) hung = now + LATE_WAIT_MS
++      }
++      // (answered with what came after it: the server hung, or answers no start)
++      if (sequence !== sequenceId) continue
++      trips.push(awake() - at)
++      if (trips.length > 8) trips.shift()
++    }
++    pump()
++  })
++
 +  const pace: DigPace = {
 +    flush,
++    forget: () => ticks.forget(),
++    stoppedBy ({ x, y, z }) {
++      const same = (p: Position) => p.x === x && p.y === y && p.z === z
++      // (the answer, written already, is that place too)
++      while (path.length > 0 && same(path.at(-1)!)) path.pop()
++      const good = path.findLastIndex(same)
++      const refused = good < 0 ? undefined : path[good + 1]
++      path.splice(0, path.length, { x, y, z })
++      return refused ? [...digs.values()].filter(({ block }) => collides(bot, block, refused)).map(({ block }) => block.position) : []
++    },
 +    lateBreak (pos) {
 +      const dig = digs.get(keyOf(pos))
 +      if (!paced() || dig?.finish === undefined) return 0
@@ -799,7 +999,7 @@ index 0000000..362a646
 +  return pace
 +}
 diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
-index 24b5a91..bb7f0cf 100644
+index 24b5a91..cf805ee 100644
 --- a/src/mineflayer/useItemHands.ts
 +++ b/src/mineflayer/useItemHands.ts
 @@ -15,7 +15,7 @@ import { entityBoundingBox } from './entityBoxes'
@@ -833,18 +1033,20 @@ index 24b5a91..bb7f0cf 100644
      if (target && 'entity' in target && entityInRange) {
        interactWithEntity(bot, target.entity, hand)
        // (Player.interactOn, 26.4: nothing with an item on cooldown — the server's the same)
-@@ -665,6 +671,10 @@ function startHeldUse (bot: Bot, mouse: MouseInternals, item: Item, hand: Hand)
+@@ -665,6 +671,12 @@ function startHeldUse (bot: Bot, mouse: MouseInternals, item: Item, hand: Hand)
    bot.emit('startUsingItem', item, handSlot(bot, hand), hand === 1, -1)
  }
  
-+/** Entity.blocksBuilding: what lives, vehicles, falling blocks, lit TNT and end crystals */
-+const blocksBuilding = ({ type, name }: Entity) => (/^(other|projectile|orb|global|object)$/.test(type ?? 'other')
-+  ? /boat|raft|minecart|falling|tnt|crystal/i.test(name ?? '') : true)
++/** Entity.blocksBuilding: true for what lives, boats, minecarts, falling blocks, lit TNT and end crystals, not for these. By name, the older
++ * versions' too: their type is 'mob' for every entity from 1.13 to 1.16 */
++const NEVER_BLOCKS = /item|orb$|arrow|ball|^(thrown_?)?egg$|pearl|bottle|potion|firework|trident|skull$|bullet|spit|charge|fangs|cloud|frame|painting|knot|bobber|hook|float|eye_?of|display|lightning|marker|interaction|cushion|unknown/i
++/** (a marker armour stand has no box) */
++const blocksBuilding = ({ name, width }: Entity) => width !== 0 && !NEVER_BLOCKS.test(name ?? 'unknown')
 +
  /** The block a hand's item places, shown at once ('refused': the game places nothing there) */
  function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock, hand: Hand, item: Item | null): 'refused' | undefined {
    const { settings } = mouse
-@@ -676,7 +686,8 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock, han
+@@ -676,7 +688,8 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock, han
    const adventure = settings.adventurePlaceAllowed ?? null
    // (the plugin places the main hand's item, bot.heldItem: the off hand's stands in for it — with no delayed world update)
    if (!item || (hand === 1 && enabled && delay > 0)) return undefined
@@ -854,7 +1056,7 @@ index 24b5a91..bb7f0cf 100644
    // (the block shown as a prediction of this use_item_on — blockStatePrediction.ts keeps the server's until its
    // acknowledgement —, not by the plugin; with a delay set, the plugin's as before)
    let shown: Block | undefined
-@@ -689,6 +700,7 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock, han
+@@ -689,6 +702,7 @@ function showPlacement (bot: Bot, mouse: MouseInternals, block: CursorBlock, han
    const placed = botTryPlaceBlockPrediction(placer, block, block.face, delta, enabled && delay > 0, delay, keep, checkEntities, adventure)
    if (placed && enabled && !delay && shown?.position) {
      predictBlockState(bot, shown.position, shown.stateId)

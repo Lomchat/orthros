@@ -5458,6 +5458,23 @@ until the server's word, as 26.4's own client has it, where 1.20.4's sends it ba
 random part of a hook's bobbing is its mean. An arrow does not quiver as it hits. Not seen in a browser yet (none was free that
 day): shapes and turns checked by their geometry.
 
+### Where the parts of r25 meet
+
+`src-patches/0220-parts-together.patch` (r25): what three reviewers of the assembled client found between parts that were each
+right alone.
+- **The land's loading is the page's work** (`lib/loadingBudget.ts` `between`, `three/adaptiveResolution.ts` `mainThreadMs`): its
+  slices between two pictures were counted by neither, and land that arrived blurred the picture of a card with time to spare
+  for 3 to 5 s. In a model of the loop with its real code: 7 arrivals of 7 lowered nothing any more; long walks on a slow
+  processor, 5 of 27 lowered the resolution where 11 did.
+- **The mouse a screen freed** (`debugScreen.ts` `freeMouse`): the loading screen of a portal frees the mouse; closed before the
+  browser said so, the loss passed for the player's Esc and the pause menu opened by itself — which holds a private world.
+- **F3's "GPU: n%"** (`debugProfiler.ts`): the page times the card too since 0209, one such query at a time; the client's then waited
+  for ever on one that had not begun, and the figure stayed at 0 %.
+In the parts themselves: a private world's pause holds every entity (`gameClock.ts` `isEntityFrozen`: an arrow went 71 blocks
+behind a menu of 5 s), ends under a death or another dimension's land (`endPauseMenu`: the respawn asked was never read), and is no
+second of the server's in the measures; a glide paused is held by nothing (`glide.ts`: each world left from its pause menu
+stayed in memory).
+
 ### The picture's own cost, an integrated chip's settings
 
 The owner (2026-12-24, r24): "lag in general", on a laptop with a graphics card and on one with an integrated Intel Iris Xe. What a
@@ -5541,6 +5558,74 @@ scaffolding's hollow gives the side clicked when the ray meets it first (`BlockG
 sneaking, aimed inside a hopper, goes on top, not beside). Checked in Node: the outline of
 the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision; the side
 of 10,320 random rays on those hollow blocks is the server's but for 4 that graze an edge (1,250 were not before).
+
+### The land that froze the page
+
+The owner's long game again (2026-12-24, r24): a choppy picture, and blocks that came back once broken — a page held up plays its missed
+ticks at once. For each chunk received, the page's thread spent some 12 ms, nearly all of it moving the same data about: the column
+written as 90 KB of JSON (`column.toJson()`), copied to both meshers, read again there and on the page's thread itself; its light asked
+for block by block (196,608 calls); its block states read twice, one call each; some 70 messages to the light engine's worker, 290 KB
+copied; and what was cut in slices was cut in slices of 6 ms (columns) and 30 ms (meshes), as many as came between two pictures.
+`src-patches/0214-chunk-pipeline.patch` (r25), in minecraft-renderer and prismarine-chunk:
+
+- **A column goes in binary** (`lib/columnTransfer.ts`): its packed arrays one after the other in a single buffer, the rest as a small
+  tree of its objects; one mesher is given that buffer, the other a copy. It is the column as it was when handed over, as the text
+  was: a block changed since comes after it. Its classes are found on a column made for it, so every version goes the same way;
+  a column of another make still goes as text.
+- **Light and block states are copied, not asked for**: `rendererLightCache.ts` takes the sections' own bytes,
+  `columnSectionStates.ts` reads the packed values themselves, once for both the camera's collisions and the light engine, which gets a
+  column in one message. prismarine-chunk reads a packet's longs from its bytes and no longer looks for the highest block state
+  among a thousand blocks at each column.
+- **One allowance a picture** (`lib/loadingBudget.ts`) for all of the loading: columns added, new sections installed, sections meshed
+  again. While the view moves, a quarter of the time between two pictures (at least 4 ms) and never over 4 ms at once; still, half of
+  it; twice as much when too much waits. The three kinds take the first place in turn, the nearest first. Until there is land around the camera
+  (a join, a respawn, a teleport) all the time is theirs, 10 ms at once. A hidden tab goes on without pictures. A changed block is never
+  held back: its section, and those that touch it, are installed together in the next picture; the others — a whole row meshed again at each chunk crossed — were installed
+  all at once with it. A change to a column still waiting waits for that column, not for all of them.
+- **Any block the server changes** — water running, leaves decaying — was noted as an edit that waits for its light, and each of the 27
+  sections around every one the light engine published was compared with every such edit: 28 % of the page's thread in r24, 54 % once the
+  land came faster, in a flight in Chromium. `lighting/coordinator/neighborhoodMap.ts` knows it at once. So is the nearest column still missing
+  looked for once for all those that wait for it, not once each (5 %).
+- **A column that goes** takes its own 26 section keys out of the tables, instead of a dozen searches through every section of the world.
+- **The column under the camera** is meshed first and alone (the others wait for its first mesh, 250 ms at most); a mesher makes one
+  column at a time and sends it at once, where four were made before the first was sent; a changed block's meshes leave before the land's
+  are begun. It
+  finds a block without making two strings and three positions (`mesher-shared/world.ts`).
+- **An entity out of sight** — too far, behind walls, now out of the camera's view too (a sphere well around it: its name, its shadow) —
+  is neither posed nor lit nor walked through: its body's turn and its walk alone go on, as in the game. Displays, crystals, paintings and
+  the like are always drawn, and everything is while the sun's shadows are on or Nausea bends the view.
+
+Measured in Node on recorded chunks of the shared server's copy (26.3, 26.1, 1.21.4, 1.20.4, 1.16.5, 1.12.2) and of a 26.4 world,
+three alternated passes, the machine at a load of 23 to 77, CPU time of the thread, medians:
+
+| | before | after |
+|---|---|---|
+| a chunk alone, 26.4 (p95) | 7.9 ms (10.2) | 1.5 ms (2.5) |
+| the same, 26.3 / 26.1 / 1.21.4 / 1.20.4 | 7.9 / 7.9 / 7.0 / 7.9 ms | 1.7 / 1.7 / 1.4 / 1.5 ms |
+| the same, 1.16.5 / 1.12.2 | 3.4 / 3.7 ms | 0.6 / 1.6 ms |
+| 45 at once, the view moving: longest task, 26.4 | 35.7 ms (55 the first time) | 4.0 ms (7.2) |
+| the same, the six others | 10 to 14 ms | 3.7 to 4.0 ms |
+| what 45 chunks allocate, 26.4 | 146 MB | 32 MB |
+| meshes installed and light included, a chunk (real workers) | 13.7 ms | 5.1 ms |
+| the same, 12 blocks changed a second meanwhile | 22.7 ms | 10.9 ms |
+| a mesher's time, a chunk | 261 ms | 213 ms |
+| a join: the camera's section / 81 columns drawn | 0.49 / 11.7 s | 0.42 / 9.1 s |
+| 21 columns unloaded, 324 loaded (p95) | 8.0 ms (16) | 2.3 ms (3) |
+| a frame's entities, 100 mobs, 80 out of sight (p95) | 1.8 ms (3.9) | 0.5 ms (1.1) |
+
+The same world, bit for bit: the light, collisions and engine events of 60 to 90 columns of each version (the Nether of 26.3, 1.16.5 and
+1.12.2 too) and every block, light and biome of the meshers' columns, before and after 700 changes in each; then the meshes themselves made by the
+real workers, section by section. What is relit in slices of time varies by a section or three from
+one run to the next, before as after: the edge of 1.12.2's land, and any version's after 60 more blocks changed. The mobs drawn have the same pose to the fifth decimal, in the very frame the camera
+turns to them.
+
+In Chromium (SwiftShader, French, the shared server's copy, one run each against r24): 8 chunks of view all drawn 54 s after the page opened,
+where 217 of 234 columns were at 118 s; a sprint over new sea 352 pictures in 26 s against 86 and 52, a frame's own JavaScript 10.6 ms against 26 and 28;
+among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
+ends both versions' connection). No error in the page.
+
+Limits: nothing was measured on a real graphics card nor over the owner's link. The packets themselves are still read in the page's thread (0.4 ms a chunk), several in one task when they come in one
+message. An option that meshes the whole world again hands over all its columns in one go (0.15 ms each).
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
@@ -6381,7 +6466,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`tools/minecraft/dep-patches.mjs sync`, run in the container: pnpm writes the lockfile again, and nothing but patch
   hashes may move in it — compared value by value with the lockfile found, or with a dev tree's baseline lockfile in
   `dev.sh build` and `dep-patch … commit` (whose own relock by pnpm is undone and made by `sync` instead), else the
-  build stops; the install stays `--frozen-lockfile`), so two src-patches that each patch a different dependency never
+  build stops; the packages that come from a git branch are named by the commit the lockfile has while pnpm writes it: a
+  branch that had moved stopped every build; the install stays `--frozen-lockfile`), so two src-patches that each patch a different dependency never
   conflict. Two files that could patch one package (`minecraft-renderer.patch` beside
   `minecraft-renderer@0.1.157.patch`) stop the build: pnpm would apply one only. Source patches that change the same
   dependency each add their change to its one file, in their order: `patches/minecraft-renderer.patch` carries the
@@ -6906,7 +6992,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   at least). Too early, it acknowledges the finish with the block still there — it came back on screen —, breaks it by
   itself later (`hasDelayedDestroy`), and forgets a second early one meanwhile: a block that stayed. A finish was early when
   a stalled page ran its ticks in a burst (`maxCatchupTicks`: 10), the link's delay changed, the server ran under 20 ticks a
-  second, or the player jumped at the end of the dig (5 times slower in the air). Now:
+  second or hung, or the player jumped at the end of the dig (5 times slower in the air). Now:
   - the block still breaks at the game's tick, and its finish waits for the server's ticks: those it needs, at the length its
     time packets give them (every 20 ticks, by the world's age), and 100 ms for the way — most digs wait for nothing, the
     next dig's start coming 6 ticks after the break anyway. In a burst that start waits behind, 250 ms at most (1 s if the
@@ -6914,14 +7000,21 @@ no account of the game's publisher — single player (an Orthros account's priva
     hole (the server found the player in a block it still had, and put it back), with the ends of ticks between them: 26.4
     drops a client that moves twice in one. Everything else goes only after what waits, sent at once: a use, an attack, a
     click in a container, a drop, a swap, a command, a respawn, the end; a move out of reach or off the ground too;
+  - a server that hangs a moment, or a link, gets a start and its finish at once, whatever time the client left between them.
+    From 1.19 the server acknowledges the start too: that answer overdue when the finish is due (half a tick past the usual
+    round trip, the lower quartile of the last 8; the page's own stalls do not count), the finish waits for it, and what
+    follows behind it, a second at most; the server's ticks then count from there. `digPace(bot).forget()` drops what was
+    measured of those ticks, for who holds the server (a private world's pause menu, during which it sends no time packet);
   - a dug block acknowledged whole stays shown broken as long as the server may break it by itself (1 s, 2.5 at most by its
-    ticks) and comes back only then — at once if the server names it, and at once for the next ones in a place that refused
-    one, until a block breaks there. To 1.18.2, where nothing is acknowledged by number, by the answer to the finish (from
-    1.14.4) or the block's update that follows it;
+    ticks) and comes back only then — at once if the server names it or puts the player back from its place (it gives him back
+    the last position it took: the one he sent next is the move it refused; a teleport, a pearl or a respawn is another
+    position, and brings none back), and at once for the next ones in a place that refused one, until a block breaks there. To
+    1.18.2, where nothing is acknowledged by number, by the answer to the finish (from 1.14.4) or the block's update that
+    follows it;
   - the tool's wear no longer starts a dig over (the game's client does, `isSameItemSameComponents`): the server's word of
     the last block's wear, late, cost the next dig its first ticks. A placed block is no longer shown past the end of its
     stack (the count is the server's, a round trip late: one more was shown, then went), and a dropped item in the way no
-    longer delays the block shown (`Entity.blocksBuilding`).
+    longer delays the block shown (`Entity.blocksBuilding`, by the entity's name: from 1.13 to 1.16 its type is always 'mob').
   Nothing waits in creative, for a block broken at once, nor in this browser's single player (Space Squid takes any finish).
   Measured 2026-12-24 with the client's own code in Node (its modules bundled as they are, mineflayer's physics, the button
   held) on a vanilla 26.4 server, behind a link of its own process, 3 passes alternated before / after, 120 blocks a scenario
@@ -6948,11 +7041,37 @@ no account of the game's publisher — single player (an Orthros account's priva
   dig left and taken again: as before, the client and the server alike at the end. The same on 26.3, 1.21.4, 1.20.4, 1.16.5
   and 1.12.2 clients of FC2M2's copy (Paper, ViaVersion), and on vanilla 1.21.4, 1.16.5 and 1.12.2 servers (1.12.2: 8 of
   40 back before, 0 after). Placed at the end of a stack at 150 ± 60 ms: 5 of 95 went, 0 of 90; over a dropped item, shown in
-  23 ms at p95 (136).
-  Limits: a protected block comes back after 1.1 s the first time (0.1 s before, and for the next ones); the server's own
-  break, and so what the block drops, comes later when the finish waited (figures above); a jump longer than 1 s, or a
-  server under 8 ticks a second, may still be found too early: shown broken meanwhile. `playStats.ts` counts what is seen:
-  `breaks.back` came back on screen, `breaks.late` broken late and never seen back.
+  23 ms at p95 (136); with a 1.16.5 client and server, 8 ms (89).
+  That table is of the finish paced by the clock alone. Where the server hangs (its process stopped now and then), or the
+  link, the review found that wanting: blocks still lost for good, the player put back as often as before. The same day,
+  80 ± 20 ms, 3 passes, a load of 19 to 82: r24, then paced by the clock, then held for the server's answer too (these two
+  alternated):
+
+  | | blocks | seen back | lost for good | the player put back |
+  |---|---|---|---|---|
+  | hangs of 200 to 900 ms, 0.6 to 2 s apart, a wall of dirt | 162 | 22 → 3 → 0 | 6 → 3 → 0 | |
+  | the same, stone | 162 | 27 → 1 → 0 | 0 → 1 → 0 | |
+  | hangs of 1 s, 1.8 s apart, walking into a tunnel | 180 | 51 → 25 → 0 | 1 → 3 → 0 | 34 → 41 → 0 |
+  | of 600 ms at every third block, down under one's feet | 90 | 38 → 4 → 3 | 0 → 0 → 0 | 35 → 36 → 3 |
+  | the link, 300 to 900 ms each way, a wall of dirt | 162 | 17 → 3 → 0 | 4 → 3 → 0 | |
+  | the same, the tunnel | 180 | 26 → 3 → 0 | 0 → 1 → 0 | 20 → 29 → 0 |
+
+  On FC2M2's copy (Paper 26.3), in the tunnel: 18 of 120 blocks back, 1 lost and 25 put-backs paced by the clock alone; 0, 0
+  and 0 held for the answer. Where nothing hangs that wait changes nothing (the same two alternated, 3 passes, 120 blocks a
+  scenario): none back, as many blocks a minute (within 0.4), and the server's break, median / p95 in ms: calm 111/182 →
+  112/186, stalls of 250 ms 278/495 → 265/515, 150 ± 60 ms of latency 190/268 → 187/286, 300 ± 20 ms 337/409 → 337/392, 12
+  ticks a second 218/331 → 218/332, jumps 134/308 → 132/322.
+  Limits: a protected block comes back after 1.1 s the first time (0.1 s before, and for the next ones); under one's feet, with
+  the first put-back, 0.2 s (paced by the clock alone, the player fell in 6 or 7 times in that second). The server's own
+  break, and so what the block drops, comes later when the finish waited (figures above). A jump longer than 1 s, or a server
+  under 8 ticks a second, may still be found too early: shown broken meanwhile (at 5 ticks a second 9 of 120 blocks back, and
+  lost; 63 back and 24 lost of 80 in r24). Of a server that hangs, what no answer tells: the first dig of a session (no usual
+  round trip yet: the 3 put-backs above), a hang that begins between the answer to the start and the finish (the block broken
+  late, a player already in its place put back once), and one longer than the second that all waits: hangs of 2 s in the
+  tunnel, 40 of 180 blocks lost for good, 45 paced by the clock alone. To 1.18.2 nothing is held (no answer by number): down
+  under one's feet on 1.16.5, hangs of 600 ms, 8 of 60 blocks back and 26 put-backs (24 and 28 before a put-back showed the
+  block again). `playStats.ts` counts what is seen: `breaks.back` came back on screen, `breaks.late` broken late and never
+  seen back.
 - **Spectator mode** as the game's (`src-patches/0058-spectator.patch`, 2026-12-11: the client's
   `src/mineflayer/spectatorMenu.ts`, `spectatorLocalServer.ts`, `src/react/SpectatorHotbar.tsx`; checked against
   vanilla's SpectatorGui and SpectatorMenu and the 26.1.2 server's handlers). The spectator menu in the hotbar's place:

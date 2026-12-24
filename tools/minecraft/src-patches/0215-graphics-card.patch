@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index 8cadbdc..44b3f61 100644
+index 12955d8..ee39f20 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -144,6 +144,89 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..471aeb05a752a33f1927756af20b522f
@@ -228,7 +228,7 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/index.ts b/src/index.ts
  index 4a632deccc6951ebc5c9f290c2762592b6aff92b..cfd6a629512df376e2199118ae09babdd5b4ffce 100644
  --- a/src/index.ts
-@@ -12959,6 +13087,698 @@ index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e
+@@ -13115,6 +13243,698 @@ index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e
  +  // (since 1.20.3 a name is a component: a string is kept as written)
  +  expect(componentPlainText('{"text":"Shop"}', PrismarineChat, false)).toBe('{"text":"Shop"}')
   })
@@ -927,7 +927,7 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/three/appShared.ts b/src/three/appShared.ts
  index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b6b72e783 100644
  --- a/src/three/appShared.ts
-@@ -13042,6 +13862,273 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
+@@ -13198,6 +14018,273 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
         }
       }
   
@@ -1201,7 +1201,7 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/three/bannerItems.ts b/src/three/bannerItems.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3b645901839a41462e19d4311d6ddb4e2689ac52
-@@ -13866,37 +14953,138 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..bf548e0c21769fd90f2b4268017398a5
+@@ -14022,37 +15109,138 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..bf548e0c21769fd90f2b4268017398a5
  +  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
     return group
   }
@@ -1350,7 +1350,7 @@ index 8cadbdc..44b3f61 100644
   
     constructor(
       private readonly atlasTexture: THREE.Texture,
-@@ -13907,51 +15095,102 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+@@ -14063,51 +15251,102 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
     ) {}
   
     get animatedCount() {
@@ -1478,7 +1478,7 @@ index 8cadbdc..44b3f61 100644
  +    }
  +  }
  +
-@@ -13962,7 +15201,16 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+@@ -14118,7 +15357,16 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
       this.applied = false
       this.syncedAtlasVersion = NaN
       for (const entry of this.entries) entry.lastKey = 0
@@ -1496,7 +1496,7 @@ index 8cadbdc..44b3f61 100644
     /** `blocksAnimationsAtlas.png` */
     framesImage: ImageBitmap
     skip?: (name: string) => boolean
-@@ -18098,10 +19346,53 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
+@@ -18309,10 +19557,53 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
  +  return { positions: positions.slice(0, quads * 12), shades: shades.slice(0, quads * 4), indices }
   }
  diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
@@ -1552,7 +1552,7 @@ index 8cadbdc..44b3f61 100644
       }
   
       window.addEventListener('resize', handleResize, { passive: true })
-@@ -18118,7 +19409,51 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+@@ -18329,7 +19620,51 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
     /** pixel ratio at full resolution: the device ratio after the `maxPixelRatio` cap */
     basePixelRatio(): number {
       // WebGL1 has issues with high pixel ratio
@@ -1605,7 +1605,7 @@ index 8cadbdc..44b3f61 100644
         clearTimeout(this.timeoutId)
       }
       clearInterval(this.fpsInterval)
-@@ -36821,7 +38156,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
+@@ -37032,7 +38367,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
       if (isClientLightTraceEnabled()) {
         recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
  diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
@@ -1614,7 +1614,7 @@ index 8cadbdc..44b3f61 100644
  --- a/src/three/graphicsBackendBase.ts
  +++ b/src/three/graphicsBackendBase.ts
  @@ -13,8 +13,10 @@ import type { GraphicsBackend, GraphicsInitOptions, DisplayWorldOptions, UpdateC
-@@ -37114,7 +38449,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
+@@ -37325,7 +38660,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
       }
     }
   
@@ -1623,7 +1623,7 @@ index 8cadbdc..44b3f61 100644
       startWorld,
       disconnect,
       setRendering(rendering) {
-@@ -37129,7 +38464,10 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
+@@ -37340,7 +38675,10 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
  +      documentRenderer!.setPaused(!rendering && !loadingBackground)
         if (worldRenderer) worldRenderer.renderingActive = rendering
       },
@@ -1634,7 +1634,7 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/three/hand.ts b/src/three/hand.ts
  index 793da3ce09445335532d499a9dd30fdbd72b2553..1629b10531c56ccea2b7db3cec89d8c17f90d311 100644
  --- a/src/three/hand.ts
-@@ -45172,7 +46510,7 @@ index 0000000000000000000000000000000000000000..25e9e65a0fa7359b44337b8341770efc
+@@ -45383,7 +46721,7 @@ index 0000000000000000000000000000000000000000..25e9e65a0fa7359b44337b8341770efc
  +  }
  +}
  diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
@@ -1643,7 +1643,7 @@ index 8cadbdc..44b3f61 100644
  --- a/src/three/postProcessing.ts
  +++ b/src/three/postProcessing.ts
  @@ -2,7 +2,10 @@
-@@ -45187,7 +46525,15 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45398,7 +46736,15 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
   import {
     BLOOM_PREFILTER_FRAGMENT,
     BLUR_FRAGMENT,
@@ -1660,7 +1660,7 @@ index 8cadbdc..44b3f61 100644
     godRays: boolean
     vignette: boolean
     motionBlur: boolean
-@@ -45200,7 +46546,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45411,7 +46757,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
   }
   
   export const POST_EFFECTS_OFF: PostEffectSettings = {
@@ -1669,7 +1669,7 @@ index 8cadbdc..44b3f61 100644
     sunStrength: number
     /** Vanilla's max(block light, sky light - night darkening) at the eyes, 0..15, undefined when not known (see vignetteMath.ts). */
     eyeLight?: number
-@@ -45213,12 +46559,23 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45424,12 +46770,23 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
   }
   
  -export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur
@@ -1696,7 +1696,7 @@ index 8cadbdc..44b3f61 100644
     private bloomHalf?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
     private bloomQuarter?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
     private rays?: THREE.WebGLRenderTarget
-@@ -45227,16 +46584,50 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45438,16 +46795,50 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
     private readonly materials = new Map<string, PassMaterial>()
     private quad?: FullScreenQuad
     private settings: PostEffectSettings = POST_EFFECTS_OFF
@@ -1751,7 +1751,7 @@ index 8cadbdc..44b3f61 100644
       this.active = false
       const s = this.settings
       const source = this.worldComposited ? this.world! : this.scene!
-@@ -45250,18 +46641,33 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45461,18 +46852,33 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
       const aa = s.antialiasing === 'fxaa'
       let input = source
       if (usesFinalPass(s) || !aa) {
@@ -1789,7 +1789,7 @@ index 8cadbdc..44b3f61 100644
   
     private vignetteLevel: number | undefined
     private vignetteAt = 0
-@@ -45281,10 +46687,18 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45492,10 +46898,18 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
       this.vignetteAt = now
  +    this.vignetteBorder = borderWarning
  +    this.vignetteHidden = hidden
@@ -1809,7 +1809,7 @@ index 8cadbdc..44b3f61 100644
       const final = this.material('final', FINAL_FRAGMENT, {
         tSource: { value: null },
         aspect: { value: 1 },
-@@ -45293,21 +46707,51 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+@@ -45504,21 +46918,51 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
  +      vignetteColor: { value: new THREE.Vector3() }
       })
  -    final.uniforms.vignette!.value = VIGNETTE_MAX_STRENGTH * (this.vignetteLevel ?? 0)
@@ -1873,7 +1873,7 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
  index f0ada5d58d5c914715acc583b224f6144dcee14d..39b42d3e12f71e34eb284069cd930c073d983705 100644
  --- a/src/three/shaders/cubeBlockShader.ts
-@@ -45883,10 +47327,10 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..c0ec2bf4373aaecf11a186ab1fd92df4
+@@ -46094,10 +47538,10 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..c0ec2bf4373aaecf11a186ab1fd92df4
  -  }
  -}
  diff --git a/src/three/shaders/postEffectsGlsl.ts b/src/three/shaders/postEffectsGlsl.ts
@@ -1886,7 +1886,7 @@ index 8cadbdc..44b3f61 100644
   out vec4 outColor;
   
   #ifdef VIGNETTE
-@@ -45906,6 +47350,23 @@ index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3
+@@ -46117,6 +47561,23 @@ index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3
   #endif
       outColor = vec4(color, 1.0);
   }
@@ -1910,7 +1910,7 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/three/shaders/sectionFadeGlsl.ts b/src/three/shaders/sectionFadeGlsl.ts
  index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa305d9b254 100644
  --- a/src/three/shaders/sectionFadeGlsl.ts
-@@ -45999,10 +47460,10 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
+@@ -46210,10 +47671,10 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
       // behind it (sky, terrain), no colour of its own (fading from the fog colour like vanilla read as white chunks flashing)
  diff --git a/src/three/shaders/terrainSamplingGlsl.ts b/src/three/shaders/terrainSamplingGlsl.ts
  new file mode 100644
@@ -1923,7 +1923,7 @@ index 8cadbdc..44b3f61 100644
  +//@ts-nocheck
  +/**
  + * (Orthros) The game's terrain texture sampling (26.3 shaders/include/texture_sampling.glsl, terrain.fsh), for the
-@@ -46060,11 +47521,15 @@ index 0000000000000000000000000000000000000000..52080cd83a613ad211f26b79a5d453e6
+@@ -46271,11 +47732,15 @@ index 0000000000000000000000000000000000000000..52080cd83a613ad211f26b79a5d453e6
  +    const vec2 offsets[4] = vec2[](vec2(0.125, 0.375), vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125));
  +    vec4 low = vec4(0.0);
  +    vec4 high = vec4(0.0);
@@ -1943,7 +1943,7 @@ index 8cadbdc..44b3f61 100644
  +}
  +`
  diff --git a/src/three/shaders/tintPalette.ts b/src/three/shaders/tintPalette.ts
-@@ -48331,6 +49796,53 @@ index 84efa6ec91de3ff4c908e61e83285dea470b9d63..a04c11b0c01f88e0eb2d34e15f10e919
+@@ -48542,6 +50007,53 @@ index 84efa6ec91de3ff4c908e61e83285dea470b9d63..a04c11b0c01f88e0eb2d34e15f10e919
     endFrame()
     expect(depthPass.geometry).not.toBe(geometry)
   })
@@ -1997,25 +1997,25 @@ index 8cadbdc..44b3f61 100644
  diff --git a/src/three/tests/sectionFade.test.ts b/src/three/tests/sectionFade.test.ts
  index 09bcf1338a32512cf0f77b2c83019f78b9a0be66..5418556a240fb9e5f5436848caa45965627f9dca 100644
  --- a/src/three/tests/sectionFade.test.ts
-@@ -49529,7 +51041,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+@@ -49740,7 +51252,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
   }
   
  diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
--index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7fbc83a6ac 100644
-+index b073a74e0ebd8226d116219102f90c0f131ef288..666e6bb1a92fbd42a021ace11bd602bf8a7dde0f 100644
+-index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105e922a2c8 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..0265ac4f75897688df63d241a9d833deb8b46a49 100644
  --- a/src/three/worldRendererThree.ts
  +++ b/src/three/worldRendererThree.ts
  @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
-@@ -50707,7 +52219,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -50925,7 +52437,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
       if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
         globalLegacyBlendBuffer.uploadDirtyIndexRange()
       }
--@@ -1546,22 +2074,44 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1546,22 +2074,42 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1546,22 +2081,44 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1546,22 +2081,42 @@ export class WorldRendererThree extends WorldRendererCommon {
       const postEffects = this.syncPostEffectSettings()
       this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
       this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
-@@ -50715,6 +52227,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -50933,6 +52445,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
  +    this.blockEffects.setImprovedFog(this.worldRendererConfig.improvedFog && versionToNumber(this.version) >= IMPROVED_FOG_SINCE)
       this.syncSectionFade(start)
       this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
@@ -2028,7 +2028,7 @@ index 8cadbdc..44b3f61 100644
  +    // the Nether portal's and Nausea's warp, of the world's projection only (vanilla: not the hand's)
  +    const distorted =
  +      !this.renderer.xr.isPresenting &&
-@@ -50725,12 +52243,10 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -50943,12 +52461,10 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
  +        this.worldRendererConfig.screenEffectScale ?? 1,
  +        deltaTime
  +      )
@@ -2045,75 +2045,75 @@ index 8cadbdc..44b3f61 100644
  +    // (the glowing entities' outline with the world's projection: warped with it)
  +    this.entityOutline.render(this.renderer, this.scene, cam, this.entities.glowingEntities())
  +    if (distorted) this.screenDistortion.restore(this.camera)
-@@ -50752,7 +52268,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -50970,7 +52486,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
         this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
         this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
       }
--@@ -1575,7 +2125,7 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1575,7 +2123,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1575,7 +2132,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1575,7 +2130,7 @@ export class WorldRendererThree extends WorldRendererCommon {
       }
   
       this.waypoints.render()
-@@ -50761,7 +52277,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -50979,7 +52495,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
       this.postProcessing.end(this.renderer)
   
       for (const onRender of this.onRender) {
--@@ -1606,9 +2156,23 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1606,9 +2154,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1606,9 +2163,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +2161,23 @@ export class WorldRendererThree extends WorldRendererCommon {
       s.godRays = cfg.godRays
       s.vignette = cfg.vignette
       s.motionBlur = cfg.motionBlur
-@@ -50785,7 +52301,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -51003,7 +52519,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
     private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
       const cfg = this.worldRendererConfig
       const info = (this.postFrameInfo ??= {
--@@ -1625,11 +2189,16 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1625,11 +2187,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1625,11 +2196,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +2194,16 @@ export class WorldRendererThree extends WorldRendererCommon {
       info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
       info.inWater = this.playerStateReactive.inWater
       sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
-@@ -50804,7 +52320,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -51022,7 +52538,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
       }
       return info
     }
--@@ -1644,43 +2213,6 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1644,43 +2211,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1644,43 +2220,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +2218,6 @@ export class WorldRendererThree extends WorldRendererCommon {
       this.blockEffects.updateSectionFade(nowMs)
     }
   
-@@ -50848,7 +52364,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -51066,7 +52582,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
     lightUpdate(chunkX: number, chunkZ: number) {
       const sectionHeight = this.getSectionHeight()
       for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
--@@ -1702,12 +2234,71 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1702,12 +2232,71 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1702,12 +2241,71 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +2239,71 @@ export class WorldRendererThree extends WorldRendererCommon {
       this.chunkMeshManager.updateAllBoxHelpers(value)
     }
   
-@@ -50920,7 +52436,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -51138,7 +52654,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
   
       // Clean up debug objects
--@@ -1753,6 +2344,7 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1753,6 +2342,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1753,6 +2351,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2349,7 @@ export class WorldRendererThree extends WorldRendererCommon {
   
     removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
       super.removeColumn(x, z, opts)
-@@ -50928,7 +52444,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -51146,7 +52662,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
   
       this.clearPendingSectionUpdatesForChunk(x, z)
       this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
--@@ -1786,23 +2378,38 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1786,23 +2376,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1786,23 +2385,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1786,23 +2383,38 @@ export class WorldRendererThree extends WorldRendererCommon {
     }
   
     worldStop() {
-@@ -50970,7 +52486,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..cacd16885fda89dd0f30f124d0933a7f
+@@ -51188,7 +52704,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
     }
   
     shouldObjectVisible(object: THREE.Object3D) {
--@@ -1832,7 +2439,7 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1832,7 +2437,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1832,7 +2446,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1832,7 +2444,7 @@ export class WorldRendererThree extends WorldRendererCommon {
     }
   
     handleUserClick(button: 'left' | 'right') {

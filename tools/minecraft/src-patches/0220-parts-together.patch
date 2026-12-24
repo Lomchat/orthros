@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index 30bc477..de38e9f 100644
+index 68f5df9..dfec970 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -4419,10 +4419,10 @@ index 0000000000000000000000000000000000000000..f279b5711ace034bde51e983d108afaf
@@ -37,8 +37,8 @@ index 30bc477..de38e9f 100644
  +})
  diff --git a/src/lib/loadingBudget.ts b/src/lib/loadingBudget.ts
  new file mode 100644
--index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e9e63de6d
-+index 0000000000000000000000000000000000000000..a9e554c347df42823234a115f4b50da917c2ba91
+-index 0000000000000000000000000000000000000000..021fe3572b175de59e77ce1f3fb68aee2439e429
++index 0000000000000000000000000000000000000000..194f3d38cfeaf94d8024ed9a53862f187022210b
  --- /dev/null
  +++ b/src/lib/loadingBudget.ts
 -@@ -0,0 +1,108 @@
@@ -46,7 +46,7 @@ index 30bc477..de38e9f 100644
  +//@ts-nocheck
  +/**
  + * (Orthros) What the world's loading — columns added, their sections' meshes installed — may take of the page's thread between two pictures.
-@@ -4501,6 +4512,10 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+@@ -4501,6 +4512,10 @@ index 0000000000000000000000000000000000000000..021fe3572b175de59e77ce1f3fb68aee
  +  private atOnce = ARRIVING.atOnce
  +  private gap = 0
  +  private used = 0
@@ -57,7 +57,7 @@ index 30bc477..de38e9f 100644
  +  /** taken since the page last had a turn for its other tasks */
  +  private slice = 0
  +  private pictureAt = -Infinity
-@@ -4520,7 +4535,8 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+@@ -4520,7 +4535,8 @@ index 0000000000000000000000000000000000000000..021fe3572b175de59e77ce1f3fb68aee
  +    // (after a pause: one picture's worth of time, not the pause's)
  +    if (since < NO_PICTURE_MS) this.interval = this.interval * 0.8 + since * 0.2
  +    this.pictureAt = now
@@ -67,7 +67,7 @@ index 30bc477..de38e9f 100644
  +    const { share, least, atOnce } = view === 'arriving' ? ARRIVING : view === 'moving' ? MOVING : STILL
  +    this.limit = Math.max(least, this.interval * share) * (behind ? BEHIND : 1)
  +    this.atOnce = atOnce
-@@ -4530,6 +4546,11 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+@@ -4530,6 +4546,11 @@ index 0000000000000000000000000000000000000000..021fe3572b175de59e77ce1f3fb68aee
  +    this.stop()
  +  }
  +
@@ -79,7 +79,7 @@ index 30bc477..de38e9f 100644
  +  /**
  +   * Does the work of `kind` one item at a time (`next` does one, false when there is none left) while the allowance lasts, and has the rest
  +   * wait for the next picture. One of each kind is done for each picture whatever it costs; the others only if one like them fits.
-@@ -4538,7 +4559,7 @@ index 0000000000000000000000000000000000000000..da92c214f9e2bcb60ecea4c66d4a726e
+@@ -4538,7 +4559,7 @@ index 0000000000000000000000000000000000000000..021fe3572b175de59e77ce1f3fb68aee
  +    let last = now()
  +    if (last - this.pictureAt >= NO_PICTURE_MS) {
  +      // (no picture in between: a slice, then the page's other tasks)
@@ -88,7 +88,7 @@ index 30bc477..de38e9f 100644
  +      this.limit = this.atOnce = ARRIVING.atOnce
  +    } else if (this.begun.has(kind) && !this.fits(kind)) {
  +      this.later()
-@@ -13542,7 +13563,7 @@ index 4a5fbc47cbf4d0e3523c8c217d659c2a1192a9b6..0120ae31d4a363e84a8a3374b464b96e
+@@ -13698,7 +13719,7 @@ index 4a5fbc47cbf4d0e3523c8c217d659c2a1192a9b6..0120ae31d4a363e84a8a3374b464b96e
         // the span is (almost) fully observed
         covered: seconds * 1000 >= spanMs * 0.9,
  diff --git a/src/three/adaptiveResolution.test.ts b/src/three/adaptiveResolution.test.ts
@@ -97,7 +97,7 @@ index 30bc477..de38e9f 100644
  --- a/src/three/adaptiveResolution.test.ts
  +++ b/src/three/adaptiveResolution.test.ts
  @@ -1,6 +1,6 @@
-@@ -13553,7 +13574,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
+@@ -13709,7 +13730,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
   
   /** feeds `seconds` of frames at a fixed interval; returns the scale after each change */
   const run = (ar: AdaptiveResolution, state: { now: number }, seconds: number, intervalMs: number, cpuMs: number, base = 3) => {
@@ -106,7 +106,7 @@ index 30bc477..de38e9f 100644
       onDensity1.setStartScale(WEAK_GPU_START_SCALE, 1)
       expect(onDensity1.scale).toBe(1)
     })
-@@ -13603,6 +13624,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
+@@ -13759,6 +13780,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
  +    expect(limited.scale).toBe(1)
  +    expect(mainThreadMs(6, 12)).toBe(6)
  +    expect(mainThreadMs(6, 25)).toBe(31)
@@ -114,7 +114,7 @@ index 30bc477..de38e9f 100644
  +  })
  +
  +  it('goes back up when fewer pixels do not help (30 images a second whatever is drawn), and is left there', () => {
-@@ -13619,7 +13641,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
+@@ -13775,7 +13797,7 @@ index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336
  +  })
   })
  diff --git a/src/three/adaptiveResolution.ts b/src/three/adaptiveResolution.ts
@@ -123,7 +123,7 @@ index 30bc477..de38e9f 100644
  --- a/src/three/adaptiveResolution.ts
  +++ b/src/three/adaptiveResolution.ts
  @@ -7,19 +7,29 @@
-@@ -13690,7 +13712,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+@@ -13846,7 +13868,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
   /** under 50 FPS */
   const STRUGGLING_MEDIAN_MS = 20
   /** frame budget of 60 Hz plus jitter */
@@ -132,7 +132,7 @@ index 30bc477..de38e9f 100644
   /** a step up that struggles within this time is undone */
   const FAILED_RAISE_MS = 4000
   
-@@ -13707,13 +13729,15 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+@@ -13863,13 +13885,15 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
  + * (Orthros) The main thread's part of a frame: its own work, and what made it start late after the display asked for it (a
  + * column decoded, events), counted only when longer than a display's frame. A graphics card that is behind makes the browser
  + * hand out its frames late as well, by less than that: taken for the main thread's, the distance went down before the pixels.
@@ -150,7 +150,7 @@ index 30bc477..de38e9f 100644
     private scaleBeforeRaise = 1
     private ceiling = 1
     private ceilingUntil = -Infinity
-@@ -13730,7 +13754,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+@@ -13886,7 +13910,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
   
     constructor(options: AdaptiveResolutionOptions = {}) {
       this.opts = { ...DEFAULTS, ...options }
@@ -159,7 +159,7 @@ index 30bc477..de38e9f 100644
       this.scale = Math.min(1, Math.max(this.floorFor(basePixelRatio), scale))
     }
   
-@@ -13822,7 +13846,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+@@ -13978,7 +14002,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
       if (now > this.ceilingUntil) this.ceiling = 1
   
       if (struggling) {
@@ -168,7 +168,7 @@ index 30bc477..de38e9f 100644
         // a raise that could not hold: go back and keep that size as the ceiling for a while
         if (now - this.lastRaiseAt < FAILED_RAISE_MS && this.scaleBeforeRaise < this.scale) {
           this.ceiling = this.scaleBeforeRaise
-@@ -13849,7 +13873,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
+@@ -14005,7 +14029,7 @@ index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc32
       if (!healthy) {
         this.healthyWindows = 0
         return false
@@ -177,7 +177,7 @@ index 30bc477..de38e9f 100644
       if (this.healthyWindows < this.opts.healthyWindowsToRaise || this.scale >= this.ceiling) return false
       if (now - this.lastChangeAt < this.opts.minChangeIntervalMs) return false
       this.healthyWindows = 0
-@@ -19462,7 +19486,7 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
+@@ -19673,7 +19697,7 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
  +  return { positions: positions.slice(0, quads * 12), shades: shades.slice(0, quads * 4), indices }
   }
  diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
@@ -186,7 +186,7 @@ index 30bc477..de38e9f 100644
  --- a/src/three/documentRenderer.ts
  +++ b/src/three/documentRenderer.ts
  @@ -20,8 +20,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
-@@ -19476,7 +19500,16 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19687,7 +19711,16 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
   
   // ============================================================================
   // Types (co-located with implementation)
@@ -204,7 +204,7 @@ index 30bc477..de38e9f 100644
     private readonly adaptiveResolution = new AdaptiveResolution()
     /** weak mobile GPU: adaptive resolution starts below full (see WEAK_GPU_START_SCALE), applied once the device pixel ratio is known */
     private pendingStartScale: number | undefined
-@@ -19485,7 +19518,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19696,7 +19729,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
     private externalDevicePixelRatio: number | undefined
     private pixelRatioDirty = false
     /** pixel ratio to apply in the next `sizeUpdated` (see `updatePixelRatio`) */
@@ -213,7 +213,7 @@ index 30bc477..de38e9f 100644
         const gpuPreference = rendererOptions?.gpuPreference ?? 'default'
         this.renderer = new THREE.WebGLRenderer({
           canvas: this.canvas as HTMLCanvasElement,
-@@ -19497,7 +19530,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19708,7 +19741,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
           // Plain depth. A logarithmic depth buffer writes gl_FragDepth in every fragment, which turns off early depth rejection and the hidden-surface
           // removal of tiled mobile GPUs: on a Mali-G57 it cost about 2/3 of the frame rate (7 -> 19 FPS at spawn). Near 0.1 / far 1000 with
           // 24-bit depth is precise enough for the view distances used (about 2 cm at 200 blocks).
@@ -222,7 +222,7 @@ index 30bc477..de38e9f 100644
       }
   
       this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace
-@@ -19508,7 +19541,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19719,7 +19752,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
   
       if (!externalCanvas) {
         this.updatePixelRatio()
@@ -231,7 +231,7 @@ index 30bc477..de38e9f 100644
       }
   
       window.addEventListener('resize', handleResize, { passive: true })
-@@ -19525,13 +19558,13 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19736,13 +19769,13 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
     /** pixel ratio at full resolution: the device ratio after the `maxPixelRatio` cap */
     basePixelRatio(): number {
       // WebGL1 has issues with high pixel ratio
@@ -247,7 +247,7 @@ index 30bc477..de38e9f 100644
  +      const cssPixels = this.currentWidth * this.currentHeight
         if (this.config.adaptiveResolution && frameInterval > 0 && !pacedOnPurpose && !this.config.timeoutRendering && !pageHidden) {
  -        if (this.adaptiveResolution.onFrame(frameStart, frameInterval, performance.now() - frameStart, this.basePixelRatio())) {
-@@ -19557,7 +19590,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19768,7 +19801,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
           if (change) this.onPacingChange?.(change)
         }
   
@@ -256,7 +256,7 @@ index 30bc477..de38e9f 100644
       this.postRender()
     }
   
-@@ -19569,7 +19602,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
+@@ -19780,7 +19813,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d9
     setPaused(paused: boolean): void {
       this.paused = paused
     }
@@ -265,7 +265,7 @@ index 30bc477..de38e9f 100644
         clearTimeout(this.timeoutId)
       }
       clearInterval(this.fpsInterval)
-@@ -38429,7 +38462,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
+@@ -38640,7 +38673,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
       if (isClientLightTraceEnabled()) {
         recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
  diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
@@ -274,7 +274,7 @@ index 30bc477..de38e9f 100644
  --- a/src/three/graphicsBackendBase.ts
  +++ b/src/three/graphicsBackendBase.ts
  @@ -13,8 +13,10 @@ import type { GraphicsBackend, GraphicsInitOptions, DisplayWorldOptions, UpdateC
-@@ -38683,7 +38716,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+@@ -38894,7 +38927,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
         frameTimingCollector?.markFrameStart()
   
         if (!displayOptions.inWorldRenderingConfig.paused) {
@@ -283,7 +283,7 @@ index 30bc477..de38e9f 100644
         pacingDocument.pacing.reset(performance.now())
         displayOptions.rendererState.world.viewDistanceLimit = 0
       }
-@@ -38692,6 +38725,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+@@ -38903,6 +38936,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
  +    const startPacing = () => {
  +      resetPacing()
  +      pacingDocument.pacingViewDistance = () => pacedRenderer.viewDistance
@@ -291,7 +291,7 @@ index 30bc477..de38e9f 100644
  +    }
  +    // (Orthros: once the world is shown, while the kept panorama is drawn in its place)
  +    if (loadingBackground) {
-@@ -38703,7 +38737,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+@@ -38914,7 +38948,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
       pacingDocument.onPacingChange = change => {
         displayOptions.rendererState.world.viewDistanceLimit = change.viewDistanceLimit ?? 0
         console.log(`[adaptive pacing] ${change.reason}`)
@@ -300,7 +300,7 @@ index 30bc477..de38e9f 100644
         menuBackgroundRenderer.dispose()
         menuBackgroundRenderer = null
       }
-@@ -38711,7 +38745,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+@@ -38922,7 +38956,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
   
       if (documentRenderer) {
         documentRenderer.dispose()
@@ -309,7 +309,7 @@ index 30bc477..de38e9f 100644
       if (worldRenderer) {
         worldRenderer.destroy()
         worldRenderer = null
-@@ -38722,7 +38756,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
+@@ -38933,7 +38967,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9a
       }
     }
   
@@ -318,21 +318,21 @@ index 30bc477..de38e9f 100644
       startWorld,
       disconnect,
       setRendering(rendering) {
-@@ -51394,7 +51428,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+@@ -51605,7 +51639,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
   }
   
  diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
--index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031182c9acb 100644
-+index b073a74e0ebd8226d116219102f90c0f131ef288..be818664f222046ab7be57833a06e2415d579a0d 100644
+-index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1ddac3d5044 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a2d4eea8e 100644
  --- a/src/three/worldRendererThree.ts
  +++ b/src/three/worldRendererThree.ts
  @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
-@@ -52535,17 +52569,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52753,17 +52787,18 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
   
       this.updateSmoothFov()
       if (sizeChanged) {
--@@ -1489,6 +2018,9 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1489,6 +2018,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1489,6 +2025,9 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1489,6 +2025,10 @@ export class WorldRendererThree extends WorldRendererCommon {
           ? (this.cameraGroupVr.children.find(child => child instanceof THREE.PerspectiveCamera) as THREE.PerspectiveCamera)
           : this.camera
       this.applyPendingSectionUpdates()
@@ -343,89 +343,89 @@ index 30bc477..de38e9f 100644
       const camX = this.cameraWorldPos.x
       const camY = this.cameraWorldPos.y
       const camZ = this.cameraWorldPos.z
--@@ -1526,19 +2058,24 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1526,19 +2059,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1526,19 +2065,24 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1526,19 +2066,24 @@ export class WorldRendererThree extends WorldRendererCommon {
       }
       this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
       this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
-@@ -52579,7 +52614,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52797,7 +52832,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
       if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
         globalLegacyBlendBuffer.uploadDirtyIndexRange()
       }
--@@ -1546,22 +2083,42 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1546,22 +2084,42 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1546,22 +2090,42 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1546,22 +2091,42 @@ export class WorldRendererThree extends WorldRendererCommon {
       const postEffects = this.syncPostEffectSettings()
       this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
       this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
-@@ -52628,7 +52663,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52846,7 +52881,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
         this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
         this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
       }
--@@ -1575,7 +2132,7 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1575,7 +2133,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1575,7 +2139,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1575,7 +2140,7 @@ export class WorldRendererThree extends WorldRendererCommon {
       }
   
       this.waypoints.render()
-@@ -52637,7 +52672,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52855,7 +52890,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
       this.postProcessing.end(this.renderer)
   
       for (const onRender of this.onRender) {
--@@ -1606,9 +2163,23 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1606,9 +2164,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1606,9 +2170,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +2171,23 @@ export class WorldRendererThree extends WorldRendererCommon {
       s.godRays = cfg.godRays
       s.vignette = cfg.vignette
       s.motionBlur = cfg.motionBlur
-@@ -52661,7 +52696,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52879,7 +52914,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
     private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
       const cfg = this.worldRendererConfig
       const info = (this.postFrameInfo ??= {
--@@ -1625,11 +2196,16 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1625,11 +2197,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1625,11 +2203,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +2204,16 @@ export class WorldRendererThree extends WorldRendererCommon {
       info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
       info.inWater = this.playerStateReactive.inWater
       sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
-@@ -52680,7 +52715,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52898,7 +52933,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
       }
       return info
     }
--@@ -1644,43 +2220,6 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1644,43 +2221,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1644,43 +2227,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +2228,6 @@ export class WorldRendererThree extends WorldRendererCommon {
       this.blockEffects.updateSectionFade(nowMs)
     }
   
-@@ -52724,7 +52759,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -52942,7 +52977,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
     lightUpdate(chunkX: number, chunkZ: number) {
       const sectionHeight = this.getSectionHeight()
       for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
--@@ -1702,12 +2241,71 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1702,12 +2242,71 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1702,12 +2248,71 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +2249,71 @@ export class WorldRendererThree extends WorldRendererCommon {
       this.chunkMeshManager.updateAllBoxHelpers(value)
     }
   
-@@ -52796,7 +52831,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -53014,7 +53049,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
   
       // Clean up debug objects
--@@ -1753,6 +2351,7 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1753,6 +2352,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1753,6 +2358,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2359,7 @@ export class WorldRendererThree extends WorldRendererCommon {
   
     removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
       super.removeColumn(x, z, opts)
-@@ -52804,7 +52839,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -53022,7 +53057,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
   
       this.clearPendingSectionUpdatesForChunk(x, z)
       this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
--@@ -1786,23 +2385,38 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1786,23 +2386,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1786,23 +2392,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1786,23 +2393,38 @@ export class WorldRendererThree extends WorldRendererCommon {
     }
   
     worldStop() {
-@@ -52846,7 +52881,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..52677f92f50d44f5f4d3f9a87edc3031
+@@ -53064,7 +53099,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..7875c633152faa7433cb58794959c1dd
     }
   
     shouldObjectVisible(object: THREE.Object3D) {
--@@ -1832,7 +2446,7 @@ export class WorldRendererThree extends WorldRendererCommon {
-+@@ -1832,7 +2447,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+-@@ -1832,7 +2453,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1832,7 +2454,7 @@ export class WorldRendererThree extends WorldRendererCommon {
     }
   
     handleUserClick(button: 'left' | 'right') {
@@ -446,3 +446,60 @@ index 064a333..bd1ef84 100644
      const query = gl.createQuery()
      if (!query) return false
      gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query)
+diff --git a/src/debugScreen.ts b/src/debugScreen.ts
+index 6b4369f..bc86256 100644
+--- a/src/debugScreen.ts
++++ b/src/debugScreen.ts
+@@ -46,6 +46,22 @@ export const debugScreenState = proxy<{
+ 
+ /** the pointer lock the switcher let go of, its loss not yet seen (no pause, the switcher stays: decidePointerLockLoss) */
+ let switcherUnlockPending = false
++/** the one a screen let go of: that screen may close before its loss is told (the loading screen of a portal, open an instant) */
++let screenUnlockPending = false
++/** the loss being told is a screen's doing, not the player's Esc */
++let lostToScreen = false
++
++/** A screen opens: the mouse freed for it. */
++export const freeMouse = () => {
++  if (document.pointerLockElement) screenUnlockPending = true
++  document.exitPointerLock?.()
++}
++// (in the capture: before those who open the pause menu at a loss, on the document too)
++globalThis.document?.addEventListener?.('pointerlockchange', () => {
++  if (document.pointerLockElement) return
++  lostToScreen = screenUnlockPending
++  screenUnlockPending = false
++}, { capture: true })
+ 
+ /** The network and server figures of the tps entry (not reactive: read by the overlay as it draws) */
+ export const debugNetStats = {
+@@ -340,6 +356,9 @@ const pausableWithoutMenu = () => (miscUiState.singleplayer && !miscUiState.wanO
+  * Focus off, the page losing focus opens nothing (Esc still does: decided once the focus change is known).
+  */
+ const decidePointerLockLoss = (): boolean => {
++  // (that screen closed already: the mouse is on its way back, asked for as it closed. No pause — it stopped a private world
++  // behind a menu nobody had opened)
++  if (lostToScreen) return true
+   // (Esc closes the game mode switcher, a screen there, without a change: back to the game, as from any screen — no
+   // pause, F3 still held or not)
+   if (debugScreenState.switcher) {
+diff --git a/src/react/GameInteractionOverlay.tsx b/src/react/GameInteractionOverlay.tsx
+index 079a3d7..8c3145c 100644
+--- a/src/react/GameInteractionOverlay.tsx
++++ b/src/react/GameInteractionOverlay.tsx
+@@ -10,6 +10,7 @@ import { pointerLock, isInRealGameSession } from '../utils'
+ import { videoCursorInteraction } from '../videoInteractionState'
+ import { handleMovementStickDelta, joystickPointer } from './TouchAreasControls'
+ import { mapEventCoordinates } from './utils'
++import { freeMouse } from '../debugScreen'
+ 
+ /** after what time of holding the finger start breaking the block */
+ const touchStartBreakingBlockMs = 500
+@@ -319,6 +320,6 @@ subscribe(activeModalStack, () => {
+       void pointerLock.requestPointerLock()
+     }
+   } else {
+-    document.exitPointerLock?.()
++    freeMouse()
+   }
+ })
