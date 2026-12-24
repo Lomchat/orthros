@@ -639,7 +639,7 @@ export class Jit {
   /** batches sent and not answered yet */
   bgPending() { return this.bg ? this.bg.inflight.size : 0; }
   /** batches waiting at the least busy translator (translator-pool.js) */
-  bgLeast() { return this.bg ? Math.min(...this.bg.load) : 0; }
+  bgLeast() { if (this.bg === null) return 0; const l = this.bg.load; let m = l[0]; for (let i = 1; i < l.length; i++) if (l[i] < m) m = l[i]; return m; }
   /** An entry met before its translation: reported to the server with the learned regions, and to the translator's feed. */
   noteMiss(eip, fpc, t) {
     if (this.learned && this.learned.length < 65536) this.learned.push([eip, fpc, Math.round(t)]);
