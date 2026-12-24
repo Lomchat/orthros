@@ -19,7 +19,7 @@ import { OV } from './compiler-vs.js';
 import { TRI, TRI_FLAG, DRAW_PS } from './geometry.js';
 import { TD } from './textures.js';
 import {
-  addSampleLevelRgba8, addSampleLevelPairRgba8, addSampleLevelTrilinRgba8, addSample2dRgba8Packed, addSample2dPairRgba8, addUnpackRgba8ToF32,
+  addSampleLevelRgba8, addSampleLevel2dAxisRgba8, addSampleLevelPairRgba8, addSampleLevelTrilinRgba8, addSample2dRgba8Packed, addSample2dPairRgba8, addUnpackRgba8ToF32,
   addSample2dF32, addSampleR32fT4, addSampleR32f4x, addSampleCubeF32, addSampleVolF32, emitFastInlineLog2,
 } from './sampler-wasm.js';
 
@@ -691,13 +691,14 @@ export function compilePsPipeline(desc, shared, log = null) {
     fnSin = addSinFunc(mod);
     fnCos = addCosFunc(mod, fnSin);
   }
-  let fnLevel = -1, fnLvlPair = -1, fnTrilin = -1, fnPacked2D = -1, fnPackedPair = -1, fnUnpack = -1, fnSample2D = -1, fnSampleR32f = -1, fnSampleR32f4x = -1, fnSampleCube = -1, fnSampleVol = -1;
+  let fnLevel = -1, fnLevelAxis = -1, fnLvlPair = -1, fnTrilin = -1, fnPacked2D = -1, fnPackedPair = -1, fnUnpack = -1, fnSample2D = -1, fnSampleR32f = -1, fnSampleR32f4x = -1, fnSampleCube = -1, fnSampleVol = -1;
   const intFFCanPair01 = intFF && desc.stages?.length >= 2 && desc.stages[0]?.bound && desc.stages[1]?.bound && desc.stages[1].colorOp !== TOP.DISABLE;
   const intFFAliasPair01 = intFFCanPair01 && desc.texAlias?.[1] === 0;
   if (uses2D || usesCube || usesVol) {
     if ((!intFF && !intSM) || usesCube || usesVol) fnUnpack = addUnpackRgba8ToF32(mod);
     if (uses2D) {
       fnLevel = addSampleLevelRgba8(mod);
+      if (desc.is2D && (intFF || intSM)) fnLevelAxis = addSampleLevel2dAxisRgba8(mod);
       fnTrilin = addSampleLevelTrilinRgba8(mod, fnLevel);
       fnPacked2D = addSample2dRgba8Packed(mod, fnLevel, fnTrilin);
       if (intFFCanPair01 || (usesPair && !intFF)) fnLvlPair = addSampleLevelPairRgba8(mod, fnLevel);
@@ -923,7 +924,7 @@ export function compilePsPipeline(desc, shared, log = null) {
   // Pre-allocate pixel shader locals & hoist constant diffuse / RHW_CONST per-stage LOD / Q15 SM constants!
   const psRes = depthStencilOnly ? null
     : intFF ? prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, varDxF, varDyF)
-    : intSM ? prepareIntSMLocals(desc, L, c, dsPtr)
+    : intSM ? prepareIntSMLocals(desc, L, c, dsPtr, isRhwConst, varIndex, hoistVaryings ? varTileV : null, varDxF, varDyF)
     : preparePsLocals(desc, L, c, dsPtr);
 
   // Pre-splat SIMD Stencil masks ONCE outside the block/quad loops!
@@ -1226,11 +1227,11 @@ export function compilePsPipeline(desc, shared, log = null) {
       // ---- 8-bit/16-bit PACKED SIMD FAST PATH (FF or Q15 ps_1_1..1_3 — ZERO float unpack/pack!)
       if (intFF) {
         emitIntFFPixelShader(desc, {
-          c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLvlPair, fnTrilin, fnPacked2D, fnPackedPair, psRes,
+          c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnLvlPair, fnTrilin, fnPacked2D, fnPackedPair, psRes,
         });
       } else {
         emitIntSMPixelShader(desc, {
-          c, L, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnPacked2D, fnPackedPair, psRes,
+          c, L, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnPacked2D, fnPackedPair, psRes,
         });
       }
       // Alpha test directly on packed alpha byte (srcPk >> 24)!
@@ -1354,7 +1355,7 @@ export function compilePsPipeline(desc, shared, log = null) {
 function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, varDxF, varDyF) {
   const difPk = L.v128(), curPk = L.v128(), texPk = L.v128(), tfPk = L.v128();
   const a1Pk = L.v128(), a2Pk = L.v128(), rgbOut = L.v128(), aOut = L.v128();
-  const difConst = L.i32();
+  const difConst = L.i32(), difWhite = desc.is2D ? L.i32() : -1;
 
   // Pre-splat TFACTOR once outside the loop
   c.get(dsPtr).v128load32splat(DRAW_PS.TFACTOR_U32).set(tfPk);
@@ -1365,7 +1366,9 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
   if (!anyD0) {
     c.i32(1).set(difConst);
     c.i32x4const(-1).set(difPk);
+    if (difWhite >= 0) c.i32(1).set(difWhite);
   } else {
+    if (difWhite >= 0) c.i32(0).set(difWhite);
     c.get(isRhwConst).if_();
       c.i32(1).set(difConst);
       for (let m = 0; m < 4; m++) {
@@ -1384,6 +1387,9 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
         packConstCh(1); c.i32(8).i32x4shl().v128or();
         packConstCh(2); c.i32(16).i32x4shl().v128or();
         packConstCh(3); c.i32(24).i32x4shl().v128or().set(difPk);
+        if (difWhite >= 0) {
+          c.get(difPk).i32x4extractlane(0).i32(-1).eq().set(difWhite);
+        }
       c.end();
     c.else_();
       c.i32(0).set(difConst);
@@ -1505,12 +1511,12 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
     }
   }
 
-  return { difPk, curPk, texPk, tex1Pk, pair01, tfPk, a1Pk, a2Pk, rgbOut, aOut, difConst, stageFast };
+  return { difPk, curPk, texPk, tex1Pk, pair01, tfPk, a1Pk, a2Pk, rgbOut, aOut, difConst, difWhite, stageFast };
 }
 
 function emitIntFFPixelShader(desc, env) {
-  const { c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLvlPair, fnTrilin, fnPacked2D, fnPackedPair, psRes } = env;
-  const { difPk, curPk, texPk, tex1Pk, pair01, tfPk, a1Pk, a2Pk, rgbOut, aOut, difConst, stageFast } = psRes;
+  const { c, dsPtr, getVar, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnLvlPair, fnTrilin, fnPacked2D, fnPackedPair, psRes } = env;
+  const { difPk, curPk, texPk, tex1Pk, pair01, tfPk, a1Pk, a2Pk, rgbOut, aOut, difConst, difWhite, stageFast } = psRes;
   const aliasPair01 = fnPackedPair >= 0 && desc.texAlias?.[1] === 0 && stageFast.length >= 2 && stageFast[0] && stageFast[1];
 
   // Pack diffuse D0 only when not constant-hoisted!
@@ -1547,6 +1553,19 @@ function emitIntFFPixelShader(desc, env) {
     if (op === TOP.ADD) { c.get(a1Pk).get(a2Pk).i8x16add_sat_u().set(dstReg); return; }
     if (op === TOP.SUBTRACT) { c.get(a1Pk).get(a2Pk).i8x16sub_sat_u().set(dstReg); return; }
     if (op === TOP.MODULATE || op === TOP.MODULATE2X || op === TOP.MODULATE4X) {
+      // 2D fast bypass: MODULATE(tex, DIFFUSE) when DIFFUSE == 0xffffffff (bloom upsample P#36!)
+      if (op === TOP.MODULATE && difWhite >= 0 && ((arg1 === TA.TEXTURE && arg2 === TA.DIFFUSE) || (arg1 === TA.DIFFUSE && arg2 === TA.TEXTURE))) {
+        c.get(difWhite).if_();
+          c.get(texPk).set(dstReg);
+        c.else_();
+          c.get(a1Pk).i16x8extend_low_i8x16_u().get(a2Pk).i16x8extend_low_i8x16_u().i16x8mul();
+          emitDiv255(c, t0); c.set(t0);
+          c.get(a1Pk).i16x8extend_high_i8x16_u().get(a2Pk).i16x8extend_high_i8x16_u().i16x8mul();
+          emitDiv255(c, t1); c.set(t1);
+          c.get(t0).get(t1).i8x16narrow_i16x8_u().set(dstReg);
+        c.end();
+        return;
+      }
       const sh = op === TOP.MODULATE2X ? 1 : op === TOP.MODULATE4X ? 2 : 0;
       c.get(a1Pk).i16x8extend_low_i8x16_u().get(a2Pk).i16x8extend_low_i8x16_u().i16x8mul();
       emitDiv255(c, t0); if (sh) c.i32(sh).i16x8shl(); c.set(t0);
@@ -1664,7 +1683,7 @@ function emitIntFFPixelShader(desc, env) {
 // Matches D3D8 [-1, 1] fixed-point register combiners bit-for-bit (0 ULP error!),
 // with hoisted constants, singleMipFast bypass, and guarded conditional texld sinking!
 // ============================================================================
-function prepareIntSMLocals(desc, L, c, dsPtr) {
+function prepareIntSMLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, varDxF, varDyF) {
   const insns = parsePsInstructions(desc.psCode);
   const usedR = new Set([0]), usedT = new Set(), usedC = new Set(), usedV = new Set();
   const defsF = new Map();
@@ -1685,7 +1704,7 @@ function prepareIntSMLocals(desc, L, c, dsPtr) {
       else if (rt === 1) usedV.add(n & 1);
     }
   }
-  const rReg = new Map(), tReg = new Map(), cReg = new Map(), vReg = new Map();
+  const rReg = new Map(), tReg = new Map(), cReg = new Map(), cZeroMap = new Map(), vReg = new Map();
   for (const r of usedR) rReg.set(r, [L.v128(), L.v128()]);
   for (const t of usedT) tReg.set(t, [L.v128(), L.v128()]);
   for (const v of usedV) vReg.set(v, [L.v128(), L.v128()]);
@@ -1699,30 +1718,93 @@ function prepareIntSMLocals(desc, L, c, dsPtr) {
     cReg.set(cn, cl);
     c.get(psConstPtr).v128load(cn * 16).f32x4clamp(-1.0, 1.0).f32x4const(32767.0).f32x4mul()
       .f32x4nearest().i32x4ftrunc_s().tee(tmpV).get(tmpV).i16x8narrow_i32x4_s().set(cl);
+    if (desc.is2D) {
+      const cz = L.i32();
+      c.get(cl).v128anytrue().eqz().set(cz);
+      cZeroMap.set(cn, cz);
+    }
   }
-  // Hoist singleMipFast sampler metadata ONCE per triangle for each sampled stage (saves 4 loads/quad on 4-tap bloom!)
+  // Hoist singleMipFast sampler metadata ONCE per triangle for each sampled stage (plus 2D axisMode ONLY when desc.is2D!)
   const sFastMap = new Map();
+  const tmpF = desc.is2D ? L.f32() : -1, tmpF2 = desc.is2D ? L.f32() : -1;
   for (const sn of usedT) {
     const singleFast = L.i32(), lOff0 = L.i32(), flagsW = L.i32(), border = L.i32();
+    const axisMode = desc.is2D ? L.i32() : -1;
     const stOff = DRAW_PS.STAGES + sn * 16;
+    if (axisMode >= 0) c.i32(0).set(axisMode);
     c.get(dsPtr).i32load(stOff + 4).tee(sFlagsTmp).i32(1 << 25).and().tee(singleFast).if_();
       c.get(dsPtr).i32load(stOff).i32(TD.LEVELS).add().set(lOff0);
       c.get(sFlagsTmp).i32(0x3f).and().get(sFlagsTmp).i32(20).shr_u().i32(192).and().or().set(flagsW);
       c.get(dsPtr).i32load(stOff + 12).set(border);
+      if (axisMode >= 0 && varTileV) {
+        // Detect separable 1D axis-aligned CLAMP+LINEAR (bloom H-blur wy==0, V-blur wx==0, or exact 1:1 copy!)
+        const tb = texOff(desc, sn), uIdx = varIndex.get(tb), vIdx = varIndex.get(tb + 4);
+        if (uIdx !== undefined && vIdx !== undefined) {
+          c.get(isRhwConst)
+            .get(flagsW).i32(0xbf).and().i32(0x9b).eq().and()
+            .get(lOff0).i32load(28).i32(1).and().i32(0).ne().and()
+            .get(varDyF[uIdx]).f32abs().f32c(1e-6).f32lt().and()
+            .get(varDxF[vIdx]).f32abs().f32c(1e-6).f32lt().and().if_();
+            c.get(varDyF[vIdx]).get(lOff0).i32load(8).f32convert_i32_s().f32mul().f32c(1.0).f32sub().f32abs().f32c(1e-4).f32lt()
+              .get(varTileV[vIdx]).f32x4extractlane(0).get(lOff0).i32load(8).f32convert_i32_s().f32mul().f32c(0.5).f32sub().tee(tmpF)
+              .get(tmpF).f32nearest().f32sub().f32abs().f32c(0.004).f32lt().and().if_();
+              c.i32(1).set(axisMode);
+            c.end();
+            c.get(varDxF[uIdx]).get(lOff0).i32load(4).f32convert_i32_s().f32mul().f32c(1.0).f32sub().f32abs().f32c(1e-4).f32lt()
+              .get(varTileV[uIdx]).f32x4extractlane(0).get(lOff0).i32load(4).f32convert_i32_s().f32mul().f32c(0.5).f32sub().tee(tmpF2)
+              .get(tmpF2).f32nearest().f32sub().f32abs().f32c(0.004).f32lt().and().if_();
+              c.get(axisMode).i32(2).or().set(axisMode);
+            c.end();
+          c.end();
+        }
+      }
     c.end();
-    sFastMap.set(sn, { singleFast, lOff0, flagsW, border });
+    sFastMap.set(sn, { singleFast, lOff0, flagsW, border, axisMode });
   }
   const plan = computeSmPlan(insns, desc);
+  const madSkipMap = new Map();
+  const madSunkTex = new Set();
+  if (desc.is2D) {
+    const texDefIdx = new Map(), texUses = new Map();
+    for (let i = 0; i < insns.length; i++) {
+      const { op, args } = insns[i];
+      if (op === 66) { texDefIdx.set(args[0] & 7, i); continue; }
+      if (op === 0 || op === 31 || op === 0xfffd || op === 81) continue;
+      for (let k = 1; k < args.length; k++) {
+        if (regType(args[k]) === 3) {
+          const tn = args[k] & 7;
+          texUses.set(tn, (texUses.get(tn) ?? 0) + 1);
+        }
+      }
+    }
+    for (let i = 0; i < insns.length; i++) {
+      const { op, args } = insns[i];
+      if (op !== 4 || args.length < 4) continue;
+      if ((regType(args[0]) !== regType(args[3])) || ((args[0] & 7) !== (args[3] & 7))) continue;
+      if (((args[3] >> 24) & 0xf) !== 0 || (((args[3] >> 16) & 0xff) !== 0xe4)) continue;
+      if (((args[0] >> 20) & 0xff) !== 0) continue;
+      const isT0 = regType(args[1]) === 3 && regType(args[2]) === 2 && !defsF.has(args[2] & 31) && ((args[2] >> 24) & 0xf) === 0;
+      const isT1 = regType(args[2]) === 3 && regType(args[1]) === 2 && !defsF.has(args[1] & 31) && ((args[1] >> 24) & 0xf) === 0;
+      if (!isT0 && !isT1) continue;
+      const tn = (isT0 ? args[1] : args[2]) & 7;
+      const cn = (isT0 ? args[2] : args[1]) & 31;
+      const tIdx = texDefIdx.get(tn);
+      if (tIdx !== undefined && texUses.get(tn) === 1 && !plan.sunkSet.has(tIdx) && !plan.pairMap.has(tIdx) && !plan.pairedSecondSet.has(tIdx) && cZeroMap.has(cn)) {
+        madSkipMap.set(i, { texIdx: tIdx, cn });
+        madSunkTex.add(tIdx);
+      }
+    }
+  }
   return {
-    insns, defsF, rReg, tReg, cReg, vReg, sFastMap, plan, psConstPtr, sFlagsTmp,
+    insns, defsF, rReg, tReg, cReg, cZeroMap, vReg, sFastMap, plan, madSkipMap, madSunkTex, psConstPtr, sFlagsTmp,
     S0: [L.v128(), L.v128()], S1: [L.v128(), L.v128()], S2: [L.v128(), L.v128()], RES: [L.v128(), L.v128()],
     coSnap: [L.v128(), L.v128()], cMask: [L.v128(), L.v128()], liveQ: [L.v128(), L.v128()],
   };
 }
 
 function emitIntSMPixelShader(desc, env) {
-  const { c, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnPacked2D, fnPackedPair, psRes } = env;
-  const { insns, defsF, rReg, tReg, cReg, vReg, sFastMap, plan, S0, S1, S2, RES, coSnap, cMask, liveQ } = psRes;
+  const { c, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnPacked2D, fnPackedPair, psRes } = env;
+  const { insns, defsF, rReg, tReg, cReg, cZeroMap, vReg, sFastMap, plan, madSkipMap, madSunkTex, S0, S1, S2, RES, coSnap, cMask, liveQ } = psRes;
   const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet } = plan;
 
   const regKey = (tok) => (regType(tok) << 12) | (tok & 0x7ff);
@@ -1765,11 +1847,21 @@ function emitIntSMPixelShader(desc, env) {
     const tb = texOff(desc, sn);
     getVar(tb, 0); c.set(t0);
     getVar(tb + 4, 0); c.set(t1);
-    c.get(sf.singleFast).if_(T.v128);
-      c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
-    c.else_();
-      c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
-    c.end().set(t0);
+    if (sf.axisMode >= 0 && fnLevelAxis >= 0) {
+      c.get(sf.axisMode).if_(T.v128);
+        c.get(sf.lOff0).get(sf.axisMode).get(t0).get(t1).call(fnLevelAxis);
+      c.else_(); c.get(sf.singleFast).if_(T.v128);
+        c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
+      c.else_();
+        c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
+      c.end().end().set(t0);
+    } else {
+      c.get(sf.singleFast).if_(T.v128);
+        c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
+      c.else_();
+        c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
+      c.end().set(t0);
+    }
     // Exact 0..255 -> 0..32767 Q15 unpack: (x << 7) | (x >> 1) (0 -> 0, 255 -> 32767!)
     c.get(t0).i16x8extend_low_i8x16_u().tee(t1).i32(7).i16x8shl().get(t1).i32(1).i16x8shr_u().v128or().set(tv[0]);
     c.get(t0).i16x8extend_high_i8x16_u().tee(t1).i32(7).i16x8shl().get(t1).i32(1).i16x8shr_u().v128or().set(tv[1]);
@@ -1837,7 +1929,7 @@ function emitIntSMPixelShader(desc, env) {
   for (let idx = 0; idx < insns.length; idx++) {
     const { op, args } = insns[idx];
     if (op === 0 || op === 31 || op === 0xfffd || op === 81) continue;
-    if (!liveOutMask[idx] || sunkSet.has(idx) || pairedSecondSet.has(idx)) continue;
+    if (!liveOutMask[idx] || sunkSet.has(idx) || pairedSecondSet.has(idx) || madSunkTex.has(idx)) continue;
 
     if (needsSnapBefore.has(idx)) {
       const rt = regType(args[0]), n = args[0] & 0x7ff;
@@ -1881,10 +1973,22 @@ function emitIntSMPixelShader(desc, env) {
         emitReadSrcQ15(args[1], S0, snapKey); emitReadSrcQ15(args[2], S1, snapKey);
         for (let h = 0; h < 2; h++) c.get(S0[h]).get(S1[h]).i16x8q15mulr_sat_s().set(RES[h]);
         emitWriteDstQ15(dstTok, RES); break;
-      case 4:
-        emitReadSrcQ15(args[1], S0, snapKey); emitReadSrcQ15(args[2], S1, snapKey); emitReadSrcQ15(args[3], S2, snapKey);
-        for (let h = 0; h < 2; h++) c.get(S0[h]).get(S1[h]).i16x8q15mulr_sat_s().get(S2[h]).i16x8add_sat_s().set(RES[h]);
-        emitWriteDstQ15(dstTok, RES); break;
+      case 4: {
+        const ms = madSkipMap.get(idx);
+        if (ms) {
+          c.get(cZeroMap.get(ms.cn)).eqz().if_();
+            emitTexldQ15(ms.texIdx);
+            emitReadSrcQ15(args[1], S0, snapKey); emitReadSrcQ15(args[2], S1, snapKey); emitReadSrcQ15(args[3], S2, snapKey);
+            for (let h = 0; h < 2; h++) c.get(S0[h]).get(S1[h]).i16x8q15mulr_sat_s().get(S2[h]).i16x8add_sat_s().set(RES[h]);
+            emitWriteDstQ15(dstTok, RES);
+          c.end();
+        } else {
+          emitReadSrcQ15(args[1], S0, snapKey); emitReadSrcQ15(args[2], S1, snapKey); emitReadSrcQ15(args[3], S2, snapKey);
+          for (let h = 0; h < 2; h++) c.get(S0[h]).get(S1[h]).i16x8q15mulr_sat_s().get(S2[h]).i16x8add_sat_s().set(RES[h]);
+          emitWriteDstQ15(dstTok, RES);
+        }
+        break;
+      }
       case 18:
         emitReadSrcQ15(args[1], S0, snapKey); emitReadSrcQ15(args[2], S1, snapKey); emitReadSrcQ15(args[3], S2, snapKey);
         for (let h = 0; h < 2; h++) {
@@ -3055,16 +3159,19 @@ function emitColorBlendAndWrite(desc, env) {
     return;
   }
 
-  c.get(cAddr).v128load(0).set(dstPk);
-
   if (desc.blendMode === 2) {
     packSrc();
-    c.get(srcPk).get(dstPk).i8x16add_sat_u().set(t0);
-    storeFinal(t0);
+    c.get(srcPk); if (cw !== 15) c.i32x4const(cwWord).v128and();
+    c.v128anytrue().if_();
+      c.get(cAddr).v128load(0).set(dstPk);
+      c.get(srcPk).get(dstPk).i8x16add_sat_u().set(t0);
+      storeFinal(t0);
+    c.end();
     return;
   }
 
   if (desc.blendMode === 1) {
+    c.get(cAddr).v128load(0).set(dstPk);
     packSrc();
     c.get(srcPk).get(srcPk).i8x16shuffle([3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15]).set(t3);
     c.get(t3).i16x8extend_low_i8x16_u().set(t2);
@@ -3082,17 +3189,22 @@ function emitColorBlendAndWrite(desc, env) {
 
   if (desc.blendMode === 3) {
     packSrc();
-    c.get(srcPk).get(srcPk).i8x16shuffle([3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15]).set(t3);
-    c.get(srcPk).i16x8extend_low_i8x16_u().get(t3).i16x8extend_low_i8x16_u().i16x8mul();
-    emitDiv255(c, t0); c.set(t0);
-    c.get(srcPk).i16x8extend_high_i8x16_u().get(t3).i16x8extend_high_i8x16_u().i16x8mul();
-    emitDiv255(c, t1); c.set(t1);
-    c.get(t0).get(t1).i8x16narrow_i16x8_u().get(dstPk).i8x16add_sat_u().set(t0);
-    storeFinal(t0);
+    c.get(srcPk); if (cw !== 15) c.i32x4const(cwWord).v128and();
+    c.v128anytrue().if_();
+      c.get(cAddr).v128load(0).set(dstPk);
+      c.get(srcPk).get(srcPk).i8x16shuffle([3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15]).set(t3);
+      c.get(srcPk).i16x8extend_low_i8x16_u().get(t3).i16x8extend_low_i8x16_u().i16x8mul();
+      emitDiv255(c, t0); c.set(t0);
+      c.get(srcPk).i16x8extend_high_i8x16_u().get(t3).i16x8extend_high_i8x16_u().i16x8mul();
+      emitDiv255(c, t1); c.set(t1);
+      c.get(t0).get(t1).i8x16narrow_i16x8_u().get(dstPk).i8x16add_sat_u().set(t0);
+      storeFinal(t0);
+    c.end();
     return;
   }
 
   if (desc.blendMode === 4 || desc.blendMode === 5) {
+    c.get(cAddr).v128load(0).set(dstPk);
     packSrc();
     c.get(srcPk).i16x8extend_low_i8x16_u().get(dstPk).i16x8extend_low_i8x16_u().i16x8mul();
     emitDiv255(c, t0); c.set(t0);
@@ -3104,16 +3216,22 @@ function emitColorBlendAndWrite(desc, env) {
   }
 
   if (desc.blendMode === 6 || desc.blendMode === 7) {
-    // ONE/INV_SRC_COLOR or INV_DEST_COLOR/ONE screen blend: src + dst - div255(src * dst) in 10 SIMD ops!
+    // ONE/INV_SRC_COLOR or INV_DEST_COLOR/ONE screen blend: skip completely when written channels of srcPk == 0!
     packSrc();
-    c.get(srcPk).i16x8extend_low_i8x16_u().get(dstPk).i16x8extend_low_i8x16_u().i16x8mul();
-    emitDiv255(c, t0); c.set(t0);
-    c.get(srcPk).i16x8extend_high_i8x16_u().get(dstPk).i16x8extend_high_i8x16_u().i16x8mul();
-    emitDiv255(c, t1); c.set(t1);
-    c.get(srcPk).get(dstPk).get(t0).get(t1).i8x16narrow_i16x8_u().i8x16sub().i8x16add_sat_u().set(t0);
-    storeFinal(t0);
+    c.get(srcPk); if (cw !== 15) c.i32x4const(cwWord).v128and();
+    c.v128anytrue().if_();
+      c.get(cAddr).v128load(0).set(dstPk);
+      c.get(srcPk).i16x8extend_low_i8x16_u().get(dstPk).i16x8extend_low_i8x16_u().i16x8mul();
+      emitDiv255(c, t0); c.set(t0);
+      c.get(srcPk).i16x8extend_high_i8x16_u().get(dstPk).i16x8extend_high_i8x16_u().i16x8mul();
+      emitDiv255(c, t1); c.set(t1);
+      c.get(srcPk).get(dstPk).get(t0).get(t1).i8x16narrow_i16x8_u().i8x16sub().i8x16add_sat_u().set(t0);
+      storeFinal(t0);
+    c.end();
     return;
   }
+
+  c.get(cAddr).v128load(0).set(dstPk);
 
   // ---- Full Generic Direct3D 8/9 Blend (blendMode == 8)
   const dR = L.v128(), dG = L.v128(), dB = L.v128(), dA = L.v128();

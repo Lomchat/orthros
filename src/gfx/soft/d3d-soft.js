@@ -699,14 +699,15 @@ export class SoftDevice {
       }
       psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}`;
     }
-    const psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}${texAlias ? '|ta' + texAlias.join('') : ''}`;
+    const is2D = !zEnable && !stencilEnable && fog === 0 && (canIntFF || canIntSM);
+    const psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}${texAlias ? '|ta' + texAlias.join('') : ''}${is2D ? '|2d' : ''}`;
 
     let psRec = this.psCache.get(psKey);
     if (!psRec) {
       const tc = performance.now();
       const actStages = stages.slice(0, stageCount);
       const compiled = compilePsPipeline({
-        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, anySrgbTex, uSign, texAlias,
+        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, is2D, anySrgbTex, uSign, texAlias,
         cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
         projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
         specular, flat, alphaTest, fog, rtFmt: tgt.fmt,

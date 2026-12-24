@@ -327,6 +327,113 @@ export function addSampleLevelRgba8(mod) {
 }
 
 /**
+ * Emit `sample_level_2d_axis_rgba8(levelPtr, axisMode, u4, v4) -> v128`
+ * ONLY emitted into 2D RHW pipelines (zero impact on 3D register pressure!).
+ * Accelerates separable 1D bloom blur & 1:1 UI/post-process copies:
+ *   axisMode 1: CLAMP horizontal 1D linear (wy == 0 -> 1 row only, HALF loads, ZERO vertical lerp!)
+ *   axisMode 2: CLAMP vertical 1D linear   (wx == 0 -> 1 col only, HALF loads, ZERO horizontal pmaddubsw!)
+ *   axisMode 3: CLAMP exact 1:1 nearest    (wx == 0 && wy == 0 -> 4 x load32 only!)
+ */
+export function addSampleLevel2dAxisRgba8(mod) {
+  const c = new SoftCode(2048);
+  // Params: 0:lvlPtr, 1:axisMode(1=H, 2=V, 3=copy), 2:u4, 3:v4
+  const L = new LocalAlloc(4);
+  const w = L.i32(), h = L.i32(), pitch = L.i32(), base = L.i32(), baseP = L.i32();
+  const r0 = L.i32(), r1 = L.i32(), r2 = L.i32(), r3 = L.i32();
+  const fx8 = L.v128(), fy8 = L.v128(), ix0 = L.v128(), iy0 = L.v128();
+  const off = L.v128(), t01 = L.v128(), t23 = L.v128(), wLo = L.v128(), wHi = L.v128();
+
+  const SHUF_LO = [0, 1, 0, 1, 0, 1, 0, 1, 4, 5, 4, 5, 4, 5, 4, 5];
+  const SHUF_HI = [8, 9, 8, 9, 8, 9, 8, 9, 12, 13, 12, 13, 12, 13, 12, 13];
+  const PAIR = [0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15];
+  const EVEN = [0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11];
+  const ODD  = [4, 5, 6, 7, 12, 13, 14, 15, 4, 5, 6, 7, 12, 13, 14, 15];
+
+  c.get(0).i32load(0).set(base);
+  c.get(0).i32load(4).set(w);
+  c.get(0).i32load(8).set(h);
+  c.get(0).i32load(12).set(pitch);
+
+  c.get(1).i32(3).eq().if_(T.v128);
+    // Exact 1:1 copy (wx == 0 && wy == 0): 4 x load32!
+    c.fma(() => c.get(2), () => c.get(w).f32convert_i32_s().f32x4splat(), () => c.f32x4const(0.0))
+      .f32x4floor().i32x4ftrunc_s().i32x4const(0).i32x4max_s().get(w).i32(1).sub().i32x4splat().i32x4min_s().set(ix0);
+    c.fma(() => c.get(3), () => c.get(h).f32convert_i32_s().f32x4splat(), () => c.f32x4const(0.0))
+      .f32x4floor().i32x4ftrunc_s().i32x4const(0).i32x4max_s().get(h).i32(1).sub().i32x4splat().i32x4min_s().set(iy0);
+    c.get(iy0).get(pitch).i32x4splat().i32x4mul().get(ix0).i32(2).i32x4shl().i32x4add().get(base).i32x4splat().i32x4add().set(off);
+    c.i32x4const(0).set(t01);
+    for (let lane = 0; lane < 4; lane++) c.get(off).i32x4extractlane(lane).get(t01).v128load32lane(0, lane).set(t01);
+    c.get(t01);
+  c.else_(); c.get(1).i32(1).eq().if_(T.v128);
+    // Horizontal 1D CLAMP linear (wy == 0): 1 row only (4 load64 instead of 8, ZERO vertical lerp!)
+    c.fma(() => c.get(2), () => c.get(0).v128load32splat(16), () => c.f32x4const(-128.0)).i32x4ftrunc_s()
+      .i32x4const(0).i32x4max_s().get(w).i32(1).sub().i32(8).shl().i32(1).sub().i32x4splat().i32x4min_s().tee(fx8)
+      .i32(8).i32x4shr_s().set(ix0);
+    c.get(3).get(h).f32convert_i32_s().f32x4splat().f32x4mul().f32x4floor().i32x4ftrunc_s()
+      .i32x4const(0).i32x4max_s().get(h).i32(1).sub().i32x4splat().i32x4min_s().set(iy0);
+    c.get(iy0).get(pitch).i32x4splat().i32x4mul().get(ix0).i32(2).i32x4shl().i32x4add().get(base).i32x4splat().i32x4add().set(off);
+    c.get(off).i32x4extractlane(0).v128load64zero(0).set(t01);
+    c.get(off).i32x4extractlane(1).get(t01).v128load64lane(0, 1).set(t01);
+    c.get(off).i32x4extractlane(2).v128load64zero(0).set(t23);
+    c.get(off).i32x4extractlane(3).get(t23).v128load64lane(0, 1).set(t23);
+    if (HAS_RELAXED_DOT) {
+      c.get(fx8).i32x4const(0xff).v128and().i32(1).i32x4shr_u().set(fx8);
+      c.i32x4const(127).get(fx8).i32x4sub().get(fx8).i32(8).i32x4shl().v128or().set(fx8);
+      c.get(fx8).get(fx8).i8x16shuffle(SHUF_LO).set(wLo);
+      c.get(fx8).get(fx8).i8x16shuffle(SHUF_HI).set(wHi);
+      c.get(t01).get(t01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wLo).i16x8relaxed_dot().i16x8const(258).i16x8q15mulr_sat_s()
+        .get(t23).get(t23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wHi).i16x8relaxed_dot().i16x8const(258).i16x8q15mulr_sat_s()
+        .i8x16narrow_i16x8_s().i8x16const(0x80).v128xor();
+    } else {
+      c.get(fx8).i32x4const(0xff).v128and().i32(7).i32x4shl().set(fx8);
+      c.get(fx8).get(fx8).i8x16shuffle(SHUF_LO).set(wLo);
+      c.get(fx8).get(fx8).i8x16shuffle(SHUF_HI).set(wHi);
+      c.get(t01).get(t01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(fx8);
+      c.get(t01).get(t01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
+        .get(fx8).i16x8sub().get(wLo).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wLo);
+      c.get(t23).get(t23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(fx8);
+      c.get(t23).get(t23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
+        .get(fx8).i16x8sub().get(wHi).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wHi);
+      c.get(wLo).get(wHi).i8x16narrow_i16x8_u();
+    }
+  c.else_();
+    // Vertical 1D CLAMP linear (wx == 0): 1 column only (8 load32 -> 2 rows, ZERO horizontal pmaddubsw!)
+    c.get(2).get(w).f32convert_i32_s().f32x4splat().f32x4mul().f32x4floor().i32x4ftrunc_s()
+      .i32x4const(0).i32x4max_s().get(w).i32(1).sub().i32x4splat().i32x4min_s().set(ix0);
+    c.fma(() => c.get(3), () => c.get(0).v128load32splat(20), () => c.f32x4const(-128.0)).i32x4ftrunc_s()
+      .i32x4const(0).i32x4max_s().get(h).i32(1).sub().i32(8).shl().i32(1).sub().i32x4splat().i32x4min_s().tee(fy8)
+      .i32(8).i32x4shr_s().set(iy0);
+    c.get(iy0).get(pitch).i32x4splat().i32x4mul().get(ix0).i32(2).i32x4shl().i32x4add().set(off);
+    c.get(base).get(pitch).add().set(baseP);
+    c.get(off).i32x4extractlane(0).set(r0);
+    c.get(off).i32x4extractlane(1).set(r1);
+    c.get(off).i32x4extractlane(2).set(r2);
+    c.get(off).i32x4extractlane(3).set(r3);
+    c.i32x4const(0).set(t01); c.i32x4const(0).set(t23);
+    c.get(base).get(r0).add().get(t01).v128load32lane(0, 0).set(t01);
+    c.get(base).get(r1).add().get(t01).v128load32lane(0, 1).set(t01);
+    c.get(base).get(r2).add().get(t01).v128load32lane(0, 2).set(t01);
+    c.get(base).get(r3).add().get(t01).v128load32lane(0, 3).set(t01);
+    c.get(baseP).get(r0).add().get(t23).v128load32lane(0, 0).set(t23);
+    c.get(baseP).get(r1).add().get(t23).v128load32lane(0, 1).set(t23);
+    c.get(baseP).get(r2).add().get(t23).v128load32lane(0, 2).set(t23);
+    c.get(baseP).get(r3).add().get(t23).v128load32lane(0, 3).set(t23);
+    c.get(fy8).i32x4const(0xff).v128and().i32(7).i32x4shl().set(fy8);
+    c.get(fy8).get(fy8).i8x16shuffle(SHUF_LO).set(wLo);
+    c.get(fy8).get(fy8).i8x16shuffle(SHUF_HI).set(wHi);
+    c.get(t01).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(fx8);
+    c.get(t23).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
+      .get(fx8).i16x8sub().get(wLo).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wLo);
+    c.get(t01).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(fx8);
+    c.get(t23).i16x8extend_high_i8x16_u().i32(7).i16x8shl()
+      .get(fx8).i16x8sub().get(wHi).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wHi);
+    c.get(wLo).get(wHi).i8x16narrow_i16x8_u();
+  c.end().end();
+
+  return mod.func([T.i32, T.i32, T.v128, T.v128], [T.v128], L.types, c, 'sample_level_2d_axis_rgba8');
+}
+
+/**
  * Emit `sample_level_pair_rgba8(lvlPtrA, lvlPtrB, flagsWord, borderA, borderB, u4, v4) -> [v128, v128]`
  * Shares UV fixed-point conversion, CLAMP/WRAP, interior check, weights (wx/wy), and relative offset
  * across TWO matching-dimension textures at the same (u4, v4) (~16.5 ns/tex = 1.79x faster!).
