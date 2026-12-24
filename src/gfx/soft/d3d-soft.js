@@ -1266,8 +1266,9 @@ export class SoftDevice {
   bufferUpdated(b, start = 0, size = b.length) {
     if (!b) return;
     const end = Math.min(b.length, start + size);
-    if (!b.dirty) { b.dirty = true; b.dirtyRange = true; b.dirtyLo = start; b.dirtyHi = end; }
-    else if (b.dirtyRange) { if (start < b.dirtyLo) b.dirtyLo = start; if (end > b.dirtyHi) b.dirtyHi = end; }
+    if (!b.dirtyRange) { b.dirtyRange = true; b.dirtyLo = start; b.dirtyHi = end; }
+    else { if (start < b.dirtyLo) b.dirtyLo = start; if (end > b.dirtyHi) b.dirtyHi = end; }
+    b.dirty = true;
   }
 
   deleteVertexShader(sh) {
