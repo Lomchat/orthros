@@ -96,17 +96,24 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const squidFlat = checked.terrain === 'flat' && !checked.flat;
   const states = new Map(), flats = new Map(), copied = []; // (copied: a superflat Overworld's chunks, kept as they are)
   // (the chunks whose generator's entities Space Squid put in its world: entityStore.js; those whose animals are among them; the
-  // chest minecarts there are)
-  const generated = {}, born = {}, carts = [];
+  // chest minecarts there are. The animals say it too — `flyingsquidBorn`: the chunk of the Overworld each was born with, wherever
+  // it is now —: a client before r24 that saved the world again wrote its chunks' records back without their herds' mark)
+  const generated = {}, herds = new Set(), carts = [];
+  const bornIn = ({ flyingsquidBorn: at, Passengers: riders }) => {
+    if (at?.length === 3) herds.add(`${Number(at[0])},${Number(at[1])}`);
+    if (Array.isArray(riders)) riders.forEach(bornIn);
+  };
+  if (level.Player.RootVehicle?.Entity) bornIn(level.Player.RootVehicle.Entity);
   for (const dimension of Object.keys(DIMENSIONS)) {
     // (one saved as it walked into the next chunk is in the file of the one it left: the game puts it where it stands)
     for (const { Entities, Position, flyingsquidGenerated } of chunksOf(checked, dimension, 'entities')) {
       for (const entity of Entities) {
         need(typeof entity?.id === 'string' && /^[a-z0-9_.:/-]{1,128}$/.test(entity.id) && entity.Pos?.length === 3 && entity.Pos.every(Number.isFinite), 'source-entities', entity?.id);
         if (entity.id === 'minecraft:chest_minecart' && entity.UUID?.length === 4) carts.push([...entity.UUID]);
+        bornIn(entity);
       }
       if (flyingsquidGenerated) (generated[DIMENSIONS[dimension]] ??= []).push([...Position]);
-      if (flyingsquidGenerated > 1) (born[DIMENSIONS[dimension]] ??= []).push([...Position]);
+      if (flyingsquidGenerated > 1 && dimension === '') herds.add([...Position].join());
     }
     const asItIs = dimension === '' && squidFlat;
     for (const chunk of chunksOf(checked, dimension, 'region')) {
@@ -134,6 +141,7 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const chunks = copied.filter((c) => c.entities || [...c.names].some((name) => !made.has(name))).map((c) => c.at);
   // (the End's fight as Space Squid keeps it: won, or still to come)
   const end = checked.files.get('flyingsquid-end.json'), dragonKilled = !!end && JSON.parse(end.toString('utf8'))?.dragonKilled === true;
+  const born = herds.size ? { overworld: [...herds].map((at) => at.split(',').map(Number)) } : {};
   return { checked, level, uuid, dragonKilled, gameType, states: [...states.values()], chunks, others, generated, born, carts, stats, settings: requested.world,
     terrain: checked.terrain, biome: checked.biome, flat: checked.terrain === 'flat' ? flat : undefined, squidFlat };
 }

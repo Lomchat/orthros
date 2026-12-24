@@ -15,7 +15,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSquid, sleep, until } from './squid-harness.mjs';
+import { inProcesses, loadSquid, sleep, until } from './squid-harness.mjs';
 import { CART_PACKETS, compareTraces, recordTraces, vehicleDrivers } from './squid-vehicle-drivers.mjs';
 import { FLOOR_Y, playerActions, useCommand } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
@@ -248,6 +248,25 @@ const SCENARIOS = {
     await boat(d, 'j', 9.6, Y + 2.2, 37.3, kept);
     await d.cart('t', 10.5, Y, 36.5, '{fuse:3,explosion_speed_factor:0.0f}', 'tnt_minecart');
     await d.ticks(25);
+  },
+  /** pushed by a piston against another boat, a cow, a wall, off its water; a fence pushed from under a lead's knot */
+  async pistons(d) {
+    for (const z of [4, 10, 16, 22]) await d.cmd(`setblock 3 ${Y} ${z} piston[facing=east]`);
+    await boat(d, 'a', 4.72, Y, 4.5);
+    await boat(d, 'b', 6.3, Y, 4.5);
+    await boat(d, 'c', 4.72, Y, 10.5, '{}', 'bamboo_chest_raft');
+    await d.cmd(`summon cow 6.3 ${Y} 10.5 {NoAI:1b,Tags:["cow"]}`);
+    await d.track('cow');
+    await d.cmd(`setblock 6 ${Y} 16 stone_slab`);
+    await boat(d, 'e', 4.9, Y, 16.6);
+    await d.cmd(`setblock 4 ${Y} 22 oak_fence`);
+    await boat(d, 'f', 6.5, Y, 25.3, `{leash:[I;4,${Y},22]}`);
+    await d.count('item', 'leash_knot');
+    await d.ticks(4);
+    for (const z of [4, 10, 16, 22]) await d.cmd(`setblock 2 ${Y} ${z} redstone_block`);
+    await d.ticks(12);
+    for (const z of [4, 10, 16, 22]) await d.cmd(`setblock 2 ${Y} ${z} air`);
+    await d.ticks(8);
   },
   /** put down by hand: on the water, on the ground, on the ice, on grass, against a wall and under a block (no room), in the
    * water from under it, too far, over another one; its name kept, the way the player looks */
@@ -867,9 +886,14 @@ async function main() {
     } finally { await server.stopServer(); }
     return;
   }
-  if (!only || only.includes('extras')) await extras();
-  if (!only || only.includes('client')) await client();
-  if (!only || only.includes('versions')) await versions();
+  // (the parts in three processes, side by side)
+  if (!only) {
+    const rest = ['extras', 'client', ...names.slice(-6)];
+    return inProcesses(import.meta.url, [['versions'], names.slice(0, -6), rest]);
+  }
+  if (only.includes('extras')) await extras();
+  if (only.includes('client')) await client();
+  if (only.includes('versions')) await versions();
   const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print') });
   assert.deepEqual(failures, [], `Space Squid's boats are not the game's:\n${failures.join('\n')}`);
 }

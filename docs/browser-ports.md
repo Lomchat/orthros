@@ -4783,7 +4783,7 @@ Not changed, and why:
 
 ### Minecraft client r24: boats, horses and the animals of the land
 
-Source patches `0201` to `0204` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), all of them on Space Squid, this browser's own worlds:
+Source patches `0201` to `0205` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), all of them on Space Squid, this browser's own worlds:
 
 | patch | what it does | where |
 | --- | --- | --- |
@@ -4791,6 +4791,7 @@ Source patches `0201` to `0204` (2026-12-24, wave 9; the owner: "les barques et 
 | `0202-single-player-horses` | horses, donkeys, mules, skeleton and zombie horses from their birth to what they leave, tamed, fed, bred, saddled, ridden; the lead, on every mob the game leads; spawn eggs of every mob; the client drives a mount from 1.9 on | "Single player horses and leads" |
 | `0203-single-player-creatures` | the animals born with new land, the same ones at the same places as the game's; ten kinds that were missing, their days, voices and coats; no animal lost nor doubled by a page that closes, nor a region file made unreadable | "Single player: the animals born with the land" |
 | `0204-single-player-r24-assembly` | what the reviews had left and what joins the three (below) | this section |
+| `0205-single-player-r24-fixes` | what the review of the four together found (below) | this section |
 
 The three were made and reviewed apart, each on r23; their Space Squids were merged as sources, one after the other, so
 `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that point. **One code for what they share**: whoever is ridden is a
@@ -4812,8 +4813,16 @@ those of 1.20.5 to 1.21.1 were not the game's).
   minutes of one bucket, none now (a vanilla server: none).
 - The bees, piglins, hoglins and striders of 1.15 and 1.16, which minecraft-data calls `UNKNOWN`, are living beings to the client (`entityDimensions.ts` `LIVING_TYPES`, one list for four): a boat went into them, refused at each tick.
 
-**Checked** on the four together, without a browser: `squid-check`, `squid-redstone-check`, `squid-minecart-check`, `squid-commands-check`, `squid-light-check`, `squid-boat-check`, `squid-horse-check`
-and `squid-creatures-check` (`tools/minecraft/*.mjs`, the eight side by side in four minutes), `tsc`, the client's 427 unit tests and `make test`. New against the vanilla 1.21.4 server: six boats tied to
+**What the review of the four found** (`0205`):
+- **Before 1.17, a chunk whose cart or animal had just crossed into another region's file was not written** when both were let go together: what was put in the cart in that second was lost, a cow killed then was
+  alive again. The write waited for that file in `entities/`, a folder those versions do not have (`entityStore.js` `writeAll`). r23 had not this fault.
+- **A piston pushes a horse and a boat as `Entity.move` does** (`serv.vehicles.moveByPiston`): the horse up a block or a slab and onto a chest boat, the boat against another; the fence pushed from under a lead's knot breaks it at
+  once. What a piston could not push far enough stands in its arm and goes no further back than the next quarter of a block, as in the game's shape of a piston's head (`vehicles/blocks.js` `inQuarters`).
+- **The animals born with the land say so themselves** (`flyingsquidBorn`: their chunk, how many were born there), so that a copy to an account knows them after r23 has saved the world, and **leave a large
+  copy with their land** when nothing has happened to them ("Single player: the animals born with the land").
+
+**Checked** on them together, without a browser: `squid-check`, `squid-redstone-check`, `squid-minecart-check`, `squid-commands-check`, `squid-light-check`, `squid-boat-check`, `squid-horse-check`
+and `squid-creatures-check` (`tools/minecraft/*.mjs`, the eight side by side in two minutes and a half: the longest have their parts in three or four processes), `tsc`, the client's 428 unit tests and `make test`. New against the vanilla 1.21.4 server: six boats tied to
 fences and one held by a player, tick by tick; a horse tied to a fence sent to the Nether. What failed on the packages as they came and holds now: the lead across worlds, the watered
 pen, a horse in neither file (looked for after each write of both, the player's file as slow as a browser's). Once: a world with a ridden horse, a donkey's chest, a mule, a cow and a chest boat on leads and a pig in a
 boat, copied to an account (`world-import-materialize.mjs`: all there, each once) and opened by r23's Space Squid, then by this one: nothing lost (r23 shows no boat and keeps them).
@@ -4823,8 +4832,8 @@ In a browser (2026-12-24, SwiftShader at 7 to 10 frames a second, fr-FR): the wh
 aboard; a boat put on a lead, pulled, tied, a cow led and tied, both there and tied once the world is opened again; a savanna's eighteen animals, the same ones after the world was left. No page error, no request outside the site. Not
 seen again on the four together: older versions, a second player over LAN (Node alone). While the machine was busy (a load of 15), a first run of the ride missed its dismount and stopped there; alone, it went through.
 
-**Cost**: 39.5 KB more in brotli in single player's chunk (261.4 KB in r23, 300.9, in KB of 1,024 bytes: 7 for the boats, 23 for the horses, 9.5 for the animals and what joins them), 40 being what the three might take together; the title screen
-648.5 KB as r23 (648.6), a join 1,782.1 KB after it, 2.1 more (mineflayer and its physics, which drive a boat and a mount from 1.9 on), under the ceilings of 667 and 1,825. A tick: 0.04 ms for two boats in the page; in Node 1.4 ms for thirty horses about a player, 0.4 for 200 cows (0.3 far from every player).
+**Cost** (KB of 1,024 bytes, here and in the three sections): 40.0 KB more in brotli in single player's chunk (261.4 KB in r23, 301.4: 6.8 for the boats, 22.7 for the horses, 9.8 for the animals, the rest for what joins them), 40 being what the three might take together; the title screen
+648.8 KB as r23 (648.6), a join 1,782.0 KB after it, 2 more (mineflayer and its physics, which drive a boat and a mount from 1.9 on), under the ceilings of 667 and 1,825. A tick: 0.04 ms for two boats in the page; in Node 0.4 ms for 200 cows (0.3 far from every player), the horses' in their section.
 
 ### Minecraft client r23: light in single player
 
@@ -4951,10 +4960,13 @@ squids and fish (they come with time), bees (their nests), camels and cats (vill
 
 **Saved once.** A chunk's animals go to its record in `entities/` as it is made, whoever asked for it, before anybody has the chunk
 (`entityStore.js` `keepGenerated`; the mineshafts' chest minecarts with them: those of a chunk made and put away before a player had it were lost). A page closed
-before the land itself was written makes the land again and not them. The record says so (`flyingsquidGenerated` 2; 1: its carts alone, r22 and r23's), and
+before the land itself was written makes the land again and not them. The record says so (`flyingsquidGenerated` 3; 2 with a mineshaft's carts, 1 its carts alone, r22 and r23's), and
 the copy of the world to an account (`WorldImportTerrain.java`) makes those chunks with the game's own rule off: the browser's animals, not
 those and the game's beside them (where our land gave a chunk none and the game's own gives it some — a tree elsewhere —, it has the game's). A world saved by r24 opens
-in r23, where the kinds r23 does not play stand still, and back.
+in r23, where the kinds r23 does not play stand still, and back. r23 writes the marks of the chunks it saves back as 1: each animal says too, in its own NBT, which chunk it was born with (`flyingsquidBorn`, which r23
+keeps as it read it), and the copy gives that chunk no other herd, wherever the animal is now. The limit: a chunk whose animals are all dead, saved by r23 since, has the game's in the copy.
+A record with nothing but such animals, none changed but for its place and its age, is marked (`flyingsquidAsBorn`; one hurt, named, tamed, led, dyed or shorn, a stack beside them: not marked): a copy too large to send whole
+leaves it out with its land when each of its herds is there, all of it on land left out (`src/untouchedLand.ts`), and the game makes the land and its herd when somebody comes: of a flight over 914 chunks, the 45 records there were.
 
 **Nor lost nor doubled by a page that closes** while the entities are written, one chunk after the other. One that had walked from a chunk to the next was, for the time of a save, in two
 records or in none, and nothing sorted it out: r23 did the same, few of its worlds had anything that walks. Now the chunk an entity came to is written before the one it left
@@ -4998,7 +5010,7 @@ still is not moved, only the blocks that hold it are looked at: the floor dug un
 the players, nor builds a block object for each block it meets. In Node, 250 cows cost a tick 10.1 ms in r23, 0.35 now. A survival world in a savanna: 62 animals
 with a render distance of 8 chunks (289), 0.3 ms a tick for them all; 102 with 12 (625), 0.45. In the page (SwiftShader, 2 to 4 frames a second, so all of it cold):
 a tick of 1.5 ms with 150 to 250 of them about the player (0.2 without), and 250 in sight cost a frame 10 ms of script (5 to 8 without, 16 with), 60 of them the same within what
-such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 10 KB more in brotli (277.7), the title screen and a join as in r23 (648.4 and 1,780.0 KB).
+such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 9.8 KB more in brotli (271.2 on r23 alone), the title screen and a join as in r23 (648.4 and 1,780.0 KB).
 
 `max-entities` (100, given by the client) stops nothing here: only Space Squid's own `/summonMany` and `/pile` read it.
 
@@ -5019,7 +5031,8 @@ the night's bed already know monsters.
 Checked by `tools/minecraft/squid-creatures-check.mjs` (75 s, three processes) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
 made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's: a try refused by a leaf, and the next draws are others): 52 animals in 293 chunks, the
 game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves, and the files as a browser keeps them after each copy it makes; an animal's days, two minutes of twenty in a pen, of twenty-four in one with water in it, a cow led and tied; cows over the borders of chunks let go and back; the packets of ten versions; the cost.
-The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd).
+The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd, one whose mark r23 lost none but the pig that says it was born there). Once, a noise world of 89
+animals copied twice, as r24 left it and after r23 had saved it: 114 animals both times (the game's where our land gave none), none twice.
 In a browser (SwiftShader, one page, fr-FR), a new world of the seed 12345: pigs among sunflowers, eight armadillos of a savanna, cows and pale wolves in a taiga, brown ones in a
 forest; 70 blocks gone by the keyboard, the client's animals the server's all along; the world left and opened again with the same ones, none twice; sixteen animals of eight kinds in a pen over the corner of four region files, all in it after
 150 seconds of the server's ticks, the page thrown away nine times in the middle of its saves and opened again with the same sixteen each time; six animals out of a pond beside it, 224 blocks gone and come back, the twenty-two of them the same ones, none higher than it had jumped; no page error, no request
@@ -11251,7 +11264,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
   other kind (a hopper's the most: 0.6 with 40 items about); 24 KB in brotli in single player's chunk.
   The save made as the game goes: once a second at most, 0.1 ms when nothing changed, 8 ms for twelve full carts that all did.
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~4 min): 37 scenarios whose
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1 min 30 s, four processes): 37 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
@@ -11324,15 +11337,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   where a tick ends just over the ground: 12, 13, 49, 51, 111, 114 blocks, as in the game —; before 1.9 (`oldBoat.js`) another
   boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (1.8.8's own `EntityBoat` and
   `ItemBoat`, decompiled; no trace of a 1.8 server compared).
-  Cost: nothing without a boat, 0.04 ms a tick for one, 0.24 for ten, 1.7 for fifty (Node); 7.0 KB in brotli in single player's
-  chunk (267.7 KB in r23, 274.7). What stops the boat driven: under 0.1 ms of the page a tick with 200 entities around, nothing on foot nor
+  Cost: nothing without a boat, 0.04 ms a tick for one, 0.24 for ten, 1.7 for fifty (Node); 6.8 KB in brotli in single player's
+  chunk (261.4 KB in r23, 268.3). What stops the boat driven: under 0.1 ms of the page a tick with 200 entities around, nothing on foot nor
   for the items, orbs and lit TNT the client moves by itself (asked by `BoatPhysics` and `HorsePhysics` alone: were `EntityPhysics` to
   ask, 400 items would take 22 ms a tick for 11, 1000 of them 78 for 15).
-  Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min): 21 scenarios whose every tick —
+  Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min, three processes): 22 scenarios whose every tick —
   each boat's place, motion, rotation, ground and riders, each rider's place, the packets of a player nearby — is what a
   vanilla 1.21.4 server did with the same commands, clicks and packets (`squid-boat-traces.json`, recorded by `--vanilla`), to
   1e-6 of a block: still water, on a lead, currents and a waterfall, nine grounds, falls, boats against each other and against carts, who gets in and where they sit,
-  bubbles both ways, a boat kept under water, lily pads, what hurts it, plates, a tripwire, pistons and a blast, put down by hand (13 looks) and by
+  bubbles both ways, a boat kept under water, lily pads, what hurts it, plates, a tripwire, pistons — into the open, against a boat, a cow and a slab, a fence with a knot — and a blast, put down by hand (13 looks) and by
   dispensers, broken, over and under hoppers, driven by its rider's packets — into a wall, too fast, twice a tick, into another boat —, `/tp`ed under its rider, eight places to get off at. Then a boat driven by the client's own
   physics (mineflayer's plugin with `@nxg-org/mineflayer-physics-util` and `entityCollisions.ts`, compiled from the client's sources: `squid-harness.mjs`
   `physics: true`), in 1.21.4 and 1.16.5: through a stack afloat, past a moored boat and a cow it pushes away, its moves taken (130 refused with
@@ -11391,10 +11404,10 @@ no account of the game's publisher — single player (an Orthros account's priva
   A horse stays `type: 'mob'` for the rest of Space Squid (commands, blows, spawners), with `livingKind`; `serv.horses` (`spawn`, `fromEgg`, `fromNbt`,
   `openWindow`, `all`…), `serv.leashes` (`setLeashedTo`, `drop`, `isLeashed`…). Another mount plugs in as a kind (the
   top of `vehicles/minecart.js`): `controller(e)`, its rider whose moves `serv.vehicles.driven.move` takes, `tickOwn`, `push`, `openInventory`, `startJump`.
-  Cost: nothing without a horse, 0.02 ms a tick each (10: 0.2; 30: 0.65; 60: 1.6 ms; the worst tick 2 to 6, a way looked for); 23.2 KB in brotli in single player's
+  Cost (r24 whole, Node, the mean of a tick with them about the player): nothing without a horse, 0.3 ms for 10, 0.8 for 30, 1.7 for 60; one tick in a hundred 2 to 3.5, the worst 5, a way looked for; 22.7 KB in brotli in single player's
   chunk.
-  Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~3 min), against what a vanilla 1.21.4 server did with the same
-  commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): ten scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, blows, dying; the ways
+  Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~1 min 30 s, four processes), against what a vanilla 1.21.4 server did with the same
+  commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): eleven scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, a piston's among them — up a block, a slab, onto a chest boat —, blows, dying; the ways
   walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 242 acts by what the player's client is told, the
   horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, dispensers, eggs, dying under a rider, sent elsewhere
   and to the Nether, under a rider or tied to a fence, under water); the saves both

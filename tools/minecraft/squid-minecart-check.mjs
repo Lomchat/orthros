@@ -22,7 +22,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { loadSquid, sleep, until, within } from './squid-harness.mjs';
+import { inProcesses, loadSquid, sleep, until, within } from './squid-harness.mjs';
 import { CART_PACKETS, compareTraces, held, recordTraces, vehicleDrivers } from './squid-vehicle-drivers.mjs';
 import { FLOOR_Y, playerActions, squidStage, useCommand } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
@@ -1573,6 +1573,24 @@ async function saves() {
     await until(`${version}: its chunk again`, () => w.carts().length === 1);
     await sleep(100);
     assert.deepEqual(entities(), wanted.slice(1).filter((e) => !/^item/.test(e)), `${version}: back with its chunk`);
+    // (one gone into another region's chunk, more put in it, another mob dead, their player far away at once: written as they are)
+    const crossing = await w.summon('chest', 1.5, y, 4.5);
+    crossing.slots[0] = w.item('stone', 5);
+    await w.serv.saveEverything();
+    w.serv.vehicles.teleport(crossing, at(-2.5, y, 4.5));
+    crossing.slots[1] = w.item('diamond', 7);
+    for (const e of Object.values(w.serv.entities)) if (/^cow$/i.test(e.name)) e.destroy();
+    await w.tick(3);
+    await w.player.teleport(at(600.5, y, 6.5));
+    await until(`${version}: both chunks left`, () => w.carts().length === 0, 12000);
+    await w.serv.saveEverything();
+    assert.deepEqual(w.warned.filter((m) => /save|Entit/.test(m)), [], `${version}: saved without a word`);
+    await w.stop();
+    w = await open(folder, version, { savingInterval: false, 'view-distance': 3 });
+    await w.player.teleport(at(4.5, y, 6.5));
+    await until(`${version}: both regions' chunks`, () => w.carts().length === 2);
+    await sleep(100);
+    assert.deepEqual([entities(), w.sums()], [['chest_minecart chest_minecart', 'minecart minecart', 'pig 10 minecart'], { emerald: 9, stone: 5, diamond: 7 }], `${version}: over the border`);
     await w.stop();
   });
   assert.deepEqual(failures, [], `what carts hold is lost or doubled:\n${failures.join('\n')}`);
@@ -1752,13 +1770,18 @@ async function main() {
     } finally { await server.stopServer(); }
     return;
   }
-  if (!only || only.includes('extras')) {
+  // (the parts in four processes, side by side)
+  if (!only) {
+    const half = names.length >> 1;
+    return inProcesses(import.meta.url, [['saves'], ['extras', 'kinds', 'versions'], names.slice(0, half), names.slice(half)]);
+  }
+  if (only.includes('extras')) {
     await extras();
     process.stderr.write('extras: got off by sneaking, a teleport, a kill; what breaks a cart and what it leaves; a rider\'s fall and death\n');
   }
-  if (!only || only.includes('kinds')) await extrasKinds();
-  if (!only || only.includes('saves')) await saves();
-  if (!only || only.includes('versions')) await versions();
+  if (only.includes('kinds')) await extrasKinds();
+  if (only.includes('saves')) await saves();
+  if (only.includes('versions')) await versions();
   // (a horse gets a point of its health back one tick in 900, by chance: AbstractHorse.aiStep)
   const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print'), chanceless: ['riderFalls'] });
   assert.deepEqual(failures, [], `Space Squid's minecarts are not the game's:\n${failures.join('\n')}`);

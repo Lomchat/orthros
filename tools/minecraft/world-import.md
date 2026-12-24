@@ -214,7 +214,14 @@ the mark (explored before r22, when no such cart was there) gets the game's.
 Since r24 Space Squid gives its new land its **animals** too, the game's own (`docs/browser-ports.md`, "Single player: the animals born
 with the land"), and marks the record 2. Those chunks are asked of the game with its rule `spawn_mobs` off (`loadLand`; the
 rule is the world's own again after): each animal is there once, where it had walked to, or not at all when it was killed. A chunk
-marked 1, or not marked, gets the game's animals as before.
+marked 1, or not marked, gets the game's animals as before. A client before r24 that saves such a world writes its marks back as 1:
+the animals say it too (`flyingsquidBorn`: the chunk each was born with and how many were; the game drops it as it reads them),
+and the chunks they name are asked for without a herd, wherever they are now. A chunk marked so again whose animals are all dead gets the game's.
+
+What it costs: a chunk with a record is made even when the archive left it out, about 0.18 s each, far apart as they are (190 of them over 64 x 64 chunks: 50 s for 16.5, with
+4 processors). One chunk in 23 has a herd, so the client leaves out with the land the records with nothing but animals as they were born
+(`flyingsquidAsBorn`, `src/untouchedLand.ts`), each herd whole and all of it on land left out: the game makes them with it. What is left — a
+mineshaft's chunk, a herd somebody hurt, tamed or thinned — comes on top of the 36 ms of each chunk kept, within the 8 minutes: some 1,400 of them beside 6,000 chunks kept would end in `importTimeout`.
 
 What the player was on (`RootVehicle`, since r22) is 1.21.4's and checked as the other entities; they are on it when they join. One saved more than 8
 blocks from them was left long ago (the clients before r22 kept it at every save): it is put where it was, in the Overworld.
@@ -250,7 +257,7 @@ Run `node --test tests/minecraft-world-import*.test.js`. The conversion by the r
 code — a player with armour, an off hand, worn and enchanted tools, experience, a furnace, a
 shulker box, a sign written on both sides, dyed, glowing and waxed, a lectern with a signed book,
 a banner's patterns, a cow; then a forest dug and floored, a chest of the plain Nether with too large
-stacks; every rule Space Squid saves, the cart a player is on and one left behind, a mineshaft's carts moved, broken, never seen and in land left out, a herd had by the browser world and one it never had — runs at full depth only (25-70 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
+stacks; every rule Space Squid saves, the cart a player is on and one left behind, a mineshaft's carts moved, broken, never seen and in land left out, a herd had by the browser world, one it never had and one r23 forgot — runs at full depth only (25-70 s), where the server is installed or `ORTHROS_MC_SERVER_DIR` names it:
 
 ```sh
 ORTHROS_TEST_FULL=1 node --test tests/minecraft-world-import-materialize.test.js

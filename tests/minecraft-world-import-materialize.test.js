@@ -187,14 +187,16 @@ test('the server reads all a survival player had in the browser world, and a ref
       .flatMap((c) => c.Entities.filter((e) => e.id === 'minecraft:chest_minecart').map((e) => [Math.floor(e.Pos[0]), e.LootTable, e.LootTableSeed === 5n]));
     assert.deepEqual(inCarts.sort(), [[649, 'minecraft:chests/abandoned_mineshaft', false], [660, 'minecraft:chests/abandoned_mineshaft', true]], 'each chest minecart once, as the browser world left it');
     await fs.rm(dir + '/world', { recursive: true });
-    // (the animals born with the land: a chunk whose browser world has had them, since r24 — one left —, has no other; one
-    // marked by r23, for its carts alone, has the game's: this seed gives both a herd)
-    const HERD = [-30, 46], OTHER = [-30, 44];
-    const herds = [[HERD, 2], [OTHER, 1]].map(([at, by]) => ({ at, record: { DataVersion: I(4189), Position: [11, at], flyingsquidGenerated: B(by), Entities: list(10, by === 2 ? [entity('pig', [at[0] * 16 + 8, 100, at[1] * 16 + 8], { Health: F(3) })] : []) } }));
+    // (the animals born with the land: a chunk whose browser world has had them, since r24 — one left —, has no other; nor
+    // one r23 saved again, its mark lost, one of its herd gone next door; one marked by r23, for its carts alone, has the game's: this seed gives the three a herd)
+    const HERD = [-30, 46], OTHER = [-30, 44], RESAVED = [-31, 43];
+    const pig = (health, own) => entity('pig', [HERD[0] * 16 + 8, 100, HERD[1] * 16 + 8], { Health: F(health), ...own });
+    const herds = [[HERD, 2, [pig(3), pig(4, { UUID: [11, [4, 4, 4, 4]], flyingsquidBorn: [11, [...RESAVED, 3]] })]], [OTHER, 1, []], [RESAVED, 1, []]].map(([at, by, all]) => ({ at, record: { DataVersion: I(4189), Position: [11, at], flyingsquidGenerated: B(by), Entities: list(10, all) } }));
     await materializeBrowserWorld(source({ generatorName: S('default'), RandomSeed: [4, 12345], MapFeatures: B(0) }, { files: [[`entities/r.${HERD[0] >> 5}.${HERD[1] >> 5}.mca`, region(herds.map(({ record }) => record), herds.map(({ at: [x, z] }) => (x & 31) + (z & 31) * 32))]] }), dir + '/world', options);
     const inHerds = (await chunksOf('overworld/entities', HERD[0] >> 5, HERD[1] >> 5)).filter((c) => herds.some(({ at }) => c.Position[0] === at[0] && c.Position[1] === at[1]));
-    assert.deepEqual(inHerds.filter((c) => c.Position[0] === HERD[0] && c.Position[1] === HERD[1]).flatMap((c) => c.Entities.map((e) => [e.id, e.Health])), [['minecraft:pig', 3]], 'the browser world\'s own, no other beside it');
-    assert.ok(inHerds.filter((c) => c.Position[0] === OTHER[0] && c.Position[1] === OTHER[1]).flatMap((c) => c.Entities).length > 1, 'the game\'s where the browser world never had any');
+    const herdOf = (at) => inHerds.filter((c) => c.Position[0] === at[0] && c.Position[1] === at[1]).flatMap((c) => c.Entities);
+    assert.deepEqual([herdOf(HERD).map((e) => [e.id, e.Health]), herdOf(RESAVED)], [[['minecraft:pig', 3], ['minecraft:pig', 4]], []], 'the browser world\'s own, no other beside it');
+    assert.ok(herdOf(OTHER).length > 1, 'the game\'s where the browser world never had any');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 

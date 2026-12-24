@@ -10,10 +10,12 @@
 //   loadSquid(tree, { physics: true }), then h.start(folder, options, before, { physics: true }): the bot moves by itself,
 //                                                 with the client's own physics; h.source(file): a module of the client's src/
 import assert from 'node:assert';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const VERSION = '1.21.4';
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,6 +27,16 @@ export const until = async (what, test, ms = 5000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (await test()) return; await sleep(20); }
   throw new Error(`timed out: ${what}`);
+};
+
+/** The parts of a check side by side, a process for each of `shares` (this file again, with --only) */
+export const inProcesses = async (url, shares) => {
+  const t0 = Date.now();
+  const codes = await Promise.all(shares.map((share) => new Promise((done) => {
+    spawn(process.execPath, [fileURLToPath(url), ...process.argv.slice(2), '--only', share.join()], { stdio: ['ignore', 'ignore', 'inherit'] }).on('close', done);
+  })));
+  assert.deepEqual(codes.map((code, i) => code !== 0 && shares[i].join()).filter(Boolean), [], 'the shares that failed (above)');
+  process.stderr.write(`${((Date.now() - t0) / 1000).toFixed(0)} s in all\n`);
 };
 
 /** a package's editable copy loaded in place of its install: the copy's files, its dependencies from the install's place */

@@ -22,7 +22,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { loadSquid, sleep, until } from './squid-harness.mjs';
+import { inProcesses, loadSquid, sleep, until } from './squid-harness.mjs';
 import { serverData } from './official-server.mjs';
 import { FLOOR_Y, playerActions, squidStage, vanillaStage } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
@@ -95,6 +95,24 @@ const SCENARIOS = {
     await d.cmd(`summon minecart 17.6 ${Y} 3.3 {Tags:["m"]}`);
     await d.track('m');
     await d.ticks(40);
+  },
+  /** pushed by a piston: up a block, a slab, onto a chest boat, against a wall; the piston taken back */
+  async pistons(d) {
+    for (const z of [4, 10, 16, 22]) await d.cmd(`setblock 3 ${Y} ${z} piston[facing=east]`);
+    await d.cmd(`fill 6 ${Y} 3 9 ${Y} 5 stone`);
+    await d.summon('a', 'horse', 4.72, Y, 4.5, STILL);
+    await d.cmd(`fill 6 ${Y} 9 9 ${Y} 11 stone_slab`);
+    await d.summon('b', 'mule', 4.72, Y, 10.5, STILL);
+    await d.summon('c', 'horse', 4.75, Y, 16.6, STILL);
+    await d.cmd(`summon oak_chest_boat 6.4 ${Y} 16.5 {Tags:["boat"]}`);
+    await d.track('boat');
+    await d.cmd(`fill 6 ${Y} 21 6 ${Y + 1} 23 stone`);
+    await d.summon('e', 'horse', 4.72, Y, 22.5, `${STILL},Age:-3000`);
+    await d.ticks(3);
+    for (const z of [4, 10, 16, 22]) await d.cmd(`setblock 2 ${Y} ${z} redstone_block`);
+    await d.ticks(12);
+    for (const z of [4, 10, 16, 22]) await d.cmd(`setblock 2 ${Y} ${z} air`);
+    await d.ticks(6);
   },
   /** hurt: pushed back from where it comes, twice within half a second, by what burns, pricks and stings, dead */
   async blows(d) {
@@ -1300,6 +1318,11 @@ async function main() {
   const only = arg('--only')?.split(',');
   const wanted = (n) => !only || only.includes(n);
   const recorded = readTraces();
+  // (the parts in four processes, side by side; an act and a scenario of one name go together)
+  if (!only && !args.includes('--vanilla')) {
+    const acts = ['lives', 'saves', ...Object.keys(ACTS)];
+    return inProcesses(import.meta.url, [['born'], ['versions'], acts, Object.keys(SCENARIOS).filter((name) => !acts.includes(name))]);
+  }
   if (args.includes('--vanilla')) {
     const port = Number(arg('--port') ?? 27201);
     const server = await vanillaServer({ dir: path.join(scratch, 'vanilla'), port });

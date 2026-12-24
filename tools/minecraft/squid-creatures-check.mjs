@@ -17,14 +17,14 @@
 //     vanilla server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1, its game frozen, its animals read in what it
 //     saves; and ours on that server's own land, which must be the same to the last bit
 import assert from 'node:assert';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { javaFor, namedServer } from './official-server.mjs';
-import { loadSquid, sleep, until } from './squid-harness.mjs';
+import { inProcesses, loadSquid, sleep, until } from './squid-harness.mjs';
 import { useCommand } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
 
@@ -238,6 +238,16 @@ const PARTS = {
       await one.goTo(x, z);
       return one;
     };
+    /** the records of the chunks about the player that have animals: how each is marked for the copy to an account (tools/minecraft/world-import.md) */
+    const marks = async (dir) => {
+      const files = new (h.req('prismarine-provider-anvil').Anvil(VERSION))(path.join(scratch, dir, 'entities')), out = [];
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        const { Entities, flyingsquidGenerated, flyingsquidAsBorn } = (await files.loadRaw(cx + dx, cz + dz).catch(() => undefined))?.value ?? {};
+        if (Entities) out.push({ mark: flyingsquidGenerated?.value, asBorn: flyingsquidAsBorn?.value, animals: Entities.value.value });
+      }
+      await files.close();
+      return out;
+    };
     let w = await open('saves');
     const first = w.animals();
     assert.ok(Object.keys(first).length >= 4, `animals about the player: ${Object.keys(first).length}`);
@@ -264,13 +274,19 @@ const PARTS = {
     await w.goTo(cx, cz);
     assert.deepEqual(w.animals(), first, 'the same after a walk away and back');
     await until(`the client's animals once back: ${seen()}, the server's ${there()}`, () => seen() === there());
-    const [gone] = mobs(w.serv);
+    const [gone, hurt] = mobs(w.serv);
     gone.kill();
+    hurt.health -= 1;
     await until('one killed gone', () => !w.serv.entities[gone.id]);
     await w.serv.saveEverything();
     fs.cpSync(path.join(scratch, 'saves'), path.join(scratch, 'cut'), { recursive: true });
     await w.stop();
-    const { [gone.savedUuid]: _, ...left } = first;
+    const left = w.animals();
+    assert.deepEqual(Object.keys(left), Object.keys(first).filter((id) => id !== gone.savedUuid), 'the others there');
+    // (each says the chunk it was born with and how many were; a record with the one hurt, or what the dead one left, is not of animals as they were born)
+    const records = await marks('cut'), uuidIn = (one) => h.lib('nbtValues.js').uuidIn(one);
+    for (const { animals, asBorn } of records) assert.equal(asBorn, animals.some((one) => uuidIn(one) === hurt.savedUuid || one.Item) ? undefined : 1, 'animals as they were born, or not');
+    assert.ok(records.every(({ mark, animals }) => (mark === undefined || mark === 3) && animals.every((one) => one.Item || one.flyingsquidBorn?.value.length === 3)) && records.some(({ asBorn }) => !asBorn), 'the marks of the records');
     w = await open('cut');
     assert.deepEqual(w.animals(), left, 'the files of a world as it was played');
     // ---- a second player sees them, their data in his version's own form
@@ -637,17 +653,7 @@ async function main() {
   if (args.includes('--vanilla')) return record();
   const only = arg('--only')?.split(',');
   // (the parts in three processes, side by side)
-  if (!only) {
-    const shares = [['land'], ['saves'], Object.keys(PARTS).filter((name) => !['land', 'saves'].includes(name))];
-    const codes = await Promise.all(shares.map((share) => new Promise((resolve) => {
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args, '--only', share.join()], { stdio: ['ignore', 'ignore', 'pipe'] });
-      let text = '';
-      child.stderr.on('data', (b) => { text += b; });
-      child.once('close', (code) => { process.stderr.write(code ? text : text.split('\n').filter((line) => PARTS[line.split(':')[0]]).map((line) => `${line}\n`).join('')); resolve(code); });
-    })));
-    if (codes.some(Boolean)) throw new Error("Space Squid's animals are not the game's");
-    return;
-  }
+  if (!only) return inProcesses(import.meta.url, [['land'], ['saves'], Object.keys(PARTS).filter((name) => !['land', 'saves'].includes(name))]);
   const failures = [];
   for (const [name, part] of Object.entries(PARTS)) {
     if (!only.includes(name)) continue;
