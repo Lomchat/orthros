@@ -4,7 +4,7 @@
 // again, in a tab that shares a small machine's memory with the game.
 
 /**
- * The blocks of one region: an array of { eip, end, index } to its readers (length, iteration, map, some, every, [at]),
+ * The blocks of one region: an array of { eip, end, index } to its readers (length, iteration, map, filter, some, every, at),
  * three words each in memory. The objects handed out are copies.
  */
 export class BlockList {
@@ -18,6 +18,7 @@ export class BlockList {
   at(i) { const w = this.w, o = 3 * i; return { eip: w[o], end: w[o + 1], index: w[o + 2] }; }
   *[Symbol.iterator]() { for (let i = 0, n = this.length; i < n; i++) yield this.at(i); }
   map(f) { const out = new Array(this.length); for (let i = 0; i < out.length; i++) out[i] = f(this.at(i), i); return out; }
+  filter(f) { return this.map((b) => b).filter(f); }
   some(f) { for (let i = 0, n = this.length; i < n; i++) if (f(this.at(i), i)) return true; return false; }
   every(f) { return !this.some((b, i) => !f(b, i)); }
   /** does a block overlap [lo, hi)? */

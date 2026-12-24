@@ -10,6 +10,7 @@
 // grown heat). Every run ends as the interpreter does, and every region the background worker
 // answered — reused or translated — has the extent, block numbering, x87 mode and visit flags a fresh translation
 // under the session's heat of the moment gives.
+import { unpackBatch } from '../src/cpu/jit/block-table.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GuestMemory } from '../src/cpu/memory.js';
@@ -141,16 +142,17 @@ test('code cache under heat, adversarial: sessions sharing one cache, heats repe
         for (const rep of replies.splice(0)) {
           if (rep.type !== 'batch') continue;
           hits += rep.cacheHits ?? 0;
-          for (const it of rep.items) {
+          for (const it of unpackBatch(rep.packed)) {
+            const visits = Array.from({ length: (it.stats?.visits?.length ?? 0) / 3 }, (_, i) => Array.from(it.stats.visits.subarray(3 * i, 3 * i + 3)));
             if (it.covered) { covered++; continue; }
             if (it.k < 0) continue;
             // a fresh translation under the heat of now, with the region's own flag bytes: same extent, numbering,
             // x87 mode, flagged blocks
-            const flags = new Map((it.stats.visits ?? []).map(([e, , a]) => [e, a]));
+            const flags = new Map(visits.map(([e, , a]) => [e, a]));
             const fresh = translateRegion(mem, it.eip, { ...bgOpts, heat: hasHeat ? mirror : null, visitSlots: { get: (_m, e) => flags.get(e) ?? 0x7ff00000 }, fnIdx: it.fnIdx, fpcAssume: it.fpc });
             assert.deepEqual(it.blocks.map((b) => [b.eip, b.end, b.index]), fresh.blocks.map((b) => [b.eip, b.end, b.index]), `program ${t} session ${k} region ${it.eip.toString(16)}: extent / numbering`);
             assert.equal(it.fpc, fresh.fpcAssume, 'x87 mode');
-            assert.deepEqual((it.stats.visits ?? []).map((v) => v[0]), (fresh.stats.visits ?? []).map((v) => v[0]), `program ${t} session ${k} region ${it.eip.toString(16)}: flagged blocks`);
+            assert.deepEqual(visits.map((v) => v[0]), (fresh.stats.visits ?? []).map((v) => v[0]), `program ${t} session ${k} region ${it.eip.toString(16)}: flagged blocks`);
             checked++;
           }
           jit.bgInstall(rep);
