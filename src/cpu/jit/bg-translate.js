@@ -303,7 +303,7 @@ function compileHere(b, n = Infinity) {
   return b.compiled >= b.codes.length;
 }
 
-const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0, made: false, module: null, inst: null, compiled: 0, compileMs: 0 });
+const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0, urgent: !!m.urgent, made: false, module: null, inst: null, compiled: 0, compileMs: 0 });
 /** Batch `b` a step further: `n` regions translated, or their module made, or `n` of its functions compiled; true once all is done. */
 function workOn(b, n) {
   do {
@@ -316,7 +316,8 @@ function workOn(b, n) {
         try { b.module = new WebAssembly.Module(buildRegionModule(b.codes, b.names, mem.memory.buffer instanceof SharedArrayBuffer)); }
         catch { for (const r of b.out) { if (r.k >= 0) for (const x of r.blocks) if (covered.get(x.eip) === r.eip) covered.delete(x.eip); r.k = -1; } }
       }
-      done = b.module === null || !(opts.bgCompile ?? JIT_DEFAULTS.bgCompile);
+      const compile = opts.bgCompile ?? JIT_DEFAULTS.bgCompile;
+      done = b.module === null || !compile || (compile === 'asked' && !b.urgent);
     } else done = compileHere(b, n);
     b.compileMs += performance.now() - t0;
     if (done) return true;

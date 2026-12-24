@@ -271,7 +271,14 @@ Game thread, translation + interpretation (startbench `--cold`, real clock, arms
 | BFME1, map load | 7.8 s | | | | **2.3 s** |
 
 BFME1's whole load 24.7 → 19.6 s, AotR's load and loading screen 46.4 → 25.0 s (single runs). What it does not change:
-play, once the learned regions are in. `--feed-in-order` and `--translators 1` are the former behaviour in startbench.
+play, once the learned regions are in.
+
+Memory: a learned list holds every session's code (24 000-44 000 entries) and one session runs about 16 % of what is
+translated from it. RotWK, 28 000 regions in: 370 MB of machine code and ~500 MB of data more than without a list. No
+order of the list found the useful ones (translating only within 100 to 2 000 places of the misses still made 60-95 % of
+it). On a machine that reports 4 GB or less (`navigator.deviceMemory`), one translator, and the learned regions are
+compiled when they first run instead of ahead (`bgCompile: 'asked'`; the cold tier's are): −170 MB of machine code, −6 s
+of background work, map load + loading screen ~11 % longer (that is why others keep compiling ahead). `--feed-in-order` and `--translators 1` are the former behaviour in startbench.
 
 ### Why RotWK 2.02 and BFME II waited for data in the bench suite of 2026-10-23 (measured the same day)
 
