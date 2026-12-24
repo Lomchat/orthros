@@ -5402,6 +5402,23 @@ until the server's word, as 26.4's own client has it, where 1.20.4's sends it ba
 random part of a hook's bobbing is its mean. An arrow does not quiver as it hits. Not seen in a browser yet (none was free that
 day): shapes and turns checked by their geometry.
 
+### Where the parts of r25 meet
+
+`src-patches/0220-parts-together.patch` (r25): what three reviewers of the assembled client found between parts that were each
+right alone.
+- **The land's loading is the page's work** (`lib/loadingBudget.ts` `between`, `three/adaptiveResolution.ts` `mainThreadMs`): its
+  slices between two pictures were counted by neither, and land that arrived blurred the picture of a card with time to spare
+  for 3 to 5 s. In a model of the loop with its real code: 7 arrivals of 7 lowered nothing any more; long walks on a slow
+  processor, 5 of 27 lowered the resolution where 11 did.
+- **The mouse a screen freed** (`debugScreen.ts` `freeMouse`): the loading screen of a portal frees the mouse; closed before the
+  browser said so, the loss passed for the player's Esc and the pause menu opened by itself — which holds a private world.
+- **F3's "GPU: n%"** (`debugProfiler.ts`): the page times the card too since 0209, one such query at a time; the client's then waited
+  for ever on one that had not begun, and the figure stayed at 0 %.
+In the parts themselves: a private world's pause holds every entity (`gameClock.ts` `isEntityFrozen`: an arrow went 71 blocks
+behind a menu of 5 s), ends under a death or another dimension's land (`endPauseMenu`: the respawn asked was never read), and is no
+second of the server's in the measures; a glide paused is held by nothing (`glide.ts`: each world left from its pause menu
+stayed in memory).
+
 ### The picture's own cost, an integrated chip's settings
 
 The owner (2026-12-24, r24): "lag in general", on a laptop with a graphics card and on one with an integrated Intel Iris Xe. What a
