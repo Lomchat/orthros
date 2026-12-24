@@ -102,7 +102,7 @@ about the game that let the client behave as it does, no file of the game:
   from the 26.3 and 26.4 server jars by `tools/minecraft/block-sounds.mjs` with `DumpBlockSounds.java`, checked by `lock.json`
   `client.blockSounds` (`0028-gameplay-sounds.patch`, `0158-data-26-4-and-sounds.patch`);
 - what a piston does to each block (moved, broken, only pushed, left where it is: the names of the blocks that are not
-  simply moved), from the 26.4 server jar by `tools/minecraft/push-reactions.mjs` with `DumpPushReactions.java`, checked by
+  simply moved), from the 26.4 server jar by `tools/minecraft/push-reactions.mjs` with `DumpPushReactions.java` (and the blocks' outlines by `outline-shapes.mjs` with `DumpOutlineShapes.java`), checked by
   `lock.json` `client.pushReactions` (`0168-pistons-push.patch`);
 - what single player's redstone needs of each block state of 1.21.4 (conducting, the faces' support, signal sources and
   comparator outputs, a whole-block collision shape, replaceable, sky light, the note block instrument it gives, each
