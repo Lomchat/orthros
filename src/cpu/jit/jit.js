@@ -634,6 +634,8 @@ export class Jit {
     port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
     if (this.heat instanceof RangeHeat) port.postMessage({ type: 'heat', pairs: this.heat.pairs() }); // (the heat known so far)
   }
+  /** The background translators are gone (the page follows another process, or one of them failed): everything is translated here again. */
+  detachBackground() { this.bg = null; this.coldQueue = []; }
   /** batches sent and not answered yet */
   bgPending() { return this.bg ? this.bg.inflight.size : 0; }
   /** batches waiting at the least busy translator (translator-pool.js) */
@@ -714,7 +716,7 @@ export class Jit {
         }
       }
       if (uncover) bg.port.postMessage({ type: 'uncover', regions: uncover });
-      if (again) { bg.sent -= again.length; this.bgPrewarm(again); } // (after the 'uncover' above: the worker sees it first)
+      if (again) { bg.sent -= again.length; this.bgPrewarm(again, (flight & 0x100) !== 0); } // (after the 'uncover' above: the worker sees it first)
     };
     if (!m.module || epoch !== (this.abEpoch ?? 0)) { dropAll(); covered(null); return; }
     const t0 = performance.now();
@@ -993,7 +995,7 @@ export class Jit {
     let n = cold.get(eip), entry = eip;
     if (n === undefined) { // (going on from where an entry's interpretation stopped: still that entry, not one more to ask for)
       const from = this.coldFrom.get(eip);
-      if (from !== undefined && !this.blockMap.has(from)) { entry = from; n = cold.get(from) ?? 0; } // (translated since, and this is not in its region: an entry of its own)
+      if (from !== undefined && !this.blockMap.has(from) && cold.has(from)) { entry = from; n = cold.get(from); } // (translated since, and this is not in its region, or not asked for any more: an entry of its own)
     }
     if (n === undefined) {
       if (this.coldSafe(eip) === null) return COLD_TRANSLATE; // (nothing to ask of the background worker: translated here)

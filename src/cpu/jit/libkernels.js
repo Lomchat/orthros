@@ -246,9 +246,9 @@ export function matchLibKernel(u8, eip, on = null) {
 const P = { ENTRY: 0, STATE: 1, EAX: 2, ECX: 3, EDX: 4, EBX: 5, ESP: 6, EBP: 7, ESI: 8, EDI: 9, EFL: 10, LZOP: 11, LZRES: 12, LZA: 13, LZB: 14, IC: 15 };
 // locals after the parameters
 const L_S = 16, L_T = 17, L_TW = 18, L_CW = 19, L_G = 20, L_HI = 21, L_LO = 22, L_N = 23, L_X = 24, L_R = 25;
-const L_X_LEN = 36, L_DIST = 37;
+const L_X_LEN = 36, L_DIST = 37, L_SLOT = 38;
 const L_B1 = 26, L_B2 = 27, L_LEN = 28, L_I = 29, L_U = 30, L_J = 31, L_Q = 32, L_XB = 33, L_TB = 34, L_RB = 35;
-const LOCALS = [T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.f64, T.f64, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i64, T.i64, T.i64, T.i64, T.i32, T.i32];
+const LOCALS = [T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.f64, T.f64, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i64, T.i64, T.i64, T.i64, T.i32, T.i32, T.i32];
 
 /**
  * The kernel functions' module: memory, table and the runtime's chain stub imported; one exported function `k<i>` per
@@ -345,17 +345,22 @@ function emitDxt(c, fn, d, fallback) {
  * bytes, 4 with bit 15), commands of one to four bytes: up to 3 literal bytes then a copy of 3 to 1 028 from up to 131 072
  * back, or 4 to 112 literals; the last ends the stream with 0 to 3. The code copies a byte at a time; here the bytes past a
  * copy's end may be written ahead of the output that replaces them, never past the announced length (a stream that
- * announces more than it holds leaves up to 16 such bytes after its output).
+ * announces more than it holds leaves up to 16 such bytes after its output). The instructions charged are its count
+ * within a few percent.
  * The exact way (nothing it does then differs: the bytes written so far are those the code writes first) for a null
  * source, an output or a source outside the user space, an output holding translated code, a source inside the output or
  * reached by it, output past the announced length, a copy from before the output's start.
  */
 function emitRefpack(c, fallback) {
-  const DST = L_B1, SRC = L_B2, D = L_I, SP = L_J, END = L_LEN, N = L_U, B = L_HI, REF = L_LO, LIM = L_CW, OUT = L_T, F = L_TW;
+  const DST = L_B1, SRC = L_B2, D = L_I, SP = L_J, END = L_LEN, N = L_U, B = L_HI, REF = L_LO, LIM = L_CW, OUT = L_T, F = L_TW, SLOT = L_SLOT; // (SLOT: the output's argument, whose low byte the code reuses)
   guardStack(c, fallback, 24, 16);
-  c.get(L_S).i32load(4).tee(DST).set(D); c.get(L_S).i32load(8).tee(SRC).set(SP); c.get(L_S).i32load(12).set(OUT);
+  c.get(L_S).i32load(4).tee(DST).tee(SLOT).set(D); c.get(L_S).i32load(8).tee(SRC).set(SP); c.get(L_S).i32load(12).set(OUT);
   const inUser = (a, n) => { a(); c.i32(0x10000).sub().i32(0x7eb00000 - 0x10000 - n).gt_u().br_if(fallback); };
   inUser(() => c.get(DST), 0); inUser(() => c.get(SRC), 16);
+  // (the consumed length is written last, what makes it the code's affair is known first)
+  c.get(OUT); const cons = c.if_(); inUser(() => c.get(OUT), 4);
+  for (const o of [0, 3]) c.get(OUT).i32(o).add().i32(12).shr_u().i32load8u(SMC_MAP_BASE).i32(SMC_CODE | SMC_WATCH | SMC_NULL).and().br_if(fallback);
+  c.end(); void cons;
   // the header
   const u8 = (o = 0) => c.get(SP).i32load8u(o), be = (o, n) => { u8(o); for (let i = 1; i < n; i++) { c.i32(8).shl(); u8(o + i); c.or(); } }, skip = (n) => c.get(SP).i32(n).add().set(SP);
   u8(0); c.set(B); skip(2);
@@ -398,6 +403,7 @@ function emitRefpack(c, fallback) {
   c.get(B).i32(0x40).and().eqz(); const three = c.if_();
   u8(1); c.i32(6).shr_u().set(N); u8(1); c.i32(0x3f).and().i32(8).shl(); u8(2); c.add().i32(1).add().set(L_DIST); c.get(B).i32(0x3f).and().i32(4).add().set(L_G); skip(3);
   c.else_();
+  c.get(SLOT).i32(~0xff).and(); u8(2); c.or().set(SLOT);
   c.get(B).i32(3).and().set(N); c.get(B).i32(0x10).and().i32(12).shl(); be(1, 2); c.add().i32(1).add().set(L_DIST); c.get(B).i32(0x0c).and().i32(6).shl(); u8(3); c.add().i32(5).add().set(L_G); skip(4);
   c.end(); void three; c.end(); void two;
   c.get(L_N).get(N).i32(6).mul().add().get(L_G).i32(3).shl().add().i32(26).add().set(L_N);
@@ -426,7 +432,14 @@ function emitRefpack(c, fallback) {
   c.get(D).get(SP).get(N).memcopy(); c.get(SP).get(N).add().set(SP); c.get(L_N).get(N).i32(6).mul().add().i32(30).add().set(L_N);
   c.br(done);
   c.end(); void next; c.end(); void done;
-  c.get(OUT); const o = c.if_(); c.get(OUT).get(SP).get(SRC).sub().i32store(0); c.end(); void o;
+  // (the registers it pushes, the length above them, its argument's slot)
+  [L_X_LEN, P.ESI, P.EDI, P.EBX, P.EBP].forEach((l, i) => c.get(L_S).i32(4 + 4 * i).sub().get(l).i32store(0)); c.get(L_S).get(SLOT).i32store(4);
+  // (the flags: of `sub` — both ends positive, the first past the second: no carry, sign or overflow — or of `test eax, eax`, 0)
+  c.get(P.EFL).i32(~0x8d5).and().set(P.EFL); c.i32(0).set(P.LZOP);
+  c.get(OUT); const o = c.if_();
+  c.get(SP).get(SRC).sub().set(N); c.get(OUT).get(N).i32store(0);
+  c.get(P.EFL).get(SP).get(SRC).xor().get(N).xor().i32(0x10).and().or().get(N).i32(0xff).and().popcnt().i32(1).and().i32(1).xor().i32(2).shl().or().set(P.EFL);
+  c.else_(); c.get(P.EFL).i32(0x44).or().set(P.EFL); c.end(); void o;
   c.get(L_X_LEN).tee(P.EAX).set(P.ECX); c.get(SRC).set(P.EDX); // (its pop ecx: the slot of the length)
 }
 /** S - d (as an address with a negative static offset: the base computed) */

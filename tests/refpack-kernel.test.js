@@ -48,7 +48,8 @@ function machine(jitOpts) {
     cpu.ebx = 1; cpu.esi = 2; cpu.edi = 3; cpu.ebp = 4; cpu.esp = ESP - 16; cpu.eip = entry;
     [RET, ...args].forEach((v, i) => mem.write32(ESP - 16 + 4 * i, v));
     for (let k = 0; k < 1000 && cpu.eip !== RET; k++) jit.run({ stopAt: RET, maxInsns: 100000 });
-    return [cpu.eip, cpu.eax, cpu.ecx, cpu.edx, cpu.esp, cpu.ebx, cpu.esi, cpu.edi, cpu.ebp];
+    // (the flags, and what it leaves on the stack: the registers it pushed, its arguments)
+    return [cpu.eip, cpu.eax, cpu.ecx, cpu.edx, cpu.esp, cpu.ebx, cpu.esi, cpu.edi, cpu.ebp, cpu.eflags & 0x8d5, ...Array.from({ length: 9 }, (_, i) => mem.read32(ESP - 36 + 4 * i))];
   };
   return { mem, jit, call };
 }

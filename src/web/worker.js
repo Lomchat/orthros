@@ -550,7 +550,7 @@ function startBackground(v) {
         else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
         else if (e.data?.type === 'cache-stats' && jit.bg && e.data.cache) jit.bgCacheStats(e.data.cache, i);
       };
-      w.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) bgTranslator = null; };
+      w.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); translator.terminate(); jit.detachBackground(); if (bgTranslator === translator) bgTranslator = null; };
     });
     // (translations kept across sessions in OPFS, keyed by the translator's own sources: ?codecache=0, off)
     const jitUrl = (f) => new URL(`../cpu/jit/${f}`, import.meta.url).href;
@@ -577,7 +577,7 @@ function adoptForeground(v) {
   heatModules = 0; bgDoneLogged = false;
   if (bgTranslator && v.jit) {
     const old = bgTranslator; bgTranslator = null;
-    try { old.terminate(); } catch { /* gone */ }
+    old.terminate(); prev.jit?.detachBackground();
     regionFeed?.restart(); // (the entries of its modules: this process's now)
     startBackground(v);
   }

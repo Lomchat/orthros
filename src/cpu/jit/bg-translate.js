@@ -359,9 +359,11 @@ export function urgentFirst(reply, later) {
   const step = () => {
     armed = false;
     if (cacheReady) { cacheReady.then(arm); return; }
-    if (urgent.length) batch(urgent.shift(), reply);
+    // (what the game waits for is in a region of the batch begun: that batch is finished first — its answer has it)
+    const held = begun !== null && urgent.length > 0 && urgent[0].items.some((it) => { const e = covered.get(it.eip); return e !== undefined && begun.out.some((r) => r.eip === e); });
+    if (urgent.length && !held) batch(urgent.shift(), reply);
     else if (mem) {
-      const t0 = performance.now(), b = begun ??= newBatch(learned[0]), done = translateSome(b, PIECE);
+      const t0 = performance.now(), b = begun ??= newBatch(learned[0]), done = translateSome(b, held ? Infinity : PIECE);
       b.ms += performance.now() - t0;
       if (done) { begun = null; batch(learned.shift(), reply, b); }
     }

@@ -51,7 +51,7 @@ test('regions learned by one run are translated ahead by the next: no miss, same
 });
 
 // ---- the same regions translated by the background worker (bg-translate.js, driven here without a worker)
-import { handleMessage } from '../src/cpu/jit/bg-translate.js';
+import { handleMessage, urgentFirst } from '../src/cpu/jit/bg-translate.js';
 function setupShared() {
   const mem = new GuestMemory({ shared: true }); // (shared: the background worker reads it)
   const cpu = new CpuState(mem, THREAD_STATES_BASE);
@@ -86,6 +86,20 @@ test('two translators share the work by address, their cache files apart; their 
   assert.equal(runAll(b.jit), EXIT.HALT);
   assert.equal(b.jit.stats.misses, 0, 'every region was ready');
   assert.equal(Buffer.from(b.mem.bytes(OUT, 0x300)).toString('hex'), Buffer.from(a.mem.bytes(OUT, 0x300)).toString('hex'));
+});
+
+test('a batch the game waits for passes a learned one begun, unless that one holds it: then it is finished first', () => {
+  const s = setupShared(), list = (at, n) => Array.from({ length: n }, (_, i) => ({ eip: at + 0x100 * i, fpc: null, fnIdx: 1000 + i }));
+  for (let i = 0; i < 40; i++) s.mem.writeBytes(CODE + 0x4000 + 0x100 * i, Uint8Array.of(0x90, 0x74, 0x02, 0x40, 0x40, 0xc3)); // nop ; jz +2 ; inc eax ; inc eax ; ret
+  const later = [], out = [], on = urgentFirst((r) => { if (r.type === 'batch') out.push(r.id); }, (f) => later.push(f));
+  on({ type: 'init', memory: s.mem.memory, cache: null, opts: { smc: true } });
+  on({ type: 'batch', id: 1, items: list(CODE + 0x4000, 9) });
+  later.shift()(); // (four of the nine translated)
+  on({ type: 'batch', id: 2, urgent: true, items: list(CODE + 0x4000 + 0x100 * 20, 1) });
+  later.shift()(); assert.deepEqual(out, [2]);
+  on({ type: 'batch', id: 3, urgent: true, items: [{ eip: CODE + 0x4005, fpc: null, fnIdx: 1100 }] }); // (a block of the first region)
+  while (later.length) later.shift()();
+  assert.deepEqual(out, [2, 1, 3]);
 });
 
 test('the feed follows what the game meets untranslated, then the order from the start; a module not loaded waits', () => {
