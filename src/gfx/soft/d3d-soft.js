@@ -110,6 +110,7 @@ export class SoftDevice {
     this.owner = opts.owner ?? { open: null, inFlight: null };
     this.devices = opts.devices ?? null;
     this.res = new SoftResources(arena, this.mem, this.log, {
+      pool,
       waitInFlight: () => this.waitInFlight(),
       flushPass: () => this.flushPass(false, true),
       getProtectedTexIds: () => {
@@ -504,21 +505,24 @@ export class SoftDevice {
       if (ok) return cached;
     }
 
+    const rsMap = dev.rs;
+    const rsGet = rsMap ? (s, d = 0) => (rsMap.get(s) ?? d) : (_s, d = 0) => d;
     const L = this.currentLayout();
     const rhw = !!L.layout.rhw;
-    const lighting = this.rs(RS.LIGHTING, 1) !== 0 && !rhw && !L.code;
-    const fogEnable = this.rs(RS.FOGENABLE, 0) !== 0;
-    const tableMode = this.rs(RS.FOGTABLEMODE, 0), vertexMode = this.rs(RS.FOGVERTEXMODE, 0);
+    const lighting = rsGet(RS.LIGHTING, 1) !== 0 && !rhw && !L.code;
+    const fogEnable = rsGet(RS.FOGENABLE, 0) !== 0;
+    const tableMode = fogEnable ? rsGet(RS.FOGTABLEMODE, 0) : 0;
+    const vertexMode = fogEnable ? rsGet(RS.FOGVERTEXMODE, 0) : 0;
     const fog = !fogEnable ? 0 : tableMode ? tableMode : vertexMode || rhw || L.code ? -1 : 0;
     const ps = dev.api9 ? dev.psObj : dev.pixelShaders?.get(dev.pixelShader);
-    const flat = this.rs(RS.SHADEMODE, 2) === 1;
-    const alphaTest = this.rs(RS.ALPHATESTENABLE, 0) ? this.rs(RS.ALPHAFUNC, 8) : 0;
-    const specular = this.rs(RS.SPECULARENABLE, 0) !== 0;
-    const fillMode = this.rs(RS.FILLMODE, 3);
+    const flat = rsGet(RS.SHADEMODE, 2) === 1;
+    const alphaTest = rsGet(RS.ALPHATESTENABLE, 0) ? rsGet(RS.ALPHAFUNC, 8) : 0;
+    const specular = rsGet(RS.SPECULARENABLE, 0) !== 0;
+    const fillMode = rsGet(RS.FILLMODE, 3);
     if (fillMode === 1 || fillMode === 2) this.warnOnce(`fill:${fillMode}`, `D3DRS_FILLMODE=${fillMode} (rendered solid)`);
-    const clipPlanes = this.rs(RS.CLIPPLANEENABLE, 0);
+    const clipPlanes = rsGet(RS.CLIPPLANEENABLE, 0);
     if (clipPlanes !== 0) this.warnOnce('clipplane', `D3DRS_CLIPPLANEENABLE=0x${clipPlanes.toString(16)}`);
-    if (this.rs(RS.INDEXEDVERTEXBLENDENABLE, 0) !== 0) this.warnOnce('idxvblend', 'D3DRS_INDEXEDVERTEXBLENDENABLE');
+    if (rsGet(RS.INDEXEDVERTEXBLENDENABLE, 0) !== 0) this.warnOnce('idxvblend', 'D3DRS_INDEXEDVERTEXBLENDENABLE');
 
     // Active texture stages (reuses preallocated 16-slot scratch; skips 88 unused tss() lookups on PS draws!)
     const stages = this._stages;
@@ -636,22 +640,24 @@ export class SoftDevice {
 
     // ---- 2. Fused Pixel Pipeline + Rasterizer WASM module
     const hasDepth = !!ds;
-    const stencilEnable = !!ds?.hasStencil && this.rs(RS.STENCILENABLE, 0) !== 0;
-    const rawZEnable = hasDepth && this.rs(RS.ZENABLE, 1) !== 0;
-    const zWrite = hasDepth && rawZEnable && this.rs(RS.ZWRITEENABLE, 1) !== 0;
-    const zFunc = rawZEnable ? this.rs(RS.ZFUNC, 4) : 8;
+    const stencilEnable = !!ds?.hasStencil && rsGet(RS.STENCILENABLE, 0) !== 0;
+    const rawZEnable = hasDepth && rsGet(RS.ZENABLE, 1) !== 0;
+    const zWrite = hasDepth && rawZEnable && rsGet(RS.ZWRITEENABLE, 1) !== 0;
+    const zFunc = rawZEnable ? rsGet(RS.ZFUNC, 4) : 8;
     // Skip depth buffer read/test completely when ZFUNC==ALWAYS && !zWrite && !stencilEnable!
     const zEnable = rawZEnable && (zFunc !== 8 || stencilEnable);
-    const twoSidedStencil = stencilEnable && dev.api9 && this.rs(RS9.TWOSIDEDSTENCILMODE, 0) !== 0;
-    const blendOn = this.rs(RS.ALPHABLENDENABLE, 0) !== 0;
-    const srcB = this.rs(RS.SRCBLEND, 2), dstB = this.rs(RS.DESTBLEND, 1), opB = this.rs(RS.BLENDOP, 1);
-    const sepA = dev.api9 && this.rs(RS9.SEPARATEALPHABLENDENABLE, 0) !== 0;
-    const srcA = sepA ? this.rs(RS9.SRCBLENDALPHA, 2) : srcB;
-    const dstA = sepA ? this.rs(RS9.DESTBLENDALPHA, 1) : dstB;
-    const opA = sepA ? this.rs(RS9.BLENDOPALPHA, 1) : opB;
+    const twoSidedStencil = stencilEnable && dev.api9 && rsGet(RS9.TWOSIDEDSTENCILMODE, 0) !== 0;
+    const blendOn = rsGet(RS.ALPHABLENDENABLE, 0) !== 0;
+    const srcB = blendOn ? rsGet(RS.SRCBLEND, 2) : 2;
+    const dstB = blendOn ? rsGet(RS.DESTBLEND, 1) : 1;
+    const opB = blendOn ? rsGet(RS.BLENDOP, 1) : 1;
+    const sepA = blendOn && dev.api9 && rsGet(RS9.SEPARATEALPHABLENDENABLE, 0) !== 0;
+    const srcA = sepA ? rsGet(RS9.SRCBLENDALPHA, 2) : srcB;
+    const dstA = sepA ? rsGet(RS9.DESTBLENDALPHA, 1) : dstB;
+    const opA = sepA ? rsGet(RS9.BLENDOPALPHA, 1) : opB;
     const blendMode = classifyBlend(blendOn, srcB, dstB, opB, sepA, srcA, dstA, opA);
-    const colorMask = this.rs(RS.COLORWRITEENABLE, 0xf) & 15;
-    const srgbWrite = dev.api9 && this.rs(RS9.SRGBWRITEENABLE, 0) !== 0;
+    const colorMask = rsGet(RS.COLORWRITEENABLE, 0xf) & 15;
+    const srgbWrite = dev.api9 && rsGet(RS9.SRGBWRITEENABLE, 0) !== 0;
 
     // Can this fixed-function pixel pipeline execute 100% in packed u8x16/i16x8 SIMD?
     let canIntFF = !ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !specular && !anySrgbTex && !anyFloatTex && blendMode <= 7;

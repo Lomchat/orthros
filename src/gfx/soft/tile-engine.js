@@ -10,8 +10,8 @@
 //    4x4 micro-tiled RGBA8, or R32F/RG32F/RGBA32F float formats) and depth/stencil memory.
 import { ModuleBuilder, SoftCode, T } from './wasm-ext.js';
 import {
-  MIN_PAGES, MAX_PAGES, CTL, PASS, RT_FMT, TILE_SHIFT, TILE_SIZE,
-  WORKER_BASE, WORKER_STRIDE, TILE_COLOR_OFF, TILE_DEPTH_OFF, TILE_STENCIL_OFF,
+  MIN_PAGES, MAX_PAGES, CTL, PASS, DXT, RT_FMT, TILE_SHIFT, TILE_SIZE,
+  WORKER_BASE, WORKER_STRIDE, WORKER_SCRATCH_OFF, TILE_COLOR_OFF, TILE_DEPTH_OFF, TILE_STENCIL_OFF,
   TILE_HIZ_MAX_OFF, TILE_HIZ_MIN_OFF, TILE_ZMINMAX_OFF,
 } from './arena.js';
 import { TRI } from './geometry.js';
@@ -670,5 +670,199 @@ export function buildTileEngineModule(shared) {
 
   const fnRun = mod.func([T.i32], [], L.types, c, 'run_tiles');
   mod.exportFunc('run_tiles', fnRun);
+
+  // ---- Parallel WASM DXT1/2/3/4/5 Block-Row Decoder (`decode_dxt_range`, `run_dxt`, `run_dxt_single`)
+  // Bit-for-bit identical to JS `decodeDxtTiled` (all 5 formats + non-multiple-of-4 dimensions).
+  const fnDecodeRange = (() => {
+    const dc = new SoftCode(4096);
+    // Params: 0:fmt(0=DXT1,1=DXT2/3,2=DXT4/5), 1:srcPtr, 2:dstPtr, 3:w, 4:h, 5:bw, 6:dstPitchW, 7:byStart, 8:byEnd, 9:scratchPtr
+    const DL = new LocalAlloc(10);
+    const bs = DL.i32(), by = DL.i32(), bx = DL.i32(), p = DL.i32();
+    const c0 = DL.i32(), c1 = DL.i32(), r0 = DL.i32(), g0 = DL.i32(), b0 = DL.i32(), r1 = DL.i32(), g1 = DL.i32(), b1 = DL.i32();
+    const idx = DL.i32(), a0 = DL.i32(), a1 = DL.i32(), lo = DL.i32(), hi = DL.i32(), tmp = DL.i32();
+    const y0 = DL.i32(), x0 = DL.i32(), maxRy = DL.i32(), maxRx = DL.i32(), ry = DL.i32(), rx = DL.i32();
+    const rowPtr = DL.i32(), pitchB = DL.i32(), k = DL.i32();
+
+    dc.get(7).get(8).ge_s().if_(); dc.return_(); dc.end();
+    dc.get(0).eqz().if_(T.i32); dc.i32(8); dc.else_(); dc.i32(16); dc.end().set(bs);
+    dc.get(6).i32(2).shl().set(pitchB);
+    dc.get(7).set(by);
+
+    const lpY = dc.loop();
+    dc.get(by).i32(2).shl().set(y0);
+    dc.get(4).get(y0).sub().tee(maxRy).i32(4).gt_s().if_(); dc.i32(4).set(maxRy); dc.end();
+    dc.i32(0).set(bx);
+    dc.get(1).get(by).get(5).mul().get(bs).mul().add().set(p);
+
+    const lpX = dc.loop();
+    // 1. Decode alpha block if DXT2/3 (fmt==1) or DXT4/5 (fmt==2)
+    dc.get(0).i32(1).eq().if_();
+      for (let i = 0; i < 8; i++) {
+        dc.get(p).i32load8u(i).set(tmp);
+        dc.get(9).get(tmp).i32(15).and().i32(17).mul().i32store8(24 + i * 2);
+        dc.get(9).get(tmp).i32(4).shr_u().i32(17).mul().i32store8(24 + i * 2 + 1);
+      }
+      dc.get(p).i32(8).add().set(p);
+    dc.else_(); dc.get(0).i32(2).eq().if_();
+      dc.get(p).i32load8u(0).set(a0); dc.get(9).get(a0).i32store8(16);
+      dc.get(p).i32load8u(1).set(a1); dc.get(9).get(a1).i32store8(17);
+      dc.get(a0).get(a1).gt_u().if_();
+        for (let k2 = 1; k2 <= 6; k2++) {
+          dc.get(9).get(a0).i32(7 - k2).mul().get(a1).i32(k2).mul().add().i32(3).add().i32(7).div_u().i32store8(17 + k2);
+        }
+      dc.else_();
+        for (let k2 = 1; k2 <= 4; k2++) {
+          dc.get(9).get(a0).i32(5 - k2).mul().get(a1).i32(k2).mul().add().i32(2).add().i32(5).div_u().i32store8(17 + k2);
+        }
+        dc.get(9).i32(0).i32store8(22);
+        dc.get(9).i32(255).i32store8(23);
+      dc.end();
+      dc.get(p).i32load8u(2).get(p).i32load8u(3).i32(8).shl().or().get(p).i32load8u(4).i32(16).shl().or().set(lo);
+      dc.get(p).i32load8u(5).get(p).i32load8u(6).i32(8).shl().or().get(p).i32load8u(7).i32(16).shl().or().set(hi);
+      for (let i = 0; i < 8; i++) {
+        dc.get(9).get(9).get(lo).i32(3 * i).shr_u().i32(7).and().add().i32load8u(16).i32store8(24 + i);
+      }
+      for (let i = 0; i < 8; i++) {
+        dc.get(9).get(9).get(hi).i32(3 * i).shr_u().i32(7).and().add().i32load8u(16).i32store8(32 + i);
+      }
+      dc.get(p).i32(8).add().set(p);
+    dc.end().end();
+
+    // 2. Decode RGB565 endpoints -> 4-entry color palette at scratchPtr+0..15
+    dc.get(p).i32load16u(0).set(c0);
+    dc.get(p).i32load16u(2).set(c1);
+    dc.get(c0).i32(11).shr_u().i32(31).and().tee(tmp).i32(3).shl().get(tmp).i32(2).shr_u().or().set(r0);
+    dc.get(c0).i32(5).shr_u().i32(63).and().tee(tmp).i32(2).shl().get(tmp).i32(4).shr_u().or().set(g0);
+    dc.get(c0).i32(31).and().tee(tmp).i32(3).shl().get(tmp).i32(2).shr_u().or().set(b0);
+    dc.get(c1).i32(11).shr_u().i32(31).and().tee(tmp).i32(3).shl().get(tmp).i32(2).shr_u().or().set(r1);
+    dc.get(c1).i32(5).shr_u().i32(63).and().tee(tmp).i32(2).shl().get(tmp).i32(4).shr_u().or().set(g1);
+    dc.get(c1).i32(31).and().tee(tmp).i32(3).shl().get(tmp).i32(2).shr_u().or().set(b1);
+
+    dc.get(9).get(r0).get(g0).i32(8).shl().or().get(b0).i32(16).shl().or().i32(0xff000000 | 0).or().i32store(0);
+    dc.get(9).get(r1).get(g1).i32(8).shl().or().get(b1).i32(16).shl().or().i32(0xff000000 | 0).or().i32store(4);
+    dc.get(0).i32(0).ne().get(c0).get(c1).gt_u().or().if_();
+      dc.get(9)
+        .get(r0).i32(1).shl().get(r1).add().i32(1).add().i32(3).div_u()
+        .get(g0).i32(1).shl().get(g1).add().i32(1).add().i32(3).div_u().i32(8).shl().or()
+        .get(b0).i32(1).shl().get(b1).add().i32(1).add().i32(3).div_u().i32(16).shl().or()
+        .i32(0xff000000 | 0).or().i32store(8);
+      dc.get(9)
+        .get(r0).get(r1).i32(1).shl().add().i32(1).add().i32(3).div_u()
+        .get(g0).get(g1).i32(1).shl().add().i32(1).add().i32(3).div_u().i32(8).shl().or()
+        .get(b0).get(b1).i32(1).shl().add().i32(1).add().i32(3).div_u().i32(16).shl().or()
+        .i32(0xff000000 | 0).or().i32store(12);
+    dc.else_();
+      dc.get(9)
+        .get(r0).get(r1).add().i32(1).add().i32(1).shr_u()
+        .get(g0).get(g1).add().i32(1).add().i32(1).shr_u().i32(8).shl().or()
+        .get(b0).get(b1).add().i32(1).add().i32(1).shr_u().i32(16).shl().or()
+        .i32(0xff000000 | 0).or().i32store(8);
+      dc.get(9).i32(0).i32store(12);
+    dc.end();
+
+    // 3. Emit 4x4 texels to dstPtr (unrolled interior fast path when full 4x4 fits!)
+    dc.get(p).i32load(4).set(idx);
+    dc.get(p).i32(8).add().set(p);
+    dc.get(bx).i32(2).shl().set(x0);
+    dc.get(2).get(y0).get(pitchB).mul().add().get(x0).i32(2).shl().add().set(rowPtr);
+
+    dc.get(maxRy).i32(4).eq().get(x0).i32(4).add().get(3).le_s().and().if_();
+      dc.get(0).eqz().if_();
+        for (let r = 0; r < 4; r++) {
+          for (let q = 0; q < 4; q++) {
+            const sh = r * 8 + q * 2;
+            dc.get(rowPtr);
+            dc.get(9).get(idx); if (sh) dc.i32(sh).shr_u();
+            dc.i32(3).and().i32(2).shl().add().i32load(0).i32store(q * 4);
+          }
+          if (r < 3) dc.get(rowPtr).get(pitchB).add().set(rowPtr);
+        }
+      dc.else_();
+        for (let r = 0; r < 4; r++) {
+          for (let q = 0; q < 4; q++) {
+            const i = r * 4 + q, sh = i * 2;
+            dc.get(rowPtr);
+            dc.get(9).get(idx); if (sh) dc.i32(sh).shr_u();
+            dc.i32(3).and().i32(2).shl().add().i32load(0).i32(0x00ffffff).and()
+              .get(9).i32load8u(24 + i).i32(24).shl().or().i32store(q * 4);
+          }
+          if (r < 3) dc.get(rowPtr).get(pitchB).add().set(rowPtr);
+        }
+      dc.end();
+    dc.else_();
+      dc.get(3).get(x0).sub().tee(maxRx).i32(4).gt_s().if_(); dc.i32(4).set(maxRx); dc.end();
+      dc.i32(0).set(ry);
+      const lpRy = dc.loop();
+      dc.i32(0).set(rx);
+      const lpRx = dc.loop();
+      dc.get(ry).i32(2).shl().get(rx).add().set(k);
+      dc.get(rowPtr).get(rx).i32(2).shl().add();
+      dc.get(9).get(idx).get(k).i32(1).shl().shr_u().i32(3).and().i32(2).shl().add().i32load(0).set(tmp);
+      dc.get(0).i32(0).ne().if_(T.i32);
+        dc.get(tmp).i32(0x00ffffff).and().get(9).get(k).add().i32load8u(24).i32(24).shl().or();
+      dc.else_();
+        dc.get(tmp);
+      dc.end();
+      dc.i32store(0);
+      dc.get(rx).i32(1).add().tee(rx).get(maxRx).lt_s().br_if(lpRx);
+      dc.end();
+      dc.get(rowPtr).get(pitchB).add().set(rowPtr);
+      dc.get(ry).i32(1).add().tee(ry).get(maxRy).lt_s().br_if(lpRy);
+      dc.end();
+    dc.end();
+
+    dc.get(bx).i32(1).add().tee(bx).get(5).lt_s().br_if(lpX);
+    dc.end();
+    dc.get(by).i32(1).add().tee(by).get(8).lt_s().br_if(lpY);
+    dc.end();
+
+    return mod.func([T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32], [], DL.types, dc, 'decode_dxt_range');
+  })();
+
+  // Exported parallel worker entry: `run_dxt(workerId)` grabs 4-block-row strips atomically from DXT.NEXT_ROW
+  const fnRunDxt = (() => {
+    const dc = new SoftCode(512);
+    const DL = new LocalAlloc(1);
+    const scratch = DL.i32(), bh = DL.i32(), by0 = DL.i32(), by1 = DL.i32();
+    dc.i32(WORKER_BASE).get(0).i32(WORKER_STRIDE).mul().add().i32(WORKER_SCRATCH_OFF).add().set(scratch);
+    dc.i32(0).i32load(DXT.BH * 4).set(bh);
+    const done = dc.block();
+    const lp = dc.loop();
+    if (shared) {
+      dc.i32(DXT.NEXT_ROW * 4).i32(4).i32atomicAdd(0).set(by0);
+    } else {
+      dc.i32(0).i32load(DXT.NEXT_ROW * 4).tee(by0);
+      dc.i32(0).get(by0).i32(4).add().i32store(DXT.NEXT_ROW * 4);
+      dc.drop();
+    }
+    dc.get(by0).get(bh).ge_s().br_if(done);
+    dc.get(by0).i32(4).add().tee(by1).get(bh).gt_s().if_(); dc.get(bh).set(by1); dc.end();
+    dc.i32(0).i32load(DXT.FMT * 4)
+      .i32(0).i32load(DXT.SRC_PTR * 4)
+      .i32(0).i32load(DXT.DST_PTR * 4)
+      .i32(0).i32load(DXT.W * 4)
+      .i32(0).i32load(DXT.H * 4)
+      .i32(0).i32load(DXT.BW * 4)
+      .i32(0).i32load(DXT.DST_PITCH_WORDS * 4)
+      .get(by0).get(by1).get(scratch).call(fnDecodeRange);
+    dc.br(lp);
+    dc.end();
+    dc.end();
+    return mod.func([T.i32], [], DL.types, dc, 'run_dxt');
+  })();
+  mod.exportFunc('run_dxt', fnRunDxt);
+
+  // Exported single-thread entry: `run_dxt_single(fmt, srcPtr, dstPtr, w, h, dstPitchWords)`
+  const fnRunDxtSingle = (() => {
+    const dc = new SoftCode(256);
+    const DL = new LocalAlloc(6);
+    const bw = DL.i32(), bh = DL.i32();
+    dc.get(3).i32(3).add().i32(2).shr_s().tee(bw).i32(1).lt_s().if_(); dc.i32(1).set(bw); dc.end();
+    dc.get(4).i32(3).add().i32(2).shr_s().tee(bh).i32(1).lt_s().if_(); dc.i32(1).set(bh); dc.end();
+    dc.get(0).get(1).get(2).get(3).get(4).get(bw).get(5).i32(0).get(bh).i32(WORKER_BASE + WORKER_SCRATCH_OFF).call(fnDecodeRange);
+    return mod.func([T.i32, T.i32, T.i32, T.i32, T.i32, T.i32], [], DL.types, dc, 'run_dxt_single');
+  })();
+  mod.exportFunc('run_dxt_single', fnRunDxtSingle);
+
   return mod.build();
 }

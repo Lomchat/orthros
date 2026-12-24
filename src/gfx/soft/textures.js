@@ -191,6 +191,34 @@ export function uploadRgbaTiled(mem, fmt, addr, w, h, pitch, dstU32, dstWordOff,
     return;
   }
   const isX8 = fmt === FMT.X8R8G8B8, isX8B = fmt === FMT.X8B8G8R8;
+  // Fast 32-bit word path for A8R8G8B8 / X8R8G8B8 / A8B8G8R8 / X8B8G8R8 (eliminates 4x byte loads + shifts!)
+  if ((fmt === FMT.A8R8G8B8 || isX8 || fmt === FMT.A8B8G8R8 || isX8B) && (addr & 3) === 0 && (pitch & 3) === 0) {
+    const srcU32 = mem.u32, srcBase = addr >>> 2, pitchW = pitch >>> 2;
+    if (fmt === FMT.A8B8G8R8) {
+      for (let y = y0; y < y1; y++) {
+        const sRow = srcBase + y * pitchW;
+        dstU32.set(srcU32.subarray(sRow + x0, sRow + x1), dstWordOff + y * dstPitchWords + x0);
+      }
+      return;
+    }
+    if (isX8B) {
+      for (let y = y0; y < y1; y++) {
+        const dRow = dstWordOff + y * dstPitchWords, sRow = srcBase + y * pitchW;
+        for (let x = x0; x < x1; x++) dstU32[dRow + x] = (srcU32[sRow + x] | 0xff000000) >>> 0;
+      }
+      return;
+    }
+    const alphaMask = isX8 ? 0xff000000 : 0;
+    const keepMask = isX8 ? 0x0000ff00 : 0xff00ff00;
+    for (let y = y0; y < y1; y++) {
+      const dRow = dstWordOff + y * dstPitchWords, sRow = srcBase + y * pitchW;
+      for (let x = x0; x < x1; x++) {
+        const v = srcU32[sRow + x];
+        dstU32[dRow + x] = ((v & keepMask) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff) | alphaMask) >>> 0;
+      }
+    }
+    return;
+  }
   for (let y = y0; y < y1; y++) {
     const dRow = dstWordOff + y * dstPitchWords, row = addr + y * pitch;
     for (let x = x0; x < x1; x++) {
@@ -287,6 +315,7 @@ export class SoftResources {
     this.arena = arena;
     this.mem = mem;
     this.log = log;
+    this.pool = hooks.pool ?? null;
     this.waitInFlight = hooks.waitInFlight ?? null;
     this.flushPass = hooks.flushPass ?? null;
     this.getProtectedTexIds = hooks.getProtectedTexIds ?? null;
@@ -419,10 +448,14 @@ export class SoftResources {
           throw new Error(`SoftArena OOM allocating texture #${t.id} level ${i} (${total} B)`);
         }
         A.views();
-        if (tf === TEX_FMT.RGBA8_T4 || tf === TEX_FMT.RGBA8_LIN_3D) {
-          A.u8.fill(0, ptr, ptr + total);
-        } else {
-          A.f32.fill(0, ptr >> 2, (ptr + total) >> 2);
+        // Skip redundant zero-fill when all guest surface data will be uploaded immediately below!
+        const willUpload = !isCube && !isVol && !(t.usage & 1) && !!s.mem && (s.dirty || !s.uploaded);
+        if (!willUpload) {
+          if (tf === TEX_FMT.RGBA8_T4 || tf === TEX_FMT.RGBA8_LIN_3D) {
+            A.u8.fill(0, ptr, ptr + total);
+          } else {
+            A.f32.fill(0, ptr >> 2, (ptr + total) >> 2);
+          }
         }
         levelAllocs.push({
           ptr, bytes: total, perFace, w, h, d, wrapPad: useWrapPad,
@@ -498,7 +531,14 @@ export class SoftResources {
     if (tf !== TEX_FMT.RGBA8_T4) {
       uploadFloatTiled(this.mem, s.fmt, s.mem >>> 0, s.width, s.height, s.pitch, A.f32, ptr >> 2, tf);
     } else if (isDxt(s.fmt)) {
-      decodeDxtTiled(s.fmt, this.mem.u8, s.mem >>> 0, s.width, s.height, A.u32, ptr >> 2, dstPitchWords);
+      const bw = Math.max(1, (s.width + 3) >> 2), bh = Math.max(1, (s.height + 3) >> 2);
+      const bs = s.fmt === FMT.DXT1 ? 8 : 16;
+      const fmtCode = s.fmt === FMT.DXT1 ? 0 : (s.fmt === FMT.DXT2 || s.fmt === FMT.DXT3) ? 1 : 2;
+      if (!this.pool?.decodeDxt(fmtCode, this.mem.u8, s.mem >>> 0, bw * bh * bs, ptr, s.width, s.height, dstPitchWords)) {
+        A.views();
+        decodeDxtTiled(s.fmt, this.mem.u8, s.mem >>> 0, s.width, s.height, A.u32, ptr >> 2, dstPitchWords);
+      }
+      A.views();
     } else {
       uploadRgbaTiled(this.mem, s.fmt, s.mem >>> 0, s.width, s.height, s.pitch, A.u32, ptr >> 2, s.uploaded ? s.dirtyRect : null, dstPitchWords);
     }

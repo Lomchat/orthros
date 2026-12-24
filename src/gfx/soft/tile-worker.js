@@ -6,7 +6,7 @@ import { PIPE_TABLE_SIZE } from './tile-engine.js';
 
 const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
 
-let ctl = null, memory = null, table = null, runTiles = null, workerId = 0;
+let ctl = null, memory = null, table = null, runTiles = null, runDxt = null, workerId = 0;
 let lastSeq = 0, handledSyncSeq = 0;
 let port = null;
 let stopped = false, waitScheduled = false;
@@ -21,6 +21,7 @@ function handleMsg(m) {
     const teMod = m.tileEngineMod instanceof WebAssembly.Module ? m.tileEngineMod : new WebAssembly.Module(m.tileEngineBytes);
     const teInst = new WebAssembly.Instance(teMod, { env: { mem: memory, tbl: table } });
     runTiles = teInst.exports.run_tiles;
+    runDxt = teInst.exports.run_dxt;
     if (m.modules?.length) installModules(m.modules);
     lastSeq = Atomics.load(ctl, CTL.JOB_SEQ);
     handledSyncSeq = lastSeq;
@@ -79,6 +80,10 @@ function waitLoop() {
     }
     if (phase === 1) {
       runTiles(workerId);
+      Atomics.add(ctl, CTL.DONE_WORKERS, 1);
+      Atomics.notify(ctl, CTL.DONE_WORKERS);
+    } else if (phase === 4) {
+      runDxt(workerId);
       Atomics.add(ctl, CTL.DONE_WORKERS, 1);
       Atomics.notify(ctl, CTL.DONE_WORKERS);
     }

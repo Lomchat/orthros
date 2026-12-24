@@ -62,6 +62,19 @@ export const PASS = Object.freeze({
   DIRTY_Y1: 159,
 });
 
+// Parallel DXT decode descriptor starting at byte 640 (i32 index 160, disjoint from PASS 128..159)
+export const DXT = Object.freeze({
+  FMT: 160,             // 0=DXT1, 1=DXT2/3, 2=DXT4/5
+  SRC_PTR: 161,         // byte offset of compressed DXT blocks in SoftArena
+  DST_PTR: 162,         // byte offset of RGBA8 linear output in SoftArena
+  W: 163,               // width in pixels
+  H: 164,               // height in pixels
+  BW: 165,              // block columns = max(1, (w + 3) >> 2)
+  BH: 166,              // block rows = max(1, (h + 3) >> 2)
+  DST_PITCH_WORDS: 167, // pixels (u32s) per output row
+  NEXT_ROW: 168,        // atomic block-row counter grabbed by workers in strips of 4
+});
+
 // Target color layout constants
 export const RT_FMT = Object.freeze({
   RGBA8_LIN: 0,

@@ -2,7 +2,7 @@
 // Works identically in Browser Web Workers and Node worker_threads.
 // Zero busy-waiting: workers sleep on Atomics.wait(CTL.JOB_SEQ); main thread participates as
 // worker 0 and sleeps on Atomics.wait(CTL.DONE_WORKERS) if any helper is still finishing.
-import { CTL, MAX_WORKERS } from './arena.js';
+import { CTL, DXT, MAX_WORKERS } from './arena.js';
 import { buildTileEngineModule, PIPE_TABLE_SIZE } from './tile-engine.js';
 
 const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
@@ -34,6 +34,10 @@ export class TilePool {
     this.tileEngineMod = new WebAssembly.Module(this.tileEngineBytes);
     const teInst = new WebAssembly.Instance(this.tileEngineMod, { env: { mem: arena.memory, tbl: this.table } });
     this.runTiles = teInst.exports.run_tiles;
+    this.runDxt = teInst.exports.run_dxt;
+    this.runDxtSingle = teInst.exports.run_dxt_single;
+    this.dxtScratchPtr = 0;
+    this.dxtScratchLen = 0;
     this.nextPipeIdx = 1; // slot 0 reserved
     this.freePipeIdxs = [];
     this.installedByIdx = new Map(); // pipeIdx -> { pipeIdx, mod, bytes }
@@ -288,10 +292,68 @@ export class TilePool {
     this.waitPass();
   }
 
+  /**
+   * Decode a DXT1/2/3/4/5 surface in WASM directly into `dstPtr` inside `SoftArena`.
+   * Dispatches across all helper tile workers (PHASE=4) for large textures (>= 128x128) when no
+   * render pass is in flight, or runs single-threaded WASM on Thread 0 for small mips / concurrent passes.
+   * Returns true if decoded in WASM, false if scratch allocation could not be satisfied (caller falls back to JS).
+   */
+  decodeDxt(fmtCode, srcU8, srcOff, srcLen, dstPtr, w, h, dstPitchWords) {
+    if (srcLen <= 0 || srcOff + srcLen > srcU8.byteLength) return false;
+    const A = this.arena;
+    if (this.dxtScratchLen < srcLen || !this.dxtScratchPtr) {
+      if (this.dxtScratchPtr) { A.free(this.dxtScratchPtr, this.dxtScratchLen); this.dxtScratchPtr = 0; this.dxtScratchLen = 0; }
+      const sz = Math.max(4096, (srcLen + 4095) & ~4095);
+      const ptr = A.malloc(sz);
+      if (!ptr) return false;
+      this.dxtScratchPtr = ptr;
+      this.dxtScratchLen = sz;
+    }
+    A.views();
+    A.u8.set(srcU8.subarray(srcOff, srcOff + srcLen), this.dxtScratchPtr);
+    const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2);
+    if (!this.passInFlight && this.helpers.length > 0 && bh >= 16 && w * h >= 16384) {
+      const ctl = A.i32;
+      ctl[DXT.FMT] = fmtCode;
+      ctl[DXT.SRC_PTR] = this.dxtScratchPtr;
+      ctl[DXT.DST_PTR] = dstPtr;
+      ctl[DXT.W] = w;
+      ctl[DXT.H] = h;
+      ctl[DXT.BW] = bw;
+      ctl[DXT.BH] = bh;
+      ctl[DXT.DST_PITCH_WORDS] = dstPitchWords;
+      Atomics.store(ctl, DXT.NEXT_ROW, 0);
+      Atomics.store(ctl, CTL.DONE_WORKERS, 0);
+      Atomics.store(ctl, CTL.PHASE, 4);
+      Atomics.add(ctl, CTL.JOB_SEQ, 1);
+      Atomics.notify(ctl, CTL.JOB_SEQ);
+      this.runDxt(0);
+      const n = this.helpers.length;
+      const deadline = performance.now() + this.waitTimeoutMs;
+      for (let v; (v = Atomics.load(ctl, CTL.DONE_WORKERS)) < n;) {
+        if (this.degraded || !this.helpers.length) break;
+        const rem = deadline - performance.now();
+        if (rem <= 0) {
+          this.onHelperFailed('decodeDxt timeout');
+          this.runDxt(0);
+          break;
+        }
+        Atomics.wait(ctl, CTL.DONE_WORKERS, v, Math.min(50, Math.ceil(rem)));
+      }
+      return true;
+    }
+    this.runDxtSingle(fmtCode, this.dxtScratchPtr, dstPtr, w, h, dstPitchWords);
+    return true;
+  }
+
   /** Shut down helper tile workers cleanly. */
   destroy() {
     if (this.passInFlight) this.waitPass();
     this.destroyed = true;
+    if (this.dxtScratchPtr) {
+      this.arena.free(this.dxtScratchPtr, this.dxtScratchLen);
+      this.dxtScratchPtr = 0; this.dxtScratchLen = 0;
+    }
     if (!this.helpers.length) return;
     const A = this.arena; A.views();
     Atomics.store(A.i32, CTL.PHASE, 2);
