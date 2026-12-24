@@ -1,5 +1,5 @@
 diff --git a/src/gameClock.ts b/src/gameClock.ts
-index d007258..a0eff28 100644
+index d007258..17a55e5 100644
 --- a/src/gameClock.ts
 +++ b/src/gameClock.ts
 @@ -4,20 +4,19 @@
@@ -21,8 +21,9 @@ index d007258..a0eff28 100644
  //   the player's physics tick (mineflayer's physicsIntervalMs), and the renderer's entities and particles
  //   (Entities.setTickState: frozen entities hold still, all animate at the client's tick rate).
  import { proxy, subscribe } from 'valtio'
- import { activeModalStack, miscUiState } from './globalState'
+-import { activeModalStack, miscUiState } from './globalState'
 -import { currentServerWorld } from './orthrosWorlds'
++import { activeModalStack, hideModal, miscUiState } from './globalState'
 +import { currentServerWorld, serverWorldPause } from './orthrosWorlds'
  
  const TICK_MS = 50
@@ -36,7 +37,38 @@ index d007258..a0eff28 100644
    worldPaused: false,
  })
  
-@@ -150,14 +149,33 @@ const applyTicks = () => {
+@@ -104,8 +103,12 @@ export const followClientClock = (animation: Animation) => {
+   return clientClock.onRate(follow)
+ }
+ 
+-/** TickRateManager.isEntityFrozen: the level does not run normally, and the entity is no player and carries none. */
++/**
++ * An entity that does not tick: every one of a paused world (the game ticks nothing of its level then), else
++ * TickRateManager.isEntityFrozen: the level does not run normally, and the entity is no player and carries none.
++ */
+ export const isEntityFrozen = (entity: { type?: string, passengers?: any[] } | undefined) => {
++  if (gameTicks.worldPaused) return !!entity
+   if (gameTicks.runsNormally || !entity || entity.type === 'player') return false
+   const carriesPlayer = (e: any, depth = 0): boolean => depth < 8 && (e?.passengers ?? []).some((p: any) => p?.type === 'player' || carriesPlayer(p, depth + 1))
+   return !carriesPlayer(entity)
+@@ -115,6 +118,16 @@ export const isEntityFrozen = (entity: { type?: string, passengers?: any[] } | u
+ export const gamePauseWanted = () => !miscUiState.wanOpened && !miscUiState.wanOpening &&
+   activeModalStack.some(m => m.reactType === 'pause-screen' || m.reactType === 'paused-without-menu')
+ 
++/**
++ * The pause menu gone, for a screen of the server's doing: a death, another dimension's land. The game's replaces it, which ends
++ * the pause; left under that screen, it held a private world whose answer the screen waits for (a respawn never read).
++ */
++export const endPauseMenu = () => {
++  for (const modal of [...activeModalStack]) {
++    if (modal.reactType === 'pause-screen' || modal.reactType === 'paused-without-menu') hideModal(modal, undefined, { force: true, restorePrevious: false })
++  }
++}
++
+ // the clocks, the player's physics and the renderer follow the state (the page's appViewer: not imported, this module is
+ // read by the interface's own modules)
+ const appViewer = () => (globalThis as any).appViewer as typeof import('./appViewer').appViewer | undefined
+@@ -150,14 +163,33 @@ const applyTicks = () => {
  subscribe(gameTicks, applyTicks)
  
  const updatePause = () => {
@@ -74,10 +106,18 @@ index d007258..a0eff28 100644
  customEvents.on('mineflayerBotCreated', () => {
    Object.assign(gameTicks, { tickRate: 20, frozen: false, frozenTicksToRun: 0, runsNormally: true })
 diff --git a/src/gameplay.ts b/src/gameplay.ts
-index 18afe16..afccd43 100644
+index 18afe16..91d65f9 100644
 --- a/src/gameplay.ts
 +++ b/src/gameplay.ts
-@@ -55,6 +55,7 @@ import './devReload'
+@@ -41,6 +41,7 @@ import {
+   gameAdditionalState,
+   maybeCleanupAfterDisconnect,
+ } from './globalState'
++import { endPauseMenu } from './gameClock'
+ import { parseServerAddress } from './parseServerAddress'
+ import { setLoadingScreenStatus, lastConnectOptions, formatLoadingScreenError } from './appStatus'
+ import { beginLoadingStage, onConnectionStateChanged, reportLoadingStage, startServerLoadingProgress, startSingleplayerLoadingProgress } from './loadingProgress'
+@@ -55,6 +56,7 @@ import './devReload'
  import './water'
  import { ConnectOptions, getVersionAutoSelect, downloadOtherGameData, downloadAllMinecraftData, loadMinecraftData } from './connect'
  import { ref, subscribe } from 'valtio'
@@ -85,7 +125,7 @@ index 18afe16..afccd43 100644
  import { isCypress } from './standaloneUtils'
  import { signInMessageState } from './react/SignInMessageProvider'
  import { findServerPassword, updateAuthenticatedAccountData, updateLoadedServerData, updateServerConnectionHistory } from './react/serversStorage'
-@@ -91,7 +92,8 @@ import { Vec3 } from 'vec3'
+@@ -91,7 +93,8 @@ import { Vec3 } from 'vec3'
  import { connectionExits } from './connectionExits'
  import { gameText } from './gameLanguage'
  import { guessProblem, proxyRefusal } from './errorLoadingScreenHelpers'
@@ -95,7 +135,7 @@ index 18afe16..afccd43 100644
  import { trackLevelLoad, type LevelLoad } from './levelLoad'
  import { later } from './laterCode'
  import { screens264 } from './screens264'
-@@ -361,6 +363,36 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -361,6 +364,36 @@ export async function connectImpl (connectOptions: ConnectOptions) {
        : gameText('connect.failed', 'Failed to connect to the server')
      setLoadingScreenStatus(pastLogin ? gameText('disconnect.lost', 'Connection Lost') : failedTitle, true, undefined, undefined, reason)
      appStatusState.disconnectScreen = toTitleScreen() ? 'title' : 'servers'
@@ -132,7 +172,7 @@ index 18afe16..afccd43 100644
    }
    /** Vanilla's Cancel (ConnectScreen): the connection abandoned, the server list again. */
    const cancelConnection = () => {
-@@ -385,12 +417,20 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -385,12 +418,20 @@ export async function connectImpl (connectOptions: ConnectOptions) {
      resetStateAfterDisconnect()
      returnToMenus(toTitle)
    }
@@ -154,7 +194,7 @@ index 18afe16..afccd43 100644
      console.log('disconnected for', endReason)
      let reason = endReason
      if (lastKnownKickReason) {
-@@ -400,6 +440,9 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -400,6 +441,9 @@ export async function connectImpl (connectOptions: ConnectOptions) {
      } else if (!endReason || endReason === 'socketClosed' || endReason === 'WebSocket connection closed with unknown reason') {
        reason = (!socketOpened && socketError) || gameText('disconnect.endOfStream', 'End of stream')
      }
@@ -164,7 +204,7 @@ index 18afe16..afccd43 100644
      // close all modals
      for (const modal of activeModalStack) {
        hideModal(modal)
-@@ -799,7 +842,8 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -799,7 +843,8 @@ export async function connectImpl (connectOptions: ConnectOptions) {
        ...clientDataStream ? {
          stream: clientDataStream as any,
        } : {},
@@ -174,7 +214,7 @@ index 18afe16..afccd43 100644
          keepAlive: false,
        } : {},
        ...singleplayer ? {
-@@ -882,6 +926,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -882,6 +927,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
      if (connectOptions.viewerWsConnect && viewerConnectorMod) {
        void viewerConnectorMod.onBotCreatedViewerHandler()
      }
@@ -182,7 +222,7 @@ index 18afe16..afccd43 100644
      if (connectOptions.server && !singleplayer && !p2pMultiplayer) {
        followServerGamePhysics(bot, connectOptions.server)
      }
-@@ -928,6 +973,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -928,6 +974,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
            }
            return true
          }
@@ -190,7 +230,7 @@ index 18afe16..afccd43 100644
          const closeUnknownReason = () => {
            if (!bot || ended) return
            bot.emit('end', lastKnownKickReason ?? 'WebSocket connection closed with unknown reason')
-@@ -1003,12 +1049,15 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+@@ -1003,12 +1050,15 @@ export async function connectImpl (connectOptions: ConnectOptions) {
      // (Orthros: a session already over — cancelled, left — keeps the menus)
      if (ended) return
      const { formatted: kickReasonFormatted, plain: kickReasonString } = parseFormattedMessagePacket(kickReason)
@@ -207,6 +247,15 @@ index 18afe16..afccd43 100644
      handleSessionEnd(true)
    })
  
+@@ -1368,6 +1418,8 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+   let terrainWait = 0
+   bot.on('respawn', () => {
+     if (!miscUiState.gameLoaded || ended) return
++    // (the game's level loading screen replaces the pause menu: a portal crossed as it opened)
++    endPauseMenu()
+     const id = ++terrainWait
+     const start = performance.now()
+     setLoadingScreenStatus(gameText('multiplayer.downloadingTerrain', 'Loading terrain...'), false, true)
 diff --git a/src/mineflayer/playerEffects.test.ts b/src/mineflayer/playerEffects.test.ts
 index 2dd3fae..8ea6c10 100644
 --- a/src/mineflayer/playerEffects.test.ts
@@ -454,6 +503,35 @@ index c88d745..5642174 100644
      if (out.status !== 200 && out.status !== 202) throw new Error(errorText(out.error))
      // (its server's start: a few seconds, longer on a world's first start or an older world's upgrade — given up 5 min
      // after its last progress, as Orthros' manager gives it up)
+diff --git a/src/playStats.ts b/src/playStats.ts
+index d39cc0c..f93d514 100644
+--- a/src/playStats.ts
++++ b/src/playStats.ts
+@@ -81,6 +81,13 @@ export const blockGone = (key: string) => {
+ }
+ 
+ let where = () => 'server'
++/** when the server's last time packet came */
++let ticked = 0
++/** a private world's server held, or going on (serverWorldSession.ts): the time between says nothing of its pace */
++export const serverHeld = () => {
++  ticked = 0
++  sent.clear()
++}
+ /**
+  * A connection's own signals: its server's ticks, its round trip, the places the server put the player back to. `kind`:
+  * what is played (a server, a private world)
+@@ -89,9 +96,8 @@ export const watchPlay = (bot: any, kind: () => string) => {
+   const packets = bot._client
+   where = kind
+   count.joins++
+-  sent.clear()
++  serverHeld()
+   cameBack.clear()
+-  let ticked = 0
+   packets.on('update_time', () => {
+     const now = performance.now()
+     // (a hidden or stalled page reads several at once: not the server's pace)
 diff --git a/src/react/AppStatusProvider.tsx b/src/react/AppStatusProvider.tsx
 index c67e0ef..286be86 100644
 --- a/src/react/AppStatusProvider.tsx
@@ -484,6 +562,27 @@ index c67e0ef..286be86 100644
            {replayActive && <Button label={`Download Packets Replay ${packetsReplayRef.logger?.contents.split('\n').length}L`} onClick={downloadPacketsReplay} />}
            {/* (Orthros: no button to inspect the last packets on a disconnect screen — the client's developers' tool) */}
          </>
+diff --git a/src/react/DeathScreenProvider.tsx b/src/react/DeathScreenProvider.tsx
+index 92d9d00..9378b9a 100644
+--- a/src/react/DeathScreenProvider.tsx
++++ b/src/react/DeathScreenProvider.tsx
+@@ -7,6 +7,7 @@ import { useEffect } from 'react'
+ import { proxy, useSnapshot } from 'valtio'
+ import { disconnect } from '../flyingSquidUtils'
+ import { MessageFormatPart, formatMessage, textComponentOf } from '../chatUtils'
++import { endPauseMenu } from '../gameClock'
+ import { activeModalStack, hideModal, miscUiState, notHideableModalsWithoutForce, showModal } from '../globalState'
+ import { performRespawn, showsDeathScreen } from '../gameEvents'
+ import { options } from '../optionsStorage'
+@@ -50,6 +51,8 @@ const openDeathScreen = (reason: MessageFormatPart[] | null) => {
+   for (const modal of [...activeModalStack]) {
+     if (modal.reactType.startsWith('player_win:') || modal.reactType === 'lectern') hideModal(modal, undefined, { force: true, restorePrevious: false })
+   }
++  // (the pause menu too: a blow that lands as it opens)
++  endPauseMenu()
+   if (activeModalStack.at(-1)?.reactType !== MODAL) showModal({ reactType: MODAL })
+ }
+ 
 diff --git a/src/react/Singleplayer.tsx b/src/react/Singleplayer.tsx
 index 3330e72..7304bb5 100644
 --- a/src/react/Singleplayer.tsx
@@ -565,10 +664,10 @@ index 0914a4c..17d59a2 100644
            // (a failure: the server's reason on the question's screen)
 diff --git a/src/serverWorldSession.test.ts b/src/serverWorldSession.test.ts
 new file mode 100644
-index 0000000..535157d
+index 0000000..04f2940
 --- /dev/null
 +++ b/src/serverWorldSession.test.ts
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +import { expect, test, vi } from 'vitest'
 +import { EventEmitter } from 'events'
 +
@@ -583,11 +682,12 @@ index 0000000..535157d
 +vi.stubGlobal('customEvents', new EventEmitter())
 +vi.stubGlobal('fetch', vi.fn(async () => new Response('{"paused":true}', { status: 200 })))
 +
-+// (a player who went on ticking in a paused world had their ticks wait for its server, and played at once; one whose
-+// gateway's sign got no answer was dropped by the server 30 s after pausing)
++// (a player who went on ticking in a paused world had their ticks wait for its server, and played at once; an item that did
++// was on the ground at once when the world went on; one whose gateway's sign got no answer was dropped by the server 30 s
++// after pausing)
 +test('a private world paused: the player stops and says nothing of their ticks, the gateway\'s sign is answered all the same', async () => {
 +  const { miscUiState } = await import('./globalState')
-+  const { gameTicks, playerClock } = await import('./gameClock')
++  const { gameTicks, isEntityFrozen, playerClock } = await import('./gameClock')
 +  const { pauseServerWorld } = await import('./orthrosWorlds')
 +  const { answerBeats, followServerWorld } = await import('./serverWorldSession')
 +  const settled = async () => new Promise(resolve => { setTimeout(resolve, 20) })
@@ -602,23 +702,23 @@ index 0000000..535157d
 +  client.emit('keep_alive', { keepAliveId: 1n })
 +  pauseServerWorld('0123456789ab', true)
 +  await settled()
-+  expect([gameTicks.worldPaused, bot.physicsEnabled, playerClock.rate]).toEqual([true, false, 0])
++  expect([gameTicks.worldPaused, bot.physicsEnabled, playerClock.rate, isEntityFrozen({ type: 'other' })]).toEqual([true, false, 0, true])
 +  for (const name of ['tick_end', 'position', 'settings']) client.write(name, {})
 +  client.socket.emit('pong', 'orthros-beat')
 +  client.socket.emit('pong', '3')
 +  pauseServerWorld('0123456789ab', false)
 +  await settled()
-+  expect([gameTicks.worldPaused, bot.physicsEnabled, playerClock.rate]).toEqual([false, true, 1])
++  expect([gameTicks.worldPaused, bot.physicsEnabled, playerClock.rate, isEntityFrozen({ type: 'other' })]).toEqual([false, true, 1, false])
 +  client.write('tick_end', {})
 +  expect(sent).toEqual(['tick_end', 'keep_alive', 'settings', 'pong', 'tick_end'])
 +  stop()
 +})
 diff --git a/src/serverWorldSession.ts b/src/serverWorldSession.ts
 new file mode 100644
-index 0000000..c7e245b
+index 0000000..96cd8d2
 --- /dev/null
 +++ b/src/serverWorldSession.ts
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,39 @@
 +// (Orthros) The session of a private world (orthrosWorlds.ts), beside a server's: its pause and its connection.
 +// - Paused (serverWorldPause), its server is held by Orthros between two ticks, the player with it: here too the player
 +//   stops — physics, keys — and says nothing of their ticks, which would wait there and be played at once when it goes on.
@@ -630,6 +730,7 @@ index 0000000..c7e245b
 +import { subscribeKey } from 'valtio/utils'
 +import { gameTicks, playerPause } from './gameClock'
 +import { serverWorldPause } from './orthrosWorlds'
++import { serverHeld } from './playStats'
 +
 +const BEAT = 'orthros-beat'
 +/** What a client sends at each tick, whatever the player does. */
@@ -645,7 +746,10 @@ index 0000000..c7e245b
 +    return write.call(this, name, params)
 +  }
 +  const pausePlayer = playerPause()
-+  return subscribeKey(gameTicks, 'worldPaused', pausePlayer)
++  return subscribeKey(gameTicks, 'worldPaused', paused => {
++    pausePlayer(paused)
++    serverHeld()
++  })
 +}
 +
 +/** Its socket: the gateway's sign answered. */

@@ -1,5 +1,5 @@
 diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
-index eeedcf8..ceadfbc 100644
+index eeedcf8..ee805b0 100644
 --- a/patches/mineflayer@8.0.0.patch
 +++ b/patches/mineflayer@8.0.0.patch
 @@ -107,10 +107,18 @@ index 0000000000000000000000000000000000000000..1fc2929af00b8ae126647f1c78ac457d
@@ -7,7 +7,7 @@ index eeedcf8..ceadfbc 100644
  +}
  diff --git a/lib/plugins/blocks.js b/lib/plugins/blocks.js
 -index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0ef06a6125 100644
-+index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..a5021baa2cce1029d46d9f54ca69f75db3c03c20 100644
++index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..bf7013e504cb6ecc3225a8230e7d8ec3b14a2789 100644
  --- a/lib/plugins/blocks.js
  +++ b/lib/plugins/blocks.js
 -@@ -258,6 +258,14 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
@@ -23,12 +23,12 @@ index eeedcf8..ceadfbc 100644
       if (painting) deletePainting(painting)
     }
   
-@@ -125,7 +133,44 @@ index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0e
+@@ -125,7 +133,49 @@ index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0e
     bot._client.on('update_light', (packet) => {
       let column = bot.world.getColumn(packet.chunkX, packet.chunkZ)
       if (!column) {
 -@@ -392,16 +400,16 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
-+@@ -279,29 +288,13 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
++@@ -279,31 +288,18 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
 +     }
 +   })
 + 
@@ -64,16 +64,21 @@ index eeedcf8..ceadfbc 100644
 ++    bot._client.write('chunk_batch_received', { chunksPerTick: pace.finished(batchSize) })
 +   })
 +   bot._client.on('map_chunk', (packet) => {
+++    // (all the page does with it until its next task: the other listeners too)
+++    pace.working()
+++    queueMicrotask(pace.worked)
 +     addColumn({
-+@@ -392,16 +385,16 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
++       x: packet.x,
++       z: packet.z,
++@@ -392,16 +388,16 @@ function inject (bot, { version, storageBuilder, hideErrors }) {
         pt = pt.scale(16).offset(blockX, blockY, blockZ)
   
         if (bot.supportFeature('usesMultiblockSingleLong')) {
-@@ -145,6 +190,142 @@ index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0e
+@@ -145,6 +195,176 @@ index 5cbb2b449de6ecc86f1bc16cb65161931e4368f6..c4f8d756e5d04ec58cbfb3053acd4f0e
     })
   
     bot._client.on('explosion', (packet) => {
-+@@ -646,3 +639,135 @@ function onesInShort (n) {
++@@ -646,3 +642,169 @@ function onesInShort (n) {
 +   }
 +   return count
 + }
@@ -89,6 +94,8 @@ index eeedcf8..ceadfbc 100644
 ++ * own calculation gives it a seventh of the link: at 85 KB/s, two chunks a second). The first batch (9 chunks, the
 ++ * server's own start) is long enough to be timed, and sets the first pace.
 ++ * `ping(id)` sends one; a server that answers none gets the game's own calculation.
+++ * The game's time counted the page's work on the chunks too, and kept it to 7 ms a tick: it still does, on that work alone
+++ * (`working`, `worked`). Of the two paces, the link's and the page's, the server is told the slower.
 ++ */
 ++function landPace ({ ping, now = () => performance.now() }) {
 ++  const MOST = 64 // chunks a tick, and the least: the server's own bounds are 64 and 0.01
@@ -96,13 +103,35 @@ index eeedcf8..ceadfbc 100644
 ++  const SHARE = 0.8 // the land's part of a full link
 ++  const NEAR = 49 // the land around the player on arrival: nothing to answer yet, all of the link
 ++  const NEAR_MORE = 1.25
+++  // (the page's part: ms of its thread for the land in a tick, the game's 7, and more on arrival. The chunks a tick are
+++  // bounded too: what it does with a chunk later — its light, its meshes — is not in the time measured)
+++  const PAGE = { ms: 7, most: 4 }
+++  const PAGE_NEAR = { ms: 14, most: 6 }
 ++  const PROBE_MS = 200 // between two pings
 ++  const LATE_MS = 60 // later than that on a link that carries a chunk in less
 ++
 ++  let perTick = 0 // (0: nothing measured yet)
 ++  let startedAt = now()
-++  let average = 2 // the game's: ms per chunk, over at most 50 batches
-++  let weight = 1
+++  // the game's average, ms per chunk over at most 50 batches: of the time to receive them, of the page's work on them
+++  const averaged = () => {
+++    let weight = 1
+++    return {
+++      ms: 2,
+++      add (took) {
+++        this.ms = (this.ms * weight + Math.min(Math.max(took, this.ms / 3), this.ms * 3)) / (weight + 1)
+++        weight = Math.min(49, weight + 1)
+++      }
+++    }
+++  }
+++  const received = averaged()
+++  const handled = averaged()
+++  let batchesCame = 0
+++  let work = 0 // the page's on this batch's chunks, and since when on the one it is at
+++  let workingSince = 0
+++  const worked = () => {
+++    if (workingSince) work += now() - workingSince
+++    workingSince = 0
+++  }
 ++  let chunks = 0 // since the arrival in this dimension
 ++  let growing = true // half more at each ping until the first late one, a little after
 ++  let id = 0 // below 0: F3's pings and the statistics' count from 0 up
@@ -178,17 +207,24 @@ index eeedcf8..ceadfbc 100644
 ++      }
 ++      late = wait
 ++    },
+++    /** the page begins its work on a chunk; it is done with it (or the batch's end is there) */
+++    working () { workingSince ||= now() },
+++    worked,
 ++    started () {
+++      worked()
+++      work = 0
 ++      startedAt = now()
 ++      if (!chunks) this.probe()
 ++    },
 ++    /** a batch came whole: what the server is told (chunks a tick) */
 ++    finished (size) {
 ++      const at = now()
+++      worked()
 ++      if (size > 0) {
 ++        const took = (at - startedAt) / size
-++        average = (average * weight + Math.min(Math.max(took, average / 3), average * 3)) / (weight + 1)
-++        weight = Math.min(49, weight + 1)
+++        received.add(took)
+++        handled.add(work / size)
+++        batchesCame++
 ++        // (come in one piece: too fast to be timed, or handed over together by what lies between)
 ++        if (!perTick) perTick = at - startedAt < 10 ? 3 : Math.min(9, SHARE * 50 / took)
 ++        // (land that had stopped, and comes again: the time between says nothing of the link)
@@ -203,9 +239,12 @@ index eeedcf8..ceadfbc 100644
 ++        if (at - sentAt > 15000) sentAt = 0
 ++      }
 ++      this.probe()
-++      if (!answers && weight > 10) return 7 / average
+++      const near = chunks < NEAR
+++      const { ms, most } = near ? PAGE_NEAR : PAGE
+++      const page = Math.min(most, ms / handled.ms)
+++      if (!answers && batchesCame > 10) return Math.min(page, 7 / received.ms)
 ++      perTick = Math.max(LEAST, perTick)
-++      return whole(chunks < NEAR ? Math.min(MOST, perTick * NEAR_MORE) : perTick)
+++      return whole(Math.max(LEAST, Math.min(page, near ? perTick * NEAR_MORE : perTick)))
 ++    }
 ++  }
 ++}
@@ -248,18 +287,19 @@ index 504f6ac..cbe535c 100644
 + 			let resolveReading
 diff --git a/src/mineflayer/landPace.test.ts b/src/mineflayer/landPace.test.ts
 new file mode 100644
-index 0000000..060b5c2
+index 0000000..6d4bb4f
 --- /dev/null
 +++ b/src/mineflayer/landPace.test.ts
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,116 @@
 +import { expect, test } from 'vitest'
 +import { landPace } from 'mineflayer/lib/plugins/blocks'
 +
 +// The server's PlayerChunkSender (26.4: one tick of it), a link of `kbps` with 80 ms there and back whose bytes the page
 +// gets 16 KB at a time (a TLS record, read once whole), and an action four times a second: how long its answer takes
 +// (ms), and when the land came. `frozen`: nothing comes for 5 s from then on (the page, the server or the link stood
-+// still); the answers are then those after it. By a clock of its own: nothing waits.
-+const play = (kbps: number, { land = 329, seconds = 40, frozen = Infinity } = {}) => {
++// still); the answers are then those after it. `work`: the page's thread takes that long for a chunk; `held` is then the
++// most it does in any 50 ms, once the 49 chunks around the player are there. By a clock of its own: nothing waits.
++const play = (kbps: number, { land = 329, seconds = 40, frozen = Infinity, work = 0 } = {}) => {
 +  let t = 0
 +  const events: Array<[at: number, run: () => void]> = []
 +  const at = (when: number, run: () => void) => { events.push([when, run]) }
@@ -280,7 +320,12 @@ index 0000000..060b5c2
 +  const server = { asked: 9, quota: 0, unanswered: 0, most: 1, left: land }
 +  const chunks: number[] = []
 +  const waits: number[] = []
-+  const chunkCame = () => { chunks.push(t) }
++  const chunkCame = () => {
++    pace.working()
++    t += work
++    pace.worked()
++    chunks.push(t)
++  }
 +  const act = (when: number) => at(when, () => up(() => down(12, () => { if (frozen === Infinity || when > frozen + 6000) waits.push(t - when) })))
 +  const tick = () => {
 +    if (server.unanswered < server.most) server.quota = Math.min(server.quota + server.asked, Math.max(1, server.asked))
@@ -312,7 +357,9 @@ index 0000000..060b5c2
 +    run()
 +  }
 +  waits.sort((a, b) => a - b)
-+  return { median: waits[waits.length >> 1], p95: waits[Math.floor(waits.length * 0.95)], near: chunks[48], all: chunks[land - 1] }
++  const later = chunks.slice(49)
++  const held = work * Math.max(...later.map(from => later.filter(x => x >= from && x < from + 50).length))
++  return { held, median: waits[waits.length >> 1], p95: waits[Math.floor(waits.length * 0.95)], near: chunks[48], all: chunks[land - 1] }
 +}
 +
 +test('on a slow link the answers do not wait behind the land, which still comes', () => {
@@ -332,10 +379,20 @@ index 0000000..060b5c2
 +  expect(all).toBeLessThan(37_000)
 +})
 +
-+test('a fast link brings the land at its own speed', () => {
-+  const { p95, all } = play(4096)
++test('a fast link brings the land at the pace the page may take it', () => {
++  // (4 chunks a tick after the first 49: 3.5 s)
++  const { p95, near, all } = play(4096)
 +  expect(p95).toBeLessThan(200)
-+  expect(all).toBeLessThan(2500)
++  expect(near).toBeLessThan(700)
++  expect(all).toBeLessThan(5000)
++})
++
++test('a page that takes long for a chunk is not given more than its part of the time', () => {
++  // (by the link alone: 8 chunks and more at once, the thread taken for as long as a slow machine needs for them)
++  const { held, near, all } = play(4096, { work: 5 })
++  expect(held).toBeLessThanOrEqual(20)
++  expect(near).toBeLessThan(1500)
++  expect(all).toBeLessThan(16_000)
 +})
 +
 +test('a server that answers no ping is asked for what the game would ask', () => {

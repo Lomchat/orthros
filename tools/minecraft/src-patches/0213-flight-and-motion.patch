@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index cd4d0d9..fb2c93e 100644
+index cd4d0d9..79418ea 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -1,11 +1,3 @@
@@ -1175,16 +1175,16 @@ index cd4d0d9..fb2c93e 100644
  +    const segments = 16
  +    this.lines.reserve(bobbers.length * segments * 2)
  +    let n = 0
-@@ -24845,6 +24984,86 @@ index 0000000000000000000000000000000000000000..5a28c995b47d3d1a9602cc2986c267ec
+@@ -24845,6 +24984,89 @@ index 0000000000000000000000000000000000000000..5a28c995b47d3d1a9602cc2986c267ec
  +  frostbite: layer('frostbite#main', 'frostbite', 0),
  +  frostbite_outer: layer('frostbite#outer', 'frostbite_outer_layer', 0.25)
  +}
 +diff --git a/src/three/entity/glide.ts b/src/three/entity/glide.ts
 +new file mode 100644
-+index 0000000000000000000000000000000000000000..d24e0a2af570646164684af9d864e9c52ce9fa9f
++index 0000000000000000000000000000000000000000..cdee64eebc7cf7ae29eb25104eb57e72b790c93a
 +--- /dev/null
 ++++ b/src/three/entity/glide.ts
-+@@ -0,0 +1,74 @@
++@@ -0,0 +1,77 @@
 ++// (Orthros) An entity's way from one tick's place, or turn, to the next: numbers of an object taken to others at a steady pace, as a
 ++// linear tween of tween.js — with its names for what the entities use of it —, but one kept for each entity and begun again at
 ++// each tick, where a tween is a new one each time: 200 mobs that walk are 4000 a second, twice.
@@ -1230,7 +1230,7 @@ index cd4d0d9..fb2c93e 100644
 ++  }
 ++
 ++  update(now: number, _autoStart?: boolean) {
-++    if (this.pausedAt !== undefined || !playing.has(this)) return
+++    if (!playing.has(this)) return
 ++    const part = this.ms > 0 ? Math.min(Math.max((now - this.at) / this.ms, 0), 1) : 1
 ++    for (let i = 0; i < this.keys.length; i++) this.values[this.keys[i]] = this.from[i] + (this.to[i] - this.from[i]) * part
 ++    this.onUpdate?.()
@@ -1239,30 +1239,33 @@ index cd4d0d9..fb2c93e 100644
 ++
 ++  stop() {
 ++    playing.delete(this)
+++    this.pausedAt = undefined
 ++  }
 ++
 ++  isPlaying() {
-++    return playing.has(this)
+++    return playing.has(this) || this.isPaused()
 ++  }
 ++
 ++  isPaused() {
 ++    return this.pausedAt !== undefined
 ++  }
 ++
+++  /** (out of the ones stepped, as tween.js does: a world left while paused is held by nothing here) */
 ++  pause(now = performance.now()) {
-++    if (playing.has(this)) this.pausedAt ??= now
+++    if (playing.delete(this)) this.pausedAt = now
 ++  }
 ++
 ++  resume(now = performance.now()) {
 ++    if (this.pausedAt === undefined) return
 ++    this.at += now - this.pausedAt
 ++    this.pausedAt = undefined
+++    playing.add(this)
 ++  }
 ++}
  diff --git a/src/three/entity/humanoidLayers.ts b/src/three/entity/humanoidLayers.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..f7c40ca0f8b099d0487c9a202260b2086649a35d
-@@ -25547,11 +25766,63 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
+@@ -25547,11 +25769,63 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
  +  if (!obj && name === 'zombified_piglin') return { parts: piglinBones(), animate: piglinAnimate(true), legs: true }
  +  return undefined
  +}
@@ -1328,7 +1331,7 @@ index cd4d0d9..fb2c93e 100644
   
   export type EntityRenderHints = {
     localVehicle?: boolean
-@@ -25563,7 +25834,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
+@@ -25563,7 +25837,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
     localVehicleVerticalCameraLock?: 'horse'
     /** Render-only: lock locally controlled horse yaw to camera each frame. */
     localVehicleYawLock?: 'horse'
@@ -1337,7 +1340,7 @@ index cd4d0d9..fb2c93e 100644
     boatPaddleRight?: boolean
     passengerIds?: number[]
     passengerLayout?: 'boat' | 'minecart' | 'horse'
-@@ -25581,31 +25852,6 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
+@@ -25581,31 +25855,6 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
     /** @deprecated Use passengerIds */
     boatPassengerIds?: number[]
   }
@@ -1369,7 +1372,7 @@ index cd4d0d9..fb2c93e 100644
  @@ -107,15 +131,21 @@ export function resolveLocalVehicleWorldPosition(args: {
     vehicleName: string | undefined
     vehicleHeight: number
-@@ -31531,6 +31777,80 @@ index 0000000000000000000000000000000000000000..5ee8c1adae9131c242814677a2110d91
+@@ -31531,6 +31780,80 @@ index 0000000000000000000000000000000000000000..5ee8c1adae9131c242814677a2110d91
  +  }
  +  return false
  +}
@@ -1450,7 +1453,7 @@ index cd4d0d9..fb2c93e 100644
  diff --git a/src/three/entity/sheepGrazing.test.ts b/src/three/entity/sheepGrazing.test.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..077dfd92992a2be4ad7dc5d0020af9de1750a6cf
-@@ -32687,10 +33007,10 @@ index 0000000000000000000000000000000000000000..831eb252c4131e43fb22eda8f86dd059
+@@ -32687,10 +33010,10 @@ index 0000000000000000000000000000000000000000..831eb252c4131e43fb22eda8f86dd059
  +}
  diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
  new file mode 100644
@@ -1463,7 +1466,7 @@ index cd4d0d9..fb2c93e 100644
  +//@ts-nocheck
  +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
  +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
-@@ -32964,6 +33284,15 @@ index 0000000000000000000000000000000000000000..dcc7f4690d0a7da1fb6be07c29f91f21
+@@ -32964,6 +33287,15 @@ index 0000000000000000000000000000000000000000..dcc7f4690d0a7da1fb6be07c29f91f21
  +      applyVanillaWalk(model, 'NautilusAnimation.SWIMMING', s.walkPos + s.ageTicks / 5, s.walkSpeed + 0.2, 2, 3)
  +    }
  +  },
@@ -1479,7 +1482,7 @@ index cd4d0d9..fb2c93e 100644
  +  wind_charge: windCharge,
  +  breeze_wind_charge: windCharge,
  +  end_crystal: {
-@@ -35815,7 +36144,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
+@@ -35815,7 +36147,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
  +  paper.matrixWorldNeedsUpdate = true
  +}
  diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
@@ -1488,7 +1491,7 @@ index cd4d0d9..fb2c93e 100644
  --- a/src/three/holdingBlock.ts
  +++ b/src/three/holdingBlock.ts
  @@ -7,9 +7,12 @@ import { BlockModel } from 'mc-assets'
-@@ -36150,8 +36479,16 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
+@@ -36150,8 +36482,16 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
       this.holdingBlock = result.model
       this.currentDisplayType = result.type
       this.armTransformGroup.add(result.model)
@@ -1507,7 +1510,7 @@ index cd4d0d9..fb2c93e 100644
         this.holdingBlock.removeFromParent()
         if (this.holdingBlock !== this.playerHand) {
  -        disposeObject(this.holdingBlock, false)
-@@ -36160,7 +36497,18 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
+@@ -36160,7 +36500,18 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
         }
         this.holdingBlock = undefined
       }
@@ -1527,7 +1530,7 @@ index cd4d0d9..fb2c93e 100644
   }
   
   class HandSwingAnimator {
-@@ -36180,7 +36528,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
+@@ -36180,7 +36531,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
       animationStage: 0
     }
   
@@ -1536,7 +1539,7 @@ index cd4d0d9..fb2c93e 100644
     }
   
     update() {
-@@ -47345,7 +47693,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+@@ -47345,7 +47696,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
   }
   
  diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
@@ -1545,7 +1548,7 @@ index cd4d0d9..fb2c93e 100644
  --- a/src/three/worldRendererThree.ts
  +++ b/src/three/worldRendererThree.ts
  @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
-@@ -48178,8 +48526,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48178,8 +48529,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         return
       }
   
@@ -1560,7 +1563,7 @@ index cd4d0d9..fb2c93e 100644
           this.currentPosTween?.stop()
           if (instant || tweenDelay === 0) {
  -          this.cameraWorldPos.x = target.x
-@@ -48203,7 +48556,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48203,7 +48559,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
               .start()
           }
         }
@@ -1569,7 +1572,7 @@ index cd4d0d9..fb2c93e 100644
       }
     }
   
-@@ -48301,7 +48654,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48301,7 +48657,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.updateSmoothFov()
       if (sizeChanged) {
@@ -1578,7 +1581,7 @@ index cd4d0d9..fb2c93e 100644
       }
       this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
       this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
-@@ -48335,7 +48688,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48335,7 +48691,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
         globalLegacyBlendBuffer.uploadDirtyIndexRange()
       }
@@ -1587,7 +1590,7 @@ index cd4d0d9..fb2c93e 100644
       const postEffects = this.syncPostEffectSettings()
       this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
       this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
-@@ -48380,7 +48733,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48380,7 +48736,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
         this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
       }
@@ -1596,7 +1599,7 @@ index cd4d0d9..fb2c93e 100644
       }
   
       this.waypoints.render()
-@@ -48389,7 +48742,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48389,7 +48745,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.postProcessing.end(this.renderer)
   
       for (const onRender of this.onRender) {
@@ -1605,7 +1608,7 @@ index cd4d0d9..fb2c93e 100644
       s.godRays = cfg.godRays
       s.vignette = cfg.vignette
       s.motionBlur = cfg.motionBlur
-@@ -48413,7 +48766,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48413,7 +48769,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
       const cfg = this.worldRendererConfig
       const info = (this.postFrameInfo ??= {
@@ -1614,7 +1617,7 @@ index cd4d0d9..fb2c93e 100644
       info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
       info.inWater = this.playerStateReactive.inWater
       sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
-@@ -48432,7 +48785,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48432,7 +48788,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       }
       return info
     }
@@ -1623,7 +1626,7 @@ index cd4d0d9..fb2c93e 100644
       this.blockEffects.updateSectionFade(nowMs)
     }
   
-@@ -48476,7 +48829,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48476,7 +48832,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     lightUpdate(chunkX: number, chunkZ: number) {
       const sectionHeight = this.getSectionHeight()
       for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
@@ -1632,7 +1635,7 @@ index cd4d0d9..fb2c93e 100644
       this.chunkMeshManager.updateAllBoxHelpers(value)
     }
   
-@@ -48547,7 +48900,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48547,7 +48903,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
   
       // Clean up debug objects
@@ -1641,7 +1644,7 @@ index cd4d0d9..fb2c93e 100644
   
     removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
       super.removeColumn(x, z, opts)
-@@ -48555,7 +48908,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48555,7 +48911,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.clearPendingSectionUpdatesForChunk(x, z)
       this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
@@ -1650,7 +1653,7 @@ index cd4d0d9..fb2c93e 100644
     }
   
     worldStop() {
-@@ -48596,7 +48949,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48596,7 +48952,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     shouldObjectVisible(object: THREE.Object3D) {
@@ -1660,10 +1663,10 @@ index cd4d0d9..fb2c93e 100644
   
     handleUserClick(button: 'left' | 'right') {
 diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
-index ceadfbc..e8b0ced 100644
+index ee805b0..485ac4f 100644
 --- a/patches/mineflayer@8.0.0.patch
 +++ b/patches/mineflayer@8.0.0.patch
-@@ -539,7 +539,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
+@@ -578,7 +578,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
  +  }
  +}
  diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
@@ -1672,7 +1675,7 @@ index ceadfbc..e8b0ced 100644
  --- a/lib/plugins/entities.js
  +++ b/lib/plugins/entities.js
  @@ -28,6 +28,13 @@ const animationEvents = {
-@@ -637,7 +637,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -676,7 +676,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       entity.yaw = conv.fromNotchianYawByte(pos.yaw)
       entity.pitch = conv.fromNotchianPitchByte(pos.pitch)
       if (typeof pos.headPitch === 'number' && Number.isFinite(pos.headPitch)) {
@@ -1681,7 +1684,7 @@ index ceadfbc..e8b0ced 100644
       if (emitEvent) bot.emit('entityVelocity', entity)
     }
   
-@@ -645,42 +645,68 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -684,42 +684,68 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
  +  // it exactly, not a hair under: the prediction then let a dropped item fall through)
  +  const decodeDelta = (from, delta, steps) => delta === 0 ? from : (Math.round(from * steps) + Math.round(delta * steps)) / steps
  +
@@ -1773,7 +1776,7 @@ index ceadfbc..e8b0ced 100644
       }
       bot.emit('entitySpawn', entity)
     })
-@@ -704,7 +730,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -743,7 +769,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     // spawn_entity_experience_orb packet was removed in 1.21.5+
     // XP orbs are now handled through the general spawn_entity packet
     bot._client.on('spawn_entity_experience_orb', (packet) => {
@@ -1782,7 +1785,7 @@ index ceadfbc..e8b0ced 100644
       } else if (bot.supportFeature('doublePosition')) {
         entity.position.set(packet.x, packet.y, packet.z)
       }
-@@ -712,7 +738,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -751,7 +777,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
       entity.count = packet.count
       bot.emit('entitySpawn', entity)
@@ -1791,7 +1794,7 @@ index ceadfbc..e8b0ced 100644
       } else if (bot.supportFeature('doublePosition')) {
         entity.position.set(packet.x, packet.y, packet.z)
       }
-@@ -720,7 +746,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -759,7 +785,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
       entity.yaw = conv.fromNotchianYawByte(packet.yaw)
       entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
@@ -1800,7 +1803,7 @@ index ceadfbc..e8b0ced 100644
       // protocol value is the living entity's horizontal head rotation.
       entity.headYaw = conv.fromNotchianYawByte(packet.headPitch)
   
-@@ -735,7 +761,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -774,7 +800,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       entity.metadata = parseMetadata(packet.metadata, entity.metadata)
   
       bot.emit('entitySpawn', entity)
@@ -1809,7 +1812,7 @@ index ceadfbc..e8b0ced 100644
     bot._client.on('entity_velocity', (packet) => {
       // entity velocity
       const entity = fetchEntity(packet.entityId)
-@@ -764,55 +790,69 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -803,55 +829,69 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
       }
     })
@@ -1905,7 +1908,7 @@ index ceadfbc..e8b0ced 100644
  +      entity.onGround = !!packet.onGround
  +      // (its motion too, relative or not: PositionMoveRotation.calculateAbsolute)
  +      entity.velocity.set(
-@@ -823,20 +863,19 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -862,20 +902,19 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
  +      if (driven) bot.emit('vehicleCorrection', entity, { kind: 'vehicle_move', replaceVelocity: true })
  +      bot.emit('entityMoved', entity)
  +      return
@@ -1936,7 +1939,7 @@ index ceadfbc..e8b0ced 100644
       const vehicle = bot.vehicle
       if (!vehicle) return
   
-@@ -886,27 +925,37 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -925,27 +964,37 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         })
         bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
         bot.emit('entityMoved', vehicle)
@@ -1982,7 +1985,7 @@ index ceadfbc..e8b0ced 100644
         applyFishingBobberRetractImpulse(entity)
       }
   
-@@ -917,7 +966,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -956,7 +1005,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
       if (eventName === 'entityHandSwap' && entity.equipment) {
         [entity.equipment[0], entity.equipment[1]] = [entity.equipment[1], entity.equipment[0]]
@@ -1991,7 +1994,7 @@ index ceadfbc..e8b0ced 100644
     bot._client.on('attach_entity', (packet) => {
       // attach entity
       const entity = fetchEntity(packet.entityId)
-@@ -932,7 +981,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -971,7 +1020,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       if (packet.vehicleId === -1) {
         const vehicle = entity.vehicle
         delete entity.vehicle
@@ -2000,7 +2003,7 @@ index ceadfbc..e8b0ced 100644
     })
   
     bot.fireworkRocketDuration = 0
-@@ -940,7 +989,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -979,7 +1028,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     function setElytraFlyingState (entity, elytraFlying) {
       let startedFlying = false
       if (elytraFlying) {
@@ -2009,7 +2012,7 @@ index ceadfbc..e8b0ced 100644
       if (bot.fireworkRocketDuration !== 0 && entity.id === bot.entity?.id && !elytraFlying) {
         bot.fireworkRocketDuration = 0
         knownFireworks.clear()
-@@ -949,7 +998,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -988,7 +1037,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       }
   
       if (startedFlying) {
@@ -2018,7 +2021,7 @@ index ceadfbc..e8b0ced 100644
     }
   
     const knownFireworks = new Set()
-@@ -984,7 +1033,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1023,7 +1072,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
     let fireworkEntityName
     if (bot.supportFeature('fireworkNamePlural')) {
@@ -2027,7 +2030,7 @@ index ceadfbc..e8b0ced 100644
   
     // attaching to a vehicle
     bot._client.on('attach_entity', (packet) => {
-@@ -993,7 +1042,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1032,7 +1081,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       const passenger = fetchEntity(packet.entityId)
       const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
   
@@ -2036,7 +2039,7 @@ index ceadfbc..e8b0ced 100644
       bot.emit('mount')
     }
   
-@@ -1022,7 +1071,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1061,7 +1110,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     }
   
     function resolvePassengerEntity (passengerId) {
@@ -2045,7 +2048,7 @@ index ceadfbc..e8b0ced 100644
     })
   
     bot.swingArm = swingArm
-@@ -1035,7 +1084,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1074,7 +1123,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     bot.attack = attack
     bot.mount = mount
     bot.dismount = dismount
@@ -2054,7 +2057,7 @@ index ceadfbc..e8b0ced 100644
     })
   
     function swingArm (arm = 'right', showHand = true) {
-@@ -1044,7 +1093,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1083,7 +1132,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       const hand = arm === 'right' ? 0 : 1
       const packet = {}
       if (showHand) packet.hand = hand
@@ -2063,7 +2066,7 @@ index ceadfbc..e8b0ced 100644
       // arm animation comes before the use_entity packet on 1.8
       if (bot.supportFeature('armAnimationBeforeUse')) {
         if (swing) {
-@@ -1060,7 +1109,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1099,7 +1148,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         }
       }
     }
@@ -2072,7 +2075,7 @@ index ceadfbc..e8b0ced 100644
       }
     }
   
-@@ -1100,43 +1149,32 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1139,43 +1188,32 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         } else {
           bot._client.write('steer_vehicle', {
             sideways: 0.0,
@@ -2138,7 +2141,7 @@ index ceadfbc..e8b0ced 100644
  diff --git a/lib/plugins/entity_physics.js b/lib/plugins/entity_physics.js
  index 06f7785cbc4c3c91972af1409308f73784763a24..8582660df0b86e4fd23de881a71e2ee3d8f4adf8 100644
  --- a/lib/plugins/entity_physics.js
-@@ -1315,7 +1353,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
+@@ -1354,7 +1392,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
         if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
           toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
  diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
@@ -2147,7 +2150,7 @@ index ceadfbc..e8b0ced 100644
  --- a/lib/plugins/physics.js
  +++ b/lib/plugins/physics.js
  @@ -34,8 +34,12 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
-@@ -2039,10 +2077,11 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2078,10 +2116,11 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       destroyBoatContext()
       destroyHorseContext()
       rememberPendingPostDismount(previousVehicle)
@@ -2160,7 +2163,7 @@ index ceadfbc..e8b0ced 100644
  +  // The driven mount's synced data its simulation follows: a pig's or strider's boost (ItemBasedSteering.onSynced, on
  +  // its boost time's update), a camel's or nautilus' dash (its cooldown starts: onSyncedDataUpdated(DASH))
  +  bot._client.on('entity_metadata', (packet) => {
-@@ -2059,14 +2098,22 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2098,14 +2137,22 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
  +    }
  +  })
  +
@@ -2185,7 +2188,7 @@ index ceadfbc..e8b0ced 100644
   
     function tickPhysics (now) {
       if (bot._client.state !== 'play') return // do nothing outside of the play state (e.g. server transfer configuration phase)
-@@ -2076,7 +2123,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2115,7 +2162,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       const timestep = physicsTimestep
       const onVehicle = bot.vehicle && bot.entity.vehicle
       const boatController = onVehicle && isBoatController()
@@ -2194,7 +2197,7 @@ index ceadfbc..e8b0ced 100644
         destroyHorseContext()
       }
   
-@@ -2103,7 +2150,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2142,7 +2189,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
   
       if (bot.blockAt(bot.entity.position) == null) return
   
@@ -2203,7 +2206,7 @@ index ceadfbc..e8b0ced 100644
               if (boatCtx.state.worldReady) {
                 boatCtx.state.applyToEntity(bot.vehicle)
                 boatTickPacketsReady = true
-@@ -2117,7 +2164,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2156,7 +2203,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
               }
             }
   
@@ -2212,7 +2215,7 @@ index ceadfbc..e8b0ced 100644
   
             syncEntityWithVehicle()
             clampPassengerYawRelativeToBoat()
-@@ -2126,7 +2173,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2165,7 +2212,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
           }
         } else if (horseController) {
           if (ensureHorseContext()) {
@@ -2221,7 +2224,7 @@ index ceadfbc..e8b0ced 100644
               if (horseCtx.state.worldReady) {
                 horseCtx.state.applyToEntity(bot.vehicle)
                 horseTickPacketsReady = true
-@@ -2151,7 +2198,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2190,7 +2237,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
           ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
           ectx.state.update(bot)
   
@@ -2230,7 +2233,7 @@ index ceadfbc..e8b0ced 100644
         bot.emit('entityPhysicsTick')
       }
   
-@@ -2173,7 +2220,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2212,7 +2259,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
   
       // move this afterward to sync inputs.
       if (bot.physicsEnabled && shouldUsePhysics) {
@@ -2239,7 +2242,7 @@ index ceadfbc..e8b0ced 100644
       bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
     }
   
-@@ -2212,7 +2259,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2251,7 +2298,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
     function isEntityRemoved () {
       if (bot.isAlive === true) deadTicks = 0
       if (bot.isAlive === false && deadTicks <= 20) deadTicks++
@@ -2248,7 +2251,7 @@ index ceadfbc..e8b0ced 100644
       // elytra entity_action not to trail behind a movement packet.
       tryStartPendingElytraFly(isJumpRisingEdge)
   
-@@ -2270,7 +2317,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2309,7 +2356,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
   
       const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
       const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
@@ -2257,7 +2260,7 @@ index ceadfbc..e8b0ced 100644
   
       const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
   
-@@ -2278,7 +2325,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2317,7 +2364,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       const onBoat = bot.vehicle?.name === 'boat'
       const boatController = onVehicle && isBoatController()
       const horseController = onVehicle && isHorseController()
@@ -2266,7 +2269,7 @@ index ceadfbc..e8b0ced 100644
           if (horseTickPacketsReady) {
             sendControlledHorsePackets()
           }
-@@ -2296,7 +2343,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2335,7 +2382,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       }
   
       if (lookUpdated) {
@@ -2275,7 +2278,7 @@ index ceadfbc..e8b0ced 100644
     }
   
     bot.setControlState = (control, state) => {
-@@ -2317,7 +2364,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2356,7 +2403,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       if (control === 'jump' && isElytraTakeoffControlActive()) return
       if (controlState[control] === state) return
   
@@ -2284,7 +2287,7 @@ index ceadfbc..e8b0ced 100644
     function flushReplies () {
       clearTimeout(replyTimer)
       replyTimer = null
-@@ -2334,7 +2381,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2373,7 +2420,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
     }
   
     bot._replyOnNextTick = (reply) => {
@@ -2293,7 +2296,7 @@ index ceadfbc..e8b0ced 100644
       const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
       const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
       reply.teleport = true
-@@ -2362,7 +2409,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2401,7 +2448,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       if (bot.supportFeature('teleportUsesOwnPacket')) {
         bot._client.write('teleport_confirm', { teleportId })
       }
@@ -2302,7 +2305,7 @@ index ceadfbc..e8b0ced 100644
       respawnReply = null
     }
     bot.on('mount', () => {
-@@ -2378,7 +2425,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2417,7 +2464,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       ) {
         shouldUsePhysics = true
       } else {
@@ -2311,7 +2314,7 @@ index ceadfbc..e8b0ced 100644
     bot.on('respawn', () => {
       bot.entity.yawDegrees = new JavaFloat(0)
       bot.entity.pitchDegrees = new JavaFloat(0)
-@@ -2387,7 +2434,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2426,7 +2473,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       shouldUsePhysics = false
       forceResetControls()
       clearPendingElytraFly(new Error('Elytra flight cancelled due to respawn'))
