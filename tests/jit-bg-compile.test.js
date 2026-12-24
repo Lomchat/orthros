@@ -176,3 +176,31 @@ test('async off-thread consolidation packs pending regions on the background wor
   assert.ok(consolidatedMsgs >= 1 && jit.stats.consolidations >= 1, `expected async consolidation (msgs=${consolidatedMsgs}, stats=${jit.stats.consolidations})`);
   assert.equal(jit.stats.tConsolidate, 0, 'synchronous consolidation must not run on the game thread when bg is attached');
 });
+
+test('dead background worker falls back to synchronous consolidation and clears coldInflight', async () => {
+  const p = gen({ x87: false, smc: false });
+  const regs = [val(), val(), val(), val(), val()];
+  const ref = reference(p, regs);
+  const m = machine(p.code, regs, true);
+  const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2 });
+  jit.cpu = m.cpu;
+  const deadMain = { postMessage: () => {} };
+  const deadCold = { postMessage: () => {} };
+  jit.attachBackground(deadMain, null, deadCold);
+  // Queue an urgent cold batch on deadCold and verify detachBackgroundPort clears coldInflight
+  jit.bgPrewarm([[CODE, null]], true);
+  assert.equal(jit.bgColdPending(), 1);
+  jit.detachBackgroundPort(deadCold);
+  assert.equal(jit.bgColdPending(), 0, 'detaching dead cold worker must reset coldInflight');
+  assert.equal(jit.bg.coldPort, null);
+  // Trigger a consolidation sent to deadMain (never replies), then detach deadMain -> must recover r.code and consolidate synchronously
+  let r;
+  for (let n = 0; n < 50; n++) { r = jit.run({ stopAt: p.end, maxInsns: 13 }); if (r !== EXIT.TIMESLICE) break; }
+  jit.detachBackgroundPort(deadMain);
+  assert.equal(jit.bg, null, 'detaching last live worker clears jit.bg');
+  while (r === EXIT.TIMESLICE) r = jit.run({ stopAt: p.end, maxInsns: 13 });
+  CpuState.foldLazyFlags?.(m.cpu);
+  assert.equal(r, ref.r);
+  assert.equal(state(m.cpu, m.mem), ref.s);
+  assert.ok(jit.stats.consolidations >= 1, `expected synchronous fallback consolidation (got ${jit.stats.consolidations})`);
+});

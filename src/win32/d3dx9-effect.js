@@ -104,7 +104,8 @@ export function defineEffects(X, vm, h) {
       this.params = parsed.params.map((p, i) => this.buildParam(p.type, p.value, p.annotations, `${i}`, null, p.flags));
       // Issued-value & texture shadow for WASM filtering and REFS_SET tracking (runtime.js FX_SHADOW_PTR; ORTHROS_FX_SHADOW=0 disables).
       this.fxShadow = 0; this.valShadow = 0;
-      if (globalThis.ORTHROS_FX_SHADOW !== 0 && globalThis.ORTHROS_FX_SHADOW !== '0') {
+      const fxShFlag = globalThis.ORTHROS_FX_SHADOW ?? globalThis.process?.env?.ORTHROS_FX_SHADOW;
+      if (fxShFlag !== 0 && fxShFlag !== '0') {
         let totalWords = 0;
         for (const p of this.params) if (p.words) totalWords += p.words.length;
         this.fxShadow = c.proc.processHeap.alloc(FX_SHADOW_BYTES);

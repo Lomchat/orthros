@@ -61,13 +61,10 @@ for (const cw of [0x007f, 0x027f]) {
       for (const a of BITS32) for (const b of form === 3 ? BITS64 : BITS32) {
         const i = interp(a, b, form === 3), j = jit(a, b, form === 3);
         const what = `cw ${cw.toString(16)} op ${op} form ${form} a ${a.toString(16)} b ${b.toString(16)}`;
-        // (a register loaded from a signaling float NaN and stored unchanged keeps its bits in the JIT's float shadow
-        // but not in the interpreter, whose m32 load quiets it: a difference of FLD / FSTP, not of the arithmetic —
-        // only the result is compared then)
-        const k = form === 2 ? 1 : 0;
-        if (snan32(a) || (form !== 3 && snan32(b))) assert.equal(j.out[k], i.out[k], what); else assert.deepEqual(j.out, i.out, what);
+        assert.deepEqual(j.out, i.out, what);
         // (the status word: for every result under 24-bit precision; under 53-bit precision for the NaN results only —
         // the JIT's double path does not raise ZE / OE, a known difference)
+        const k = form === 2 ? 1 : 0;
         if (cw === 0x007f || isNan64(i.out[k])) assert.equal(j.ax, i.ax, `${what}: status word`);
         if (!isNan64(i.out[k])) continue;
         nanCases++;
@@ -79,3 +76,29 @@ for (const cw of [0x007f, 0x027f]) {
     assert.ok(nanCases > 600 && inline > 500, `${nanCases} NaN results, ${inline} inline`);
   });
 }
+
+test('exact 24-bit corner cases (mode 0x7f): product/quotient just under 2^-126 and FLD/FSTP m32 signaling NaN', () => {
+  // 1) Product & quotient just below 2^-126: f32 rounds up to 2^-126 (0x00800000), x87 24-bit keeps 2^-126 - 2^-150.
+  for (const [op, a, b] of [
+    [1, 0x20000000, 0x1fffffff], // 2^-63 * (2^-63 - 2^-87) = 2^-126 - 2^-150
+    [1, 0xa0000000, 0x1fffffff], // negative sign
+    [6, 0x1fffffff, 0x5f000000], // (2^-63 - 2^-87) / 2^63 = 2^-126 - 2^-150
+  ]) {
+    const code = program(op, 0);
+    const i = executor(code, false, 0x007f)(a, b, false);
+    const j = executor(code, true, 0x007f)(a, b, false);
+    assert.deepEqual(j.out, i.out, `op ${op} a=${a.toString(16)} b=${b.toString(16)}`);
+    assert.equal(j.ax, i.ax);
+  }
+  // 2) FLD m32 -> FSTP m32 (and through FCHS / FXCH) of signaling NaN 0xff904020 (ARGB color copied as float): quiets to 0xffd04020 like interpreter
+  for (const seq of [
+    [0xd9, 0x05, ...le(A), 0xd9, 0x1d, ...le(OUT), 0xf4], // fld m32 [A]; fstp m32 [OUT]
+    [0xd9, 0x05, ...le(A), 0xd9, 0xe0, 0xd9, 0x1d, ...le(OUT), 0xf4], // fld; fchs; fstp m32
+    [0xd9, 0x05, ...le(B), 0xd9, 0x05, ...le(A), 0xd9, 0xc9, 0xd9, 0x1d, ...le(OUT), 0xd9, 0x1d, ...le(OUT + 4), 0xf4], // fld B; fld A; fxch; fstp OUT; fstp OUT+4
+  ]) {
+    const code = Uint8Array.from(seq);
+    const i = executor(code, false, 0x007f)(0xff904020, 0x3f800000, false);
+    const j = executor(code, true, 0x007f)(0xff904020, 0x3f800000, false);
+    assert.deepEqual(j.out, i.out, `FLD/FSTP m32 sNaN sequence`);
+  }
+});

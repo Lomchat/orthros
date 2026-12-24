@@ -80,7 +80,7 @@ let regionQueue = null, regionPos = 0, regionSink = null, regionsPostedAt = 0;
 // visit flags sent back with the regions
 let learnedHeat = null, heatModules = 0, heatSink = null;
 let audioMixDirect = true; // (?audiomix=worker: the game's worker mixes into the ring, as before)
-let bgTranslator = null, bgColdTranslator = null, bgReady = [], regionLater = [], bgDoneLogged = false; const bgMods = { n: -1, map: null }; // (background translation)
+let bgTranslator = null, bgColdTranslator = null, bgReadyUrgent = [], bgReady = [], regionLater = [], bgDoneLogged = false; const bgMods = { n: -1, map: null }; // (background translation)
 let lastFlush = 0, running = false, stopped = false;
 let profileReady = false; // (the profile complete — the browser's copy, the harness's files, the shared first-launch ones, the moves: profileDump)
 let snapshotWanted = null; // (the page asked for a snapshot of the machine: { id, at }, taken at the next quiet point — docs/snapshot.md)
@@ -530,12 +530,13 @@ async function start(m) {
  * one of its own (adoptForeground).
  */
 let bgOpts = null;
-/** Install ready background batches within `budgetMs` (prevents multi-batch install spikes during active frames). */
+/** Install ready background batches within `budgetMs` (urgent cold/consolidated FIFO first, then prewarm FIFO). */
+function hasBgReady() { return bgReadyUrgent.length > 0 || bgReady.length > 0; }
 function drainBgReady(budgetMs) {
-  if (!bgReady.length || !vm?.jit) return;
+  if (!hasBgReady() || !vm?.jit) return;
   const jit = vm.jit, t0 = performance.now(), unlimited = globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0';
-  while (bgReady.length) {
-    const m = bgReady.shift();
+  while (bgReadyUrgent.length || bgReady.length) {
+    const m = bgReadyUrgent.length ? bgReadyUrgent.shift() : bgReady.shift();
     if (m.jit === jit) jit.bgInstall(m.data);
     if (!unlimited && performance.now() - t0 >= budgetMs) break;
   }
@@ -551,12 +552,16 @@ function startBackground(v) {
       const d = e.data;
       if (d?.type === 'batch' || d?.type === 'consolidated') {
         if (globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0') { jit.bgInstall(d); if (bgTranslator === translator) feedBackground(); }
-        else { if (w && w === bgColdTranslator) bgReady.unshift({ jit, data: d }); else bgReady.push({ jit, data: d }); if (bgReady.length === 1 && !running) drainBgReady(Infinity); }
+        else {
+          if ((w && w === bgColdTranslator) || d?.type === 'consolidated') bgReadyUrgent.push({ jit, data: d });
+          else bgReady.push({ jit, data: d });
+          if (bgReadyUrgent.length + bgReady.length === 1 && !running) drainBgReady(Infinity);
+        }
       } else if (d?.type === 'cache-error') log('warn', `translated code cache unavailable: ${d.message}`);
       else if (d?.type === 'cache-stats' && jit.bg) jit.bg.cache = d.cache;
     };
     translator.onmessage = onMsg(translator);
-    translator.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) bgTranslator = null; };
+    translator.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) bgTranslator = null; jit.detachBackgroundPort(translator); };
     // Second background worker dedicated to urgent cold-tier batches & async consolidation (never blocked behind learned prewarm).
     let cold = null;
     const wantCold = (navigator.hardwareConcurrency || 2) >= 6 && globalThis.ORTHROS_BG_WORKERS !== 1 && globalThis.ORTHROS_BG_WORKERS !== '1';
@@ -564,7 +569,7 @@ function startBackground(v) {
       try {
         cold = bgColdTranslator = new Worker(url, { type: 'module' });
         cold.onmessage = onMsg(cold);
-        cold.onerror = () => { if (bgColdTranslator === cold) bgColdTranslator = null; if (jit.bg?.coldPort === cold) jit.bg.coldPort = null; };
+        cold.onerror = () => { if (bgColdTranslator === cold) bgColdTranslator = null; jit.detachBackgroundPort(cold); if (bgTranslator && regionQueue) feedBackground(); };
       } catch { cold = bgColdTranslator = null; }
     }
     // (translations kept across sessions in OPFS, keyed by the translator's own sources: ?codecache=0, off)
@@ -590,12 +595,14 @@ function adoptForeground(v) {
   if (regionSink && v.jit) { v.jit.learned ??= []; v.jit.coveredLearned ??= []; }
   if (heatSink && v.jit && v.jit.opts.visit === undefined && !v.jit.opts.blockCounts) v.jit.opts.visit = prev.jit?.opts.visit;
   heatModules = 0; bgMods.n = -1; bgDoneLogged = false;
-  if (bgTranslator && v.jit) {
-    const old = bgTranslator, oldCold = bgColdTranslator; bgTranslator = null; bgColdTranslator = null; bgReady = [];
-    try { old.terminate(); } catch { /* gone */ }
+  if (bgTranslator || bgColdTranslator) {
+    const old = bgTranslator, oldCold = bgColdTranslator; bgTranslator = null; bgColdTranslator = null; bgReadyUrgent = []; bgReady = [];
+    if (old) prev.jit?.detachBackgroundPort(old);
+    if (oldCold) prev.jit?.detachBackgroundPort(oldCold);
+    try { old?.terminate(); } catch { /* gone */ }
     try { oldCold?.terminate(); } catch { /* gone */ }
     if (regionQueue) { for (const e of regionLater) regionQueue.push(e); regionLater = []; regionPos = 0; } // (the entries of its modules: this process's now)
-    startBackground(v);
+    if (v.jit) startBackground(v);
   }
 }
 
@@ -862,7 +869,7 @@ function pump() {
   if (!running || stopped) return;
   gapEnd();
   if (learnedHeat && vm?.jit && vm.proc && vm.proc.moduleList.length !== heatModules) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
-  if (bgReady.length) drainBgReady(3);
+  if (hasBgReady()) drainBgReady(3);
   if (bgTranslator && regionQueue) feedBackground();
   if (pumpEndAt) { const g = performance.now() - pumpEndAt; pumpIdleMs += g; pumpGaps++; if (g > pumpGapMax) pumpGapMax = g; }
   if (Atomics.load(host.ctl, CTL.STOP)) { stop('stopped'); return; }
@@ -976,7 +983,7 @@ function pump() {
   if (r.state === 'exited') { running = false; dataLink?.stop(); post({ type: 'exit', code: r.code, report: rootVm.exitReport ?? vm.exitReport ?? null }); flushProfile(true); if (readLog) reportReads(performance.now(), null, true); return; }
   if (r.state === 'sleep') {
     if (r.until - pumpEndAt >= 3) {
-      if (bgReady.length) drainBgReady(Math.min(6, r.until - pumpEndAt - 1));
+      if (hasBgReady()) drainBgReady(Math.min(6, r.until - pumpEndAt - 1));
       acct.enter(ACCT.ahead); prewarmRegions(Math.min(8, r.until - pumpEndAt - 1)); acct.enter(ACCT.host);
     } // (the wait, used to translate ahead)
     heatSlack(r.until - performance.now());
@@ -986,7 +993,7 @@ function pump() {
     // launch those reads used up the 20 reports in the first seconds (RotWK: 20 of them by t = 3 s) and hid later ones.
     if (ms >= (longWaitMin ?? 1000) && !(vm.readsInFlight > 0) && (longWaitLogs = (longWaitLogs ?? 0) + 1) <= 20) log('hang', `every thread waits, next wake in ${(ms / 1000).toFixed(1)} s:\n${vm.threadsReport().split('\nsync objects')[0]}`);
   }
-  else if (r.state === 'idle') { pumpStats.idles++; if (bgReady.length) drainBgReady(8); acct.enter(ACCT.ahead); prewarmRegions(8); acct.enter(ACCT.host); heatSlack(20); schedulePump(30); }
+  else if (r.state === 'idle') { pumpStats.idles++; if (hasBgReady()) drainBgReady(8); acct.enter(ACCT.ahead); prewarmRegions(8); acct.enter(ACCT.host); heatSlack(20); schedulePump(30); }
   else schedulePump(0);
   gapBegin(r);
 }

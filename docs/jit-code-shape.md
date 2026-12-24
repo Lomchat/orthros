@@ -2092,9 +2092,33 @@ before the anchor, then play started in another game state at 10-15 fps; main's 
 loading screen: 24.9 fps, 21.0 ms worker CPU per frame, 2.54 ns per instruction. In Node, the same scenario ran
 exactly main's guest instruction counts in every phase of all three combined batches: the guest takes the same path.)
 
-Defaults: `strSmcOne`, `divFast`, `mmxTopOnce`, `smcGroup` on; `x87Bounds`, `nestCalls`, `linkExits`, `apiInline` off;
+Defaults: `strSmcOne`, `divFast`, `mmxTopOnce`, `smcGroup`, `x87Bounds`, `fastChain` on; `x87Fast`, `smcEbp`, `nestCalls`, `linkExits`, `apiInline` off;
 `regsMem` not merged. Deploy: the translated-code cache keys on JIT_DEFAULTS and the translator's source, so every
 player translates once again after the update; no server, manifest or data change.
+
+## Exact 24-bit x87, background JIT hitches, effect shadow & fast-API chaining (2026-12-24)
+
+- **Exactness (`x87Fast: false`, `x87Bounds: true`, `smcEbp: false`)**: `x87Fast` (D192) diverged `[gfxhash]` across all
+  four BFME games (24-bit vs 53-bit rounding mismatch between translated code and interpreter/cold paths); disabled by
+  default. `smcEbp` was unsound across blocks with distinct stack frames and measured neutral; disabled. `x87Bounds` is
+  now on by default alongside faster exact 24-bit checks (`arithF32` accepts all finite `f32` results for add/sub and
+  `|r| > 2^-126 && exp < 255` for mul/div; `roundF32` skips `vmovq` and the midpoint check when `narrowOps` holds and
+  demoted `exp in [2, 254]`; `f32RawMask` quiets signaling NaNs on raw `FLD m32 -> FSTP m32` copies to match the
+  interpreter bit-for-bit).
+- **Background JIT stall elimination**:
+  - `ORTHROS_BG_CONSOLIDATE=0` disables off-thread region consolidation (`bgConsolidate` / `consolidateBatch` in
+    `bg-translate.js`, with automatic synchronous fallback if a worker dies or compilation fails).
+  - `ORTHROS_BG_BUDGET=0` disables the per-frame background batch install budget (`drainBgReady(3)` ms during active
+    frames, FIFO urgent queue before learned prewarm queue).
+  - `ORTHROS_BG_WORKERS=1` disables the dedicated second background worker (`bgColdTranslator`, enabled on >= 6 cores)
+    that serves urgent cold-tier chunks and async consolidation without queuing behind learned prewarm.
+- **Effect shadow filter & direct-chained fast APIs**:
+  - `ORTHROS_FX_SHADOW=0` disables WASM-side `ID3DXEffect` numeric/texture shadow filtering and `REFS_SET` tracking.
+  - `fastChain` (`JIT_DEFAULTS`, `ORTHROS_FAST_CHAIN=0` disables): translated regions tail-call directly into
+    `ftDefer` / `ftAddRef` / `ftRelease` / `ftOther` via `JIT_HASH_BASE` and return-chain directly to `[ESP]` without
+    spilling/reloading guest registers or returning to `run()`. `fastD3dx` is split out of `fastApi` (removing 48 `f64`
+    locals from `fastApi`), and `SetRenderState` / `SetTextureStageState` / `SetSamplerState` take a zero-loop inline
+    fast path in `emitDeferBody`.
 
 ## Measured, not kept
 

@@ -283,8 +283,9 @@ export class Jit {
     this.genericFpu?.clear();
     this.genericTop?.clear();
     if (this.t2) { this.t2.discard(); this.t2 = null; }
-    this.libLive?.clear();
+    if (this.libLive) this.libLive.clear();
     this.mem.fill(LIB_LIVE, 4 * LIB_KERNELS.length, 0);
+    this.bg?.consolInflight?.clear();
     this.syncAllFastThunks();
   }
 
@@ -389,7 +390,7 @@ export class Jit {
     if (this.pending.length >= this.consolidateEvery) {
       // With a background translator attached, pack and pre-compile consolidated modules off the game thread
       // (avoids synchronous consolidation stalls and lazy-recompilation waves mid-frame; ORTHROS_BG_CONSOLIDATE=0 disables).
-      if (this.bg && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
+      if (this.bg && (this.bg.port || this.bg.coldPort) && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
       else { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
     }
     this.stats.bytes += bytes.length; this.stats.translateMs += performance.now() - t0;
@@ -501,7 +502,7 @@ export class Jit {
     if (!(this.heat instanceof RangeHeat)) this.heat = new RangeHeat();
     this.heat.addPairs(pairs);
     const p = Int32Array.from(pairs);
-    this.bg?.port.postMessage({ type: 'heat', pairs: p });
+    this.bg?.port?.postMessage({ type: 'heat', pairs: p });
     this.bg?.coldPort?.postMessage({ type: 'heat', pairs: p });
   }
   /**
@@ -658,7 +659,7 @@ export class Jit {
    * equal the ones translated.
    */
   attachBackground(port, cache = null, coldPort = null) {
-    this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
+    this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
     const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() };
     port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: bgOpts });
@@ -667,6 +668,32 @@ export class Jit {
       const pairs = this.heat.pairs();
       port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
       if (coldPort) coldPort.postMessage({ type: 'heat', pairs });
+    }
+  }
+  /** Mark a background worker port dead (worker error or adoptForeground); clear its inflight batches and re-queue consolidations. */
+  detachBackgroundPort(port) {
+    const bg = this.bg;
+    if (!bg || !port) return;
+    if (bg.port === port) bg.port = null;
+    if (bg.coldPort === port) bg.coldPort = null;
+    for (const [id, p] of [...bg.portOf]) {
+      if (p !== port) continue;
+      bg.portOf.delete(id);
+      bg.inflight.delete(id);
+      bg.epochOf?.delete(id);
+      if (bg.urgentIds.delete(id)) bg.coldInflight = Math.max(0, bg.coldInflight - 1);
+    }
+    for (const [id, rec] of [...bg.consolInflight]) {
+      if (rec.port !== port) continue;
+      bg.consolInflight.delete(id);
+      if (rec.epoch === (this.abEpoch ?? 0)) {
+        for (const r of rec.live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
+      }
+    }
+    if (!bg.port && !bg.coldPort) this.bg = null;
+    if (this.pending.length >= this.consolidateEvery) {
+      if (this.bg && (this.bg.coldPort || this.bg.port) && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
+      else { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
     }
   }
   /** batches sent and not answered yet */
@@ -681,6 +708,8 @@ export class Jit {
    */
   bgPrewarm(list, urgent = false) {
     const bg = this.bg; if (!bg) return 0;
+    const target = urgent && bg.coldPort ? bg.coldPort : bg.port;
+    if (!target) return 0;
     const items = [];
     for (const [eip0, fpc] of list) {
       const eip = eip0 >>> 0;
@@ -694,33 +723,58 @@ export class Jit {
     if (!items.length) return 0;
     const id = bg.nextId++;
     bg.inflight.set(id, items.length); bg.sent += items.length;
+    bg.portOf.set(id, target);
     if (urgent) { bg.urgentIds.add(id); bg.coldInflight++; }
     (bg.epochOf ??= new Map()).set(id, this.abEpoch ?? 0); // (translated under the options of now: see switchOpts)
-    const target = urgent && bg.coldPort ? bg.coldPort : bg.port;
-    target.postMessage({ type: 'batch', id, items, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
+    try {
+      target.postMessage({ type: 'batch', id, items, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
+    } catch {
+      this.detachBackgroundPort(target);
+      return 0;
+    }
     return items.length;
   }
   /** Pack pending single-region modules off the game thread (bg-translate.js consolidateBatch), pre-compiled with compileHere. */
   bgConsolidate() {
-    const bg = this.bg; if (!bg) return;
+    const bg = this.bg;
+    const target = bg?.coldPort ?? bg?.port ?? null;
+    if (!target) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; return; }
     const live = this.pending.filter((r) => r.code && this.byEntry.get(r.entry) === r);
     this.pending = [];
     if (!live.length) return;
-    const items = live.map((r) => { const code = r.code; r.code = null; return { fnIdx: r.fnIdx, entry: r.entry, code, hints: code.hints }; });
+    const epoch = this.abEpoch ?? 0;
+    // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, code: r.code, hints: r.code.hints }));
     const id = bg.nextId++;
-    (bg.coldPort ?? bg.port).postMessage({ type: 'consolidate', id, epoch: this.abEpoch ?? 0, items });
+    bg.consolInflight.set(id, { live, port: target, epoch });
+    try {
+      target.postMessage({ type: 'consolidate', id, epoch, items });
+    } catch {
+      bg.consolInflight.delete(id);
+      for (const r of live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
+      this.detachBackgroundPort(target);
+    }
   }
   /** Install a consolidated module compiled off the game thread. */
   bgInstallConsolidated(m) {
-    if (!m.module || m.epoch !== (this.abEpoch ?? 0)) return;
+    const rec = this.bg?.consolInflight?.get(m.id);
+    this.bg?.consolInflight?.delete(m.id);
+    if (m.epoch !== (this.abEpoch ?? 0)) return;
+    const requeue = () => {
+      if (!rec) return;
+      for (const r of rec.live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
+      if (this.pending.length >= this.consolidateEvery) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
+    };
+    if (!m.module) { requeue(); return; }
     const t0 = performance.now();
     let inst;
     try { inst = new WebAssembly.Instance(m.module, this.imports); }
-    catch (e) { if (this.opts.log) this.opts.log(`jit: bg consolidation failed: ${e.message}`); return; }
+    catch (e) { if (this.opts.log) this.opts.log(`jit: bg consolidation failed: ${e.message}`); requeue(); return; }
     for (let i = 0; i < m.entries.length; i++) {
       const [fnIdx, entry] = m.entries[i];
       if (this.byFn.get(fnIdx)?.entry === entry) this.table.set(fnIdx, inst.exports['r' + i]);
     }
+    if (rec) for (const r of rec.live) if (this.byEntry.get(r.entry) === r) r.code = null;
     this.stats.consolidations = (this.stats.consolidations ?? 0) + 1;
     this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
   }
@@ -733,10 +787,11 @@ export class Jit {
     if (m.type === 'consolidated') { this.bgInstallConsolidated(m); return; }
     const bg = this.bg; if (!bg || !bg.inflight.has(m.id)) return;
     bg.inflight.delete(m.id);
+    bg.portOf?.delete(m.id);
     if (bg.urgentIds.delete(m.id)) bg.coldInflight = Math.max(0, bg.coldInflight - 1);
     bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) bg.cache = m.cache;
     const epoch = bg.epochOf?.get(m.id) ?? 0; bg.epochOf?.delete(m.id);
-    const sendUncover = (l) => { if (!l?.length) return; bg.port.postMessage({ type: 'uncover', regions: l }); bg.coldPort?.postMessage({ type: 'uncover', regions: l }); };
+    const sendUncover = (l) => { if (!l?.length) return; try { bg.port?.postMessage({ type: 'uncover', regions: l }); } catch {} try { bg.coldPort?.postMessage({ type: 'uncover', regions: l }); } catch {} };
     // (a batch not installed as a whole: none of its regions covers its blocks for the worker any more)
     const dropAll = () => { const l = m.items.filter((it) => it.k >= 0).map((it) => [it.eip, it.blocks.map((b) => b.eip)]); sendUncover(l); };
     // Entries the worker skipped as blocks of a region it translated before (see bg-translate.js), looked at once this
