@@ -756,13 +756,13 @@ async function play(w, player, simulation, language) {
   if (typeof player !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(player)) return [400, { error: 'player' }];
   if (shuttingDown) return [503, { error: 'offline' }];
   if (w.optimizing || beingRestored(w)) return [409, { error: 'busy' }];
-  lastAsked.set(w.owner, w);
   if (language) w.language = worldLanguage(language);
   // (the player's Simulation Distance: its server's from its start, or now when it runs already)
   if (Number.isInteger(simulation)) { w.simulation = simulation; if (w.child && w.state === 'running') await simulate(w); }
-  if (w.pending) return [202, { world: view(w) }];
+  // (the one its account wants from here on, only once it is accepted: a world refused below leaves the one asked before it on its way)
+  if (w.pending) { lastAsked.set(w.owner, w); return [202, { world: view(w) }]; }
   // (running: its player comes back — no stop any more, whatever was counted since they left; one being stopped is started again below)
-  if (w.child && !w.stopping && w.meta.player === player) { await comeBack(w); return [w.state === 'running' ? 200 : 202, { world: view(w) }]; }
+  if (w.child && !w.stopping && w.meta.player === player) { lastAsked.set(w.owner, w); await comeBack(w); return [w.state === 'running' ? 200 : 202, { world: view(w) }]; }
   // (an account far over its disk quota plays none of its worlds until it frees room: a played world grows — followSpace)
   if (usage(w.owner) >= QUOTA_MOST * limitsOf(w.owner).quota) return [409, { error: 'quota' }];
   const { error, upgrade, upgradeCopy } = versionCheck(w);
@@ -770,6 +770,7 @@ async function play(w, player, simulation, language) {
   // (one of an account's worlds at a time: the game runs one; another of its own stopped first, saved)
   const { why } = roomFor(w, othersOf(w));
   if (why) { console.log(`world ${w.id}: not started (${why})`); return [503, { error: why }]; }
+  lastAsked.set(w.owner, w);
   w.pending = true; w.error = null; w.progress = 0; w.optimize = undefined;
   startTurn(w, { steps: [...(upgradeCopy ? [copyStep(w, 'upgrade')] : []), () => rename(w, player), () => launch(w, player, { upgrade })], why: 'its player changed names', failed: () => {} });
   return [202, { world: view(w) }];

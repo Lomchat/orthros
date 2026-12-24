@@ -136,6 +136,11 @@ test('a private world\'s manager: a pause saves, then holds the server, and lets
   for (const p of fs.readdirSync('/proc')) { try { if (/^\d+$/.test(p) && fs.readlinkSync(`/proc/${p}/cwd`) === one.dir) process.kill(Number(p), 'SIGKILL'); } catch { /* not ours */ } }
   fs.rmSync(path.join(one.dir, 'busy')); assert.ok(fs.statSync(list).isFIFO());
   await manage(); await play(one); await until('the world the pause was cut short in', async () => await state(one) === 'running');
+  // (one a newer game saved asked for while another of the player's waits its turn: refused, and the other still opens)
+  const newer = await make('newer'), tag = (type, name) => Buffer.concat([Buffer.from([type, 0, name.length]), Buffer.from(name)]);
+  fs.mkdirSync(path.join(newer.dir, 'world'), { recursive: true });
+  fs.writeFileSync(path.join(newer.dir, 'world/level.dat'), zlib.gzipSync(Buffer.concat([tag(10, ''), tag(10, 'Data'), tag(3, 'DataVersion'), Buffer.from([0, 0, 0, 2, 0, 0])])));
+  await play(two); assert.deepEqual(await play(newer), { error: 'newer' }); await until('the world asked for before it', async () => await state(two) === 'running');
   // (a world being put back from a backup: nothing starts in its folder)
   await ask('POST', `/restore/${one.id}`, { begin: true });
   assert.deepEqual([await play(one), await ask('POST', `/worlds/${one.id}/optimize`, { owner })], [{ error: 'busy' }, { error: 'busy' }]);
