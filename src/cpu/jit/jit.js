@@ -5,6 +5,7 @@ import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MA
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
 import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
+import { packItems } from './hot-pack.js';
 import { translateRegion, buildRegionModule, JIT_PROF, PROF_OPS_BASE, JIT_DEFAULTS, profOffset, VisitSlots, x87ModeOf, X87_MODE_TOP } from './translate.js';
 import { OP_NAMES, OP, OT, decode } from '../decoder.js';
 import { RangeHeat, VISITED } from './heat.js';
@@ -134,7 +135,7 @@ export class Jit {
     this.pageRegions = new Map(); // page -> Set(region)
     // (fields set later, declared here: one hidden class for the dispatcher's loads, see Vm's constructor)
     this.refFast = null; this.refFastOff = false; this.lockFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
-    this.abOpts = null; this.abEpoch = 0; this.watches = null;
+    this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null;
     /** tier 2 (tier2.js, opts.tier2: off by default): its profile window or its installed functions, and its last stats */
     this.t2 = null; this.t2Stats = null;
     /** hot-code experiment (hotcode.js, off by default): its profile window, the window's counts shaping the regions (hotOnly), its last stats */
@@ -569,7 +570,7 @@ export class Jit {
       const on = this.libKernelSet();
       if (on === null || this.libOff?.has(eip)) return null;
       const d = matchLibKernel(this.mem.u8, eip, on);
-      if (!d || (this.opts.libScope && !this.opts.libScope(eip))) return null;
+      if (!d || (!d.linked && this.opts.libScope && !this.opts.libScope(eip))) return null; // (`linked`: a static library, in the program's own image)
       const i = LIB_KERNELS.indexOf(d);
       if (!this.libExports) {
         const mod = new WebAssembly.Module(buildLibKernelModule({ shared: this.shared, chain: this.chaining }));
@@ -679,20 +680,51 @@ export class Jit {
     const t0 = performance.now();
     let inst;
     try { inst = new WebAssembly.Instance(m.module, this.imports); } catch (e) { dropAll(); covered(null); this.opts.warn?.(`jit: background batch failed: ${e.message}`); return; }
+    const uncover = this.installItems(inst, m.items);
+    covered(uncover);
+    this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
+  }
+  /**
+   * Install the regions of `items` ({ eip, fnIdx, fpc, k: the export rk of `inst`, blocks, snap: their code bytes, stats })
+   * whose bytes are in memory now and whose entry is not translated already; returns the others' blocks for the background
+   * translator ([entry, block addresses]), or null.
+   */
+  installItems(inst, items, bg = this.bg) {
     const u8 = this.mem.u8;
     let uncover = null;
-    for (const it of m.items) {
+    for (const it of items) {
       if (it.covered || it.k < 0) continue; // (skipped: see above; not translatable)
       // translated here meanwhile (at a miss), or its code changed since the background worker read it
       let same = !this.blockMap.has(it.eip);
       for (let i = 0, o = 0; same && i < it.blocks.length; i++) { const b = it.blocks[i]; for (let a = b.eip; a < b.end; a++, o++) if (u8[a] !== it.snap[o]) { same = false; break; } }
-      if (!same) { bg.rejected++; (uncover ??= []).push([it.eip, it.blocks.map((b) => b.eip)]); continue; }
+      if (!same) { if (bg) bg.rejected++; (uncover ??= []).push([it.eip, it.blocks.map((b) => b.eip)]); continue; }
       this.table.set(it.fnIdx, inst.exports['r' + it.k]);
       this.register(it.eip, it.blocks, it.fnIdx, null, it.fpc, it.stats);
-      bg.installed++;
+      if (bg) bg.installed++;
     }
-    covered(uncover);
-    this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
+    return uncover;
+  }
+
+  // ------------------------------------------------------------------ hot pack (hot-pack.js)
+  /**
+   * Keep table indexes 0 .. n - 1 for a hot pack's regions (their bodies name them), before anything is translated; false
+   * when an index was given out already.
+   */
+  reservePack(n) { if (this.nextFn !== 0) return false; while (this.table.length < n) this.table.grow(Math.max(4096, this.table.length)); this.nextFn = n; return true; }
+  /** A hot pack compiled (`module`, `meta`: hot-pack.js), its indexes reserved: its regions are installed as their modules load (packStep). */
+  attachPack(module, meta) { this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
+  /** Install the pack's regions of the modules loaded since the last call (`moduleList`: the process's). */
+  packStep(moduleList) {
+    const p = this.pack; if (!p || p.mods === moduleList.length) return;
+    p.mods = moduleList.length;
+    const t0 = performance.now(), prev = acct.enter(ACCT.install);
+    try {
+      const items = packItems(this.mem, p.meta, new Map(moduleList.map((m) => [m.name.toLowerCase(), m])), p.done);
+      const n0 = this.stats.regions;
+      this.installItems(p.inst, items, null);
+      p.installed += this.stats.regions - n0;
+    } finally { acct.leave(prev); }
+    p.ms += performance.now() - t0;
   }
 
   /**

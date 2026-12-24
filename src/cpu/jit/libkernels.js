@@ -1,6 +1,7 @@
 // Library kernels (DECISIONS.md D122): functions of shared libraries that hundreds of games ship unchanged (the C
 // runtime msvcr71.dll...) recognised by the content of their code, and run as one WASM function in place of their
-// translation. The game's own executable is never looked at (Jit opts.libScope): a library is recognised, never a game.
+// translation. The game's own code is never looked for: a library is recognised, never a game — in its DLL (Jit
+// opts.libScope), or linked into the program (`linked`: D3DX, a static library of the DirectX SDK until 2004).
 //
 // Recognition: a definition names the byte ranges a kernel depends on — relative to the function's entry: the
 // function, the helpers it calls on the path the kernel implements — and the 32-bit absolute addresses among them
@@ -24,6 +25,7 @@ import { ModuleBuilder, Code, T } from './wasm.js';
 import { ST } from '../state.js';
 import { SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NULL, THUNK_BASE, THUNK_END } from '../memory.js';
 import { USER_END } from '../nullpage.js';
+import { addDxtFunctions } from './dxt-kernels.js';
 import { REGION_PARAMS, REGION_RESULTS, REGION_ARG_OFFSETS, EXIT_STEP, LZ, FAST_STATS, FAST_TABLE, FAST } from './runtime.js';
 
 /** the calls of each kernel (u32 per definition, counted by the kernel: the share of calls off its path, see Jit.libFallback) */
@@ -43,6 +45,27 @@ const LOGIC32 = (LZ.LOGIC << 2) | 2;
 // kernel's entry in the reference build (the fingerprint holds their addresses relative to the entry)
 const GETPTD = 0x7c349636;
 const getptdK = (ref) => ({ gle: 0x7c37a044 - ref, tlsv: 0x7c38b428 - ref, tlsi: 0x7c38b430 - ref, sle: 0x7c37a054 - ref, ploc: 0x7c38ef44 - ref });
+
+/**
+ * The functions of D3DX's DXT encoders as its object file has them: [address in the reference build, length, offsets of the
+ * absolute addresses in it, [offset, bytes] of those that point at a table (the others at a 4-byte constant)]
+ */
+const DXT_CODE = {
+  dxt1: [0xe67ca4, 0x122, [0x6e, 0x99, 0xb4, 0xc8, 0xda], []],
+  dxt3: [0xe67dc6, 0x12d, [0x5f, 0x65, 0x9d, 0xa3, 0xb6, 0xcf, 0xe2, 0xf4], []],
+  dxt5: [0xe67ef3, 0x49f, [0x63, 0x69, 0x86, 0xbf, 0xd8, 0xeb, 0xfd, 0x1a2, 0x1ae, 0x1c3, 0x1c9, 0x1f0, 0x1f9, 0x245, 0x258, 0x267, 0x276, 0x2a3, 0x2b6, 0x2c5, 0x2d2, 0x2e3, 0x374, 0x38c, 0x3b9, 0x3bf, 0x3d9, 0x412, 0x42b, 0x43e, 0x450], [[0x276, 0x18], [0x2d2, 0x20]]],
+  color: [0xe67124, 0x881, [0x23, 0x17c, 0x182, 0x19a, 0x1ad, 0x1b3, 0x1cb, 0x1de, 0x1e4, 0x203, 0x241, 0x282, 0x2b1, 0x2e4, 0x2fb, 0x30d, 0x325, 0x33b, 0x348, 0x37a, 0x38b, 0x39c, 0x3bc, 0x40e, 0x428, 0x43c, 0x461, 0x4ab, 0x4b2, 0x4c6, 0x4fa, 0x501, 0x515, 0x52c, 0x540, 0x54e, 0x599, 0x664, 0x688, 0x694, 0x69f, 0x6ec, 0x710, 0x779, 0x788, 0x79e, 0x7bb, 0x7ca, 0x7e0, 0x7ef, 0x803, 0x810, 0x81e, 0x835, 0x847], [[0x325, 0x10], [0x40e, 0x10], [0x4b2, 0xc], [0x501, 0x10], [0x688, 0x10]]], // (a color block)
+  fit: [0xe66bad, 0x577, [0x14, 0x1b, 0x24, 0x2b, 0x37, 0xfb, 0x152, 0x244, 0x287, 0x2a4, 0x320, 0x3ae, 0x3c0, 0x3f5, 0x401, 0x466, 0x473, 0x49e, 0x4ab], [[0x14, 0xc], [0x1b, 0xc], [0x24, 0x10], [0x2b, 0x10], [0x37, 0x10]]], // (its endpoints)
+  to565: [0xe6679b, 0x101, [0x8, 0x20, 0x4a, 0x75, 0xa0, 0xac, 0xc1, 0xc7, 0xdc, 0xe2], []],
+  from565: [0xe66621, 0x4c, [0x6, 0x34], []],
+  fitAlpha: [0xe6689c, 0x311, [0x12, 0x19, 0x20, 0x27, 0x82, 0xa2, 0xc7, 0xf1, 0x168, 0x17f, 0x1aa, 0x1b0, 0x1c3, 0x224, 0x240, 0x278, 0x28b, 0x2af, 0x2c6, 0x2e2, 0x2f6], [[0x12, 0x18], [0x19, 0x18], [0x20, 0x20], [0x27, 0x20]]],
+};
+/** a DXT encoder's definition: the function `name` and those it runs, at their distances from it */
+function dxtKernel(name, others, d) {
+  const parts = [name, ...others].map((k) => DXT_CODE[k]), ref = parts[0][0], off = (at, o) => at + o - ref;
+  return { name: `d3dx!${name}`, kind: 'dxt', linked: true, ref, first: 0x55, k: {}, ...d,
+    ranges: parts.map(([at, len]) => [at - ref, len]), relocs: parts.flatMap(([at, , rel]) => rel.map((o) => off(at, o))), data: parts.flatMap(([at, , , t]) => t.map(([o, n]) => [off(at, o), n])) };
+}
 
 /**
  * Kernel definitions. `ranges`: [offset from the entry, length] of the bytes the kernel depends on; `relocs`: offsets
@@ -109,6 +132,12 @@ export const LIB_KERNELS = Object.freeze([
     relocs: [-0x2e47d, -0x26932, -0x2692c, -0x26924, -0x26903, -0x268fd, -0x268f2, -0x268e5, -0x268ce, 0x7], hash: [0xfb23afe, 0x2667bd8],
     k: { ...getptdK(0x7c36ff6c), cookie: 0x7c38b118 - 0x7c36ff6c, ret: 0x7c37001f - 0x7c36ff6c, gret: 0x7c3496a2 - 0x7c36ff6c },
   },
+  // The DXT block encoders of D3DX linked into a program: stdcall (block out, 16 RGBA float texels, dither), reached
+  // through the surface codec's function pointer. dxt-kernels.js says what they compute; their code runs ~7 000-20 000
+  // instructions a block (`n`: charged, about that)
+  dxtKernel('dxt1', ['color', 'fit', 'to565', 'from565'], { fn: 'bc1', n: 9000, quick: 0x95c8f033, hash: [0x6b100fc, 0x9803fb59] }),
+  dxtKernel('dxt3', ['color', 'fit', 'to565', 'from565'], { fn: 'bc2', n: 9500, quick: 0x5c05ec2e, hash: [0xc00ab258, 0x440df726] }),
+  dxtKernel('dxt5', ['color', 'fit', 'to565', 'from565', 'fitAlpha'], { fn: 'bc3', n: 12000, quick: 0x548227d5, hash: [0x1808ad8b, 0xdb6aa21f] }),
 ]);
 
 /**
@@ -132,6 +161,7 @@ const BY_FIRST = new Map();
  * Returns null when a range leaves the address space.
  */
 export function libFingerprint(u8, entry, def) {
+  if (def.linked) return linkedFingerprint(u8, entry, def);
   const relAt = new Map(); for (const r of def.relocs) for (let i = 0; i < 4; i++) relAt.set(r + i, r);
   let h1 = 0x811c9dc5 | 0, h2 = 0x27d4eb2f;
   for (const [off, len] of def.ranges) {
@@ -144,6 +174,25 @@ export function libFingerprint(u8, entry, def) {
       h1 = Math.imul(h1 ^ b, 0x01000193);
       h2 = Math.imul((h2 + b) ^ (h2 >>> 15), 0x85ebca6b) ^ o;
     }
+  }
+  return [h1 >>> 0, h2 >>> 0];
+}
+
+/** ... of a library linked into a program: its code without the absolute addresses, then the bytes each points at. */
+function linkedFingerprint(u8, entry, def) {
+  const rel = new Set(); for (const r of def.relocs) for (let i = 0; i < 4; i++) rel.add(r + i);
+  const size = new Map(def.data);
+  let h1 = 0x811c9dc5 | 0, h2 = 0x27d4eb2f;
+  const take = (b, o) => { h1 = Math.imul(h1 ^ b, 0x01000193); h2 = Math.imul((h2 + b) ^ (h2 >>> 15), 0x85ebca6b) ^ o; };
+  for (const [off, len] of def.ranges) {
+    const a0 = (entry + off) >>> 0;
+    if (a0 + len > 0x80000000) return null;
+    for (let i = 0; i < len; i++) if (!rel.has(off + i)) take(u8[a0 + i], off + i);
+  }
+  for (const r of def.relocs) {
+    const a = entry + r, at = (u8[a] | (u8[a + 1] << 8) | (u8[a + 2] << 16) | (u8[a + 3] << 24)) >>> 0, n = size.get(r) ?? 4;
+    if (at + n > 0x80000000) return null;
+    for (let i = 0; i < n; i++) take(u8[at + i], i);
   }
   return [h1 >>> 0, h2 >>> 0];
 }
@@ -190,6 +239,7 @@ export function buildLibKernelModule(opts = {}) {
   m.importMemory('env', 'memory', 32768, 32768, !!opts.shared);
   m.importTable('env', 'table', 1, undefined);
   const chainIdx = m.importFunc('env', 'chain', REGION_PARAMS, REGION_RESULTS);
+  const dxt = addDxtFunctions(m);
   LIB_KERNELS.forEach((d, i) => {
     const c = new Code();
     c.i32(0).i32(0).i32load(LIB_CALLS + 4 * i).i32(1).add().i32store(LIB_CALLS + 4 * i);
@@ -202,8 +252,9 @@ export function buildLibKernelModule(opts = {}) {
     else if (d.kind === 'stricmp') emitStricmp(c, fallback, KERNEL_LOCALS, null, null, d.k);
     else if (d.kind === 'tolower') emitTolower(c, fallback, KERNEL_LOCALS, null, null, d.k);
     else if (d.kind === 'strtok') emitStrtok(c, fallback, KERNEL_LOCALS, null, null, d.k);
+    else if (d.kind === 'dxt') emitDxt(c, dxt[d.fn], d, fallback);
     else throw new Error(`libkernels: unknown kind ${d.kind}`);
-    emitReturn(c, chainIdx, opts.chain !== false);
+    emitReturn(c, chainIdx, opts.chain !== false, d.kind === 'dxt' ? 12 : 0);
     c.end(); // fallback: the original code from its entry (Jit.run: EXIT_STEP; the instruction stepped charged here, as a region charges its own)
     c.get(P.IC).i32(1).sub().set(P.IC);
     REGION_ARG_OFFSETS.forEach((off, k) => c.get(P.STATE).get(2 + k).i32store(off));
@@ -215,11 +266,11 @@ export function buildLibKernelModule(opts = {}) {
   return m.build();
 }
 
-/** the return to the caller: ESP past the return address, the budget charged L_N instructions, the chain stub */
-function emitReturn(c, chainIdx, chain) {
+/** the return to the caller: ESP past the return address (and `pop` bytes of arguments), the budget charged L_N instructions, the chain stub */
+function emitReturn(c, chainIdx, chain, pop = 0) {
   c.get(P.IC).get(L_N).sub().set(P.IC);
   c.get(P.ESP).i32load(0).set(L_G); // (the return address)
-  c.get(P.ESP).i32(4).add().set(P.ESP);
+  c.get(P.ESP).i32(4 + pop).add().set(P.ESP);
   if (chain) {
     c.get(L_G);
     for (let i = P.STATE; i <= P.IC; i++) c.get(i);
@@ -250,6 +301,22 @@ function guardPushes(c, fallback, n) {
 function guardFinite(c, fallback) {
   c.get(L_S).i32load(4).set(L_LO);
   c.get(L_S).i32load(8).tee(L_HI).i32(0x7ff00000).and().i32(0x7ff00000).eq().br_if(fallback);
+}
+/**
+ * A DXT block encoder (`fn`: its function, dxt-kernels.js): (out, texels, flags) at [S+4], eax = 0 (S_OK). The scratch
+ * registers, the flags and the free x87 registers, which its callers cannot count on, keep what they held (the library
+ * leaves the rounding control as it found it). An unmasked x87 exception, texels or a block outside the user space, a
+ * block on a page holding code: the exact way.
+ */
+function emitDxt(c, fn, d, fallback) {
+  guardStack(c, fallback, 0x600, 16);
+  c.get(P.STATE).i32load16u(ST.FPU_CW).i32(0x3f).and().i32(0x3f).ne().br_if(fallback);
+  c.get(L_S).i32load(4).set(L_B1); c.get(L_S).i32load(8).set(L_B2);
+  for (const [b, n] of [[L_B1, 16], [L_B2, 256]]) c.get(b).i32(0x10000).sub().i32(0x7eb00000 - 0x10000 - n).gt_u().br_if(fallback);
+  for (const o of [0, 15]) c.get(L_B1).i32(o).add().i32(12).shr_u().i32load8u(SMC_MAP_BASE).i32(SMC_CODE | SMC_WATCH | SMC_NULL).and().br_if(fallback);
+  c.get(L_B1).get(L_B2).get(L_S).i32load(12).call(fn);
+  c.i32(0).set(P.EAX);
+  c.i32(d.n).set(L_N);
 }
 /** S - d (as an address with a negative static offset: the base computed) */
 function at(c, d) { c.get(L_S).i32(d).sub(); }

@@ -168,6 +168,46 @@ globalThis.__vm = vm; // (wrappers: tools reading the VM after the run)
 // --d3dx-prof: D3DX image work timed by kind of operation (d3dx9.js prof, as the harness's --api-times), printed with
 // the surface lock patterns at each scenario mark ([d3dx] lines); a clock read per API call
 if (args.includes('--d3dx-prof')) vm.apiTimes = new Map();
+// --pack-out <prefix>: the regions the run's slices ended in, the most often first, translated into a hot pack
+// (src/cpu/jit/hot-pack.js) at the end: <prefix>.wasm, <prefix>.json and, compiled by TurboFan here, <prefix>.native — what
+// Chrome's code cache keeps of a pack streamed in an earlier visit. --pack-from <phase>: sampled from that scenario mark on.
+// --pack <prefix>: such a pack taken at the start (--pack-cold: without its native code, as on a first visit)
+const packOut = opt('pack-out'), packIn = opt('pack'), hotSamples = new Map(); let hotN = 0;
+const v8natives = async () => { const v8 = await import('node:v8'); v8.setFlagsFromString('--allow-natives-syntax'); return { ser: new Function('m', 'return %SerializeWasmModule(m)'), des: new Function('b', 'w', 'return %DeserializeWasmModule(b, w)'), up: new Function('f', '%WasmTierUpFunction(f)') }; };
+let packLoaded = null;
+if (packIn) {
+  const wire = fs.readFileSync(`${packIn}.wasm`), meta = JSON.parse(fs.readFileSync(`${packIn}.json`, 'utf8')), t = performance.now();
+  let module;
+  if (args.includes('--pack-cold')) module = new WebAssembly.Module(wire);
+  else { const nat = await v8natives(), b = fs.readFileSync(`${packIn}.native`); module = nat.des(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), new Uint8Array(wire)); if (!module) throw new Error('the pack\'s native code was refused'); }
+  packLoaded = { module, meta }; console.log(`[pack] ${meta.regions.length} regions, ${(wire.length / 1048576).toFixed(1)} MB of WebAssembly, loaded in ${(performance.now() - t).toFixed(0)} ms`);
+}
+const packSetup = (v) => {
+  if (packLoaded && v.jit) { if (!v.jit.reservePack(packLoaded.meta.regions.length)) throw new Error('pack: table indexes taken'); v.jit.attachPack(packLoaded.module, packLoaded.meta); }
+  if (!packLoaded && !packOut) return;
+  const sliceEnd = v.sliceEnd.bind(v);
+  v.sliceEnd = (t, o) => {
+    if (packLoaded && v.proc) v.jit.packStep(v.proc.moduleList);
+    if (packOut && v === vm && (!opt('pack-from') || scenario?.phase && (packOn ||= scenario.phase.label === opt('pack-from')))) {
+      const r = v.jit.blockMap.get(t.cpu.eip >>> 0)?.region; hotN++;
+      if (r) { const k = `${r.entry}:${r.fpc ?? ''}`; hotSamples.set(k, (hotSamples.get(k) ?? 0) + 1); }
+    }
+    return sliceEnd(t, o);
+  };
+};
+let packOn = false;
+const writePack = async () => {
+  const { buildHotPack } = await import('../../src/cpu/jit/hot-pack.js');
+  const list = [...hotSamples].sort((a, b) => b[1] - a[1]).map(([k]) => { const [e, f] = k.split(':'); return [Number(e), f === '' ? null : Number(f)]; });
+  const { heat, visitSlots, fnIdx, fpcAssume, countSlots, boundaries, ...o } = vm.jit.translateOptsBase(0, null), t = performance.now();
+  const { wasm, meta } = buildHotPack(vm.mem, list, { opts: o, heat: vm.jit.heat, modules: vm.proc.moduleList.map((m) => ({ name: m.name, base: m.base, size: m.size })), shared: vm.jit.shared, maxRegions: Number(opt('pack-regions', 4096)) });
+  const t1 = performance.now(), nat = await v8natives(), module = new WebAssembly.Module(wasm), inst = new WebAssembly.Instance(module, vm.jit.imports);
+  for (let k = 0; k < meta.regions.length; k++) nat.up(inst.exports['r' + k]);
+  const t2 = performance.now(), native = Buffer.from(nat.ser(module));
+  fs.writeFileSync(`${packOut}.wasm`, wasm); fs.writeFileSync(`${packOut}.json`, JSON.stringify(meta)); fs.writeFileSync(`${packOut}.native`, native);
+  let tot = 0, acc = 0; for (const n of hotSamples.values()) tot += n; const cov = new Map(meta.regions.map((r) => [`${meta.modules[r.m].base + r.e}:${r.a ?? ''}`, 1])); for (const [k, n] of hotSamples) if (cov.has(k)) acc += n;
+  console.log(`[pack] ${hotN} samples, ${hotSamples.size} regions seen; pack of ${meta.regions.length} regions (${(100 * acc / tot).toFixed(1)} % of the samples as entries): ${(wasm.length / 1048576).toFixed(1)} MB of WebAssembly in ${(t1 - t).toFixed(0)} ms, TurboFan ${((t2 - t1) / 1000).toFixed(1)} s, ${(native.length / 1048576).toFixed(1)} MB native`);
+};
 const jitSetup = (v) => {
   if (process.env.ORTHROS_JIT_OPTS && v.jit) Object.assign(v.jit.opts, JSON.parse(process.env.ORTHROS_JIT_OPTS));
   // --mix: translations count their blocks' executions; the report adds the dynamic instruction mix (tools/bench/jit-mix.mjs)
@@ -176,7 +216,7 @@ const jitSetup = (v) => {
   if (v.jit?.opts.consolidateEvery) v.jit.consolidateEvery = v.jit.opts.consolidateEvery; // (read by the constructor)
   if (opt('heat-out') && v.jit) v.jit.opts.visit = true;
 };
-jitSetup(vm);
+jitSetup(vm); packSetup(vm);
 if (process.env.ORTHROS_JIT_STATS && vm.jit) {
   vm.jit.stepHist = new Map();
   // a few samples per address: control word, ST(0), the memory operand (m64) and the interpreter's result
@@ -452,7 +492,7 @@ const onThunk = (v, t, i) => {
   if (apiHist && th) { apiHist.set(th.name,(apiHist.get(th.name) ?? 0) + 1); if (th.name === 'Sleep') { const k = `Sleep(${vm.mem.read32((t.cpu.esp + 4) >>> 0)}) t${t.id} from ${(vm.mem.read32(t.cpu.esp >>> 0) >>> 0).toString(16)}`; apiHist.set(k, (apiHist.get(k) ?? 0) + 1); } }
   if (scenario) {
     scenario.tick();
-    if (scenario.finished) { if (opt('phases')) fs.writeFileSync(opt('phases'), JSON.stringify(scenario.results, null, 1)); report('scenario end'); process.exit(0); }
+    if (scenario.finished) { if (opt('phases')) fs.writeFileSync(opt('phases'), JSON.stringify(scenario.results, null, 1)); report('scenario end'); if (packOut) { const j = vm.jit; writePack().then(() => process.exit(0), (e) => { console.log(e.stack); process.exit(1); }); void j; throw new Error('pack: the run ends here'); } process.exit(0); }
   }
   if (th?.name === untilApi) { report(`${untilApi} reached`); if (!keepDir) fs.rmSync(saveDir, { recursive: true, force: true }); process.exit(0); }
   if (performance.now() - t0 > limit * 1000) { report('time limit'); process.exit(1); }
@@ -479,7 +519,7 @@ if (args.includes('--child')) {
   const spawn = Vm.prototype.spawnProcess;
   Vm.prototype.spawnProcess = function (o) {
     const c = spawn.call(this, o);
-    vm = c; globalThis.__vm = c; jitSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
+    vm = c; globalThis.__vm = c; jitSetup(c); packSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
     if (bgWanted && c.jit) attachBg(c); // (its own background translator, fed the learned regions of its modules)
     c.dispatchThunk = (t, i) => onThunk(c, t, i);
     if (threadInsns) countThreads(c);
