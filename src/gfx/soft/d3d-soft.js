@@ -279,7 +279,7 @@ export class SoftDevice {
   }
 
   /** Execute all binned triangles for the active pass across the TilePool and reset the pass. */
-  flushPass(applyGamma = false, sync = false) {
+  flushPass(applyGamma = false, sync = false, discardDS = 0) {
     const P = this.pass;
     if (!P.open) { if (sync) this.waitInFlight(); return; }
     P.open = false;
@@ -299,6 +299,8 @@ export class SoftDevice {
     i32[PASS.H] = tgt.h;
     i32[PASS.DEPTH_PTR] = ds ? ds.dPtr : 0;
     i32[PASS.DEPTH_STRIDE] = ds ? ds.w : 0;
+    i32[PASS.DEPTH_W] = ds ? ds.w : 0;
+    i32[PASS.DEPTH_H] = ds ? ds.h : 0;
     i32[PASS.STENCIL_PTR] = ds?.hasStencil ? ds.sPtr : 0;
     i32[PASS.STENCIL_STRIDE] = ds?.hasStencil ? ds.w : 0;
     i32[PASS.TILE_COLS] = P.tileCols;
@@ -316,8 +318,8 @@ export class SoftDevice {
     i32[PASS.LOAD_COLOR] = (P.clearFlags & 1) ? 0 : 1;
     i32[PASS.LOAD_DEPTH] = ds && !(P.clearFlags & 2) && (P.usedDepth || P.wroteDepth) ? 1 : 0;
     i32[PASS.LOAD_STENCIL] = ds?.hasStencil && !(P.clearFlags & 4) && (P.usedStencil || P.wroteStencil) ? 1 : 0;
-    i32[PASS.STORE_DEPTH] = ds && ((P.clearFlags & 2) || P.wroteDepth) ? 1 : 0;
-    i32[PASS.STORE_STENCIL] = ds?.hasStencil && ((P.clearFlags & 4) || P.wroteStencil) ? 1 : 0;
+    i32[PASS.STORE_DEPTH] = ds && !(discardDS & 1) && ((P.clearFlags & 2) || P.wroteDepth) ? 1 : 0;
+    i32[PASS.STORE_STENCIL] = ds?.hasStencil && !(discardDS & 2) && ((P.clearFlags & 4) || P.wroteStencil) ? 1 : 0;
     i32[PASS.GAMMA_PTR] = applyGamma && this.gammaActive ? LUT_GAMMA : 0;
     i32[PASS.TILE_ACTIVE_PTR] = P.tileActivePtr;
 
@@ -351,7 +353,10 @@ export class SoftDevice {
 
     if (fullTarget) {
       if (this.pass.open && (this.pass.target !== tgt || this.pass.depth !== ds || this.pass.hasDraws)) {
-        this.flushPass();
+        // If this full-target clear completely overwrites the previous pass's depth/stencil, skip storing them!
+        const sameDs = ds && this.pass.depth === ds && this.pass.target.w <= tgt.w && this.pass.target.h <= tgt.h;
+        const discardDS = sameDs ? (((flags & 2) ? 1 : 0) | ((flags & 4) ? 2 : 0)) : 0;
+        this.flushPass(false, false, discardDS);
       }
       this.beginPass(tgt, ds);
       const P = this.pass;
@@ -409,12 +414,12 @@ export class SoftDevice {
       if ((flags & 2) && ds) {
         const f32 = A.f32, base = ds.dPtr >> 2, dw = ds.w;
         const dx1 = Math.min(x1, ds.w), dy1 = Math.min(y1, ds.h);
-        for (let y = y0; y < dy1; y++) f32.fill(z, base + y * dw + x0, base + y * dw + dx1);
+        if (x0 < dx1 && y0 < dy1) for (let y = y0; y < dy1; y++) f32.fill(z, base + y * dw + x0, base + y * dw + dx1);
       }
       if ((flags & 4) && ds?.hasStencil) {
         const u8 = A.u8, base = ds.sPtr, dw = ds.w, stv = stencil & 0xff;
         const dx1 = Math.min(x1, ds.w), dy1 = Math.min(y1, ds.h);
-        for (let y = y0; y < dy1; y++) u8.fill(stv, base + y * dw + x0, base + y * dw + dx1);
+        if (x0 < dx1 && y0 < dy1) for (let y = y0; y < dy1; y++) u8.fill(stv, base + y * dw + x0, base + y * dw + dx1);
       }
     };
     if (n && rects) {
@@ -1159,8 +1164,9 @@ export class SoftDevice {
     const bb = dev.backBuffers[0];
     if (!bb) { this.frame++; return; }
     const bf = this.res.ensureTarget(bb, true);
-    // Flush active pass synchronously (leave back buffer un-gamma'd, matching WebGLDevice.present & readBackBuffer!)
-    if (this.pass.open) this.flushPass(false, true);
+    // Flush active pass synchronously (discard depth/stencil if D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL is set!)
+    const discardDS = (dev.pp?.flags & 2) ? 3 : 0;
+    if (this.pass.open) this.flushPass(false, true, discardDS);
     else this.waitInFlight();
 
     // Present to 2D OffscreenCanvas (no WebGL context needed!)
@@ -1226,7 +1232,7 @@ export class SoftDevice {
   // Lifecycle, Readbacks, StretchRect, CopyRects, Gamma
   // ================================================================
   reset(dev) {
-    this.flushPass(false, true);
+    this.flushPass(false, true, 3);
     this.dev = dev;
     this.res.dropTargets();
     if (this.canvas && dev?.pp?.width && dev?.pp?.height) {
@@ -1238,7 +1244,7 @@ export class SoftDevice {
   }
 
   destroy() {
-    this.flushPass(false, true);
+    this.flushPass(false, true, 3);
     this.res.destroyAll();
     this.arena.free(this.scratchStreamPtrs, 128);
     this.arena.free(this.scratchStreamStrides, 128);

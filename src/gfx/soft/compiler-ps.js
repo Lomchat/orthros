@@ -676,7 +676,7 @@ function emitCmpI32x4(c, cmpFn, emitA, emitB) {
  */
 export function compilePsPipeline(desc, shared, log = null) {
   const analysis = analyzePsPipeline(desc);
-  const { varOffs, varIndex, varUses, depthStencilOnly, intFF, intSM, usesPair, usesPcf4, writesODepth, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath } = analysis;
+  const { varOffs, varIndex, varUses, depthStencilOnly, intFF, intSM, usesPair, usesPcf4, writesODepth, usesTexKill, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath } = analysis;
 
   const mod = new ModuleBuilder();
   mod.importMemory('env', 'mem', INITIAL_PAGES, MAX_PAGES, shared);
@@ -836,7 +836,7 @@ export function compilePsPipeline(desc, shared, log = null) {
 
   const needW = !depthStencilOnly && (varOffs.length > 0 || (desc.fog >= 1 && desc.fog <= 3));
   if (needW) {
-    c.get(flags).i32(TRI_FLAG.RHW_CONST).and().set(isRhwConst);
+    c.get(flags).i32(TRI_FLAG.RHW_CONST).and().i32(0).ne().set(isRhwConst);
     c.get(0).f32load(TRI.DRHWDX).set(drhwdx);
     c.get(0).f32load(TRI.DRHWDY).set(drhwdy);
     c.get(0).f32load(TRI.RHW0)
@@ -1050,42 +1050,43 @@ export function compilePsPipeline(desc, shared, log = null) {
     if (desc.zEnable || desc.zWrite) c.get(zAddr).v128load(0).set(oldZ4);
   }
 
-  if (desc.stencilEnable) {
-    const applyStencilOpSimd = (opLoc, maskEmit) => {
-      c.get(opLoc).i32(1).ne().if_();
-        maskEmit(); c.tee(t3).v128anytrue().if_();
-          c.get(opLoc).i32(2).eq().if_(T.v128); c.i32x4const(0);
-          c.else_(); c.get(opLoc).i32(3).eq().if_(T.v128); c.get(stRefV);
-          c.else_(); c.get(opLoc).i32(4).eq().if_(T.v128); c.get(stOldV).i32x4const(1).i32x4add().i32x4const(255).i32x4min_s();
-          c.else_(); c.get(opLoc).i32(5).eq().if_(T.v128); c.get(stOldV).i32x4const(1).i32x4sub().i32x4const(0).i32x4max_s();
-          c.else_(); c.get(opLoc).i32(6).eq().if_(T.v128); c.get(stOldV).i32x4const(0xff).v128xor();
-          c.else_(); c.get(opLoc).i32(7).eq().if_(T.v128); c.get(stOldV).i32x4const(1).i32x4add().i32x4const(0xff).v128and();
-          c.else_(); c.get(stOldV).i32x4const(1).i32x4sub().i32x4const(0xff).v128and();
-          c.end().end().end().end().end().end();
-          c.get(stNewV).get(t3).i32x4select().set(stNewV);
-        c.end();
+  // Defer stencil test/write until after texkill & alphaTest whenever either can discard fragments (or PS writes oDepth)!
+  const deferStencil = desc.stencilEnable && ((desc.alphaTest && desc.alphaTest !== 8) || usesTexKill || writesODepth);
+  const emitApplyStencilOp = (opLoc, maskEmit) => {
+    c.get(opLoc).i32(1).ne().if_();
+      maskEmit(); c.tee(t3).v128anytrue().if_();
+        c.get(opLoc).i32(2).eq().if_(T.v128); c.i32x4const(0);
+        c.else_(); c.get(opLoc).i32(3).eq().if_(T.v128); c.get(stRefV);
+        c.else_(); c.get(opLoc).i32(4).eq().if_(T.v128); c.get(stOldV).i32x4const(1).i32x4add().i32x4const(255).i32x4min_s();
+        c.else_(); c.get(opLoc).i32(5).eq().if_(T.v128); c.get(stOldV).i32x4const(1).i32x4sub().i32x4const(0).i32x4max_s();
+        c.else_(); c.get(opLoc).i32(6).eq().if_(T.v128); c.get(stOldV).i32x4const(0xff).v128xor();
+        c.else_(); c.get(opLoc).i32(7).eq().if_(T.v128); c.get(stOldV).i32x4const(1).i32x4add().i32x4const(0xff).v128and();
+        c.else_(); c.get(stOldV).i32x4const(1).i32x4sub().i32x4const(0xff).v128and();
+        c.end().end().end().end().end().end();
+        c.get(stNewV).get(t3).i32x4select().set(stNewV);
       c.end();
-    };
-    const emitEvalStencilFunc = (dstMask) => {
-      c.get(stOldV).get(stMaskV).v128and().set(t2);
-      c.get(stFunc).i32(8).eq().if_(T.v128); c.i32x4const(-1);
-      c.else_(); c.get(stFunc).i32(1).eq().if_(T.v128); c.i32x4const(0);
-      c.else_(); c.get(stFunc).i32(3).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4eq();
-      c.else_(); c.get(stFunc).i32(6).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4ne();
-      c.else_(); c.get(stFunc).i32(2).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4lt_s();
-      c.else_(); c.get(stFunc).i32(4).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4le_s();
-      c.else_(); c.get(stFunc).i32(5).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4gt_s();
-      c.else_(); c.get(stRefMaskedV).get(t2).i32x4ge_s();
-      c.end().end().end().end().end().end().end().set(dstMask);
-    };
-
+    c.end();
+  };
+  const emitEvalStencilFunc = (dstMask) => {
+    c.get(stOldV).get(stMaskV).v128and().set(t2);
+    c.get(stFunc).i32(8).eq().if_(T.v128); c.i32x4const(-1);
+    c.else_(); c.get(stFunc).i32(1).eq().if_(T.v128); c.i32x4const(0);
+    c.else_(); c.get(stFunc).i32(3).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4eq();
+    c.else_(); c.get(stFunc).i32(6).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4ne();
+    c.else_(); c.get(stFunc).i32(2).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4lt_s();
+    c.else_(); c.get(stFunc).i32(4).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4le_s();
+    c.else_(); c.get(stFunc).i32(5).eq().if_(T.v128); c.get(stRefMaskedV).get(t2).i32x4gt_s();
+    c.else_(); c.get(stRefMaskedV).get(t2).i32x4ge_s();
+    c.end().end().end().end().end().end().end().set(dstMask);
+  };
+  const emitStencilTestAndWrite = (maskLocal, testDepth) => {
     c.get(stCanHiZ).if_();
-      // FAST PATH (any stFunc when sFail==KEEP && zFail==KEEP — covers 100% of BFME1 shadow volumes!):
-      // Reject Z-failed quads BEFORE touching stencil memory or evaluating stFunc!
-      if (canEarlyZ) {
+      if (testDepth) {
         emitCmpF32x4(c, desc.zFunc, () => c.get(z4), () => c.get(oldZ4));
-        c.get(liveMask).v128and().tee(liveMask);
+        c.get(maskLocal).v128and().tee(liveMask);
         c.v128anytrue().eqz().br_if(skipQuad);
+      } else if (maskLocal !== liveMask) {
+        c.get(maskLocal).set(liveMask);
       }
       c.get(stFunc).i32(8).ne().get(stZPass).i32(1).ne().or().if_();
         c.get(1).i32(TILE_STENCIL_OFF).add().get(qIdx).i32(2).shl().add().set(stAddr);
@@ -1097,37 +1098,45 @@ export function compilePsPipeline(desc, shared, log = null) {
         c.end();
         c.get(stZPass).i32(1).ne().if_();
           c.get(stOldV).set(stNewV);
-          applyStencilOpSimd(stZPass, () => c.get(liveMask));
+          emitApplyStencilOp(stZPass, () => c.get(liveMask));
           c.get(stOldV).get(stInvWMaskV).v128and().get(stNewV).get(stWMaskV).v128and().v128or().set(stNewV);
           c.get(stAddr).get(stNewV).get(stNewV).i16x8narrow_i32x4_u().tee(t2).get(t2).i8x16narrow_i16x8_u().i32x4extractlane(0).i32store(0);
         c.end();
       c.end();
     c.else_();
-      // Full 4-lane SIMD Stencil Test & Update!
       c.get(1).i32(TILE_STENCIL_OFF).add().get(qIdx).i32(2).shl().add().set(stAddr);
       c.get(stAddr).v128load32zero(0).i16x8extend_low_i8x16_u().i32x4extend_low_i16x8_u().set(stOldV);
       const sPass = t0, zPass = t1;
       emitEvalStencilFunc(sPass);
-
-      if (canEarlyZ) {
+      if (testDepth) {
         emitCmpF32x4(c, desc.zFunc, () => c.get(z4), () => c.get(oldZ4));
         c.set(zPass);
       } else {
         c.i32x4const(-1).set(zPass);
       }
-
       c.get(stSFail).i32(1).ne().get(stZFail).i32(1).ne().or().get(stZPass).i32(1).ne().or().if_();
         c.get(stOldV).set(stNewV);
-        applyStencilOpSimd(stSFail, () => c.get(covMask).get(sPass).v128andnot());
-        applyStencilOpSimd(stZFail, () => c.get(covMask).get(sPass).v128and().get(zPass).v128andnot());
-        applyStencilOpSimd(stZPass, () => c.get(covMask).get(sPass).v128and().get(zPass).v128and());
+        emitApplyStencilOp(stSFail, () => c.get(maskLocal).get(sPass).v128andnot());
+        emitApplyStencilOp(stZFail, () => c.get(maskLocal).get(sPass).v128and().get(zPass).v128andnot());
+        emitApplyStencilOp(stZPass, () => c.get(maskLocal).get(sPass).v128and().get(zPass).v128and());
         c.get(stOldV).get(stInvWMaskV).v128and().get(stNewV).get(stWMaskV).v128and().v128or().set(stNewV);
         c.get(stAddr).get(stNewV).get(stNewV).i16x8narrow_i32x4_u().tee(t2).get(t2).i8x16narrow_i16x8_u().i32x4extractlane(0).i32store(0);
       c.end();
-
-      c.get(liveMask).get(sPass).v128and().get(zPass).v128and().tee(liveMask);
+      c.get(maskLocal).get(sPass).v128and().get(zPass).v128and().tee(liveMask);
       c.v128anytrue().eqz().br_if(skipQuad);
     c.end();
+  };
+
+  if (desc.stencilEnable && !deferStencil) {
+    emitStencilTestAndWrite(covMask, canEarlyZ);
+  } else if (deferStencil) {
+    // Conservative read-only Early-Z reject BEFORE PS when sFail==KEEP && zFail==KEEP (never touches stencil!)
+    if (canEarlyZ) {
+      c.get(stCanHiZ).if_();
+        emitCmpF32x4(c, desc.zFunc, () => c.get(z4), () => c.get(oldZ4));
+        c.get(liveMask).v128and().v128anytrue().eqz().br_if(skipQuad);
+      c.end();
+    }
   } else if (canEarlyZ) {
     emitCmpF32x4(c, desc.zFunc, () => c.get(z4), () => c.get(oldZ4));
     c.get(liveMask).v128and().tee(liveMask);
@@ -1228,6 +1237,9 @@ export function compilePsPipeline(desc, shared, log = null) {
         c.get(liveMask).v128and().tee(liveMask);
         c.v128anytrue().eqz().br_if(skipQuad);
       }
+      if (deferStencil) {
+        emitStencilTestAndWrite(liveMask, desc.hasDepth && desc.zEnable);
+      }
       if (desc.hasDepth && desc.zWrite) {
         c.get(zAddr).get(z4).get(oldZ4).get(liveMask).i32x4select().v128store(0);
         c.i32(1).set(blockZChanged);
@@ -1246,14 +1258,16 @@ export function compilePsPipeline(desc, shared, log = null) {
       if (!desc.psCode) emitFFPixelShader(desc, psEnv);
       else emitSMPixelShader(desc, psEnv);
 
-      if (writesODepth && desc.hasDepth && desc.zEnable) {
-        emitCmpF32x4(c, desc.zFunc, () => c.get(z4), () => c.get(oldZ4));
-        c.get(liveMask).v128and().tee(liveMask);
-        c.v128anytrue().eqz().br_if(skipQuad);
-      }
       if (desc.alphaTest && desc.alphaTest !== 8) {
         c.get(resA).f32x4sat().f32x4const(255.0).f32x4mul().f32x4const(0.5).f32x4add().i32x4ftrunc_s().set(t0);
         emitCmpI32x4(c, desc.alphaTest, () => c.get(t0), () => c.get(dsPtr).v128load32splat(DRAW_PS.ALPHA_REF));
+        c.get(liveMask).v128and().tee(liveMask);
+        c.v128anytrue().eqz().br_if(skipQuad);
+      }
+      if (deferStencil) {
+        emitStencilTestAndWrite(liveMask, desc.hasDepth && desc.zEnable);
+      } else if (writesODepth && desc.hasDepth && desc.zEnable) {
+        emitCmpF32x4(c, desc.zFunc, () => c.get(z4), () => c.get(oldZ4));
         c.get(liveMask).v128and().tee(liveMask);
         c.v128anytrue().eqz().br_if(skipQuad);
       }
@@ -1297,8 +1311,8 @@ export function compilePsPipeline(desc, shared, log = null) {
   c.get(qdy).i32(1).add().tee(qdy).i32(2).lt_s().br_if(lpQy);
   c.end();
 
-  // Update 4x4 block Hi-Z max/min if any quad in this block wrote depth!
-  if (desc.hasDepth && desc.zWrite && useHiZ) {
+  // Update 4x4 block Hi-Z max/min AND tile Z bounds whenever ANY depth is written (incl. ZFUNC=ALWAYS/NOTEQUAL & oDepth!)
+  if (desc.hasDepth && desc.zWrite) {
     c.get(blockZChanged).if_();
       const q00 = L.i32(), vMax = t0, vMin = t1;
       c.get(by).i32(1).shl().i32(4).shl().get(bx).i32(1).shl().or().i32(4).shl().set(q00);
@@ -1310,13 +1324,13 @@ export function compilePsPipeline(desc, shared, log = null) {
       c.get(zAddr).v128load(272).tee(t2);
       c.get(vMax).f32x4fmax().set(vMax); c.get(vMin).get(t2).f32x4fmin().set(vMin);
       c.get(vMax).get(vMax).get(vMax).i32x4shuffle(2, 3, 0, 1).f32x4fmax().set(t2);
-      c.get(1).get(bIdx).add()
-        .get(t2).get(t2).get(t2).i32x4shuffle(1, 0, 3, 2).f32x4fmax().f32x4extractlane(0)
-        .f32store(TILE_HIZ_MAX_OFF);
+      c.get(t2).get(t2).get(t2).i32x4shuffle(1, 0, 3, 2).f32x4fmax().f32x4extractlane(0).set(tmpF);
+      c.get(1).get(bIdx).add().get(tmpF).f32store(TILE_HIZ_MAX_OFF);
+      c.get(1).get(1).f32load(TILE_ZMINMAX_OFF).get(tmpF).f32max().f32store(TILE_ZMINMAX_OFF);
       c.get(vMin).get(vMin).get(vMin).i32x4shuffle(2, 3, 0, 1).f32x4fmin().set(t2);
-      c.get(1).get(bIdx).add()
-        .get(t2).get(t2).get(t2).i32x4shuffle(1, 0, 3, 2).f32x4fmin().f32x4extractlane(0)
-        .f32store(TILE_HIZ_MIN_OFF);
+      c.get(t2).get(t2).get(t2).i32x4shuffle(1, 0, 3, 2).f32x4fmin().f32x4extractlane(0).set(tmpF);
+      c.get(1).get(bIdx).add().get(tmpF).f32store(TILE_HIZ_MIN_OFF);
+      c.get(1).get(1).f32load(TILE_ZMINMAX_OFF + 4).get(tmpF).f32min().f32store(TILE_ZMINMAX_OFF + 4);
     c.end();
   }
 
@@ -1325,11 +1339,6 @@ export function compilePsPipeline(desc, shared, log = null) {
   c.end();
   c.get(by).i32(1).add().tee(by).get(by1).le_s().br_if(lpBy);
   c.end();
-
-  if (desc.hasDepth && desc.zWrite) {
-    c.get(1).get(1).f32load(TILE_ZMINMAX_OFF).get(triMaxZ).f32max().f32store(TILE_ZMINMAX_OFF);
-    c.get(1).get(1).f32load(TILE_ZMINMAX_OFF + 4).get(triMinZ).f32min().f32store(TILE_ZMINMAX_OFF + 4);
-  }
 
   const fnRast = mod.func([T.i32, T.i32, T.i32, T.i32, T.i32], [], L.types, c, 'rast_tri');
   mod.exportFunc('rast_tri', fnRast);

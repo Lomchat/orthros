@@ -56,8 +56,8 @@ export const PASS = Object.freeze({
   STORE_STENCIL: 153,  // 1 if tile stencil must be written back
   GAMMA_PTR: 154,      // 0 or LUT_GAMMA byte offset (applied during back-buffer flush)
   TILE_ACTIVE_PTR: 155,// byte offset of u8[totalTiles] bit/flag array (1 if tile has bins or needs clear)
-  DIRTY_X0: 156,       // pass viewport/clear bounds (tiles outside can be skipped if !clear)
-  DIRTY_Y0: 157,
+  DEPTH_W: 156,        // width of depth/stencil buffer (may be smaller than W!)
+  DEPTH_H: 157,        // height of depth/stencil buffer (may be smaller than H!)
   DIRTY_X1: 158,
   DIRTY_Y1: 159,
 });

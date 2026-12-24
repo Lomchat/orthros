@@ -553,3 +553,159 @@ test('render-worker backend selection: ORTHROS_SOFT_RENDER=1, no WebGL2, softwar
   assert.match(fb.renderer, /SwiftShader/);
   assert.equal(fb.ctx2dTries, 0, 'WebGL fallback must not create 2D soft backend');
 });
+
+test('Review #1 & #2: depth/stencil survive target switch and smaller depth buffer never corrupts neighbor memory', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+    const bb = dev.backBuffers[0];
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1);
+    dev.rs.set(RS.ZENABLE, 1);
+    dev.rs.set(RS.ZWRITEENABLE, 1);
+    dev.rs.set(RS.ZFUNC, 4); // LESSEQUAL
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1);
+    dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+
+    // #1: Write z=0.2 (red) and stencil=5 into backBuffer, switch to another RT, switch back, draw z=0.8 (blue) -> must stay red and pass stencil==5!
+    const quad = (z, col) => makeRhwVerts([
+      { x: 0, y: 0, z, col }, { x: 64, y: 0, z, col }, { x: 64, y: 64, z, col },
+      { x: 0, y: 0, z, col }, { x: 64, y: 64, z, col }, { x: 0, y: 64, z, col },
+    ]);
+    soft.clear(0, 0, 7, 0xff000000, 1.0, 0);
+    dev.rs.set(RS.STENCILENABLE, 1);
+    dev.rs.set(RS.STENCILFUNC, 8); // ALWAYS
+    dev.rs.set(RS.STENCILREF, 5);
+    dev.rs.set(RS.STENCILPASS, 3); // REPLACE
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.2, 0xffff0000), 28);
+
+    // Force pass split by rendering to a separate RT, then returning to backBuffer without clearing depth/stencil
+    const rtTex = makeTexture2D(mem, dev, [{ w: 32, h: 32, rgba: null }], { usage: 1 });
+    dev.renderTarget = rtTex.tex.levels[0];
+    dev.viewport = { x: 0, y: 0, w: 32, h: 32, minZ: 0, maxZ: 1 };
+    soft.clear(0, 0, 1, 0xff112233, 1.0, 0);
+    dev.renderTarget = bb;
+    dev.viewport = { x: 0, y: 0, w: 64, h: 64, minZ: 0, maxZ: 1 };
+
+    // Behind z=0.2 -> must be rejected by persisted depth!
+    dev.rs.set(RS.STENCILENABLE, 0);
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.8, 0xff0000ff), 28);
+    // In front (z=0.1) with STENCILFUNC=EQUAL, ref=5 -> must pass persisted stencil and paint green!
+    dev.rs.set(RS.STENCILENABLE, 1);
+    dev.rs.set(RS.STENCILFUNC, 3); // EQUAL
+    dev.rs.set(RS.STENCILREF, 5);
+    dev.rs.set(RS.STENCILPASS, 1); // KEEP
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.1, 0xff00ff00), 28);
+    const { px } = soft.readBackBufferTopDown();
+    const o = (32 * 64 + 32) * 4;
+    assert.deepEqual([px[o], px[o + 1], px[o + 2]], [0, 255, 0], 'persisted depth & stencil must survive pass split');
+
+    // Also verify depth actually rejected z=0.8 (draw red at 0.2, split, draw blue at 0.8 with no stencil -> stays red!)
+    soft.clear(0, 0, 7, 0xff000000, 1.0, 0);
+    dev.rs.set(RS.STENCILENABLE, 0);
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.2, 0xffff0000), 28);
+    dev.renderTarget = rtTex.tex.levels[0];
+    dev.viewport = { x: 0, y: 0, w: 32, h: 32, minZ: 0, maxZ: 1 };
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    dev.renderTarget = bb;
+    dev.viewport = { x: 0, y: 0, w: 64, h: 64, minZ: 0, maxZ: 1 };
+    soft.drawPrimitiveUP(4, 2, quad(0.8, 0xff0000ff), 28);
+    const px2 = soft.readBackBufferTopDown().px;
+    assert.deepEqual([px2[o], px2[o + 1], px2[o + 2]], [255, 0, 0], 'persisted depth must reject z=0.8 after pass split');
+
+    // #2: Render to 128x128 RT while bound depth surface is only 32x32, surrounded by sentinel textures -> zero memory corruption!
+    const smallDs = dev.makeSurf(32, 32, FMT.D24S8, 2);
+    soft.res.ensureDepth(smallDs);
+    const sentinelRgba = new Uint8Array(64 * 64 * 4).fill(0x5a);
+    const s1 = makeTexture2D(mem, dev, [{ w: 64, h: 64, rgba: sentinelRgba }]);
+    const s2 = makeTexture2D(mem, dev, [{ w: 64, h: 64, rgba: sentinelRgba }]);
+    const s1Rec = soft.glTexture(s1.tex), s2Rec = soft.glTexture(s2.tex);
+    const bigRt = makeTexture2D(mem, dev, [{ w: 128, h: 128, rgba: null }], { usage: 1 });
+    dev.renderTarget = bigRt.tex.levels[0];
+    dev.depthTarget = smallDs;
+    dev.viewport = { x: 0, y: 0, w: 128, h: 128, minZ: 0, maxZ: 1 };
+    const bigQ = makeRhwVerts([
+      { x: 0, y: 0, z: 0.3, col: 0xffaabbcc }, { x: 128, y: 0, z: 0.3, col: 0xffaabbcc }, { x: 128, y: 128, z: 0.3, col: 0xffaabbcc },
+      { x: 0, y: 0, z: 0.3, col: 0xffaabbcc }, { x: 128, y: 128, z: 0.3, col: 0xffaabbcc }, { x: 0, y: 128, z: 0.3, col: 0xffaabbcc },
+    ]);
+    soft.clear(0, 0, 7, 0xff000000, 1.0, 0xaa);
+    soft.drawPrimitiveUP(4, 2, bigQ, 28);
+    soft.flushPass(false, true);
+    soft.arena.views();
+    for (const rec of [s1Rec, s2Rec]) {
+      const lv = rec.levels[0], slice = soft.arena.u8.subarray(lv.ptr, lv.ptr + lv.bytes);
+      for (let i = 0; i < slice.length; i++) {
+        assert.equal(slice[i], 0x5a, `neighbor texture corrupted at byte ${i} when depth < target`);
+      }
+    }
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review #3 & #4: Hi-Z updates on ZFUNC=ALWAYS/oDepth and alphaTest/texkill never write stencil on discarded pixels', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1);
+    dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG1);
+    dev.tss[0].set(TSS.ALPHAARG1, TA.DIFFUSE);
+
+    const quad = (z, col) => makeRhwVerts([
+      { x: 0, y: 0, z, col }, { x: 64, y: 0, z, col }, { x: 64, y: 64, z, col },
+      { x: 0, y: 0, z, col }, { x: 64, y: 64, z, col }, { x: 0, y: 64, z, col },
+    ]);
+
+    // #3: Clear depth to 0.2, overwrite depth to 0.9 using ZFUNC=ALWAYS + ZWRITE=1, then draw z=0.5 with ZFUNC=LESS -> MUST be visible!
+    soft.clear(0, 0, 3, 0xff000000, 0.2, 0);
+    dev.rs.set(RS.ZENABLE, 1);
+    dev.rs.set(RS.ZWRITEENABLE, 1);
+    dev.rs.set(RS.ZFUNC, 8); // ALWAYS
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.9, 0xffff0000), 28);
+    dev.rs.set(RS.ZFUNC, 2); // LESS
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.5, 0xff00ff00), 28);
+    let px = soft.readBackBufferTopDown().px;
+    const o = (32 * 64 + 32) * 4;
+    assert.deepEqual([px[o], px[o + 1], px[o + 2]], [0, 255, 0], 'Hi-Z must track ZFUNC=ALWAYS depth writes');
+
+    // #4: Alpha-tested draw with alpha=0 (fails alpha test >= 128) + STENCILPASS=REPLACE(7) MUST NOT modify stencil!
+    soft.clear(0, 0, 7, 0xff000000, 1.0, 0);
+    dev.rs.set(RS.ZENABLE, 1);
+    dev.rs.set(RS.ZWRITEENABLE, 0);
+    dev.rs.set(RS.ZFUNC, 4); // LESSEQUAL
+    dev.rs.set(RS.ALPHATESTENABLE, 1);
+    dev.rs.set(RS.ALPHAFUNC, 7); // GREATEREQUAL
+    dev.rs.set(RS.ALPHAREF, 128);
+    dev.rs.set(RS.STENCILENABLE, 1);
+    dev.rs.set(RS.STENCILFUNC, 8); // ALWAYS
+    dev.rs.set(RS.STENCILREF, 7);
+    dev.rs.set(RS.STENCILPASS, 3); // REPLACE
+    dev.stateVersion++;
+    // Alpha = 0x00 -> discarded by alpha test!
+    soft.drawPrimitiveUP(4, 2, quad(0.5, 0x00ff0000), 28);
+    // Now draw green only where stencil == 0 (if alpha-discarded draw wrote 7, screen stays black!)
+    dev.rs.set(RS.ALPHATESTENABLE, 0);
+    dev.rs.set(RS.STENCILFUNC, 3); // EQUAL
+    dev.rs.set(RS.STENCILREF, 0);
+    dev.rs.set(RS.STENCILPASS, 1); // KEEP
+    dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, quad(0.5, 0xff00ff00), 28);
+    px = soft.readBackBufferTopDown().px;
+    assert.deepEqual([px[o], px[o + 1], px[o + 2]], [0, 255, 0], 'alpha-tested discarded pixels must not write stencil');
+  } finally {
+    backend.destroy();
+  }
+});
