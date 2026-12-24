@@ -5245,6 +5245,23 @@ block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot 
 `headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'. (Mended since: "Small visual
 differences with the game".)
 
+### What falls between the server's updates: items, orbs, TNT, sand
+
+The owner (2026-12-24, his first long game, r24): the item of a broken block came out at one place, then was on the ground at
+once, without falling. The server says where an item is every 20 ticks, or when its speed changes at once (its landing); between, the
+game's client moves it. Here mineflayer's generic entity physics moved the client's copy, but nothing told the renderer, which
+draws an entity from its events (`entityMoved`): it stayed where it came out until the server's next word. And it moved it as a living
+entity (gravity 0.08, the air's drag 0.91): from 1.3 blocks up, on the ground in 10 ticks and half a block short of the game's 14.
+`src-patches/0210-falling-items.patch` (r25): `src/mineflayer/localEntities.ts` has the ticks of `ItemEntity`, `ExperienceOrb`,
+`PrimedTnt` and `FallingBlockEntity` (read in 26.4: gravity, drag, the block's friction and speed factor under them, bounces,
+water, the orb's pull to the player within 8 blocks, an item at rest looked at every fourth tick) over the world's collision boxes,
+and says each move (`entitySimulated`, which `appViewerWorld.ts` gives the renderer as a move); the renderer draws them from one
+tick to the next (`interpolationPolicy.ts` `MOVED_EACH_TICK`, 50 ms) instead of over 120 ms, thrown items too. mineflayer's own
+prediction no longer runs at all: it made a physics context at each move of each mob, thrown away at once. Compared with the
+26.4 server, frozen and stepped a tick at a time (`tick freeze`, `tick step 1`; the traces are in `localEntities.test.ts`): over 40
+ticks on stone, ice, soul sand, against a wall and in water, an item is within 3 mm of the server's, a TNT and an orb within 1 mm, a
+falling block exact until it lands. On slime an item's later bounces are up to 8 cm lower (the server's word at each landing puts it right).
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
@@ -5252,9 +5269,10 @@ the world itself, all of it in r18 too, is mended by `0176-evening-world.patch` 
 part is in `patches/minecraft-renderer.patch`.
 
 - **Getting off a boat on water.** The player stood on it, fell through, was pulled back, without end. Two causes. mineflayer
-  predicted the idle boat (it sank to the bottom until the server's next word): `src/mineflayer/entityPrediction.ts` now keeps
-  the prediction for what the game's own client moves — dropped items, experience orbs, lit TNT, falling blocks — and drops it
-  for everything else (a list of what not to predict forgot something each time: boats, minecarts, every mob on the ground).
+  predicted the idle boat (it sank to the bottom until the server's next word): `src/mineflayer/entityPrediction.ts` keeps
+  the prediction for what the game's own client moves — dropped items, experience orbs, lit TNT, falling blocks ("What falls
+  between the server's updates", below) — and lets go of mineflayer's for everything (a list of what not to predict forgot
+  something each time: boats, minecarts, every mob on the ground).
   And the server puts the player on the boat's top as *it* has it, while the client knows the boat to 1/4096 of a block at
   best, 0.003 at worst (`ServerEntity.sendChanges`): a hair higher, the feet are in the boat and it holds him no more.
   `entityCollisions.ts` takes a boat's top within 0.003 of the feet for where he stands. Vanilla's own client has no such
