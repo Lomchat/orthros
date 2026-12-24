@@ -32,9 +32,9 @@
 //               dragged moves it continuously, End and Home glide to the ends with the selected card whole; half way,
 //               lines cut at both edges (photographed); a card cut at an edge hovered (selected, lit and framed; the
 //               mouse over its hidden part selects nothing) then clicked: that skin worn
-//   inventory   the inventory (Tab), everyone's (needs --admins: the weapons given and B moved by test commands): A's M4 and
-//               pistol on their cards, the world not paused; the M4's Drop clicked: out of A's weapons, on the ground in
-//               front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
+//   inventory   the inventory (Tab held), everyone's (needs --admins: the weapons given and B moved by test commands): A's
+//               M4 and pistol on their rows, the world not paused nor A held; J: the M4 in hand out of A's weapons, on the
+//               ground in front of A with its rounds, seen by B (a copy); B on it takes them, A's pickup gone
 //   arsenal     the arsenal (its key, 3), everyone's: B opens its grid in the shared world — not paused —, each kind's tab
 //               and heading tell the weapon B carries of it (a check and its name, a dash when none); a Kruger given
 //               (arsenalgive): shown at once; the assault rifles' tab clicked, the mouse over the M4's card selects it,
@@ -1792,21 +1792,20 @@ async function main() {
         await P.press('Digit0');
         const help = await until(P, 20000, (s) => win(s) === 'help');
         if (help.ok) await photo('help');
-        // (Tab is the game's alone: its default prevented — no focus moved on the page —, whatever has the focus)
+        // (Tab is the game's alone: its default prevented — no focus moved on the page —, whatever has the focus; held, the
+        // inventory over the game that goes on)
         const focus = () => P.page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName || null);
         const focused = await focus();
         await P.page.evaluate(() => { window.__tabs = []; window.addEventListener('keydown', (e) => { if (e.code === 'Tab') window.__tabs.push(e.defaultPrevented); }); });
-        await P.press('Tab');
         const map = (s) => invOf(s)?.map ?? null;
-        const inventory = await until(P, 30000, (s) => win(s) === 'inventory' && map(s)?.tiles === true && map(s)?.player?.[0] >= 0 && invOf(s)?.preview === 'ready');
-        await check('freekeys', '0 the help; Tab: the inventory instead, its map with the player\'s arrow on it, the place named',
-          help.ok && inventory.ok && !!map(inventory.state)?.zone, { help: help.ok, window: win(inventory.state), map: map(inventory.state) });
+        const inventory = await openInventory(P, (s) => win(s) === 'inventory' && map(s)?.tiles === true && map(s)?.player?.[0] >= 0);
+        await check('freekeys', '0 the help; Tab held: the inventory instead, the game not paused, its map with the player\'s arrow on it, the place named',
+          help.ok && inventory.ok && inventory.state?.paused === false && !!map(inventory.state)?.zone, { help: help.ok, window: win(inventory.state), paused: inventory.state?.paused, map: map(inventory.state) });
         await photo('inventory-map');
-        await P.press('Tab');
-        const shut = await until(P, 20000, (s) => win(s) === 'none' && map(s)?.tiles === false);
+        const shut = await closeInventory(P);
         const tabs = await P.page.evaluate(() => window.__tabs), after = await focus();
-        await check('freekeys', 'Tab closes it, its map let go; the page\'s focus never moved (both presses\' default prevented)',
-          shut.ok && tabs?.length === 2 && tabs.every(Boolean) && after === focused, { window: win(shut.state), tiles: map(shut.state)?.tiles, tabs, focus: [focused, after] });
+        await check('freekeys', 'Tab let go: gone; the page\'s focus never moved (its default prevented)',
+          shut.ok && win(shut.state) === 'none' && tabs?.length >= 1 && tabs.every(Boolean) && after === focused, { window: win(shut.state), tabs, focus: [focused, after] });
         await P.press('Digit9');
         const teleport = await until(P, 20000, (s) => win(s) === 'teleport');
         await P.press('Digit3');
@@ -2282,21 +2281,23 @@ async function main() {
         const armed = await until(A, 30000, (s) => carried(s, 26) > 0 && carried(s, 17) > 0);
         if (!await check('inventory', 'A armed (M4, pistol)', armed.ok, { weapons: armed.state?.weapons })) return;
         const b0 = carried(await B.read(), 26);
-        const open = await openInventory(A);
-        if (!await check('inventory', 'Tab opens the inventory, the world not paused: a card for each weapon', open.ok && open.state?.paused === false && !!invCard(open.state, 17),
-          { paused: open.state?.paused, controls: invOf(open.state)?.controls, refused: invOf(open.state)?.refused, cards: (invOf(open.state)?.cards ?? []).map((c) => c[1]) })) return;
+        // (the teleport over: it holds the player too)
+        const open = await openInventory(A, (s) => !!invCard(s, 17) && !!invCard(s, 26) && invOf(s).controls === 0);
+        if (!await check('inventory', 'Tab held shows the inventory, the world going on, the player\'s controls his: a row for each weapon', open.ok && open.state?.paused === false && invOf(open.state)?.controls === 0,
+          { paused: open.state?.paused, controls: invOf(open.state)?.controls, weapons: (invOf(open.state)?.weapons ?? []).map((c) => c[1]) })) return;
         const rounds = invCard(open.state, 26)[2]; // (the M4's rounds: the account's own before the command's too)
-        await mouseOn(A, invOf(open.state), invCard(open.state, 26).slice(7, 11));
-        await A.page.mouse.down(); await sleep(200); await A.page.mouse.up();
+        await A.cmd('weapon 26 1'); // (in hand: the last weapon given)
+        await until(A, 20000, (s) => s?.weapon === 26 || s?.weapon?.id === 26 || invOf(s)?.inHand === invCard(s, 26)?.[0]);
+        await A.cmd('key J');
         const dropped = await until(A, 30000, (s) => carried(s, 26) === 0 && invOf(s)?.last?.weapon === 26 && invOf(s)?.last?.pickup === 'live');
         const at = invOf(dropped.state)?.last?.pos, away = at && dropped.state?.pos ? Math.hypot(at[0] - dropped.state.pos[0], at[1] - dropped.state.pos[1]) : -1;
-        if (!await check('inventory', 'its Drop clicked: the M4 out of A\'s weapons, on the ground in front of A with its rounds',
-          dropped.ok && invOf(dropped.state).last.ammo === rounds && away > 1.3 && away < 3, { last: invOf(dropped.state)?.last, rounds, pos: vec(dropped.state?.pos), away })) return;
+        if (!await check('inventory', 'J: the M4 in hand out of A\'s weapons, on the ground in front of A with its rounds',
+          dropped.ok && invOf(dropped.state).last.ammo === rounds + 1 && away > 1.3 && away < 3, { last: invOf(dropped.state)?.last, rounds, pos: vec(dropped.state?.pos), away })) return;
         const seen = await until(B, 30000, (s) => (s?.combat?.pickups ?? []).some((p) => distance(p, at) < 1));
         await check('inventory', 'B sees it (the shared world\'s pickup)', seen.ok, { pickups: seen.state?.combat?.pickups ?? null });
-        await A.press('Tab');
+        await closeInventory(A);
         await B.cmd(tpCommand(offset(at, 0.3, 0, 0.3)));
-        const taken = await until(B, 30000, (s) => carried(s, 26) === b0 + rounds);
+        const taken = await until(B, 30000, (s) => carried(s, 26) === b0 + rounds + 1);
         const gone = await until(A, 20000, (s) => invOf(s)?.last?.pickup === 'gone' && invOf(s)?.open === false);
         await check('inventory', 'B on it takes the M4 and its rounds, A\'s pickup gone', taken.ok && gone.ok,
           { B: taken.state?.weapons, before: b0, rounds, A: invOf(gone.state)?.last, open: invOf(gone.state)?.open });
@@ -2472,31 +2473,32 @@ async function main() {
           out = await until(P, 15000, (s) => s?.teleporting === false && distance(s?.freeMode?.pos, [-378.5, -589.1, 25.3]) > 20);
         }
         await P.cmd('cheat THUGSTOOLS'); await sleep(1500);
-        const open = await openInventory(P, (s) => (invOf(s).cards ?? []).length >= 8 && invOf(s).preview === 'ready' && invCard(s, 17)?.[5] > 0);
-        if (!await check('freeinventory', 'Tab opens the inventory over the paused game: the skin seen from the front, a card for each weapon',
-          open.ok && open.state?.paused === true, { paused: open.state?.paused, skin: invOf(open.state)?.skin, preview: invOf(open.state)?.preview,
-            cards: (invOf(open.state)?.cards ?? []).map((c) => c[1]) })) return;
+        const open = await openInventory(P, (s) => (invOf(s).weapons ?? []).length >= 8 && !!invCard(s, 17));
+        if (!await check('freeinventory', 'Tab held: the inventory over the game that goes on: a row for each weapon, the map',
+          open.ok && open.state?.paused === false && invOf(open.state)?.map?.tiles === true, { paused: open.state?.paused, map: invOf(open.state)?.map?.tiles, weapons: (invOf(open.state)?.weapons ?? []).map((c) => c[1]) })) return;
         await photo('inventory');
-        const rounds = invCard(open.state, 17)[2];
-        await mouseOn(P, invOf(open.state), invCard(open.state, 17).slice(3, 7));
-        const pointed = await until(P, 10000, (s) => invOf(s)?.selected === 3);
-        await P.cmd('key ENTER');
-        const held = await until(P, 20000, (s) => invOf(s)?.inHand === 3);
+        // (he walks with it shown: the game's keys stay the game's)
+        const from = open.state?.freeMode?.pos;
+        await P.page.keyboard.down('w');
+        const walked = await until(P, 40000, (s) => distance(s?.freeMode?.pos, from) > 1.5 && invOf(s)?.open === true);
+        await P.page.keyboard.up('w');
+        await check('freeinventory', 'he walks with it shown', walked.ok, { from, pos: walked.state?.freeMode?.pos });
+        await photo('inventory-walking');
+        // (the wheel past the fists, which are not dropped)
+        const inHand = (s) => (invOf(s)?.weapons ?? []).find((c) => c[0] === invOf(s).inHand) ?? null;
+        let had = inHand(walked.state);
+        for (let i = 0; i < 6 && !had?.[1]; i++) { await P.page.mouse.move(200, 120); await P.page.mouse.wheel(0, 100); had = inHand((await until(P, 6000, (s) => !!inHand(s)?.[1])).state ?? await P.read()); }
         await P.cmd('key J');
-        const dropped = await until(P, 20000, (s) => !invCard(s, 17) && invOf(s)?.last?.weapon === 17 && invOf(s).last.pickup === 'live' && invOf(s).inHand !== 3);
-        await check('freeinventory', 'the pistol\'s card under the mouse, Enter: in hand; J drops it — another weapon in hand —, its rounds on the ground',
-          pointed.ok && held.ok && dropped.ok && invOf(dropped.state).last.ammo === rounds,
-          { pointed: pointed.ok, held: held.ok, last: invOf(dropped.state)?.last, rounds, inHand: invOf(dropped.state)?.inHand });
-        await photo('inventory-dropped');
-        await P.press('Tab');
-        const closed = await until(P, 10000, (s) => invOf(s)?.open === false && s?.paused === false);
+        const dropped = await until(P, 20000, (s) => invOf(s)?.last?.weapon === had?.[1] && invOf(s).last.pickup === 'live' && !invCard(s, had[1]));
+        await check('freeinventory', 'J drops the weapon in hand — another one in hand —, its rounds on the ground', dropped.ok && invOf(dropped.state).inHand !== had[0],
+          { had, last: invOf(dropped.state)?.last, inHand: invOf(dropped.state)?.inHand });
+        const closed = await closeInventory(P);
         await P.cmd('invgoto');
         const taken = await until(P, 30000, (s) => invOf(s)?.last?.pickup === 'gone');
-        await P.press('Tab');
-        const again = await until(P, 20000, (s) => invOf(s)?.open === true && invCard(s, 17)?.[2] === rounds);
-        await check('freeinventory', 'Tab closes it; the player on its pickup takes the pistol again, its rounds', closed.ok && taken.ok && again.ok,
-          { closed: closed.ok, taken: taken.ok, card: invCard(again.state, 17) ?? null });
-        await P.press('Tab');
+        const again = await openInventory(P, (s) => !!invCard(s, had?.[1]));
+        await check('freeinventory', 'Tab let go: gone; the player on its pickup takes the weapon again', closed.ok && taken.ok && again.ok,
+          { closed: closed.ok, taken: taken.ok, row: invCard(again.state, had?.[1]) ?? null });
+        await closeInventory(P);
       },
       async arsenal() {
         // (the arsenal is everyone's — without --admins both players are ordinary ones —, the shared world goes on under
@@ -2712,9 +2714,9 @@ async function main() {
         // -- the inventory shows them; kept on A's character
         const inv = await openInventory(A, (s) => !!invCard(s, typeOf.flaregun));
         await check('newweapons', 'A\'s inventory: a card for each Orthros weapon carried', inv.ok && !!invCard(inv.state, typeOf.rpg7) && !!invCard(inv.state, typeOf.m16gl),
-          { types: typeOf, cards: (invOf(inv.state)?.cards ?? []).map((c) => c[1]) });
+          { types: typeOf, cards: (invOf(inv.state)?.weapons ?? []).map((c) => c[1]) });
         await photo('newweapons-inventory', [A]);
-        await A.press('Tab');
+        await closeInventory(A);
         await sleep(Math.min(4000, Math.max(0, left())));
         await A.cmd('leave');
         const out = await until(A, 90000, (s) => s?.inWorld === false);
@@ -3598,10 +3600,9 @@ async function main() {
         await photo720('newweapons-in-hand');
         const inv = await openInventory(P, (s) => !!invCard(s, typeOf.m16gl));
         await check('freenewweapons', 'the inventory: a card for each carried (the M16 in the AK-47\'s place)', inv.ok && kept.every((t) => !!invCard(inv.state, t)) && !invCard(inv.state, typeOf.ak47),
-          { cards: (invOf(inv.state)?.cards ?? []).map((c) => c[1]) });
+          { cards: (invOf(inv.state)?.weapons ?? []).map((c) => c[1]) });
         await photo720('newweapons-inventory');
-        await P.press('Tab');
-        await until(P, 20000, (s) => invOf(s)?.open === false);
+        await closeInventory(P);
         // -- saved from the pause menu (as freesaves), the page reloaded, "Continue": kept
         await P.cmd('menu');
         const pause = await until(P, Math.max(1000, left() - 90000), (s) => s?.menuActive === true);
@@ -4067,7 +4068,7 @@ async function main() {
         const inv = await openInventory(P, (s) => map(s)?.tiles === true && map(s)?.player?.[0] >= 0);
         await check('freemap', 'Tab: the inventory\'s map, the player\'s arrow on it', inv.ok, { map: map(inv.state) });
         await sleep(1500); await photo('freemap-inventory');
-        await P.press('Tab'); await until(P, 20000, (s) => invOf(s)?.open === false);
+        await closeInventory(P);
         await P.cmd('vextpickups'); await sleep(1000);
         await P.cmd('menu');
         const pause = await until(P, 90000, (s) => s?.menuActive === true);
@@ -6048,20 +6049,22 @@ async function main() {
     /** the inventory's state in the engine's (orthros_inventory.cpp's debug key); a weapon's card ([slot, weapon, ammo, its
      * place, its Drop button's]); the rounds of a weapon the player carries (the session's state; 0 without it) */
     const invOf = (s) => s?.inventory ?? null;
-    const invCard = (s, weapon) => (invOf(s)?.cards ?? []).find((c) => c[1] === weapon) ?? null;
+    /** a weapon's row in the inventory ([slot, type, ammo, left, top, right, bottom]), null if it is not carried */
+    const invCard = (s, weapon) => (invOf(s)?.weapons ?? []).find((c) => c[1] === weapon) ?? null;
     /** the rounds the player carries of a weapon type (the engine's "weapons" — the arsenal's "carried" in the free mode —:
      * [type, ammo]…), 0 if none */
     const carried = (s, weapon) => (s?.weapons ?? arsenalOf(s)?.carried ?? []).find((w) => w[0] === weapon)?.[1] ?? 0;
-    /** Tab pressed until the inventory is open (a key the game refuses while it holds the player — a teleport's fade —
-     * pressed again), and drawn: its cards' places known — then `ready(state)` */
+    /** Tab held until the inventory is shown and drawn — its rows' places known —, then `ready(state)`; it stays held:
+     * closeInventory lets it go */
     async function openInventory(c, ready = () => true) {
       let r = { ok: false };
       for (let i = 0; i < 5 && !r.ok; i++) {
-        if (invOf(await c.read())?.open !== true) await c.press('Tab');
-        r = await until(c, 8000, (s) => invOf(s)?.open === true && invOf(s).cards?.[0]?.[6] > 0 && ready(s));
+        await c.page.keyboard.up('Tab'); await c.page.keyboard.down('Tab');
+        r = await until(c, 8000, (s) => invOf(s)?.open === true && invOf(s).weapons?.[0]?.[6] > 0 && ready(s));
       }
       return r;
     }
+    async function closeInventory(c) { await c.page.keyboard.up('Tab'); return until(c, 20000, (s) => invOf(s)?.open === false); }
     /** the garage's state in the engine's (orthros_garage.cpp's debug key); a card shown ([model, left, top, right, bottom]) */
     const garageOf = (s) => s?.garage ?? null;
     /** a grid's cards shown with their pictures made (orthros_cards.cpp's state, `of` the grid's key), then photographed:

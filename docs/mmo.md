@@ -13,8 +13,8 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
 1. Death works like the game: weapons lost, $100 hospital fee, respawn at the nearest hospital, remaining money kept.
 2. A new character starts with $5000 and a pistol, at the Ocean View hotel.
 3. Several characters per account (max from the manifest, default 8), each with its pseudo, skin and own state (money,
-   weapons, position, health, armour); chosen when entering the multiplayer; the skin can be changed from the
-   character menu. All characters of an admin account may use cheats.
+   weapons, position, health, armour); chosen when entering the multiplayer; the skin is changed in the game (the
+   dressing, the 2 key; its choice before joining was removed on 2026-12-24, section 17). All characters of an admin account may use cheats.
 4. World cheats (weather, time, traffic, pedestrians' behaviour) apply to everyone. Slow / fast motion is disabled for
    everyone (cheats, adrenaline, scripted time scale). Personal cheats (weapons, vehicles, health, armour, wanted level,
    skin) are visible to everyone through the normal replication.
@@ -33,7 +33,7 @@ top of each engine module (`mmo_players.cpp`, `mmo_entities.cpp`, `mmo_combat.cp
    player's own, replicated as any other. The dressing (2026-11-29, the 2 key) too: every skin in a grid of cards, the shared world
    going on under it; the skin chosen is the character's — sent at once (`PLAYER_INFO`), kept on the account, seen by
    the others (docs/browser-ports.md, "DRESSING"). The inventory too (2026-11-29, the owner: the garage, the skins'
-   and the weapons' grids and the inventory "ouverts à tous"): Tab opens it for every player, the world going on under
+   and the weapons' grids and the inventory "ouverts à tous"): Tab opens it for every player (held since 2026-12-24: an overlay, he plays on), the world going on under
    it; a weapon dropped leaves the character and lies on the ground as a dead ped's, seen and taken by the others.
    The arsenal too (2026-11-29, the owner: everyone gives himself the weapons he wants): the 3 key opens it for every
    player; a weapon given is the character's own, as one picked up — saved with its weapons soon after they changed,
@@ -178,6 +178,7 @@ the server). Unknown types are ignored by both sides (forward compatibility).
 |---|---|---|
 | 0x80 | REFUSED | u8 reason (1 sign-in needed, 2 no shared world for this version, 3 world full, 4 protocol, 5 joined elsewhere, 6 server error), str8 detail; the socket closes after it |
 | 0x81 | LOBBY | u8 admin, u8 maxCharacters, str8 username, u8 n, n × { u32 id, str8 name, str8 skin, i32 money, u8 online } |
+| 0x83 | ONLINE | u8 players in the world now, u8 at most — with each LOBBY, then to every connection (lobby and world) when it changes |
 | 0x82 | CHAR_RESULT | u8 op (2 create, 3 skin, 4 delete, 5 join), u8 status (0 ok, 1 invalid name, 2 name taken, 3 too many, 4 not found, 5 world full, 6 error, 7 invalid skin), u32 charId |
 | 0x85 | WELCOME | u8 slot, u16 tag, f64 serverMs, u8 admin, u32 charId, str8 name, str8 skin, u16 n, n bytes state, WORLD body, u8 nPlayers, nPlayers × PLAYERINFO |
 | 0x86 | LEFT | — |
@@ -294,7 +295,7 @@ and scales). Puppet transforms are applied every frame from the buffered states.
 * OWNER received: owner = us → convert the puppet to a real entity (peds wander, cars `JoinCarWithRoadSystem` +
   cruise); owner = other → our real copy becomes a puppet; 255 → delete.
 * Entering a remote-owned empty car (or one with an ambient driver): claim it (and its occupants) optimistically
-  before the enter animation; a car driven by a remote player cannot be entered (later: jack request).
+  before the enter animation; a car driven by a remote player is ridden in instead (section 17).
 * Vehicles driven by the local player are owned by us with flag bit 0.
 * Puppets count in the game's ped/car counters (density stays the game's where players overlap).
 
@@ -679,3 +680,62 @@ photo mode, pedestrians and pad icons"; D142).
   game's time still, its menu, the character's tab and a skin on its stand-in, the camera moved, a photo downloaded, P
   again, the pause menu's row) and `--scenario photo` (a shared world: the world going on, A held, its tabs, closed when
   hurt).
+
+## 17. Riding together, positions in step, the others on the map (2026-12-24)
+
+The first evening with three real players (telemetry and `mmo:` log of 2026-12-24; one of them on a 4-core, 4 GB laptop at
+20-30 fps): two sessions of three frozen for good ("la page ne répond plus"), a player drawn sitting in the air beside a
+car, a friend's car that could not be entered. The owner's requests of that day are binding: passengers as long as there is
+room; the others on the teleport's and Tab's maps, blinking, their names small; no appearance to choose before joining;
+Tab an overlay that never stops the player, in every mode; how many play shown on the characters' screen and after.
+
+* **Passengers** (`mmo_entities.cpp` "riding with another player"). The enter key at a vehicle another player drives
+  (`PlayerMayEnter`: his last state's driven flag, his copy at the wheel, or his PLAYER_STATE's seat) seats the local
+  player beside him at once — no door, no walk: the first seat free both here and by the others' states (`FreeSeat`), up to
+  8 m/s, within 2.5 m of its sides; no seat left or too fast, a line says so. The vehicle stays its driver's: owned and
+  simulated by him, a copy for the passengers, never claimed by them (`KeepPlayerVehicle`, `DrivenByLocalPlayer`: the wheel
+  only). Nothing new on the wire: PLAYER_STATE's vehicle and seat. The exit key gets a passenger off beside the vehicle at
+  any speed (`PassengerLeaves`; over 6 m/s he falls). Among
+  the vehicles around, another player's counts twice its closeness (`CPlayerInfo::EvaluateCarPosition`): on a busy road the
+  key took the traffic going by in front of him 7 times out of 21, 0 out of 21 since. A boat is boarded the same way, from
+  its deck or swimming (`orthros_swim.cpp`).
+* **The driver away or gone**: away (his pause menu, his tab hidden), the server hands his vehicle over; the passenger
+  gives it straight back (`Entities_OnOwner`) and waits in it — taken, a helicopter would fall —, up to 15 s without a
+  state from its owner, then he gets off. Gone, it is the passenger's own to leave. A vehicle deleted here lets the local
+  player out first (`DeleteEntity`): the game's destructor took him out of the world for good. Beside a driver the garages
+  neither charge nor paint (the driver's client does), the engine is not heard through the passenger's own keys, and he
+  falls with the driver off a bike (`KnockOff`).
+* **One seat, two players** (`SettleSeat`, every frame): the same rule on every client. The wheel: the vehicle's owner's by
+  the server's table — the other one becomes his passenger, his own copy yields (`BecomePuppet`) —; another seat: the senior
+  player's (rank). An entity simulated here that the server's table gives to another (`YieldLost`) becomes his copy as soon
+  as the local player has left it: it used to stay where it was left, its owner's states unread.
+* **Never sitting in the air**: a rider whose vehicle is not here (its model on its way, its seat taken) is hidden, without
+  collision, until it is (`Remote.waiting`). Drawn at his place in the sitting pose, he also stood inside cars — what threw
+  them at absurd speeds and froze the page (below). A player's vehicle is copied whatever the pools' room.
+* **As late as their states come** (`Players_Delay`): copies were shown 100 ms behind, less than a state takes to come over
+  the Internet from a player at 20 fps (its way, the 66-100 ms between two): they ran on guesses. Each player's need — a
+  state's age when it arrives plus the time to the next — is watched, its worst kept a while; his copies and his entities'
+  are shown that late, 100 to 400 ms. `Players_Ease`: a copy goes on at its velocity and is drawn to where the states put it
+  in ~90 ms, instead of jumping (over 6 m: at once).
+* **On the maps** (`orthros_map.cpp` `DrawPlayers`): each other player a round dot of his chat colour, blinking out of step,
+  his name small beside it (grey: away), on the teleport's map (9) and Tab's.
+* **How many play**: the server's ONLINE record; "3 joueurs en ligne" at the bottom of the characters' pages, under the
+  radar while playing, under Tab's map.
+* **Freezes** (each reproduced by `world-check.mjs --scenario soak`, none left in 20 games of a minute played at
+  random by two to four players, where `-plus-r48` froze in 3 to 5 of 28): `CPhysical::ProcessCollision`'s
+  number of steps is a byte made of a speed — past 127 the conversion gives anything in WebAssembly, thousands of millions
+  of steps — (bounded, and speeds limited: `LimitSpeeds`); `CCarCtrl::WeaveForPed` / `WeaveForObject` divided by a distance
+  of 0 (a player's copy at a car's centre), an infinite angle never brought back under pi, and
+  `FindAngleToWeaveThroughTraffic` looped while two values that were not numbers differed. Crashes: a door's animation
+  ending after its car was deleted; the policeman's model let go after a player wore it, every group of animations being
+  made on it; the engine's static objects destroyed after its end ("memory access out of bounds" in place of "the game has
+  ended"). A page frozen all the same tells it now: `src/web/hang-watch.js`, telemetry event `hang`.
+
+### Checks without a browser
+
+`tools/re3/world-check.mjs` plays two to eight players, each engine a Node process (`tools/re3/node-engine.mjs`: the
+release's own WebAssembly and glue, the files from the disk, a WebGL that draws nothing, no sound), on a server of its own:
+no GPU, no browser slot, 60 frames a second, the world joined in 4 s. `--scenario seats --players 3` (43 s), `away` (the
+driver paused, both, the driver gone, a boat joined swimming), `quality` (the automatic level), `sync` (60 and 20 fps), `overlay`, `clothes` (each through a death and a new connection), `basic`, `soak` (random play; an engine that
+answers no more is profiled with Linux perf, its function named), `cost` (the engine's instructions a frame at four
+places, whatever else the machine does). What is drawn stays `mmo-check.mjs`'s.

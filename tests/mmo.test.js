@@ -318,6 +318,7 @@ test('joining: WELCOME with the world and its players, the others told; full wor
   const c = await player(ctx, carol, 'Mercedes');
   assert.equal(c.welcome.slot, 2);
   const b2 = await Peer.open(ctx, bob); await hello(b2);
+  assert.deepEqual([...(await b2.next(S.ONLINE)).body], [3, 3], 'the lobby says how many play, and at most');
   ctx.now.skip(250); b2.send([C.JOIN, w().u32(second.id).done()]);
   assert.deepEqual(resultOf((await b2.next(S.CHAR_RESULT)).body), { op: 5, status: CR.WORLD_FULL, id: second.id });
   // (leaving: LEFT, then the lobby; the others told)
@@ -326,6 +327,7 @@ test('joining: WELCOME with the world and its players, the others told; full wor
   await c.p.next(S.LEFT);
   assert.equal(lobbyOf((await c.p.next(S.LOBBY)).body).characters[0].online, 0);
   assert.deepEqual([...(await a.p.next(S.PLAYER_LEAVE)).body], [2]);
+  assert.deepEqual([[...(await b2.next(S.ONLINE)).body], [...(await a.p.next(S.ONLINE)).body]], [[2, 3], [2, 3]], 'told again, in the lobby and in the world, when it changes');
   // (the same character joined from another connection: the older one refused (5), the newer in the world)
   const a2 = await Peer.open(ctx, alice); await hello(a2);
   b.p.clear();
@@ -446,7 +448,7 @@ test('departures and absences: a player\'s entities to the nearest present playe
     for (let i = 0; i < expect.size; i++) { const o = ownerOf((await p.next(S.OWNER)).body); assert.equal(o.previous, sa); got.set(o.netid, o.owner); }
     assert.deepEqual(got, expect);
     // (the order: PLAYER_LEAVE, the locks released, the entities handed over)
-    assert.deepEqual(p.messages.flat().filter((x) => x !== C.PLAYER_STATE && x !== C.ENTITY_STATE), [S.PLAYER_LEAVE, S.RECORD, ...Array(expect.size).fill(S.OWNER)]);
+    assert.deepEqual(p.messages.flat().filter((x) => x !== C.PLAYER_STATE && x !== C.ENTITY_STATE), [S.PLAYER_LEAVE, S.RECORD, ...Array(expect.size).fill(S.OWNER), S.ONLINE]);
   }
   // (an orphan's states are nobody's; claimed, it is the claimer's)
   c.p.send([C.ENTITY_STATE, estate(id(4), 0, 1000, 0, 0)]);

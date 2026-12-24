@@ -36,9 +36,14 @@ const BATCH = 16 << 20;
  *   tree, manifest: the version's, as the page fetched them (not asked again: game-data.js openVersion)
  */
 export function openPortData(o) {
+  // Scale in-memory VFS caches down on <= 4 GiB machines (shared GPU RAM) to prevent OS paging and tab freezes;
+  // unchanged defaults (256 MiB page cache, 256 worker blocks/part, 512 MiB MemBlockStore) on > 4 GiB or unknown.
+  const memGB = typeof navigator !== 'undefined' ? Number(navigator.deviceMemory) : 0;
+  const lowMem = memGB > 0 && memGB <= 4;
   const data = new GameData({ name: o.name, tree: o.tree, manifest: o.manifest, session: o.session, lang: o.lang, prefetch: 'startup', orderAtOpen: true, log: o.log,
     // (the page's ?piecereuse=0: its pieces each a copy of its own, left to the collector — GameData's pieceReuse)
-    pieceReuse: new URLSearchParams(globalThis.location?.search ?? '').get('piecereuse') !== '0' });
+    pieceReuse: new URLSearchParams(globalThis.location?.search ?? '').get('piecereuse') !== '0',
+    ...(lowMem ? { cacheBytes: 64 << 20, cacheBlocks: 64, memBytes: 128 << 20 } : {}) });
   data.ready.catch(() => {}); // (its failure told where the page waits for it: mountPortFiles)
   return data;
 }

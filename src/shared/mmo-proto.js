@@ -19,7 +19,8 @@ export const MMO_C = Object.freeze({
 
 /** Server -> client record types (0x20-0x24: the relayed client records, `from` = the sender's slot). */
 export const MMO_S = Object.freeze({
-  REFUSED: 0x80, LOBBY: 0x81, CHAR_RESULT: 0x82, WELCOME: 0x85, LEFT: 0x86, PONG: 0x87, CHAT: 0x8a, WORLD: 0x8b,
+  // (ONLINE: u8 players in the world now, u8 at most: told to every connection, lobby and world, when it changes)
+  REFUSED: 0x80, LOBBY: 0x81, CHAR_RESULT: 0x82, ONLINE: 0x83, WELCOME: 0x85, LEFT: 0x86, PONG: 0x87, CHAT: 0x8a, WORLD: 0x8b,
   DENIED: 0x8c, WORLD_EVENT: 0x8d, RECORD: 0x8e, OWNER: 0x90, PLAYER_JOIN: 0x91, PLAYER_AWAY: 0x92, PLAYER_LEAVE: 0x93,
   PLAYER_INFO: 0x94,
   // (made by the page's link only, into the engine's queue after a reconnection: u16 len=2 | u8 0xFE | u8 255)
