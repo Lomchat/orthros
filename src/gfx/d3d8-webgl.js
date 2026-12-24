@@ -824,7 +824,7 @@ export class WebGLDevice {
    * Any deferred ranges are tracked in [g.pendLo, g.pendHi) and flushed cleanly into g.buf if a later draw reads outside the slice.
    */
   tryDynSlice(b, kind, minByte, maxByte, alignBase, alignMod) {
-    if (globalThis.ORTHROS_GL_DYN_SLICE === 0 || this.noStateCache || !(b.usage & 0x200)) return null;
+    if (globalThis.ORTHROS_GL_DYN_SLICE === 0 || !this.hasUbo || this.noStateCache || !(b.usage & 0x200)) return null;
     const minSize = kind === 'ib' ? 16384 : 32768;
     if (b.length < minSize || maxByte <= minByte || minByte < 0 || maxByte > b.length) return null;
     const g = this.buffers.get(b.id);
@@ -3778,10 +3778,20 @@ export class WebGLDevice {
     let vbSlice = null, ibSlice = null;
     if (inst < 0 && singleStream0) {
       const s0 = dev.streams[0], vb = s0 ? this.comImpl(s0.vb) : null;
-      if (vb && (vb.usage & 0x200) && numV > 0 && minIdx >= 0) {
+      if (vb && (vb.usage & 0x200) && vc > 0 && vc <= 12000 && !this.noStateCache && this.hasUbo && globalThis.ORTHROS_GL_DYN_SLICE !== 0) {
         const str = s0.stride || info.L.layout.stride || 0, off = s0.offset ?? 0, bv = baseVertex | 0;
-        if (str > 0 && bv + minIdx >= 0) {
-          vbSlice = this.tryDynSlice(vb, 'vb', off + (bv + minIdx) * str, off + (bv + minIdx + numV) * str, off + bv * str, str);
+        if (str > 0) {
+          // Scan actual indices read from `ib`: D3D8/9 callers may understate minIdx/numV.
+          const ibSrc = ib.shadow ?? this.mem.u8, ibBase = (ib.shadow ? 0 : ib.mem >>> 0) + start * idxBytes;
+          let loI = 0x7fffffff, hiI = -1;
+          if (short) {
+            for (let k = 0, p = ibBase; k < vc; k++, p += 2) { const ix = ibSrc[p] | (ibSrc[p + 1] << 8); if (ix < loI) loI = ix; if (ix > hiI) hiI = ix; }
+          } else {
+            for (let k = 0, p = ibBase; k < vc; k++, p += 4) { const ix = (ibSrc[p] | (ibSrc[p + 1] << 8) | (ibSrc[p + 2] << 16) | (ibSrc[p + 3] << 24)) >>> 0; if (ix < loI) loI = ix; if (ix > hiI) hiI = ix; }
+          }
+          if (loI <= hiI && bv + loI >= 0) {
+            vbSlice = this.tryDynSlice(vb, 'vb', off + (bv + loI) * str, off + (bv + hiI + 1) * str, off + bv * str, str);
+          }
         }
       }
       if (ib.usage & 0x200) {

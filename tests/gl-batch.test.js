@@ -18,7 +18,7 @@ function mockGl({ multiDraw = false, software = false } = {}) {
   };
   const E = (n) => { let v = 0x10000; for (let i = 0; i < n.length; i++) v = (v * 31 + n.charCodeAt(i)) % 0xfff0000; return v + 0x10000; };
   const own = {
-    getParameter: (p) => (p === E('RENDERER') ? (software ? 'Google SwiftShader' : 'NVIDIA RTX') : p === E('MAX_TEXTURE_SIZE') ? 4096 : p === E('MAX_COMBINED_TEXTURE_IMAGE_UNITS') ? 32 : 0),
+    getParameter: (p) => (p === E('RENDERER') ? (software ? 'Google SwiftShader' : 'NVIDIA RTX') : p === E('MAX_TEXTURE_SIZE') ? 4096 : p === E('MAX_COMBINED_TEXTURE_IMAGE_UNITS') ? 32 : p === E('MAX_UNIFORM_BUFFER_BINDINGS') ? 16 : 0),
     getExtension: (n) => (n === 'WEBGL_multi_draw' && multiDraw ? extMulti : n === 'EXT_color_buffer_float' ? {} : null),
     getShaderParameter: () => true, getProgramParameter: (p, q) => (q === E('ACTIVE_UNIFORMS') || q === E('ACTIVE_ATTRIBUTES') ? 0 : true), getUniformLocation: () => ({}),
     getProgramInfoLog: () => '', getShaderInfoLog: () => '', checkFramebufferStatus: () => E('FRAMEBUFFER_COMPLETE'),
@@ -262,7 +262,8 @@ test('ORTHROS_GL_DYN_SLICE orphans small dirty slices of large dynamic buffers a
   subCalls.length = 0; gl.calls.length = 0;
 
   // Dirty small slice at baseVertex=100 (offset 1200..1272) and index slice [200..206) (bytes 400..412):
-  // both must take orphaned sliceBuf (bufferData, 0 bufferSubData on g.buf!)
+  // write indices [0..5] into bigIb at start=200 (0x18000 + 400) so scanned range matches [100..106)
+  for (let k = 0; k < 6; k++) { u8[0x18000 + 400 + k * 2] = k; u8[0x18000 + 400 + k * 2 + 1] = 0; }
   gfx.bufferUpdated(bigVb, 1200, 72);
   gfx.bufferUpdated(bigIb, 400, 12);
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 6, 200, 2, 100);
@@ -272,10 +273,19 @@ test('ORTHROS_GL_DYN_SLICE orphans small dirty slices of large dynamic buffers a
   assert.equal(de1.length, 1);
   assert.equal(de1[0][4], 0, 'sliced IB draw offset rebased to 0');
 
-  // Later draw reading an older range [0..6) outside the current slice must flush deferred [1200..1272) & [400..412) into g.buf
+  // If indices actually reference vertex 20 (outside dirty slice [100..106)) despite understated numV=2,
+  // tryDynSlice MUST fall back to g.buf (flushing deferred [1200..1272)) instead of slicing!
+  u8[0x18000 + 400 + 4] = 20;
+  gfx.bufferUpdated(bigVb, 1200, 72);
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 2, 200, 2, 100);
+  gfx.flushBatch();
+  assert.deepEqual(subCalls, [[1200, 72]], 'understated numV detected via index scan, deferred slice flushed cleanly');
+
+  // Later draw reading an older IB range [0..6) outside the current IB slice flushes deferred IB range [400..412)
+  subCalls.length = 0;
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 6, 0, 2, 0);
   gfx.flushBatch();
-  assert.deepEqual(subCalls, [[1200, 72], [400, 12]], 'deferred dirty ranges flushed cleanly into g.buf on fallback');
+  assert.deepEqual(subCalls, [[400, 12]], 'deferred dirty IB range flushed cleanly into g.buf on fallback');
 });
 
 test('TexArray and Auto-Instancing source rewriters preserve static and relative u_vc semantics', () => {
