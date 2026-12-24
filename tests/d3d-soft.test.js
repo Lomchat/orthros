@@ -1021,3 +1021,202 @@ test('Review #9: float render target supports generic D3D blend modes without cl
     backend.destroy();
   }
 });
+
+test('Review #10: Frame Arena overflow mid-triangle never causes double blending', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 1024, h: 1024, api9: true }); // 32x32 = 1024 tiles (~256 KiB of chunks)
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.rs.set(RS.ALPHABLENDENABLE, 1);
+    dev.rs.set(RS.SRCBLEND, 5); dev.rs.set(RS.DESTBLEND, 6); // SRCALPHA / INVSRCALPHA
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG1); dev.tss[0].set(TSS.ALPHAARG1, TA.DIFFUSE);
+
+    // 512 KiB Frame Arena, advance framePtr to leave ~100 KiB (>64 KiB old margin, <140 KiB needed for tri0)
+    soft.arena.frameEnd = soft.arena.frameBase + 512 * 1024;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.arena.framePtr = soft.arena.frameBase + 412 * 1024;
+    const col = 0x80ffffff; // 50% alpha white -> expected ~128 everywhere (never 192!)
+    const quad = makeRhwVerts([
+      { x: 0, y: 0, col }, { x: 1024, y: 0, col }, { x: 1024, y: 1024, col },
+      { x: 0, y: 0, col }, { x: 1024, y: 1024, col }, { x: 0, y: 1024, col },
+    ]);
+    soft.drawPrimitiveUP(4, 2, quad, 28);
+    const { px } = soft.readBackBufferTopDown();
+    let bad = 0;
+    for (let i = 0; i < 1024 * 1024; i += 17) {
+      const r = px[i * 4];
+      if (r < 126 || r > 130) bad++;
+    }
+    assert.equal(bad, 0, `mid-triangle arena split produced ${bad} double-blended/missing pixels`);
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review #11: createSoftBackend exception falls back to WebGL2 without losing WebGL2 context', async () => {
+  const { Worker, MessageChannel } = await import('node:worker_threads');
+  const { CTL, CTL_WORDS, ACK_SLOTS } = await import('../src/gfx/cmd-ring.js');
+  const workerUrl = new URL('../src/gfx/render-worker.js', import.meta.url).href;
+  const fakeGlUrl = new URL('./fake-gl.js', import.meta.url).href;
+
+  const probeThrow = (globals = {}) => new Promise((resolve, reject) => {
+    const code = `
+      import { parentPort } from 'node:worker_threads';
+      import { fakeGl } from ${JSON.stringify(fakeGlUrl)};
+      let lostCount = 0;
+      globalThis.ImageData = class { constructor(data, w, h) { this.data = data; this.width = w; this.height = h; } };
+      globalThis.OffscreenCanvas = class {
+        constructor(w, h) { this.width = w; this.height = h; }
+        getContext(kind) {
+          if (kind === '2d') throw new Error('simulated soft backend crash');
+          if (kind === 'webgl2') {
+            const G = fakeGl(this.width, this.height);
+            const origP = G.gl.getParameter.bind(G.gl);
+            G.gl.getParameter = (p) => (p === G.gl.RENDERER || p === 0x9246) ? 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))' : origP(p);
+            const origExt = G.gl.getExtension.bind(G.gl);
+            G.gl.getExtension = (n) => n === 'WEBGL_lose_context' ? { loseContext() { lostCount++; } } : origExt(n);
+            return G.gl;
+          }
+          return null;
+        }
+        transferToImageBitmap() { return new ArrayBuffer(8); }
+        addEventListener() {}
+      };
+      globalThis.self = { postMessage: (m) => { if (m?.type === 'ready' || m?.type === 'failed') parentPort.postMessage({ ...m, lostCount }); } };
+      parentPort.on('message', (m) => self.onmessage?.({ data: m }));
+      await import(${JSON.stringify(workerUrl)});
+      parentPort.postMessage({ type: 'loaded' });
+    `;
+    const w = new Worker(code, { eval: true });
+    const ch = new MessageChannel();
+    const ctl = new SharedArrayBuffer(CTL_WORDS * 4);
+    const ring = new SharedArrayBuffer(4096);
+    const ack = new SharedArrayBuffer(ACK_SLOTS * 4);
+    const mem = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+    w.on('error', reject);
+    w.on('message', (m) => {
+      if (m.type === 'loaded') {
+        w.postMessage({ type: 'init', memory: mem, ring, ctl, ack, port: ch.port2, opts: { width: 64, height: 64, globals: { ORTHROS_SOFT_THREADS: 1, ...globals } } }, [ch.port2]);
+      } else if (m.type === 'ready' || m.type === 'failed') {
+        Atomics.store(new Int32Array(ctl), CTL.READY, -1);
+        w.terminate().then(() => { ch.port1.close(); resolve(m); });
+      }
+    });
+  });
+
+  // 1) Forced soft throws -> must catch and fall back to WebGL2!
+  const r1 = await probeThrow({ ORTHROS_SOFT_RENDER: 1 });
+  assert.equal(r1.type, 'ready', `forced soft crash must fall back to WebGL2, got: ${r1.reason}`);
+  assert.match(r1.renderer, /SwiftShader/);
+
+  // 2) Auto-switch on SwiftShader throws -> must keep existing WebGL2 WITHOUT calling loseContext()!
+  const r2 = await probeThrow({});
+  assert.equal(r2.type, 'ready', `auto soft crash must keep WebGL2, got: ${r2.reason}`);
+  assert.match(r2.renderer, /SwiftShader/);
+  assert.equal(r2.lostCount, 0, 'WebGL2 context must NOT be lost before soft backend succeeds');
+});
+
+test('Review minors: 3D line near-plane clip, ps_2_0 texkill .w, stream 1 binding, pipeIdx recycling, fast StretchRect', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 64, h: 64, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0); dev.rs.set(RS.LIGHTING, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+
+    // 1) 3D line with one endpoint behind camera (clip w=-0.5, z=-1.5) and one in front (w=2.0, z=1.0) must clip & draw!
+    dev.fvf = FVF.XYZ | FVF.DIFFUSE;
+    // Perspective projection (column-major): x'=x, y'=y, z'=z-1, w'=z (near plane z=1 -> clip z'=0, w'=1)
+    dev.transforms.set(3, Float32Array.from([
+      1, 0, 0, 0,
+      0, 1, 0, 0,
+      0, 0, 1, 1,
+      0, 0, -1, 0,
+    ]));
+    const lineBuf = new ArrayBuffer(2 * 16), ldv = new DataView(lineBuf);
+    // v0 at (-1.5, 0, -0.5) -> clip (-1.5, 0, -1.5, -0.5) behind camera!; v1 at (1.6, 0, 2.0) -> clip (1.6, 0, 1.0, 2.0) in front!
+    // Clipped at z=0 (t=0.6): x=0.36, w=1.0 -> screen x=43.5 to v1 NDC 0.8 -> screen x=57.6 (~14 red pixels!)
+    ldv.setFloat32(0, -1.5, true); ldv.setFloat32(4, 0.0, true); ldv.setFloat32(8, -0.5, true); ldv.setUint32(12, 0xffff0000, true);
+    ldv.setFloat32(16, 1.6, true); ldv.setFloat32(20, 0.0, true); ldv.setFloat32(24, 2.0, true); ldv.setUint32(28, 0xffff0000, true);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(2, 1, new Uint8Array(lineBuf), 16); // LINELIST
+    dev.transforms.delete(3);
+    let px = soft.readBackBufferTopDown().px;
+    let redCount = 0;
+    for (let i = 0; i < 64 * 64; i++) if (px[i * 4] > 200) redCount++;
+    assert.ok(redCount >= 5, `3D line with one endpoint behind camera must be clipped and drawn, got ${redCount} red pixels`);
+
+    // 2) ps_2_0 texkill must test .w component too (c0 = (1, 1, 1, -0.5) -> must discard!)
+    // ps_2_0; mov r0, c0; texkill r0; mov oC0, c1; end
+    const psKillW = new Uint32Array([
+      0xffff0200,
+      0x02000001, 0x800f0000, 0xa0e40000, // mov r0, c0
+      0x01000041, 0x800f0000,             // texkill r0
+      0x02000001, 0x800f0800, 0xa0e40001, // mov oC0, c1
+      0x0000ffff,
+    ]);
+    const shKill = { code: psKillW };
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.psObj = shKill;
+    dev.psConst.set([1.0, 1.0, 1.0, -0.5], 0); // c0: x,y,z >= 0, w < 0!
+    dev.psConst.set([0.0, 1.0, 0.0, 1.0], 4);  // c1: green
+    dev.stateVersion++; dev.programVersion++;
+    const fullQuad = makeRhwVerts([
+      { x: 0, y: 0, col: 0xff0000ff }, { x: 64, y: 0, col: 0xff0000ff }, { x: 64, y: 64, col: 0xff0000ff },
+      { x: 0, y: 0, col: 0xff0000ff }, { x: 64, y: 64, col: 0xff0000ff }, { x: 0, y: 64, col: 0xff0000ff },
+    ]);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, fullQuad, 28);
+    px = soft.readBackBufferTopDown().px;
+    const mid = (32 * 64 + 32) * 4;
+    assert.equal(px[mid + 1], 0, 'ps_2_0 texkill must discard when .w < 0');
+
+    // 3) pipeIdx recycling when pixel shader is deleted (use private caches device so ownsCaches=true)
+    const beforeNext = backend.pool.nextPipeIdx;
+    const oldFree = backend.pool.freePipeIdxs?.length ?? 0;
+    soft.ownsCaches = true;
+    soft.deletePixelShader(shKill);
+    assert.ok((backend.pool.freePipeIdxs?.length ?? 0) > oldFree, 'deleting pixel shader must recycle pipeIdx slot');
+    dev.psObj = { code: new Uint32Array(psKillW) };
+    dev.psConst.set([1.0, 1.0, 1.0, 0.5], 0);
+    dev.programVersion++;
+    soft.drawPrimitiveUP(4, 2, fullQuad, 28);
+    assert.equal(backend.pool.nextPipeIdx, beforeNext, 'recompiled pipeline must reuse recycled pipeIdx');
+    soft.ownsCaches = false;
+
+    // 4) Non-zero stream binding (stream 0 empty, stream 1 holds vertex buffer)
+    const vbMem = allocMem(mem, fullQuad.byteLength);
+    mem.u8.set(fullQuad, vbMem);
+    const vbObj = { mem: vbMem, length: fullQuad.byteLength, dirty: true, dirtyRange: false };
+    const vbPtr = dev.regCom(vbObj);
+    dev.psObj = null;
+    dev.vertexDecl = {
+      layout: {
+        rhw: true, texCount: 0, blend: 0,
+        streams: new Map([[1, { attrs: [
+          { name: 'pos', offset: 0, comps: 4, type: 'float', reg: 0 },
+          { name: 'diffuse', offset: 16, comps: 4, type: 'color', reg: 5 },
+        ] }]]),
+      },
+    };
+    dev.streams = [null, { vb: vbPtr, offset: 0, stride: 28 }];
+    dev.stateVersion++; dev.programVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitive(4, 0, 2);
+    px = soft.readBackBufferTopDown().px;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [0, 0, 255], 'draw with empty stream 0 and bound stream 1 must render');
+
+    // 5) Fast RGBA8_LIN -> RGBA8_LIN StretchRect (1:1 copy + scaled bilinear)
+    const dstSurf = dev.makeSurf(32, 32, FMT.A8R8G8B8, 1);
+    assert.equal(soft.stretchRect(dev.backBuffers[0], null, dstSurf, null, 2), 0);
+    const dstPx = soft.res.readTargetRgba8(soft.res.targets.get(dstSurf.id));
+    assert.deepEqual([dstPx[0], dstPx[1], dstPx[2]], [0, 0, 255], 'StretchRect fast bilinear must preserve color');
+  } finally {
+    backend.destroy();
+  }
+});

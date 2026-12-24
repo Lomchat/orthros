@@ -101,7 +101,11 @@ function emitLoadAttr4(c, L, attr, streamIdx, vi, streamPtrsPtr, streamStridesPt
   // stride = i32.load(streamStridesPtr + streamIdx * 4)
   // addr[lane] = base + vi[lane] * stride
   const strideL = tmpVal;
-  c.get(streamPtrsPtr).i32load(streamIdx * 4).i32(attr.offset).add().set(tmpPtr);
+  c.get(streamPtrsPtr).i32load(streamIdx * 4).tee(tmpPtr);
+  c.eqz().if_();
+    for (let k = 0; k < 4; k++) c.f32x4const(k === 3 ? 1.0 : 0.0).set(dst[k]);
+  c.else_();
+  c.get(tmpPtr).i32(attr.offset).add().set(tmpPtr);
   c.get(streamStridesPtr).i32load(streamIdx * 4).set(strideL);
 
   const addrOf = (lane) => {
@@ -198,6 +202,7 @@ function emitLoadAttr4(c, L, attr, streamIdx, vi, streamPtrsPtr, streamStridesPt
   } else {
     initDefaults(0);
   }
+  c.end();
 }
 
 /**

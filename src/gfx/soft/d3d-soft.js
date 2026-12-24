@@ -102,6 +102,10 @@ export class SoftDevice {
     this.mem = dev.proc.mem;
     this.canvas = opts.canvas ?? null;
     this.ctx2d = opts.ctx2d ?? null;
+    this.dump = opts.dump ?? null;
+    this.captureAt = 0;
+    this.captureDraws = false;
+    this.countFrames = 0;
     this.log = opts.log ?? (() => {});
     this.owner = opts.owner ?? { open: null, inFlight: null };
     this.devices = opts.devices ?? null;
@@ -282,6 +286,7 @@ export class SoftDevice {
     A.u8.fill(0, tileActivePtr, tileActivePtr + totalTiles);
 
     P.open = true;
+    P.initFramePtr = A.framePtr;
     this.owner.open = this;
     P.target = target;
     P.depth = depth;
@@ -1087,7 +1092,8 @@ export class SoftDevice {
       i32[sp + (SP.CLIP_BUF >> 2)] = this.scratchClipBuf;
       i32[sp + (SP.TRIS_EMITTED >> 2)] = 0;
       i32[sp + (SP.ARENA_END >> 2)] = A.frameEnd;
-      i32[this.scratchArenaCursor >> 2] = A.framePtr;
+      const startFramePtr = A.framePtr;
+      i32[this.scratchArenaCursor >> 2] = startFramePtr;
 
       const nextPrim = this.geom.setup_and_bin(this.scratchSetupParams);
       A.views();
@@ -1095,6 +1101,9 @@ export class SoftDevice {
       this.stats.tris += i32[sp + (SP.TRIS_EMITTED >> 2)];
 
       if (nextPrim < primCount) {
+        if (nextPrim === primStart && startFramePtr <= P.initFramePtr + DRAW_PS.BYTES + 1024) {
+          throw new Error(`SoftRenderer Frame Arena too small for single primitive (${A.frameEnd - A.frameBase} B)`);
+        }
         // Frame Arena filled mid-draw -> flush pass and continue from `nextPrim`!
         this.flushPass();
         primStart = nextPrim;
@@ -1112,6 +1121,7 @@ export class SoftDevice {
     const dev = this.dev, ptrs = this._ptrs16, strides = this._strides16;
     ptrs.fill(0); strides.fill(0);
     const sl = dev.streams?.length ?? 0;
+    let any = false;
     for (let i = 0; i < sl && i < 16; i++) {
       const s = dev.streams[i];
       if (!s || !s.vb) continue;
@@ -1122,8 +1132,9 @@ export class SoftDevice {
       const extraOff = div > 0 ? Math.floor(instIdx / div) * (s.stride || 0) : 0;
       ptrs[i] = bRec.ptr + (s.offset ?? 0) + extraOff;
       strides[i] = div > 0 ? 0 : (s.stride || 0);
+      any = true;
     }
-    return ptrs[0] !== 0;
+    return any;
   }
 
   drawPrimitive(type, start, count) {
@@ -1157,8 +1168,9 @@ export class SoftDevice {
   }
 
   drawPrimitiveUP(type, count, data, stride) {
-    if (count <= 0 || stride <= 0) return;
-    const nv = this.vertexCount(type, count), bytes = nv * stride;
+    if (count <= 0 || stride < 0) return;
+    const nv = this.vertexCount(type, count);
+    const bytes = stride > 0 ? nv * stride : Math.max(64, this.currentLayout().layout.stride || 64);
     if (bytes <= 0) return;
     const vbPtr = this.ensureScratch(this.scratchUpVB, bytes);
     const A = this.arena; A.views();
@@ -1172,9 +1184,10 @@ export class SoftDevice {
   }
 
   drawIndexedPrimitiveUP(type, minIdx, numV, count, idx, ifmt, data, stride) {
-    if (count <= 0 || stride <= 0) return;
+    if (count <= 0 || stride < 0) return;
     const nv = this.vertexCount(type, count), idxIs32 = ifmt !== FMT.INDEX16;
-    const vBytes = (minIdx + numV) * stride, iBytes = nv * (idxIs32 ? 4 : 2);
+    const vBytes = stride > 0 ? (minIdx + numV) * stride : Math.max(64, this.currentLayout().layout.stride || 64);
+    const iBytes = nv * (idxIs32 ? 4 : 2);
     if (vBytes <= 0 || iBytes <= 0) return;
     const vbPtr = this.ensureScratch(this.scratchUpVB, vBytes);
     const ibPtr = this.ensureScratch(this.scratchUpIB, iBytes);
@@ -1243,6 +1256,16 @@ export class SoftDevice {
         if (next) this.res.targets.set(ids[i], next); else this.res.targets.delete(ids[i]);
       }
       if (first) this.res.targets.set(ids[ids.length - 1], first); else this.res.targets.delete(ids[ids.length - 1]);
+    }
+
+    if (this.captureAt && this.frame === this.captureAt && this.dump) {
+      const rgba = this.res.readTargetRgba8(bf);
+      this.dump(`frame-${this.frame}.png`, bf.w, bf.h, rgba);
+      this.captureAt = 0;
+    }
+    if (this.countFrames > 0) {
+      this.countFrames--;
+      this.log(`d3d-soft: frame ${this.frame}: ${this.frameDraws} draws, ${this.stats.passes} passes`);
     }
 
     this.frame++;
@@ -1322,6 +1345,8 @@ export class SoftDevice {
     if (this.ownsCaches) {
       for (const [k, r] of this.psCache) {
         if (r.shaders.has(sh)) {
+          this.flushPass(false, true);
+          this.pool.releasePipeline(r.pipeIdx);
           if (r.varOffsPtr) this.arena.free(r.varOffsPtr, r.varOffs.length * 4);
           this.psCache.delete(k);
         }

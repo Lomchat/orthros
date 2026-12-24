@@ -261,6 +261,7 @@ export function buildGeometryModule(shared) {
     const dMax0 = L.i64(), dMin0 = L.i64(), dMax1 = L.i64(), dMin1 = L.i64(), dMax2 = L.i64(), dMin2 = L.i64();
     const e0 = L.i64(), e1 = L.i64(), e2 = L.i64(), dMax = L.i64(), dMin = L.i64();
     const tailPtr = L.i32(), cnt = L.i32(), newChunk = L.i32(), tmpF = L.f32();
+    const arenaEnd = L.i32(), needChunks = L.i32();
 
     // Project vertex vPtr into (sx, sy, sz, rhw)
     const projectVert = (vPtr, sx, sy, sz, rhw) => {
@@ -376,13 +377,44 @@ export function buildGeometryModule(shared) {
       test1px(x2_4, y2_4, x0_4, y0_4, TRI_FLAG.BIAS2);
     c.end();
 
-    // Allocate TriData in Frame Arena
+    // Allocate TriData + pre-reserve ALL required tile bin chunks atomically BEFORE touching any tile bin!
+    // Guarantees zero partial triangles and zero double-blending when Frame Arena fills mid-draw.
+    c.get(minX).i32(TILE_SHIFT).shr_s().set(tx0);
+    c.get(maxX).i32(TILE_SHIFT).shr_s().set(tx1);
+    c.get(minY).i32(TILE_SHIFT).shr_s().set(ty0);
+    c.get(maxY).i32(TILE_SHIFT).shr_s().set(ty1);
+    c.get(0).i32load(SP.TILE_COLS).set(tileCols);
+    c.get(0).i32load(SP.ARENA_END).set(arenaEnd);
+
     c.get(0).i32load(SP.VAR_COUNT).set(varCount);
     c.i32(TRI.HEADER_BYTES).get(varCount).i32(12).mul().add().i32(15).add().i32(-16).and().set(triBytes);
     c.get(0).i32load(SP.ARENA_PTR_LOC).i32load(0).i32(15).add().i32(-16).and().set(triPtr);
     c.get(triPtr).get(triBytes).add().set(arenaPtr);
-    // Reserve headroom for tile bin chunks too (e.g. 64 KB safety margin)
-    c.get(arenaPtr).get(0).i32load(SP.ARENA_END).i32(65536).sub().gt_u().if_(); c.i32(-1).return_(); c.end();
+    c.get(arenaPtr).get(arenaEnd).gt_u().if_(); c.i32(-1).return_(); c.end();
+
+    // Fast worst-case check: (arenaPtr + bboxTiles * BIN_CHUNK_BYTES <= arenaEnd) -> guaranteed to fit (2 ops!)
+    c.get(tx1).get(tx0).sub().i32(1).add().get(ty1).get(ty0).sub().i32(1).add().mul().set(tmpI);
+    c.get(arenaPtr).get(tmpI).i32(BIN_CHUNK_BYTES).mul().add().get(arenaEnd).gt_u().if_();
+      // Near end of Frame Arena: count exact chunks needed across bbox tiles before mutating anything!
+      c.i32(0).set(needChunks);
+      c.get(ty0).set(ty);
+      const cly = c.loop();
+      c.get(tx0).set(tx);
+      const clx = c.loop();
+      c.get(0).i32load(SP.BIN_TAILS).get(ty).get(tileCols).mul().get(tx).add().i32(2).shl().add().i32load(0).tee(tailPtr);
+      c.eqz().if_(T.i32); c.i32(1);
+      c.else_(); c.get(tailPtr).i32load(4).i32(BIN_CHUNK_CAP).ge_s();
+      c.end().if_();
+        c.get(needChunks).i32(1).add().set(needChunks);
+      c.end();
+      c.get(tx).i32(1).add().tee(tx).get(tx1).le_s().br_if(clx);
+      c.end();
+      c.get(ty).i32(1).add().tee(ty).get(ty1).le_s().br_if(cly);
+      c.end();
+      c.get(arenaPtr).get(needChunks).i32(BIN_CHUNK_BYTES).mul().add().get(arenaEnd).gt_u().if_();
+        c.i32(-1).return_();
+      c.end();
+    c.end();
 
     // Float plane equation basis using snapped coordinates (matches exact rasterized coverage!)
     // Use snapped sx0 = x0_4 * (1/16) so barycentric weights match edge equations at subpixel boundaries
@@ -524,12 +556,7 @@ export function buildGeometryModule(shared) {
       c.end();
     c.end();
 
-    // Bin triangle into 32x32 tiles [tx0..tx1] x [ty0..ty1]
-    c.get(minX).i32(TILE_SHIFT).shr_s().set(tx0);
-    c.get(maxX).i32(TILE_SHIFT).shr_s().set(tx1);
-    c.get(minY).i32(TILE_SHIFT).shr_s().set(ty0);
-    c.get(maxY).i32(TILE_SHIFT).shr_s().set(ty1);
-    c.get(0).i32load(SP.TILE_COLS).set(tileCols);
+    // Bin triangle into 32x32 tiles [tx0..tx1] x [ty0..ty1] (tx0..ty1 & tileCols already computed above!)
     // multiTile = (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 2
     c.get(tx1).get(tx0).sub().i32(1).add().get(ty1).get(ty0).sub().i32(1).add().mul().i32(2).gt_s().set(multiTile);
 
@@ -613,6 +640,81 @@ export function buildGeometryModule(shared) {
     return mod.func([T.i32, T.i32, T.i32, T.i32, T.i32], [T.i32], L.types, c, 'emit_tri');
   })();
 
+  // ---- 3b. Atomic reservation helper for multi-triangle primitives (clipped polygon fans, points, lines):
+  // reserve_multi(pPtr, vertsBase, vCount, kTris, isRhw) -> 1 if all kTris + chunks fit, 0 if arena must flush first.
+  const fnReserveMulti = (() => {
+    const c = new SoftCode(1536);
+    // Params: 0:pPtr, 1:vertsBase, 2:vCount, 3:kTris, 4:isRhw
+    const L = new LocalAlloc(5);
+    const i = L.i32(), vp = L.i32(), triBytes = L.i32(), needTri = L.i32(), arenaEnd = L.i32();
+    const minX = L.i32(), maxX = L.i32(), minY = L.i32(), maxY = L.i32(), ix = L.i32(), iy = L.i32();
+    const tx0 = L.i32(), tx1 = L.i32(), ty0 = L.i32(), ty1 = L.i32(), tx = L.i32(), ty = L.i32();
+    const tileCols = L.i32(), tailPtr = L.i32(), needChunks = L.i32(), tmpI = L.i32();
+    const sx = L.f32(), sy = L.f32(), rhw = L.f32();
+
+    c.get(0).i32load(SP.ARENA_END).set(arenaEnd);
+    c.i32(TRI.HEADER_BYTES).get(0).i32load(SP.VAR_COUNT).i32(12).mul().add().i32(15).add().i32(-16).and().set(triBytes);
+    c.get(0).i32load(SP.ARENA_PTR_LOC).i32load(0).i32(15).add().i32(-16).and()
+      .get(3).get(triBytes).mul().add().set(needTri);
+    c.get(needTri).get(arenaEnd).gt_u().if_(); c.i32(0).return_(); c.end();
+
+    // Compute screen bbox over vertsBase[0..vCount-1]
+    c.i32(0x7fffffff).set(minX); c.i32(-0x7fffffff).set(maxX);
+    c.i32(0x7fffffff).set(minY); c.i32(-0x7fffffff).set(maxY);
+    c.i32(0).set(i);
+    const vlp = c.loop();
+    c.get(1).get(i).i32(OUT_VERT_BYTES).mul().add().set(vp);
+    c.get(4).if_();
+      c.get(vp).f32load(0).set(sx);
+      c.get(vp).f32load(4).set(sy);
+    c.else_();
+      c.f32c(1.0).get(vp).f32load(12).f32c(1e-7).f32max().f32div().set(rhw);
+      c.get(0).f32load(SP.VP_X).get(vp).f32load(0).get(rhw).f32mul().f32c(0.5).f32mul().f32c(0.5).f32add().get(0).f32load(SP.VP_W).f32mul().f32add().set(sx);
+      c.get(0).f32load(SP.VP_Y).f32c(0.5).get(vp).f32load(4).get(rhw).f32mul().f32c(0.5).f32mul().f32sub().get(0).f32load(SP.VP_H).f32mul().f32add().set(sy);
+    c.end();
+    c.get(sx).f32floor().i32trunc_sat_f32_s().set(ix);
+    c.get(sy).f32floor().i32trunc_sat_f32_s().set(iy);
+    c.get(ix).get(minX).lt_s().if_(); c.get(ix).set(minX); c.end();
+    c.get(ix).i32(1).add().get(maxX).gt_s().if_(); c.get(ix).i32(1).add().set(maxX); c.end();
+    c.get(iy).get(minY).lt_s().if_(); c.get(iy).set(minY); c.end();
+    c.get(iy).i32(1).add().get(maxY).gt_s().if_(); c.get(iy).i32(1).add().set(maxY); c.end();
+    c.get(i).i32(1).add().tee(i).get(2).lt_s().br_if(vlp);
+    c.end();
+
+    c.get(0).i32load(SP.CLIP_L).tee(tmpI).get(minX).gt_s().if_(); c.get(tmpI).set(minX); c.end();
+    c.get(0).i32load(SP.CLIP_R).i32(1).sub().tee(tmpI).get(maxX).lt_s().if_(); c.get(tmpI).set(maxX); c.end();
+    c.get(0).i32load(SP.CLIP_T).tee(tmpI).get(minY).gt_s().if_(); c.get(tmpI).set(minY); c.end();
+    c.get(0).i32load(SP.CLIP_B).i32(1).sub().tee(tmpI).get(maxY).lt_s().if_(); c.get(tmpI).set(maxY); c.end();
+    c.get(minX).get(maxX).gt_s().get(minY).get(maxY).gt_s().or().if_(); c.i32(1).return_(); c.end();
+
+    c.get(minX).i32(TILE_SHIFT).shr_s().set(tx0);
+    c.get(maxX).i32(TILE_SHIFT).shr_s().set(tx1);
+    c.get(minY).i32(TILE_SHIFT).shr_s().set(ty0);
+    c.get(maxY).i32(TILE_SHIFT).shr_s().set(ty1);
+    c.get(tx1).get(tx0).sub().i32(1).add().get(ty1).get(ty0).sub().i32(1).add().mul().set(tmpI);
+    c.get(needTri).get(tmpI).i32(BIN_CHUNK_BYTES).mul().add().get(arenaEnd).le_u().if_(); c.i32(1).return_(); c.end();
+
+    // Near end of Frame Arena: count tiles whose current tail chunk cannot hold all kTris (at most 1 chunk per tile since kTris <= 10 << 62!)
+    c.get(0).i32load(SP.TILE_COLS).set(tileCols);
+    c.i32(0).set(needChunks);
+    c.get(ty0).set(ty);
+    const cly = c.loop();
+    c.get(tx0).set(tx);
+    const clx = c.loop();
+    c.get(0).i32load(SP.BIN_TAILS).get(ty).get(tileCols).mul().get(tx).add().i32(2).shl().add().i32load(0).tee(tailPtr);
+    c.eqz().if_(T.i32); c.i32(1);
+    c.else_(); c.get(tailPtr).i32load(4).get(3).add().i32(BIN_CHUNK_CAP).gt_s();
+    c.end().if_();
+      c.get(needChunks).i32(1).add().set(needChunks);
+    c.end();
+    c.get(tx).i32(1).add().tee(tx).get(tx1).le_s().br_if(clx);
+    c.end();
+    c.get(ty).i32(1).add().tee(ty).get(ty1).le_s().br_if(cly);
+    c.end();
+    c.get(needTri).get(needChunks).i32(BIN_CHUNK_BYTES).mul().add().get(arenaEnd).le_u();
+    return mod.func([T.i32, T.i32, T.i32, T.i32, T.i32], [T.i32], L.types, c, 'reserve_multi');
+  })();
+
   // ---- 4. setup_and_bin(paramsPtr) -> nextPrimIndex (== PRIM_COUNT if all finished, < PRIM_COUNT if arena full!)
   const fnSetup = (() => {
     const c = new SoftCode(4096);
@@ -626,6 +728,7 @@ export function buildGeometryModule(shared) {
     const bufA = L.i32(), bufB = L.i32(), polyN = L.i32(), f = L.i32(), res = L.i32();
     const rhw = L.i32(), cx = L.f32(), cy = L.f32(), cz = L.f32(), cw = L.f32();
     const half = L.f32(), dx = L.f32(), dy = L.f32(), len = L.f32();
+    const z0L = L.f32(), z1L = L.f32(), tL = L.f32(), kL = L.i32();
 
     // Fetch vertex index from hoisted locals (zero per-vertex SP memory reloads!)
     const fetchIdx = (slotEmit, outLoc) => {
@@ -690,8 +793,9 @@ export function buildGeometryModule(shared) {
       c.get(bufB).get(polyN).get(bufA).i32(3).call(fnClipPlane).set(polyN);
       c.get(bufA).get(polyN).get(bufB).i32(4).call(fnClipPlane).set(polyN);
       c.get(bufB).get(polyN).get(bufA).i32(5).call(fnClipPlane).set(polyN);
-      // Triangulate clipped fan from bufA[0], preserving v0 as provoking vertex!
+      // Triangulate clipped fan from bufA[0], reserving ALL (polyN-2) sub-tris atomically first!
       c.get(polyN).i32(3).ge_s().if_();
+      c.get(0).get(bufA).get(polyN).get(polyN).i32(2).sub().i32(0).call(fnReserveMulti).eqz().br_if(onFull);
       c.i32(1).set(f);
       const flp = c.loop();
       c.get(0).get(bufA)
@@ -778,6 +882,7 @@ export function buildGeometryModule(shared) {
         c.get(bufA).i32(dst).add().f32c(q === 0 || q === 1 ? 0.0 : 1.0).f32store(OV.TEX0 + 4);
         c.end();
       }
+      c.get(0).get(bufA).i32(4).i32(2).i32(1).call(fnReserveMulti).eqz().br_if(done);
       c.get(0).i32load(SP.CULL).set(res);
       c.get(0).i32(1).i32store(SP.RHW);
       c.get(0).i32(1).i32store(SP.CULL);
@@ -796,22 +901,65 @@ export function buildGeometryModule(shared) {
       fetchIdx(() => c.get(p).i32(1).add(), i1);
       c.end();
       vertAddr(i0, v0); vertAddr(i1, v1);
-      // Project both endpoints to screen space into bufA[0..1], expand perpendicular by +-0.5 px into bufA[0..3]
-      const projLineEnd = (srcV, dstOff) => {
-        c.get(bufA).i32(dstOff).add().get(srcV).i32(OUT_VERT_BYTES).memcopy();
+      // Clip 3D line segment in bufB[0..1] against near plane (z >= 0) and w >= 1e-5 so lines crossing camera clip cleanly!
+      const lerpVert = (dstOff, srcOff, tLoc) => {
+        c.i32(0).set(kL);
+        const ilp = c.loop();
+        c.get(bufB).i32(dstOff).add().get(kL).add();
+        c.get(bufB).i32(dstOff).add().get(kL).add().v128load(0);
+        c.get(bufB).i32(srcOff).add().get(kL).add().v128load(0)
+          .get(bufB).i32(dstOff).add().get(kL).add().v128load(0).f32x4sub();
+        c.get(tLoc).f32x4splat().f32x4mul().f32x4add();
+        c.v128store(0);
+        c.get(kL).i32(16).add().tee(kL).i32(OUT_VERT_BYTES).lt_s().br_if(ilp);
+        c.end();
+      };
+      c.get(bufB).get(v0).i32(OUT_VERT_BYTES).memcopy();
+      c.get(bufB).i32(OUT_VERT_BYTES).add().get(v1).i32(OUT_VERT_BYTES).memcopy();
+      c.i32(1).set(res); // res = lineVisible
+      c.get(rhw).eqz().if_();
+        // 1) Clip against near plane z >= 0
+        c.get(bufB).f32load(8).set(z0L);
+        c.get(bufB).i32(OUT_VERT_BYTES).add().f32load(8).set(z1L);
+        c.get(z0L).f32c(0.0).f32lt().get(z1L).f32c(0.0).f32lt().and().if_();
+          c.i32(0).set(res);
+        c.else_(); c.get(z0L).f32c(0.0).f32lt().if_();
+          c.get(z0L).get(z0L).get(z1L).f32sub().f32div().set(tL);
+          lerpVert(0, OUT_VERT_BYTES, tL);
+        c.else_(); c.get(z1L).f32c(0.0).f32lt().if_();
+          c.get(z1L).get(z1L).get(z0L).f32sub().f32div().set(tL);
+          lerpVert(OUT_VERT_BYTES, 0, tL);
+        c.end().end().end();
+        // 2) Clip against w >= 1e-5 if still visible
+        c.get(res).if_();
+          c.get(bufB).f32load(12).set(z0L);
+          c.get(bufB).i32(OUT_VERT_BYTES).add().f32load(12).set(z1L);
+          c.get(z0L).f32c(1e-5).f32lt().get(z1L).f32c(1e-5).f32lt().and().if_();
+            c.i32(0).set(res);
+          c.else_(); c.get(z0L).f32c(1e-5).f32lt().if_();
+            c.f32c(1e-5).get(z0L).f32sub().get(z1L).get(z0L).f32sub().f32div().set(tL);
+            lerpVert(0, OUT_VERT_BYTES, tL);
+          c.else_(); c.get(z1L).f32c(1e-5).f32lt().if_();
+            c.f32c(1e-5).get(z1L).f32sub().get(z0L).get(z1L).f32sub().f32div().set(tL);
+            lerpVert(OUT_VERT_BYTES, 0, tL);
+          c.end().end().end();
+        c.end();
+      c.end();
+      // Project both clipped endpoints from bufB[0..1] into bufA[0..1], expand perpendicular by +-0.5 px into bufA[0..3]
+      const projLineEnd = (srcOff, dstOff) => {
+        c.get(bufA).i32(dstOff).add().get(bufB).i32(srcOff).add().i32(OUT_VERT_BYTES).memcopy();
         c.get(rhw).eqz().if_();
-        c.get(srcV).f32load(12).set(cw);
+        c.get(bufB).i32(srcOff).add().f32load(12).set(cw);
         c.f32c(1.0).get(cw).f32c(1e-7).f32max().f32div().set(cw);
-        c.get(bufA).i32(dstOff).add().get(0).f32load(SP.VP_X).get(srcV).f32load(0).get(cw).f32mul().f32c(0.5).f32mul().f32c(0.5).f32add().get(0).f32load(SP.VP_W).f32mul().f32add().f32store(0);
-        c.get(bufA).i32(dstOff).add().get(0).f32load(SP.VP_Y).f32c(0.5).get(srcV).f32load(4).get(cw).f32mul().f32c(0.5).f32mul().f32sub().get(0).f32load(SP.VP_H).f32mul().f32add().f32store(4);
-        c.get(bufA).i32(dstOff).add().get(0).f32load(SP.VP_MINZ).get(srcV).f32load(8).get(cw).f32mul().get(0).f32load(SP.VP_MAXZ).get(0).f32load(SP.VP_MINZ).f32sub().f32mul().f32add().f32store(8);
+        c.get(bufA).i32(dstOff).add().get(0).f32load(SP.VP_X).get(bufB).i32(srcOff).add().f32load(0).get(cw).f32mul().f32c(0.5).f32mul().f32c(0.5).f32add().get(0).f32load(SP.VP_W).f32mul().f32add().f32store(0);
+        c.get(bufA).i32(dstOff).add().get(0).f32load(SP.VP_Y).f32c(0.5).get(bufB).i32(srcOff).add().f32load(4).get(cw).f32mul().f32c(0.5).f32mul().f32sub().get(0).f32load(SP.VP_H).f32mul().f32add().f32store(4);
+        c.get(bufA).i32(dstOff).add().get(0).f32load(SP.VP_MINZ).get(bufB).i32(srcOff).add().f32load(8).get(cw).f32mul().get(0).f32load(SP.VP_MAXZ).get(0).f32load(SP.VP_MINZ).f32sub().f32mul().f32add().f32store(8);
         c.get(bufA).i32(dstOff).add().get(cw).f32store(12);
         c.end();
       };
-      // Skip if either endpoint behind near plane (3D)
-      c.get(rhw).get(v0).f32load(12).f32c(1e-7).f32gt().get(v1).f32load(12).f32c(1e-7).f32gt().and().or().if_();
-      projLineEnd(v0, 0);
-      projLineEnd(v1, OUT_VERT_BYTES);
+      c.get(res).if_();
+      projLineEnd(0, 0);
+      projLineEnd(OUT_VERT_BYTES, OUT_VERT_BYTES);
       c.get(bufA).i32(OUT_VERT_BYTES).add().f32load(0).get(bufA).f32load(0).f32sub().set(dx);
       c.get(bufA).i32(OUT_VERT_BYTES).add().f32load(4).get(bufA).f32load(4).f32sub().set(dy);
       c.get(dx).get(dx).f32mul().get(dy).get(dy).f32mul().f32add().f32sqrt().set(len);
@@ -830,6 +978,7 @@ export function buildGeometryModule(shared) {
       c.get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).i32(OUT_VERT_BYTES * 2).add().f32load(4).get(cy).f32add().f32store(4);
       c.get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).i32(OUT_VERT_BYTES * 3).add().f32load(0).get(cx).f32add().f32store(0);
       c.get(bufA).i32(OUT_VERT_BYTES * 3).add().get(bufA).i32(OUT_VERT_BYTES * 3).add().f32load(4).get(cy).f32add().f32store(4);
+      c.get(0).get(bufA).i32(4).i32(2).i32(1).call(fnReserveMulti).eqz().br_if(done);
       c.get(0).i32load(SP.CULL).set(res);
       c.get(0).i32(1).i32store(SP.RHW); c.get(0).i32(1).i32store(SP.CULL);
       c.get(0).get(bufA).get(bufA).i32(OUT_VERT_BYTES).add().get(bufA).i32(OUT_VERT_BYTES * 2).add().get(bufA).call(fnEmitTri).set(c0);

@@ -35,7 +35,8 @@ export class TilePool {
     const teInst = new WebAssembly.Instance(this.tileEngineMod, { env: { mem: arena.memory, tbl: this.table } });
     this.runTiles = teInst.exports.run_tiles;
     this.nextPipeIdx = 1; // slot 0 reserved
-    this.installed = [];  // all { pipeIdx, mod, bytes } installed so far
+    this.freePipeIdxs = [];
+    this.installedByIdx = new Map(); // pipeIdx -> { pipeIdx, mod, bytes }
     this.pending = [];    // { pipeIdx, mod, bytes } not yet synced to helpers
     this.started = false;
     this.passInFlight = false;
@@ -68,15 +69,16 @@ export class TilePool {
   }
 
   postInit(w, workerId) {
+    const instList = [...this.installedByIdx.values()];
     if (this.canCloneModule) {
       try {
-        w.postMessage({ type: 'init', workerId, memory: this.arena.memory, tileEngineMod: this.tileEngineMod, modules: this.packModules(this.installed) });
+        w.postMessage({ type: 'init', workerId, memory: this.arena.memory, tileEngineMod: this.tileEngineMod, modules: this.packModules(instList) });
         return;
       } catch {
         this.canCloneModule = false;
       }
     }
-    w.postMessage({ type: 'init', workerId, memory: this.arena.memory, tileEngineBytes: this.tileEngineBytes, modules: this.packModules(this.installed) });
+    w.postMessage({ type: 'init', workerId, memory: this.arena.memory, tileEngineBytes: this.tileEngineBytes, modules: this.packModules(instList) });
   }
 
   /** Spawn the N-1 helper tile workers and await their ready signal before any draw runs. */
@@ -158,15 +160,29 @@ export class TilePool {
    * for helper workers before the next pass dispatch). Returns its `pipeIdx`.
    */
   registerPipeline(bytes) {
-    if (this.nextPipeIdx >= PIPE_TABLE_SIZE) throw new Error('SoftRenderer pipeline table exhausted (4096)');
-    const pipeIdx = this.nextPipeIdx++;
+    let pipeIdx;
+    if (this.freePipeIdxs.length) {
+      pipeIdx = this.freePipeIdxs.pop();
+    } else {
+      if (this.nextPipeIdx >= PIPE_TABLE_SIZE) throw new Error('SoftRenderer pipeline table exhausted (4096)');
+      pipeIdx = this.nextPipeIdx++;
+    }
     const mod = new WebAssembly.Module(bytes);
     const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
     this.table.set(pipeIdx, inst.exports.rast_tri);
     const rec = { pipeIdx, mod, bytes };
-    this.installed.push(rec);
+    this.installedByIdx.set(pipeIdx, rec);
     if (this.helpers.length) this.pending.push(rec);
     return pipeIdx;
+  }
+
+  /** Recycle a pipeline slot after its owning pixel shader is destroyed (must not be in-flight). */
+  releasePipeline(pipeIdx) {
+    if (!pipeIdx || !this.installedByIdx.has(pipeIdx)) return;
+    if (this.passInFlight) this.waitPass();
+    this.installedByIdx.delete(pipeIdx);
+    this.table.set(pipeIdx, null);
+    this.freePipeIdxs.push(pipeIdx);
   }
 
   /** Sync any newly compiled pipeline modules to all helper workers before dispatching tiles. */

@@ -272,8 +272,9 @@ export function analyzePsPipeline(desc) {
     }
     if (op === 65) {
       usesTexKill = true;
-      if (args.length > 1) markSrc(args[1], 7);
-      else if (regType(args[0]) === 3 && !writtenT.has(args[0] & 7)) addMask(texOff(desc, args[0]), 7);
+      const km = sm2 ? 15 : 7;
+      if (args.length > 1) markSrc(args[1], km);
+      else if (regType(args[0]) === 3 && !writtenT.has(args[0] & 7)) addMask(texOff(desc, args[0]), km);
       continue;
     }
     if (op === 87) { writesODepth = true; markSrc(args[0], 3); continue; }
@@ -457,8 +458,9 @@ function computeSmPlan(insns, desc) {
     const { op, ctrl, args } = insns[i];
     if (op === 0 || op === 31 || op === 0xfffd || op === 81 || op === 48 || op === 47) continue;
     if (op === 65) {
-      if (args.length > 1) markSrcLive(args[1], 7);
-      else markSrcLive(args[0], 7);
+      const km = sm2 ? 15 : 7;
+      if (args.length > 1) markSrcLive(args[1], km);
+      else markSrcLive(args[0], km);
       continue;
     }
     if (op === 87) { markSrcLive(args[0], 3); continue; }
@@ -2718,15 +2720,18 @@ function emitSMPixelShader(desc, env) {
           for (let m = 0; m < 4; m++) { getVar(texOff(desc, dn) + m * 4, m === 3 ? 1 : 0); c.f32x4sat().set(tv[m]); }
         }
         break;
-      case 65:
-        if (args.length > 1) emitReadSrc(args[1], S0, snapKey, 7);
-        else loadRawReg(dstTok, S0, snapKey, 7);
+      case 65: {
+        const km = sm2 ? 15 : 7;
+        if (args.length > 1) emitReadSrc(args[1], S0, snapKey, km);
+        else loadRawReg(dstTok, S0, snapKey, km);
         c.get(S0[0]).f32x4const(0).f32x4ge()
           .get(S0[1]).f32x4const(0).f32x4ge().v128and()
-          .get(S0[2]).f32x4const(0).f32x4ge().v128and()
-          .get(liveMask).v128and().tee(liveMask);
+          .get(S0[2]).f32x4const(0).f32x4ge().v128and();
+        if (sm2) c.get(S0[3]).f32x4const(0).f32x4ge().v128and();
+        c.get(liveMask).v128and().tee(liveMask);
         c.v128anytrue().eqz().br_if(skipQuad);
         break;
+      }
       case 66: {
         const pcfRest = pcf4Map.get(idx);
         const jPair = pairMap.get(idx);

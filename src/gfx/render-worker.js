@@ -40,7 +40,12 @@ async function init(m) {
   const forceSoft = softFlag === 1 || softFlag === true || softFlag === '1' || softFlag === 'force' || softFlag === 'on';
   const disableSoft = softFlag === 0 || softFlag === false || softFlag === '0' || softFlag === 'off';
   if (forceSoft) {
-    backend = await createSoftBackend(canvas, log, dump);
+    try {
+      backend = await createSoftBackend(canvas, log, dump);
+    } catch (err) {
+      log(`render worker: software backend failed (${err?.message ?? err}), falling back to WebGL2`);
+      backend = null;
+    }
     if (!backend) {
       log('render worker: software backend unavailable, falling back to WebGL2');
       canvas = new OffscreenCanvas(w0, h0);
@@ -56,17 +61,19 @@ async function init(m) {
       if (!backend || (backend.gl && gpuClass(glRenderer) === 'software')) {
         const reason = !backend ? 'WebGL2 unavailable' : `software GPU (${glRenderer})`;
         log(`render worker: ${reason}, selecting software backend`);
-        const hadGl = !!backend?.gl;
-        if (hadGl) backend.gl.getExtension?.('WEBGL_lose_context')?.loseContext();
         const softCanvas = new OffscreenCanvas(w0, h0);
-        const soft = await createSoftBackend(softCanvas, log, dump);
+        let soft = null;
+        try {
+          soft = await createSoftBackend(softCanvas, log, dump);
+        } catch (err) {
+          log(`render worker: software backend failed (${err?.message ?? err})`);
+        }
         if (soft) {
+          if (backend?.gl) backend.gl.getExtension?.('WEBGL_lose_context')?.loseContext();
           canvas = softCanvas;
           backend = soft;
-        } else if (hadGl) {
-          log('render worker: software backend unavailable, falling back to WebGL2');
-          canvas = new OffscreenCanvas(w0, h0);
-          backend = createWebGLBackend(canvas, log, dump);
+        } else if (backend?.gl) {
+          log('render worker: software backend unavailable, keeping WebGL2');
         }
       }
     }
