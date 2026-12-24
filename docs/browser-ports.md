@@ -5262,6 +5262,74 @@ prediction no longer runs at all: it made a physics context at each move of each
 ticks on stone, ice, soul sand, against a wall and in water, an item is within 3 mm of the server's, a TNT and an orb within 1 mm, a
 falling block exact until it lands. On slime an item's later bounces are up to 8 cm lower (the server's word at each landing puts it right).
 
+### The land that froze the page
+
+The owner's long game again (2026-12-24, r24): a choppy picture, and blocks that came back once broken — a page held up plays its missed
+ticks at once. For each chunk received, the page's thread spent some 12 ms, nearly all of it moving the same data about: the column
+written as 90 KB of JSON (`column.toJson()`), copied to both meshers, read again there and on the page's thread itself; its light asked
+for block by block (196,608 calls); its block states read twice, one call each; some 70 messages to the light engine's worker, 290 KB
+copied; and what was cut in slices was cut in slices of 6 ms (columns) and 30 ms (meshes), as many as came between two pictures.
+`src-patches/0214-chunk-pipeline.patch` (r25), in minecraft-renderer and prismarine-chunk:
+
+- **A column goes in binary** (`lib/columnTransfer.ts`): its packed arrays one after the other in a single buffer, the rest as a small
+  tree of its objects; one mesher is given that buffer, the other a copy. It is the column as it was when handed over, as the text
+  was: a block changed since comes after it. Its classes are found on a column made for it, so every version goes the same way;
+  a column of another make still goes as text.
+- **Light and block states are copied, not asked for**: `rendererLightCache.ts` takes the sections' own bytes,
+  `columnSectionStates.ts` reads the packed values themselves, once for both the camera's collisions and the light engine, which gets a
+  column in one message. prismarine-chunk reads a packet's longs from its bytes and no longer looks for the highest block state
+  among a thousand blocks at each column.
+- **One allowance a picture** (`lib/loadingBudget.ts`) for all of the loading: columns added, new sections installed, sections meshed
+  again. While the view moves, a quarter of the time between two pictures (at least 4 ms) and never over 4 ms at once; still, half of
+  it; twice as much when too much waits. The three kinds take the first place in turn, the nearest first. Until there is land around the camera
+  (a join, a respawn, a teleport) all the time is theirs, 10 ms at once. A hidden tab goes on without pictures. A changed block is never
+  held back: its section, and those that touch it, are installed together in the next picture; the others — a whole row meshed again at each chunk crossed — were installed
+  all at once with it. A change to a column still waiting waits for that column, not for all of them.
+- **Any block the server changes** — water running, leaves decaying — was noted as an edit that waits for its light, and each of the 27
+  sections around every one the light engine published was compared with every such edit: 28 % of the page's thread in r24, 54 % once the
+  land came faster, in a flight in Chromium. `lighting/coordinator/neighborhoodMap.ts` knows it at once. So is the nearest column still missing
+  looked for once for all those that wait for it, not once each (5 %).
+- **A column that goes** takes its own 26 section keys out of the tables, instead of a dozen searches through every section of the world.
+- **The column under the camera** is meshed first and alone (the others wait for its first mesh, 250 ms at most); a mesher makes one
+  column at a time and sends it at once, where four were made before the first was sent; a changed block's meshes leave before the land's
+  are begun. It
+  finds a block without making two strings and three positions (`mesher-shared/world.ts`).
+- **An entity out of sight** — too far, behind walls, now out of the camera's view too (a sphere well around it: its name, its shadow) —
+  is neither posed nor lit nor walked through: its body's turn and its walk alone go on, as in the game. Displays, crystals, paintings and
+  the like are always drawn, and everything is while the sun's shadows are on or Nausea bends the view.
+
+Measured in Node on recorded chunks of the shared server's copy (26.3, 26.1, 1.21.4, 1.20.4, 1.16.5, 1.12.2) and of a 26.4 world,
+three alternated passes, the machine at a load of 23 to 77, CPU time of the thread, medians:
+
+| | before | after |
+|---|---|---|
+| a chunk alone, 26.4 (p95) | 7.9 ms (10.2) | 1.5 ms (2.5) |
+| the same, 26.3 / 26.1 / 1.21.4 / 1.20.4 | 7.9 / 7.9 / 7.0 / 7.9 ms | 1.7 / 1.7 / 1.4 / 1.5 ms |
+| the same, 1.16.5 / 1.12.2 | 3.4 / 3.7 ms | 0.6 / 1.6 ms |
+| 45 at once, the view moving: longest task, 26.4 | 35.7 ms (55 the first time) | 4.0 ms (7.2) |
+| the same, the six others | 10 to 14 ms | 3.7 to 4.0 ms |
+| what 45 chunks allocate, 26.4 | 146 MB | 32 MB |
+| meshes installed and light included, a chunk (real workers) | 13.7 ms | 5.1 ms |
+| the same, 12 blocks changed a second meanwhile | 22.7 ms | 10.9 ms |
+| a mesher's time, a chunk | 261 ms | 213 ms |
+| a join: the camera's section / 81 columns drawn | 0.49 / 11.7 s | 0.42 / 9.1 s |
+| 21 columns unloaded, 324 loaded (p95) | 8.0 ms (16) | 2.3 ms (3) |
+| a frame's entities, 100 mobs, 80 out of sight (p95) | 1.8 ms (3.9) | 0.5 ms (1.1) |
+
+The same world, bit for bit: the light, collisions and engine events of 60 to 90 columns of each version (the Nether of 26.3, 1.16.5 and
+1.12.2 too) and every block, light and biome of the meshers' columns, before and after 700 changes in each; then the meshes themselves made by the
+real workers, section by section. What is relit in slices of time varies by a section or three from
+one run to the next, before as after: the edge of 1.12.2's land, and any version's after 60 more blocks changed. The mobs drawn have the same pose to the fifth decimal, in the very frame the camera
+turns to them.
+
+In Chromium (SwiftShader, French, the shared server's copy, one run each against r24): 8 chunks of view all drawn 54 s after the page opened,
+where 217 of 234 columns were at 118 s; a sprint over new sea 352 pictures in 26 s against 86 and 52, a frame's own JavaScript 10.6 ms against 26 and 28;
+among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
+ends both versions' connection). No error in the page.
+
+Limits: nothing was measured on a real graphics card nor over the owner's link. The packets themselves are still read in the page's thread (0.4 ms a chunk), several in one task when they come in one
+message. An option that meshes the whole world again hands over all its columns in one go (0.15 ms each).
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
@@ -6100,7 +6168,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`tools/minecraft/dep-patches.mjs sync`, run in the container: pnpm writes the lockfile again, and nothing but patch
   hashes may move in it — compared value by value with the lockfile found, or with a dev tree's baseline lockfile in
   `dev.sh build` and `dep-patch … commit` (whose own relock by pnpm is undone and made by `sync` instead), else the
-  build stops; the install stays `--frozen-lockfile`), so two src-patches that each patch a different dependency never
+  build stops; the packages that come from a git branch are named by the commit the lockfile has while pnpm writes it: a
+  branch that had moved stopped every build; the install stays `--frozen-lockfile`), so two src-patches that each patch a different dependency never
   conflict. Two files that could patch one package (`minecraft-renderer.patch` beside
   `minecraft-renderer@0.1.157.patch`) stop the build: pnpm would apply one only. Source patches that change the same
   dependency each add their change to its one file, in their order: `patches/minecraft-renderer.patch` carries the
