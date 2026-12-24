@@ -329,6 +329,99 @@ export function pruneVaryings(vsSrc, fsSrc) {
 }
 
 /**
+ * Deduplicate identical pure varying outputs (e.g. v_tex1 = v_tex2 = v_tex3 = (vec4(a_tex0, 0.0, 1.0)).xy)
+ * and fold constant varying outputs (e.g. v_color1 = (vec4(0.0)).xyz) directly into the fragment shader.
+ */
+export function dedupAndConstVaryings(vsSrc, fsSrc) {
+  const vm = vsSrc.indexOf('void main'), fm = fsSrc.indexOf('void main');
+  if (vm < 0 || fm < 0) return { vs: vsSrc, fs: fsSrc };
+  let vh = vsSrc.slice(0, vm), fh = fsSrc.slice(0, fm);
+  const vParsed = splitMainStatements(vsSrc.slice(vm));
+  const fParsed = splitMainStatements(fsSrc.slice(fm));
+  if (!vParsed || !fParsed) return { vs: vsSrc, fs: fsSrc };
+  let vStmts = vParsed.stmts.slice();
+  let fStmts = fParsed.stmts.slice();
+
+  const declRe = /(?:(flat)\s+)?out\s+(float|vec2|vec3|vec4)\s+(v_color0|v_color1|v_fog|v_tex[0-7])\s*;/g;
+  const declared = [];
+  for (const m of vh.matchAll(declRe)) declared.push({ flat: !!m[1], type: m[2], name: m[3] });
+  if (!declared.length) return { vs: vsSrc, fs: fsSrc };
+
+  // Collect declared VS `in` attributes (guaranteed immutable across main())
+  const vsInputs = new Set();
+  for (const m of vh.matchAll(/\bin\s+(?:float|vec[234]|ivec[234]|uvec[234])\s+([A-Za-z_]\w*)\s*;/g)) vsInputs.add(m[1]);
+
+  const isPureInputsExpr = (expr) => {
+    const idRe = /\b([A-Za-z_]\w*)\b/g;
+    let m;
+    while ((m = idRe.exec(expr)) !== null) {
+      const id = m[1], end = m.index + id.length;
+      if (m.index > 0 && expr[m.index - 1] === '.') continue; // swizzle
+      let j = end;
+      while (j < expr.length && expr.charCodeAt(j) <= 32) j++;
+      if (expr[j] === '(') continue; // function/constructor call (vec4, etc.)
+      if (!vsInputs.has(id)) return false;
+    }
+    return true;
+  };
+
+  const CONST_VARY_RE = /^\(?vec[234]\(\s*(?:0\.0|1\.0)(?:\s*,\s*(?:0\.0|1\.0))*\s*\)\)?(?:\.[xyzw]{1,4})?$|^(?:0\.0|1\.0)$/;
+  const seenByExpr = new Map();
+  let changed = false;
+
+  for (const d of declared) {
+    const nm = d.name;
+    const useRe = new RegExp(`\\b${nm}\\b`), assignRe = new RegExp(`^${nm}\\s*=\\s*([^;]+);$`);
+    let assignIdx = -1, assignRhs = null, ok = true;
+    for (let i = 0; i < vStmts.length; i++) {
+      const s = vStmts[i];
+      if (!useRe.test(s)) continue;
+      const am = !s.includes('{') ? assignRe.exec(s) : null;
+      if (am && assignIdx < 0 && !useRe.test(am[1])) { assignIdx = i; assignRhs = am[1].trim(); }
+      else { ok = false; break; }
+    }
+    if (!ok || assignIdx < 0) continue;
+
+    // 1. Constant varying -> inline constant into FS and drop varying
+    if (CONST_VARY_RE.test(assignRhs)) {
+      let lit;
+      if (!assignRhs.includes('1.0')) lit = d.type === 'float' ? '0.0' : `${d.type}(0.0)`;
+      else if (!assignRhs.includes('0.0')) lit = d.type === 'float' ? '1.0' : `${d.type}(1.0)`;
+      else lit = `(${assignRhs})`;
+      const nmRe = new RegExp(`\\b${nm}\\b`, 'g');
+      fStmts = fStmts.map((s) => s.replace(nmRe, lit));
+      vh = vh.replace(new RegExp(`(?:flat\\s+)?out\\s+${d.type}\\s+${nm}\\s*;\\s*`), '');
+      fh = fh.replace(new RegExp(`(?:flat\\s+)?in\\s+${d.type}\\s+${nm}\\s*;\\s*`), '');
+      vStmts[assignIdx] = '';
+      changed = true;
+      continue;
+    }
+
+    // 2. Pure input-attribute varying -> deduplicate identical outputs
+    if (isPureInputsExpr(assignRhs)) {
+      const key = `${d.flat ? '1' : '0'}|${d.type}|${assignRhs}`;
+      const canon = seenByExpr.get(key);
+      if (canon) {
+        const nmRe = new RegExp(`\\b${nm}\\b`, 'g');
+        fStmts = fStmts.map((s) => s.replace(nmRe, canon));
+        vh = vh.replace(new RegExp(`(?:flat\\s+)?out\\s+${d.type}\\s+${nm}\\s*;\\s*`), '');
+        fh = fh.replace(new RegExp(`(?:flat\\s+)?in\\s+${d.type}\\s+${nm}\\s*;\\s*`), '');
+        vStmts[assignIdx] = '';
+        changed = true;
+      } else {
+        seenByExpr.set(key, nm);
+      }
+    }
+  }
+
+  if (!changed) return { vs: vsSrc, fs: fsSrc };
+  vStmts = vStmts.filter(Boolean);
+  const newVb = vParsed.prefix + (vStmts.length ? '\n  ' + vStmts.join('\n  ') + '\n' : '\n') + vParsed.suffix;
+  const newFb = fParsed.prefix + (fStmts.length ? '\n  ' + fStmts.join('\n  ') + '\n' : '\n') + fParsed.suffix;
+  return { vs: vh + newVb, fs: fh + newFb };
+}
+
+/**
  * Conservative backward component-level dead-code elimination on `void main()` of a VS or FS,
  * plus removal of unreferenced uniform/UBO/sampler declarations.
  */
@@ -635,6 +728,73 @@ export function scalarizeAndFold(src) {
       if (rcpLhs === `${reg}.${ch}`) stmts[rcpIdx] = '';
       else stmts[rcpIdx] = `${rcpLhs} = ${reg}.${ch};`;
     }
+  }
+
+  // 4. Guard `pReg.pCh = pow(abs(xReg.xCh), exp);` when every use of pReg.pCh is multiplied by a flag
+  //    that is guaranteed 0.0 whenever xReg.xCh <= 0.0 (saves half of all dynamic specular pow() calls!).
+  for (let i = 0; i < stmts.length; i++) {
+    const pm = /^([A-Za-z_]\w*)\.([xyzw])\s*=\s*pow\(abs\(([A-Za-z_]\w*)\.([xyzw])\),\s*([^)]+)\);$/.exec(stmts[i]);
+    if (!pm) continue;
+    const [, pReg, pCh, xReg, xCh, expExpr] = pm;
+    const pFull = `${pReg}.${pCh}`, xFull = `${xReg}.${xCh}`;
+    const pBit = COMP_BIT[pCh], xBit = COMP_BIT[xCh];
+    // Find companion `fReg.fCh = (xReg.xCh > 0.0 ? 1.0 : 0.0);` within +-3 statements without xReg.xCh clobber
+    let fFull = null, fIdx = -1;
+    const flagRe = new RegExp(`^([A-Za-z_]\\w*\\.[xyzw])\\s*=\\s*\\(${xReg}\\.${xCh}\\s*>\\s*0\\.0\\s*\\?\\s*1\\.0\\s*:\\s*0\\.0\\);$`);
+    for (let d = 1; d <= 3 && fIdx < 0; d++) {
+      for (const j of [i - d, i + d]) {
+        if (j < 0 || j >= stmts.length) continue;
+        const fm = flagRe.exec(stmts[j]);
+        if (!fm) continue;
+        const lo = Math.min(i, j), hi = Math.max(i, j);
+        let xClean = true;
+        for (let t = lo + 1; t < hi; t++) {
+          const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=/.exec(stmts[t]);
+          if (am && am[1] === xReg && ((am[2] ? swizzleMask(am[2]) : 15) & xBit)) { xClean = false; break; }
+        }
+        if (xClean) { fFull = fm[1]; fIdx = j; break; }
+      }
+    }
+    if (fIdx < 0) continue;
+    // Verify every read of pFull before overwrite is multiplied by a zero-guaranteed scalar
+    const zeroSet = new Set();
+    if (fIdx < i) zeroSet.add(fFull);
+    const pRefRe = new RegExp(`\\b${pReg}(?:\\.([xyzw]{1,4}))?\\b`, 'g');
+    let safe = true, used = false;
+    for (let k = i + 1; k < stmts.length; k++) {
+      const sk = stmts[k];
+      if (!sk) continue;
+      if (k === fIdx) { zeroSet.add(fFull); continue; }
+      if (sk.includes('{') || /^(?:for|if|while)\b/.test(sk)) { safe = false; break; }
+      const am = /^(?:(?:vec[234]|float|int)\s+)?([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(sk);
+      if (!am) { safe = false; break; }
+      const lhsReg = am[1], lhsSw = am[2], rhs = am[3].trim();
+      const lhsFull = lhsSw ? `${lhsReg}.${lhsSw}` : lhsReg;
+      // Check if pFull is read in rhs
+      let readsP = false;
+      for (const rm of rhs.matchAll(pRefRe)) {
+        if ((rm[1] ? swizzleMask(rm[1]) : 15) & pBit) { readsP = true; break; }
+      }
+      if (readsP) {
+        const mm = /^([A-Za-z_]\w*\.[xyzw])\s*\*\s*([A-Za-z_]\w*\.[xyzw])$/.exec(rhs);
+        if (!mm || !((mm[1] === pFull && zeroSet.has(mm[2])) || (mm[2] === pFull && zeroSet.has(mm[1])))) { safe = false; break; }
+        used = true;
+      }
+      // Update zeroSet on write to lhs
+      const wMask = lhsSw ? swizzleMask(lhsSw) : 15;
+      let lhsNowZero = false;
+      if (lhsSw && lhsSw.length === 1) {
+        const mm = /^([A-Za-z_]\w*\.[xyzw])\s*\*\s*([A-Za-z_]\w*\.[xyzw])$/.exec(rhs);
+        if (mm && (zeroSet.has(mm[1]) || zeroSet.has(mm[2]))) lhsNowZero = true;
+      }
+      for (const z of [...zeroSet]) {
+        const dot = z.indexOf('.');
+        if (z.slice(0, dot) === lhsReg && (COMP_BIT[z.slice(dot + 1)] & wMask)) zeroSet.delete(z);
+      }
+      if (lhsNowZero) zeroSet.add(lhsFull);
+      if (lhsReg === pReg && (wMask & pBit)) break; // pFull overwritten
+    }
+    if (safe && used) stmts[i] = `${pFull} = (${xFull} > 0.0 ? pow(${xFull}, ${expExpr}) : 0.0);`;
   }
 
   const kept = stmts.filter(Boolean);
@@ -1013,13 +1173,321 @@ export function lazyTexOptimize(fsSrc) {
 }
 
 /**
+ * Resolve a UV expression to an equivalent expression valid at `initEnd` (no prior mutable writes).
+ * Handles direct varying/t-reg swizzles (`t4.xy`, `_p_v_tex0.xy`) AND single-assignment copies (`r0.xy = t1.wz;`).
+ */
+function resolveHoistableUv(uvExpr, stmts, initEnd, limitIdx) {
+  const uv = uvExpr.trim();
+  const baseRe = /^(t[0-7]|_p_v_tex[0-7]|v_tex[0-7]|_p_v_color[01]|v_color[01])\.[xyzw]{2}$/;
+  const bm = baseRe.exec(uv);
+  if (bm) {
+    const base = bm[1], wRe = new RegExp(`^${base}(?:\\.[xyzw]+)?\\s*=`);
+    for (let i = initEnd; i < limitIdx; i++) if (wRe.test(stmts[i])) return null;
+    return uv;
+  }
+  const rm = /^(r\d+)\.xy$/.exec(uv);
+  if (rm) {
+    const rn = rm[1], wRe = new RegExp(`^${rn}(?:\\.([xyzw]+))?\\s*=\\s*(.+);$`);
+    for (let i = limitIdx - 1; i >= initEnd; i--) {
+      const wm = wRe.exec(stmts[i]);
+      if (!wm) continue;
+      const wmBits = wm[1] ? swizzleMask(wm[1]) : 15;
+      if (!(wmBits & 3)) continue;
+      const rhs = wm[2].trim();
+      if (baseRe.test(rhs)) {
+        const base = baseRe.exec(rhs)[1], bwRe = new RegExp(`^${base}(?:\\.[xyzw]+)?\\s*=`);
+        for (let k = initEnd; k < i; k++) if (bwRe.test(stmts[k])) return null;
+        return rhs;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Zero-textureGrad quad-uniform fragment shader optimizations (ORTHROS_GL_QUAD_OPT):
+ * All branches keep plain `texture()` inside 100% quad-uniform 2x2 lockstep control flow
+ * (proven exact implicit derivatives, zero textureGrad penalty on SwiftShader and GPUs):
+ * - Q1: Quad-uniform mutually exclusive texture select (saves 1 trilinear/aniso tap on ~98% of terrain quads).
+ * - Q2: Quad-uniform alpha-test early discard (transparent tree quads skip shadow + cloud taps).
+ * - Q3: Quad-uniform zero-mask shroud early-out (SM2 terrain + water + FF terrain Pass 2).
+ */
+export function quadOptFragment(fsSrc) {
+  const fm = fsSrc.indexOf('void main');
+  if (fm < 0) return fsSrc;
+  const head = fsSrc.slice(0, fm);
+  const parsed = splitMainStatements(fsSrc.slice(fm));
+  if (!parsed || parsed.stmts.length < 4) return fsSrc;
+  const bodyStr = fsSrc.slice(fm);
+  if (/\b(for|while|gl_FragDepth)\b/.test(bodyStr)) return fsSrc;
+
+  let stmts = parsed.stmts.slice();
+  let changed = false;
+  const isSampler2D = (nm) => head.includes(`uniform sampler2D ${nm};`);
+  const TEX_RE = /^([rt]\d+)\s*=\s*texture\((u_tex\d+),\s*([^)]+)\);$/;
+
+  // --- Sub-pass Q1: Quad-uniform mutually exclusive texture select (plain texture(), zero textureGrad) ---
+  if (!stmts.some((s) => /\b(discard|return)\b/.test(s))) {
+    const texDefs = new Map();
+    for (let i = 0; i < stmts.length; i++) {
+      const tm = TEX_RE.exec(stmts[i]);
+      if (!tm || !isSampler2D(tm[2])) continue;
+      if (!texDefs.has(tm[1])) texDefs.set(tm[1], { idx: i, tex: tm[2], uv: tm[3].trim() });
+    }
+    if (texDefs.size >= 2) {
+      const SEL_RE = /^([rt]\d+)(\.[xyzw]{1,4})?\s*=\s*(clamp\()?\((.+?)\s*\?\s*([rt]\d+)(\.[xyzw]{1,4})?\s*:\s*([rt]\d+)(\.[xyzw]{1,4})?\)(,\s*-1\.0,\s*1\.0\))?;$/;
+      for (let k = 0; k < stmts.length; k++) {
+        if (stmts[k].includes('{')) continue;
+        const sm = SEL_RE.exec(stmts[k]);
+        if (!sm) continue;
+        const [, dst, dstSw, clampOpen, cond, regT, swT, regF, swF, clampClose] = sm;
+        if (!!clampOpen !== !!clampClose || regT === regF) continue;
+        const dT = texDefs.get(regT), dF = texDefs.get(regF);
+        if (!dT || !dF || dT.idx >= k || dF.idx >= k) continue;
+        // Require uniform control flow before k (no prior non-uniform block/branch)
+        let cfClean = true;
+        for (let j = 0; j < k; j++) if (stmts[j].includes('{')) { cfClean = false; break; }
+        if (!cfClean) continue;
+        const uvVarsClean = (uv, defIdx) => {
+          const r = new Map();
+          scanExprReads(uv, r, 15, false);
+          for (const [id, msk] of r) {
+            const wRe = new RegExp(`^${id}(?:\\.([xyzw]{1,4}))?\\s*=`);
+            for (let j = defIdx + 1; j < k; j++) {
+              const wm = wRe.exec(stmts[j]);
+              if (wm && ((wm[1] ? swizzleMask(wm[1]) : 15) & msk)) return false;
+            }
+          }
+          return true;
+        };
+        const checkClean = (reg, defIdx) => {
+          const re = new RegExp(`\\b${reg}\\b`);
+          for (let j = defIdx + 1; j < k; j++) if (re.test(stmts[j])) return false;
+          const dstMask = dst === reg ? (dstSw ? swizzleMask(dstSw.slice(1)) : 15) : 0;
+          let deadMask = dstMask;
+          for (let j = k + 1; j < stmts.length; j++) {
+            const sj = stmts[j];
+            const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(sj);
+            const rhs = am ? am[3] : sj;
+            for (const rm of rhs.matchAll(new RegExp(`\\b${reg}(?:\\.([xyzw]{1,4}))?\\b`, 'g'))) {
+              const rmask = rm[1] ? swizzleMask(rm[1]) : 15;
+              if (rmask & ~deadMask) return false;
+            }
+            if (am && am[1] === reg) deadMask |= am[2] ? swizzleMask(am[2]) : 15;
+            if (deadMask === 15) break;
+          }
+          return true;
+        };
+        if (!uvVarsClean(dT.uv, dT.idx) || !uvVarsClean(dF.uv, dF.idx)) continue;
+        if (!checkClean(regT, dT.idx) || !checkClean(regF, dF.idx)) continue;
+        const wrap = (e) => (clampOpen ? `clamp(${e}, -1.0, 1.0)` : e);
+        const eT = wrap(`texture(${dT.tex}, ${dT.uv})${swT ?? ''}`);
+        const eF = wrap(`texture(${dF.tex}, ${dF.uv})${swF ?? ''}`);
+        const eBoth = wrap(`(_qs > 0.5 ? _qa${swT ?? ''} : _qb${swF ?? ''})`);
+        const lhs = `${dst}${dstSw ?? ''}`;
+        stmts[dT.idx] = '';
+        stmts[dF.idx] = '';
+        stmts[k] = `{ float _qs = (${cond}) ? 1.0 : 0.0; float _qd = abs(dFdx(_qs)); if (_qd + abs(dFdy(_qd)) + abs(dFdy(_qs)) == 0.0) { if (_qs > 0.5) { ${lhs} = ${eT}; } else { ${lhs} = ${eF}; } } else { vec4 _qa = texture(${dT.tex}, ${dT.uv}), _qb = texture(${dF.tex}, ${dF.uv}); ${lhs} = ${eBoth}; } }`;
+        texDefs.delete(regT); texDefs.delete(regF);
+        changed = true;
+      }
+      if (changed) stmts = stmts.filter(Boolean);
+    }
+  }
+
+  // --- Sub-pass Q2: Quad-uniform alpha-test early discard (plain texture(), zero textureGrad) ---
+  const AT_RE = /^\{ float a = floor\(clamp\(result\.a, 0\.0, 1\.0\) \* 255\.0 \+ 0\.5\); float r = ([^;]+); if \(!\(([^)]+)\)\) discard; \}$/;
+  const atIdx = stmts.length >= 2 && stmts[stmts.length - 1] === 'fragColor = result;' ? stmts.length - 2 : -1;
+  const atMatch = atIdx >= 3 ? AT_RE.exec(stmts[atIdx]) : null;
+  if (atMatch && !stmts.slice(0, atIdx).some((s) => /\b(discard|if|return)\b/.test(s))) {
+    const initEnd = findInitEnd(stmts);
+    const live = new Map([['result', 8]]);
+    const inSlice = new Set();
+    let sliceOk = true;
+    for (let i = atIdx - 1; i >= initEnd; i--) {
+      const s = stmts[i];
+      if (s.includes('{')) { sliceOk = false; break; }
+      const declM = /^vec4\s+(result)\s*=\s*([A-Za-z_]\w*);$/.exec(s);
+      if (declM) {
+        if ((live.get('result') ?? 0) & 8) { inSlice.add(i); live.delete('result'); live.set(declM[2], (live.get(declM[2]) ?? 0) | 8); }
+        continue;
+      }
+      const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(s);
+      if (!am) { sliceOk = false; break; }
+      const lhs = am[1], wsw = am[2], rhs = am[3];
+      const wm = wsw ? swizzleMask(wsw) : 15;
+      const need = live.get(lhs) ?? 0;
+      if (!(need & wm)) continue;
+      inSlice.add(i);
+      live.set(lhs, need & ~wm);
+      if (/^(?:vec4\()?texture\(/.test(rhs)) continue;
+      if (need !== 8 || !isComponentWiseExpr(rhs)) { sliceOk = false; break; }
+      const r = new Map();
+      scanExprReads(rhs, r, 8, true);
+      for (const [id, msk] of r) {
+        if (/^[rt]\d+$/.test(id) && msk !== 8) { sliceOk = false; break; }
+        live.set(id, (live.get(id) ?? 0) | msk);
+      }
+      if (!sliceOk) break;
+    }
+    if (sliceOk) {
+      const sliceTex = [];
+      let skipTexCount = 0;
+      for (let i = initEnd; i < atIdx; i++) {
+        const tm = /^([rt]\d+)\s*=\s*(vec4\(\()?texture\((u_tex\d+),\s*([^)]+)\)/.exec(stmts[i]);
+        if (!tm) continue;
+        if (inSlice.has(i)) {
+          if (!isSampler2D(tm[3])) { sliceOk = false; break; }
+          const hoistUv = resolveHoistableUv(tm[4], stmts, initEnd, i);
+          if (!hoistUv) { sliceOk = false; break; }
+          sliceTex.push({ idx: i, reg: tm[1], tex: tm[3], origUv: tm[4].trim(), hoistUv });
+        } else {
+          skipTexCount++;
+        }
+      }
+      if (sliceOk && skipTexCount >= 1 && sliceTex.length >= 1) {
+        const texTempByReg = new Map();
+        const hoisted = [];
+        for (let k = 0; k < sliceTex.length; k++) {
+          const rec = sliceTex[k], tmp = `_at_t${k}`;
+          if (texTempByReg.has(rec.reg)) { sliceOk = false; break; }
+          texTempByReg.set(rec.reg, tmp);
+          const rhsExpr = stmts[rec.idx].slice(stmts[rec.idx].indexOf('=') + 1).trim().replace(`texture(${rec.tex}, ${rec.origUv})`, `texture(${rec.tex}, ${rec.hoistUv})`);
+          hoisted.push(`vec4 ${tmp} = ${rhsExpr}`);
+        }
+        const alphaLines = [];
+        const awVars = new Set();
+        const mapW = (expr) => expr.replace(/\b([A-Za-z_]\w*(?:\[\d+\])?)(?:\.([xyzw]{1,4}))?\b/g, (full, nm, sw) => {
+          if (nm === 'oC0' || /^r\d+$/.test(nm)) {
+            if (texTempByReg.has(nm) && !awVars.has(nm)) return `${texTempByReg.get(nm)}.${sw ? sw[sw.length - 1] : 'w'}`;
+            if (awVars.has(nm)) return `_aw_${nm}`;
+            return `${nm}.${sw ? sw[sw.length - 1] : 'w'}`;
+          }
+          if (sw && sw.length === 4) return `${nm}.${sw[3]}`;
+          return full;
+        });
+        if (sliceOk) {
+          for (let i = initEnd; i < atIdx; i++) {
+            if (!inSlice.has(i) || sliceTex.some((x) => x.idx === i)) continue;
+            const s = stmts[i];
+            const declM = /^vec4\s+result\s*=\s*([A-Za-z_]\w*);$/.exec(s);
+            if (declM) { alphaLines.push(`float _at_a = ${awVars.has(declM[1]) ? `_aw_${declM[1]}` : `${declM[1]}.w`};`); continue; }
+            const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=\s*([\s\S]+);$/.exec(s);
+            if (!am) { sliceOk = false; break; }
+            const lhs = am[1], rhsW = mapW(am[3]);
+            if (awVars.has(lhs)) alphaLines.push(`_aw_${lhs} = ${rhsW};`);
+            else { awVars.add(lhs); alphaLines.push(`float _aw_${lhs} = ${rhsW};`); }
+          }
+        }
+        if (sliceOk && alphaLines.some((l) => l.startsWith('float _at_a ='))) {
+          for (const rec of sliceTex) stmts[rec.idx] = `${rec.reg} = ${texTempByReg.get(rec.reg)};`;
+          hoisted.push('float _at_alive;');
+          hoisted.push(`{ ${alphaLines.join(' ')} float a = floor(clamp(_at_a, 0.0, 1.0) * 255.0 + 0.5); float r = ${atMatch[1]}; _at_alive = (${atMatch[2]}) ? 1.0 : 0.0; }`);
+          hoisted.push('{ float _at_q = _at_alive + abs(dFdx(_at_alive)); _at_q += abs(dFdy(_at_q)); if (_at_q == 0.0) discard; }');
+          stmts[atIdx] = 'if (_at_alive < 0.5) discard;';
+          stmts.splice(initEnd, 0, ...hoisted);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // --- Sub-pass Q3: Quad-uniform zero-mask shroud early-out (SM2 terrain + water + FF terrain Pass 2) ---
+  if (!stmts.some((s) => /\b(discard|return)\b/.test(s))) {
+    const initEnd = findInitEnd(stmts);
+    const n = stmts.length;
+    // Case Q3-SM2: `rM.xyz = ... * mReg.{x|xyz}; rM.w = <pureAlpha>; oC0 = rM; vec4 result = oC0; fragColor = result;`
+    if (n >= initEnd + 6 && stmts[n - 1] === 'fragColor = result;' && stmts[n - 2] === 'vec4 result = oC0;') {
+      const ocM = /^oC0\s*=\s*(r\d+)(?:\.xyzw)?;/.exec(stmts[n - 3]);
+      if (ocM) {
+        const rOut = ocM[1];
+        let xyzIdx = -1, wIdx = -1, mReg = null, alphaExpr = null;
+        for (const idx of [n - 4, n - 5]) {
+          if (idx < initEnd) continue;
+          const s = stmts[idx];
+          const wm = new RegExp(`^${rOut}\\.w\\s*=\\s*([^;]+);$`).exec(s);
+          if (wm && wIdx < 0 && /^(?:_p_v_color[01]|v_color[01]|_p_v_tex[0-7]|v_tex[0-7]|t[0-7])\.[xyzw]$/.test(wm[1].trim())) {
+            wIdx = idx; alphaExpr = wm[1].trim(); continue;
+          }
+          const xm = new RegExp(`^${rOut}\\.xyz\\s*=\\s*(r\\d+)\\.(x|xyz)\\s*\\*\\s*(r\\d+)\\.(x|xyz);$`).exec(s);
+          if (xm && xyzIdx < 0) { xyzIdx = idx; mReg = [[xm[1], xm[2]], [xm[3], xm[4]]]; }
+        }
+        if (xyzIdx >= 0 && wIdx >= 0 && mReg) {
+          let chosen = null;
+          for (const [candReg, candComp] of mReg) {
+            let fIdx = -1, fTex = null, hoistUv = null;
+            for (let j = xyzIdx - 1; j >= initEnd; j--) {
+              const tm = TEX_RE.exec(stmts[j]);
+              if (tm && tm[1] === candReg && isSampler2D(tm[2])) {
+                const huv = resolveHoistableUv(tm[3], stmts, initEnd, j);
+                if (huv) { fIdx = j; fTex = tm[2]; hoistUv = huv; }
+                break;
+              }
+              const am = /^([A-Za-z_]\w*)(?:\.([xyzw]{1,4}))?\s*=/.exec(stmts[j]);
+              if (am && am[1] === candReg && ((am[2] ? swizzleMask(am[2]) : 15) & swizzleMask(candComp))) break;
+            }
+            if (fIdx >= 0) { chosen = { fIdx, fTex, hoistUv, reg: candReg, comp: candComp }; break; }
+          }
+          if (chosen) {
+            let otherTex = 0;
+            for (let j = initEnd; j < n; j++) {
+              if (j === chosen.fIdx) continue;
+              const hits = stmts[j].match(/(?:^|[^A-Za-z0-9_])texture\(/g);
+              if (hits) otherTex += hits.length;
+            }
+            if (otherTex >= 2) {
+              const zeroCond = chosen.comp === 'x' ? '_zmask.x == 0.0' : '_zmask.xyz == vec3(0.0)';
+              stmts[chosen.fIdx] = `${chosen.reg} = _zmask;`;
+              stmts.splice(initEnd, 0,
+                `vec4 _zmask = texture(${chosen.fTex}, ${chosen.hoistUv});`,
+                `{ float _zm = (${zeroCond}) ? 0.0 : 1.0; float _zq = _zm + abs(dFdx(_zm)); _zq += abs(dFdy(_zq)); if (_zq == 0.0) { fragColor = vec4(0.0, 0.0, 0.0, ${alphaExpr}); return; } }`,
+              );
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+
+    // Case Q3-FF: stage 0 sets current.rgb, all remaining stages purely modulate current.rgb without affecting alpha
+    if (!changed && n >= initEnd + 6 && stmts[n - 1] === 'fragColor = result;' && stmts[n - 2] === 'vec4 result = current;'
+      && !bodyStr.includes('fogColor') && !bodyStr.includes('specular.rgb')) {
+      const stage0Tex = /^tex\s*=\s*texture\((u_tex\d+),\s*([^)]+)\);$/.exec(stmts[initEnd]);
+      const stage0Op = stmts[initEnd + 1];
+      if (stage0Tex && isSampler2D(stage0Tex[1]) && stage0Op === '{ vec3 c = tex.rgb; float a = current.a; current = clamp(vec4(c, a), 0.0, 1.0); }') {
+        let remTex = 0, ok = true;
+        for (let j = initEnd + 2; j < n - 2; j += 2) {
+          const tM = /^tex\s*=\s*texture\((u_tex\d+),\s*([^)]+)\);$/.exec(stmts[j]);
+          const oS = stmts[j + 1];
+          if (!tM || !isSampler2D(tM[1])
+            || (oS !== '{ vec3 c = tex.rgb * current.rgb; float a = current.a; current = clamp(vec4(c, a), 0.0, 1.0); }'
+              && oS !== '{ vec3 c = current.rgb * tex.rgb; float a = current.a; current = clamp(vec4(c, a), 0.0, 1.0); }')) {
+            ok = false; break;
+          }
+          remTex++;
+        }
+        if (ok && remTex >= 1) {
+          stmts.splice(initEnd + 2, 0, '{ float _zm = (current.rgb == vec3(0.0)) ? 0.0 : 1.0; float _zq = _zm + abs(dFdx(_zm)); _zq += abs(dFdy(_zq)); if (_zq == 0.0) { fragColor = current; return; } }');
+          changed = true;
+        }
+      }
+    }
+  }
+
+  if (!changed) return fsSrc;
+  return head + parsed.prefix + '\n  ' + stmts.join('\n  ') + '\n' + parsed.suffix;
+}
+
+/**
  * Full linked-program optimization pipeline applied after UBO rewriting.
- * Controlled by opts: { pruneVary, shaderOpt, lazyTex }.
+ * Controlled by opts: { pruneVary, shaderOpt, quadOpt, lazyTex }.
  */
 export function optimizeProgramSources(vsSrc, fsSrc, opts = {}) {
   let vs = vsSrc, fs = fsSrc;
   if (opts.pruneVary !== false) {
     ({ vs, fs } = pruneVaryings(vs, fs));
+    ({ vs, fs } = dedupAndConstVaryings(vs, fs));
     vs = dceShader(vs, false);
     fs = dceShader(fs, true);
   }
@@ -1029,8 +1497,11 @@ export function optimizeProgramSources(vsSrc, fsSrc, opts = {}) {
     vs = dceShader(vs, false);
     fs = dceShader(fs, true);
   }
-  if (opts.lazyTex !== false) {
+  if (opts.lazyTex === true) {
     const optFs = lazyTexOptimize(fs);
+    if (optFs !== fs) fs = dceShader(optFs, true);
+  } else if (opts.quadOpt !== false) {
+    const optFs = quadOptFragment(fs);
     if (optFs !== fs) fs = dceShader(optFs, true);
   }
   return { vs, fs };

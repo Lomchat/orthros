@@ -359,4 +359,75 @@ void main() {
   const relVs = `#version 300 es\nprecision highp float;\nin vec4 a_s0_0;\nlayout(std140) uniform UboVC { vec4 u_vc[256]; };\nvoid main() {\n  ivec4 a0 = ivec4(0);\n  vec4 r0 = vec4(0.0), r1 = vec4(0.0);\n  r1.xyz = (r0.wwww * u_vc[clamp(0 + a0.x, 0, 255)].xyzw + a_s0_0.xyzw).xyz;\n  r0.w = (u_vc[clamp(23 + a0.w, 0, 255)].xxxx).w;\n  gl_Position = vec4(r1.xyz, r0.w);\n}`;
   const relOpt = optimizeProgramSources(relVs, ZONLY_FS, { pruneVary: true, shaderOpt: true, lazyTex: false });
   assert.ok(relOpt.vs.includes('u_vc[clamp(0 + a0.x, 0, 255)].xyz') && relOpt.vs.includes('u_vc[clamp(23 + a0.w, 0, 255)].x;'), relOpt.vs);
+
+  // Zero-textureGrad quad-uniform optimizations (Q1 select, Q2 alpha-test, Q3 shroud+water, varying dedup/const, guarded pow)
+  const qVs = `#version 300 es
+precision highp float;
+in vec2 a_tex0;
+out vec4 v_color0; out vec4 v_color1; out vec4 v_tex0; out vec4 v_tex1; out vec4 v_tex2;
+void main() {
+  gl_Position = vec4(a_tex0, 0.0, 1.0);
+  v_color0 = vec4(a_tex0, 0.0, 1.0);
+  v_color1 = vec4(0.0);
+  v_tex0 = vec4(a_tex0, 0.0, 1.0);
+  v_tex1 = vec4(a_tex0, 0.0, 1.0);
+  v_tex2 = vec4(a_tex0, 0.0, 1.0);
+}`;
+  const qFs = `#version 300 es
+precision highp float;
+in vec4 v_color0; in vec4 v_color1; in vec4 v_tex0; in vec4 v_tex1; in vec4 v_tex2;
+uniform sampler2D u_tex0; uniform sampler2D u_tex2; uniform sampler2D u_tex4; uniform sampler2D u_tex5;
+uniform vec4 u_pc[32];
+out vec4 fragColor;
+void main() {
+  vec4 oC0 = vec4(0.0);
+  vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0), r3 = vec4(0.0), r5 = vec4(0.0), r6 = vec4(0.0);
+  vec4 t0 = v_tex0; vec4 t1 = v_tex1; vec4 t2 = v_tex2;
+  r0.xy = t1.xy;
+  r0 = texture(u_tex2, r0.xy);
+  r2 = texture(u_tex0, t0.xy);
+  r5 = texture(u_tex4, t2.xy);
+  r6 = texture(u_tex5, t2.xy);
+  r1.w = (r2.x > 0.0 ? 1.0 : 0.0);
+  r3.w = pow(abs(r2.x), u_pc[8].x);
+  r1.w = r3.w * r1.w;
+  r5.xyz = (r1.w >= 0.0 ? r5.xyz : r6.xyz);
+  r1.xyz = r5.xyz * r2.xyz + v_color1.xyz;
+  r0.xyz = r0.x * r1.xyz;
+  r0.w = v_color0.w;
+  oC0 = r0.xyzw;
+  vec4 result = oC0;
+  fragColor = result;
+}`;
+  const qOpt = optimizeProgramSources(qVs, qFs, { pruneVary: true, shaderOpt: true, quadOpt: true, lazyTex: false });
+  assert.ok(!qOpt.vs.includes('v_color1') && !qOpt.vs.includes('v_tex1') && !qOpt.vs.includes('v_tex2'), 'constant & duplicate varyings removed');
+  assert.ok(qOpt.fs.includes('(r2.x > 0.0 ? pow(r2.x, u_pc[8].x) : 0.0)'), 'dynamic pow guarded by positive flag');
+  assert.ok(qOpt.fs.includes('vec4 _zmask = texture(u_tex2,') && qOpt.fs.includes('_zq == 0.0'), 'quad-uniform shroud early-out emitted');
+  assert.ok(qOpt.fs.includes('float _qd = abs(dFdx(_qs))') && !qOpt.fs.includes('textureGrad('), 'quad-uniform select emitted with zero textureGrad');
+  const qTa = buildTexArraySources(qOpt.vs, qOpt.fs, [4, 5]);
+  assert.ok(qTa && qTa.fs.includes('uniform sampler2DArray u_tex4;') && qTa.fs.includes('vec3(t2.xy, v_texArrL.x)'), 'TexArray composes cleanly with quadOpt');
+
+  // Quad-uniform alpha-test early discard (Q2)
+  const atFs = `#version 300 es
+precision highp float;
+in vec4 v_color0; in vec2 v_tex0; in vec2 v_tex1; in vec2 v_tex2;
+uniform sampler2D u_tex0; uniform sampler2D u_tex1; uniform sampler2D u_tex2;
+layout(std140) uniform UboGlobal { vec4 g_viewport; vec4 g_vpAux; vec4 g_depthAlpha; vec4 g_fog; vec4 g_fogColor; vec4 g_tfactor; vec4 g_ambient; vec4 g_pad; };
+out vec4 fragColor;
+void main() {
+  vec4 oC0 = vec4(0.0);
+  vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+  r2 = texture(u_tex2, v_tex2.xy);
+  r0 = texture(u_tex0, v_tex0.xy);
+  r1 = texture(u_tex1, v_tex1.xy);
+  r0 = r0.xyzw * v_color0.xyzw;
+  r0.xyz = r2.xyz * r0.xyz;
+  r0 = r1.xyzw * r0.xyzw;
+  oC0 = r0.xyzw;
+  vec4 result = oC0;
+  { float a = floor(clamp(result.a, 0.0, 1.0) * 255.0 + 0.5); float r = g_depthAlpha.w; if (!(a >= r)) discard; }
+  fragColor = result;
+}`;
+  const atOpt = optimizeProgramSources(qVs, atFs, { pruneVary: false, shaderOpt: false, quadOpt: true, lazyTex: false });
+  assert.ok(atOpt.fs.includes('if (_at_q == 0.0) discard;') && atOpt.fs.includes('if (_at_alive < 0.5) discard;') && !atOpt.fs.includes('textureGrad('), 'quad-uniform alpha-test early discard with zero textureGrad');
 });

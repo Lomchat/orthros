@@ -2013,10 +2013,11 @@ export class WebGLDevice {
 
   /** Shader optimization flags active for this device (host-only switches; enabled on real WebGL2 contexts). */
   shaderOptFlags() {
-    if (!this.hasUbo || this.uniformCheck) return { pruneVary: false, shaderOpt: false, lazyTex: false };
+    if (!this.hasUbo || this.uniformCheck) return { pruneVary: false, shaderOpt: false, quadOpt: false, lazyTex: false };
     return {
       pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
       shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
+      quadOpt: globalThis.ORTHROS_GL_QUAD_OPT !== 0,
       // Opt-in only: SwiftShader's explicit-gradient textureGrad path is ~2x slower than texture()
       lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
     };
@@ -2031,7 +2032,8 @@ export class WebGLDevice {
       | (zOnlyOn ? 8 : 0) | (this.hasUbo && globalThis.ORTHROS_GL_PRUNE_VARY !== 0 && !this.uniformCheck ? 16 : 0)
       | (this.hasUbo && globalThis.ORTHROS_GL_SHADER_OPT !== 0 && !this.uniformCheck ? 32 : 0)
       | (this.hasUbo && globalThis.ORTHROS_GL_LAZY_TEX === 1 && !this.uniformCheck ? 64 : 0)
-      | (this.useUboConst ? 128 : 0);
+      | (this.useUboConst ? 128 : 0)
+      | (this.hasUbo && globalThis.ORTHROS_GL_QUAD_OPT !== 0 && !this.uniformCheck ? 256 : 0);
     if (this.shaderMode === undefined) this.shaderMode = mode;
     if (mode !== this.shaderMode) { this.shaderMode = mode; this.programs.clear(); this.progBySig?.clear(); this.lastProgram = null; this.log(`d3d-webgl: shader mode ${mode} (lean ${mode & 1 ? 'on' : 'off'}${mode & 2 ? ', flat-color pixel shaders' : ''}${mode & 4 ? ', ubo' : ''})`); }
     const cwZero = zOnlyOn && (this.rs(RS.COLORWRITEENABLE, 0xf) & 0xf) === 0 ? 1 : 0;
@@ -4129,6 +4131,7 @@ function prewarmPrograms(gl, pc, built) {
         ({ vs, fs } = optimizeProgramSources(vs, fs, {
           pruneVary: globalThis.ORTHROS_GL_PRUNE_VARY !== 0,
           shaderOpt: globalThis.ORTHROS_GL_SHADER_OPT !== 0,
+          quadOpt: globalThis.ORTHROS_GL_QUAD_OPT !== 0,
           lazyTex: globalThis.ORTHROS_GL_LAZY_TEX === 1,
         }));
       }
