@@ -12,9 +12,9 @@ export function defaultSoftThreads() {
   const env = Number(globalThis.ORTHROS_SOFT_THREADS);
   if (env >= 1 && env <= MAX_WORKERS) return env | 0;
   const hw = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-  // On 4-core machines: 3 threads (render worker + 2 helpers) leave 1 core free for emulator!
-  // Cap at 4 by default so we never oversubscribe a shared/4-core host.
-  return Math.max(1, Math.min(4, hw <= 2 ? 1 : hw <= 4 ? hw - 1 : Math.min(4, hw - 1)));
+  // On 4-core machines: 3 threads (render worker + 2 helpers) leave 1 core free for emulator.
+  // On 6+ core machines: scale up to cores - 2 (max 8) to use available cores without starving the emulator.
+  return Math.max(1, Math.min(MAX_WORKERS, hw <= 2 ? 1 : hw <= 4 ? hw - 1 : hw - 2));
 }
 
 export class TilePool {

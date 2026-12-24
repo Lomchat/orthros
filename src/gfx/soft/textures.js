@@ -45,11 +45,11 @@ export function d3dToTexFmt(fmt, isVolume = false) {
 }
 /** Map TEX_FMT to RT_FMT for a render-target texture level. */
 export function texFmtToRtFmt(tf) {
-  return tf === TEX_FMT.R32F_T4 ? RT_FMT.R32F_T4 : tf === TEX_FMT.RG32F_T4 ? RT_FMT.RG32F_T4 : tf === TEX_FMT.RGBA32F_T4 ? RT_FMT.RGBA32F_T4 : RT_FMT.RGBA8_LIN;
+  return tf === TEX_FMT.R32F_T4 ? RT_FMT.R32F_LIN : tf === TEX_FMT.RG32F_T4 ? RT_FMT.RG32F_T4 : tf === TEX_FMT.RGBA32F_T4 ? RT_FMT.RGBA32F_T4 : RT_FMT.RGBA8_LIN;
 }
-/** Byte size of one 2D level (or one cube face of a level): linear row-major for RGBA8, 4x4 micro-tiled for float. */
+/** Byte size of one 2D level (or one cube face of a level): linear row-major for RGBA8 & R32F, 4x4 micro-tiled for RG32F/RGBA32F. */
 export function tiledLevelBytes(w, h, tf) {
-  if (tf === TEX_FMT.RGBA8_T4) return w * h * 4;
+  if (tf === TEX_FMT.RGBA8_T4 || tf === TEX_FMT.R32F_T4) return w * h * 4;
   const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2);
   return bw * bh * 16 * texFmtBpp(tf);
 }
@@ -238,9 +238,13 @@ export function uploadRgbaTiled(mem, fmt, addr, w, h, pitch, dstU32, dstWordOff,
 
 /** Upload a floating-point texture level (R16F/R32F/G16R16F/G32R32F/A16B16G16R16F/A32B32G32R32F) into 4x4 micro-tiled f32. */
 export function uploadFloatTiled(mem, fmt, addr, w, h, pitch, dstF32, dstFloatOff, tf) {
-  const ch = tf === TEX_FMT.R32F_T4 ? 1 : tf === TEX_FMT.RG32F_T4 ? 2 : 4;
-  const bw = Math.max(1, (w + 3) >> 2);
   const rgba = readFloatTexels(mem.u8, addr, w, h, pitch, fmt);
+  if (tf === TEX_FMT.R32F_T4) {
+    for (let i = 0, n = w * h; i < n; i++) dstF32[dstFloatOff + i] = rgba[i * 4];
+    return;
+  }
+  const ch = tf === TEX_FMT.RG32F_T4 ? 2 : 4;
+  const bw = Math.max(1, (w + 3) >> 2);
   for (let y = 0; y < h; y++) {
     const ty = (y >> 2) * bw, ry = (y & 3) << 2;
     for (let x = 0; x < w; x++) {
@@ -360,7 +364,7 @@ export class SoftResources {
         }
         levelAllocs.push({
           ptr, bytes: total, perFace, w, h, d, wrapPad: useWrapPad,
-          stride4: isVol ? d : tf === TEX_FMT.RGBA8_T4 ? padW * 4 : Math.max(1, (w + 3) >> 2),
+          stride4: isVol ? d : tf === TEX_FMT.RGBA8_T4 ? padW * 4 : tf === TEX_FMT.R32F_T4 ? w * 4 : Math.max(1, (w + 3) >> 2),
         });
       }
       A.views();

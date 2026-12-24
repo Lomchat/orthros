@@ -20,7 +20,7 @@ import { TRI, TRI_FLAG, DRAW_PS } from './geometry.js';
 import { TD } from './textures.js';
 import {
   addSampleLevelRgba8, addSampleLevelPairRgba8, addSampleLevelTrilinRgba8, addSample2dRgba8Packed, addSample2dPairRgba8, addUnpackRgba8ToF32,
-  addSample2dF32, addSampleR32fT4, addSampleCubeF32, addSampleVolF32, emitFastInlineLog2,
+  addSample2dF32, addSampleR32fT4, addSampleR32f4x, addSampleCubeF32, addSampleVolF32, emitFastInlineLog2,
 } from './sampler-wasm.js';
 
 const regType = (tok) => ((tok >> 28) & 7) | ((tok >> 8) & 0x18);
@@ -362,6 +362,7 @@ export function analyzePsPipeline(desc) {
   return {
     varOffs, varIndex, varUses, depthStencilOnly: false, intFF: false, intSM,
     usesPair: plan.pairMap.size > 0,
+    usesPcf4: plan.pcf4Map.size > 0,
     writesODepth, usesTexKill, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath,
     usedSamplers, usesBump, maxPsConst, usesConstIB,
   };
@@ -372,6 +373,7 @@ export function analyzePsPipeline(desc) {
  *  1) Backward dead-channel liveness (`liveOutMask[idx]`)
  *  2) Guarded conditional `texld` sinking into `cnd`/`cmp` (`sinkMap`, `sunkSet`)
  *  3) Same-UV `texld` pairing (`pairMap`, `pairedSecondSet`) for diffuse+normal/spec pairs
+ *  4) Fused 4-tap R32F shadow PCF grouping (`pcf4Map`, `pcf4SkipSet`)
  */
 function computeSmPlan(insns, desc) {
   const version = desc.psCode[0] & 0xffff, major = version >> 8, minor = version & 0xff;
@@ -384,10 +386,12 @@ function computeSmPlan(insns, desc) {
   const sunkSet = new Set();
   const pairMap = new Map();
   const pairedSecondSet = new Set();
+  const pcf4Map = new Map();
+  const pcf4SkipSet = new Set();
 
   // Bail out cleanly on dynamic control flow (rep/if/break)
   for (const ins of insns) {
-    if (ins.op >= 38 && ins.op <= 45) return { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet };
+    if (ins.op >= 38 && ins.op <= 45) return { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet, straightLine: false };
   }
 
   // Co-issue pair tracking
@@ -561,9 +565,32 @@ function computeSmPlan(insns, desc) {
         }
       }
     }
+    // 4) Fused 4-tap R32F shadow PCF grouping (matches all BFME2/RotWK/AotR 2x2 shadow PCF shaders!)
+    const isR32fTex = (i) => {
+      const ins = insns[i];
+      if (ins.op !== 66 || ins.coissue || !liveOutMask[i] || sunkSet.has(i) || pairedSecondSet.has(i) || pairMap.has(i)) return false;
+      if ((ins.ctrl & 3) !== 0) return false;
+      const sn = ins.args[2] & 0xf;
+      return getKind(sn) === '2d' && (desc.ch?.[sn] ?? 4) === 1;
+    };
+    for (let i = 0; i + 3 < n; i++) {
+      if (!isR32fTex(i) || !isR32fTex(i + 1) || !isR32fTex(i + 2) || !isR32fTex(i + 3)) continue;
+      const sn = insns[i].args[2] & 0xf;
+      if ((insns[i + 1].args[2] & 0xf) !== sn || (insns[i + 2].args[2] & 0xf) !== sn || (insns[i + 3].args[2] & 0xf) !== sn) continue;
+      // Ensure distinct destinations and no earlier destination read as a later tap's coord
+      const dsts = [regKey(insns[i].args[0]), regKey(insns[i + 1].args[0]), regKey(insns[i + 2].args[0]), regKey(insns[i + 3].args[0])];
+      if (new Set(dsts).size !== 4) continue;
+      const coords = [regKey(insns[i].args[1]), regKey(insns[i + 1].args[1]), regKey(insns[i + 2].args[1]), regKey(insns[i + 3].args[1])];
+      let hazard = false;
+      for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) if (dsts[a] === coords[b]) hazard = true;
+      if (hazard) continue;
+      pcf4Map.set(i, [i + 1, i + 2, i + 3]);
+      pcf4SkipSet.add(i + 1); pcf4SkipSet.add(i + 2); pcf4SkipSet.add(i + 3);
+      i += 3;
+    }
   }
 
-  return { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet };
+  return { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet, straightLine: true };
 }
 
 function emitCmpF32x4(c, cmpFn, emitA, emitB) {
@@ -597,7 +624,7 @@ function emitCmpI32x4(c, cmpFn, emitA, emitB) {
  */
 export function compilePsPipeline(desc, shared, log = null) {
   const analysis = analyzePsPipeline(desc);
-  const { varOffs, varIndex, varUses, depthStencilOnly, intFF, intSM, usesPair, writesODepth, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath } = analysis;
+  const { varOffs, varIndex, varUses, depthStencilOnly, intFF, intSM, usesPair, usesPcf4, writesODepth, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath } = analysis;
 
   const mod = new ModuleBuilder();
   mod.importMemory('env', 'mem', INITIAL_PAGES, MAX_PAGES, shared);
@@ -610,7 +637,7 @@ export function compilePsPipeline(desc, shared, log = null) {
     fnSin = addSinFunc(mod);
     fnCos = addCosFunc(mod, fnSin);
   }
-  let fnLevel = -1, fnLvlPair = -1, fnTrilin = -1, fnPacked2D = -1, fnPackedPair = -1, fnUnpack = -1, fnSample2D = -1, fnSampleR32f = -1, fnSampleCube = -1, fnSampleVol = -1;
+  let fnLevel = -1, fnLvlPair = -1, fnTrilin = -1, fnPacked2D = -1, fnPackedPair = -1, fnUnpack = -1, fnSample2D = -1, fnSampleR32f = -1, fnSampleR32f4x = -1, fnSampleCube = -1, fnSampleVol = -1;
   const intFFCanPair01 = intFF && desc.stages?.length >= 2 && desc.stages[0]?.bound && desc.stages[1]?.bound && desc.stages[1].colorOp !== TOP.DISABLE;
   if (uses2D || usesCube || usesVol) {
     if ((!intFF && !intSM) || usesCube || usesVol) fnUnpack = addUnpackRgba8ToF32(mod);
@@ -625,7 +652,10 @@ export function compilePsPipeline(desc, shared, log = null) {
     if (usesCube) fnSampleCube = addSampleCubeF32(mod, fnUnpack);
     if (usesVol) fnSampleVol = addSampleVolF32(mod, fnUnpack);
   }
-  if (usesR32F) fnSampleR32f = addSampleR32fT4(mod);
+  if (usesR32F) {
+    fnSampleR32f = addSampleR32fT4(mod);
+    if (usesPcf4 && !intFF && !intSM) fnSampleR32f4x = addSampleR32f4x(mod, fnSampleR32f);
+  }
 
   // ---- Main exported function: rast_tri(triPtr, tileBufPtr, tileX, tileY, fullCover)
   const c = new SoftCode(8192);
@@ -1159,7 +1189,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       // ---- Full Float32 SIMD Pixel Shader (FF general or SM1/SM2/SM3)
       const psEnv = {
         c, L, dsPtr, getVar, liveMask, skipQuad, z4, resR, resG, resB, resA, t0, t1, t2, t3,
-        fnLevel, fnPacked2D, fnPackedPair, fnUnpack, fnSample2D, fnSampleR32f, fnSampleCube, fnSampleVol, fnLog2, fnExp2, fnPow, fnSin, fnCos, psRes, log,
+        fnLevel, fnPacked2D, fnPackedPair, fnUnpack, fnSample2D, fnSampleR32f, fnSampleR32f4x, fnSampleCube, fnSampleVol, fnLog2, fnExp2, fnPow, fnSin, fnCos, psRes, log,
       };
       if (!desc.psCode) emitFFPixelShader(desc, psEnv);
       else emitSMPixelShader(desc, psEnv);
@@ -1817,12 +1847,14 @@ function preparePsLocals(desc, L, c, dsPtr) {
   }
   const insns = foldUniformCmps(parsePsInstructions(desc.psCode), desc.psCode, desc.uSign);
   const plan = computeSmPlan(insns, desc);
-  const { liveOutMask } = plan;
+  const { liveOutMask, sinkMap, pairMap, pcf4Map, straightLine } = plan;
   const version = desc.psCode[0] & 0xffff, major = version >> 8, minor = version & 0xff;
-  const sm1Only = major < 2 && minor < 4;
+  const sm2 = major >= 2, sm1Only = major < 2 && minor < 4;
   const usedR = new Set(), usedT = new Set(), initT = new Set(), usedM3 = new Set();
+  let hasCoissue = false;
   for (let idx = 0; idx < insns.length; idx++) {
-    const { op, args } = insns[idx];
+    const { op, args, coissue } = insns[idx];
+    if (coissue) hasCoissue = true;
     if (op === 0 || op === 0xfffd || op === 81 || op === 48 || op === 47 || op === 31) continue;
     if (!NO_DST_OPS.has(op) && op !== 65 && op !== 87 && !liveOutMask[idx]) continue;
     if (op >= 71 && op <= 77) usedM3.add(args[0] & 7);
@@ -1838,8 +1870,108 @@ function preparePsLocals(desc, L, c, dsPtr) {
     }
   }
   if (major < 2) usedR.add(0);
+
+  // Compute exact per-channel live intervals & zero-init set for straight-line SM2/3 shaders:
+  // colors non-overlapping (r, ch) lifetimes into minimal physical v128 locals (cuts P#31 from 44 -> ~17 locals!)
+  // and skips zero-initializing channels that are unconditionally written before first read!
   const rReg = new Map(), tReg = new Map(), m3Reg = new Map();
-  for (const r of usedR) rReg.set(r, L.vec4());
+  let needZeroInitLocs = null; // Set<localId> or null (null => zero-init all rReg)
+  let oC0NeedsZeroInit = true;
+  if (sm2 && straightLine && !hasCoissue) {
+    // Effective execution position of each instruction (accounts for sunk, paired, and pcf4 moves!)
+    const eff = new Int32Array(insns.length);
+    for (let i = 0; i < insns.length; i++) eff[i] = i;
+    for (const [k, sk] of sinkMap) {
+      if (sk.trueTexIdx >= 0) eff[sk.trueTexIdx] = k;
+      if (sk.falseTexIdx >= 0) eff[sk.falseTexIdx] = k;
+    }
+    for (const [i, j] of pairMap) eff[j] = i;
+    for (const [i, rest] of pcf4Map) for (const j of rest) eff[j] = i;
+
+    const firstDef = new Map(), firstUse = new Map(), lastTouch = new Map();
+    const touch = (ck, pos, isWrite) => {
+      if (isWrite) {
+        if (!firstDef.has(ck) || pos < firstDef.get(ck)) firstDef.set(ck, pos);
+      } else {
+        if (!firstUse.has(ck) || pos < firstUse.get(ck)) firstUse.set(ck, pos);
+      }
+      if (!lastTouch.has(ck) || pos > lastTouch.get(ck)) lastTouch.set(ck, pos);
+    };
+    const markSrcRead = (tok, outMask, pos) => {
+      if (regType(tok) !== 0) return;
+      const r = tok & 31, mod = (tok >> 24) & 0xf;
+      const swz = [(tok >> 16) & 3, (tok >> 18) & 3, (tok >> 20) & 3, (tok >> 22) & 3];
+      let rm = 0;
+      for (let m = 0; m < 4; m++) if (outMask & (1 << m)) rm |= 1 << swz[m];
+      if (mod === 9) rm |= 4;
+      if (mod === 10) rm |= 8;
+      for (let m = 0; m < 4; m++) if (rm & (1 << m)) touch((r << 2) | m, pos, false);
+    };
+    let oC0WrittenMask = 0;
+    for (let i = 0; i < insns.length; i++) {
+      const { op, ctrl, args } = insns[i];
+      if (op === 0 || op === 0xfffd || op === 81 || op === 48 || op === 47 || op === 31) continue;
+      if (!NO_DST_OPS.has(op) && op !== 65 && op !== 87 && !liveOutMask[i]) continue;
+      const pos = eff[i];
+      if (op === 65) { markSrcRead(args.length > 1 ? args[1] : args[0], 7, pos); continue; }
+      if (op === 87) { markSrcRead(args[0], 3, pos); continue; }
+      if (NO_DST_OPS.has(op)) continue;
+      const dstTok = args[0], dm = ((dstTok >> 16) & 0xf) || 0xf, used = liveOutMask[i] & dm;
+      if (op === 66) {
+        const sn = args[2] & 0xf, k = desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d';
+        markSrcRead(args[1], k !== '2d' ? 7 : (ctrl & 3) ? 11 : 3, pos);
+      } else if (op === 95) markSrcRead(args[1], 15, pos);
+      else if (op === 93) markSrcRead(args[1], 7, pos);
+      else if (op === 6 || op === 7 || op === 14 || op === 15 || op === 37) markSrcRead(args[1], 1, pos);
+      else if (op === 32) { markSrcRead(args[1], 1, pos); markSrcRead(args[2], 1, pos); }
+      else if (op === 8 || op === 33) { markSrcRead(args[1], 7, pos); markSrcRead(args[2], 7, pos); }
+      else if (op === 9) { markSrcRead(args[1], 15, pos); markSrcRead(args[2], 15, pos); }
+      else if (op === 36) markSrcRead(args[1], 7, pos);
+      else if (op === 90) { markSrcRead(args[1], 3, pos); markSrcRead(args[2], 3, pos); markSrcRead(args[3], 1, pos); }
+      else if (op === 80) { markSrcRead(args[1], 1, pos); markSrcRead(args[2], used, pos); markSrcRead(args[3], used, pos); }
+      else if (op >= 20 && op <= 24) { markSrcRead(args[1], (op === 20 || op === 21) ? 15 : 7, pos); markSrcRead(args[2], (op === 20 || op === 21) ? 15 : 7, pos); }
+      else { for (let k = 1; k < args.length; k++) markSrcRead(args[k], used, pos); }
+      if (regType(dstTok) === 0) {
+        const r = dstTok & 31;
+        for (let m = 0; m < 4; m++) if (used & (1 << m)) touch((r << 2) | m, pos, true);
+      } else if (regType(dstTok) === 8) {
+        oC0WrittenMask |= dm;
+      }
+    }
+    oC0NeedsZeroInit = (oC0WrittenMask & 15) !== 15;
+
+    // Build intervals and greedily color into physical v128 locals!
+    const intervals = [];
+    const zeroInitCks = new Set();
+    for (const ck of lastTouch.keys()) {
+      const fd = firstDef.get(ck) ?? Infinity;
+      const fu = firstUse.get(ck) ?? Infinity;
+      const needZ = fu <= fd;
+      if (needZ) zeroInitCks.add(ck);
+      intervals.push({ ck, start: needZ ? -1 : fd, end: lastTouch.get(ck) });
+    }
+    intervals.sort((a, b) => a.start - b.start || a.end - b.end);
+    const poolEnd = [];
+    const poolLoc = [];
+    const ckToLoc = new Map();
+    needZeroInitLocs = new Set();
+    for (const iv of intervals) {
+      let slot = -1;
+      for (let s = 0; s < poolEnd.length; s++) {
+        if (poolEnd[s] < iv.start) { slot = s; break; }
+      }
+      if (slot < 0) { slot = poolLoc.length; poolLoc.push(L.v128()); poolEnd.push(-2); }
+      poolEnd[slot] = iv.end;
+      ckToLoc.set(iv.ck, poolLoc[slot]);
+      if (zeroInitCks.has(iv.ck)) needZeroInitLocs.add(poolLoc[slot]);
+    }
+    const deadDummy = L.v128();
+    for (const r of usedR) {
+      rReg.set(r, [0, 1, 2, 3].map((m) => ckToLoc.get((r << 2) | m) ?? deadDummy));
+    }
+  } else {
+    for (const r of usedR) rReg.set(r, L.vec4());
+  }
   for (const t of usedT) tReg.set(t, L.vec4());
   for (const m of usedM3) m3Reg.set(m, [L.v128(), L.v128(), L.v128()]);
   const psConstPtr = L.i32(), bumpPtr = L.i32(), sFlagsTmp = L.i32();
@@ -1848,9 +1980,9 @@ function preparePsLocals(desc, L, c, dsPtr) {
   c.get(dsPtr).i32load(DRAW_PS.PS_CONST_PTR).set(psConstPtr);
   c.get(dsPtr).i32load(DRAW_PS.BUMP_ENV_PTR).set(bumpPtr);
   return {
-    insns, rReg, tReg, initT, m3Reg, plan,
-    oC0: L.vec4(), S0: L.vec4(), S1: L.vec4(), S2: L.vec4(), RES: L.vec4(),
-    coSnap: L.vec4(), psConstPtr, bumpPtr, sFlagsTmp, cMaskV,
+    insns, rReg, tReg, initT, m3Reg, plan, needZeroInitLocs, oC0NeedsZeroInit,
+    S0: L.vec4(), S1: L.vec4(), S2: L.vec4(), RES: L.vec4(),
+    coSnap: hasCoissue ? L.vec4() : null, psConstPtr, bumpPtr, sFlagsTmp, cMaskV,
   };
 }
 
@@ -2020,16 +2152,21 @@ function emitFFPixelShader(desc, env) {
 // ============================================================================
 function emitSMPixelShader(desc, env) {
   const { c, L, dsPtr, getVar, liveMask, skipQuad, z4, resR, resG, resB, resA, t0, t1, t2, t3,
-    fnLevel, fnPacked2D, fnPackedPair, fnUnpack, fnSample2D, fnSampleR32f, fnSampleCube, fnSampleVol, fnLog2, fnExp2, fnPow, fnSin, fnCos, psRes, log } = env;
-  const { insns, rReg, tReg, initT, m3Reg, plan, oC0, S0, S1, S2, RES, coSnap, psConstPtr, bumpPtr, sFlagsTmp, cMaskV } = psRes;
-  const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet } = plan;
+    fnLevel, fnPacked2D, fnPackedPair, fnUnpack, fnSample2D, fnSampleR32f, fnSampleR32f4x, fnSampleCube, fnSampleVol, fnLog2, fnExp2, fnPow, fnSin, fnCos, psRes, log } = env;
+  const { insns, rReg, tReg, initT, m3Reg, plan, needZeroInitLocs, oC0NeedsZeroInit, S0, S1, S2, RES, coSnap, psConstPtr, bumpPtr, sFlagsTmp, cMaskV } = psRes;
+  const oC0 = [resR, resG, resB, resA];
+  const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet } = plan;
   const version = desc.psCode[0] & 0xffff, major = version >> 8, minor = version & 0xff;
   const sm2 = major >= 2, is14 = major === 1 && minor >= 4;
   const clampRange = sm2 ? 0 : is14 ? 8.0 : 1.0;
 
-  // Initialize temps & only t# registers read before being overwritten (zero init for SM2/3!)
-  for (const v of rReg.values()) for (let m = 0; m < 4; m++) c.f32x4const(0).set(v[m]);
-  for (let m = 0; m < 4; m++) c.f32x4const(0).set(oC0[m]);
+  // Initialize ONLY registers/channels that can be read before first write (0 out of 44 in BFME2/RotWK/AotR terrain!)
+  if (needZeroInitLocs) {
+    for (const loc of needZeroInitLocs) c.f32x4const(0).set(loc);
+  } else {
+    for (const v of rReg.values()) for (let m = 0; m < 4; m++) c.f32x4const(0).set(v[m]);
+  }
+  if (oC0NeedsZeroInit) for (let m = 0; m < 4; m++) c.f32x4const(0).set(oC0[m]);
   for (const ti of initT) {
     const v = tReg.get(ti);
     if (v) for (let m = 0; m < 4; m++) { getVar(OV.TEX0 + ti * 16 + m * 4, m === 3 ? 1 : 0); c.set(v[m]); }
@@ -2145,9 +2282,9 @@ function emitSMPixelShader(desc, env) {
 
   const dstWriteMask = (tok) => ((tok >> 16) & 0xf) || 0xf;
 
-  const emitWriteDst = (tok, srcVec) => {
+  const emitWriteDst = (tok, srcVec, liveMask = 15) => {
     const rt = regType(tok), n = tok & 0x7ff;
-    const mask = dstWriteMask(tok);
+    const mask = dstWriteMask(tok) & (liveMask || 15);
     const sat = ((tok >> 20) & 0xf) === 1;
     const shRaw = (tok >> 24) & 0xf, sh = shRaw > 7 ? shRaw - 16 : shRaw;
     const scale = sh ? Math.pow(2, sh) : 1.0;
@@ -2211,15 +2348,22 @@ function emitSMPixelShader(desc, env) {
         if (lodMode !== 0) c.get(coordVec[3]).f32x4extractlane(0); else c.f32c(0.0);
         c.i32(lodMode).call(fnPacked2D).set(t0);
       }
-      c.get(dsPtr).i32load(stageOff + 4).i32(1 << 24).and().eqz().if_();
+      const unpackLin = () => {
         c.f32x4const(inv255).set(t1);
         if (outMask & 1) c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[0]);
         if (outMask & 2) c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[1]);
         if (outMask & 4) c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[2]);
         if (outMask & 8) c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[3]);
-      c.else_();
-        c.get(t0).i32(1).call(fnUnpack).set(dstVec[3]).set(dstVec[2]).set(dstVec[1]).set(dstVec[0]);
-      c.end();
+      };
+      if (!desc.anySrgbTex) {
+        unpackLin();
+      } else {
+        c.get(dsPtr).i32load(stageOff + 4).i32(1 << 24).and().eqz().if_();
+          unpackLin();
+        c.else_();
+          c.get(t0).i32(1).call(fnUnpack).set(dstVec[3]).set(dstVec[2]).set(dstVec[1]).set(dstVec[0]);
+        c.end();
+      }
     } else {
       c.get(dsPtr).i32(stageOff).add().get(t0).get(t1);
       if (lodMode !== 0) c.get(coordVec[3]).f32x4extractlane(0); else c.f32c(0.0);
@@ -2237,14 +2381,14 @@ function emitSMPixelShader(desc, env) {
       const cMask = (kind !== '2d') ? 7 : (proj || bias) ? 11 : 3;
       emitReadSrc(aJ[1], S0, undefined, cMask);
       emitSample(sn, S0, RES, proj, bias ? 1 : 0, lMask);
-      emitWriteDst(dTok, RES);
+      emitWriteDst(dTok, RES, lMask);
     } else if (is14) {
       const sn = dN & 0xf, kind = samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
       const cMask = kind !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
       if (aJ.length > 1) emitReadSrc(aJ[1], S0, undefined, cMask);
       else for (let m = 0; m < 4; m++) if (cMask & (1 << m)) { getVar(OV.TEX0 + (dN & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(S0[m]); }
       emitSample(sn, S0, RES, false, 0, lMask);
-      emitWriteDst(dTok, RES);
+      emitWriteDst(dTok, RES, lMask);
     } else {
       const sn = dN & 0xf, kind = samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
       const cMask = kind !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
@@ -2259,7 +2403,7 @@ function emitSMPixelShader(desc, env) {
   for (let idx = 0; idx < insns.length; idx++) {
     const { op, ctrl, args } = insns[idx];
     if (op === 0 || op === 31 || op === 0xfffd || op === 81 || op === 48 || op === 47) continue;
-    if (sunkSet.has(idx) || pairedSecondSet.has(idx)) continue;
+    if (sunkSet.has(idx) || pairedSecondSet.has(idx) || pcf4SkipSet.has(idx)) continue;
     if (!NO_DST_OPS.has(op) && op !== 65 && op !== 87 && !liveOutMask[idx]) continue;
 
     if (needsSnapBefore.has(idx)) loadRawReg(args[0], coSnap, undefined, 15);
@@ -2303,29 +2447,30 @@ function emitSMPixelShader(desc, env) {
     }
 
     const dstTok = args[0], dn = dstTok & 0x7ff, dm = dstWriteMask(dstTok) & (liveOutMask[idx] || 15);
+    const emitDst = (v) => emitWriteDst(dstTok, v, dm);
     switch (op) {
-      case 1: emitReadSrc(args[1], RES, snapKey, dm); emitWriteDst(dstTok, RES); break;
-      case 2: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4add().set(RES[m]); emitWriteDst(dstTok, RES); break;
-      case 3: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4sub().set(RES[m]); emitWriteDst(dstTok, RES); break;
-      case 4: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); emitReadSrc(args[3], S2, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.fma(() => c.get(S0[m]), () => c.get(S1[m]), () => c.get(S2[m])).set(RES[m]); emitWriteDst(dstTok, RES); break;
-      case 5: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4mul().set(RES[m]); emitWriteDst(dstTok, RES); break;
+      case 1: emitReadSrc(args[1], RES, snapKey, dm); emitDst(RES); break;
+      case 2: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4add().set(RES[m]); emitDst(RES); break;
+      case 3: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4sub().set(RES[m]); emitDst(RES); break;
+      case 4: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); emitReadSrc(args[3], S2, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.fma(() => c.get(S0[m]), () => c.get(S1[m]), () => c.get(S2[m])).set(RES[m]); emitDst(RES); break;
+      case 5: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4mul().set(RES[m]); emitDst(RES); break;
       case 6:
         emitReadSrc(args[1], S0, snapKey, 1);
         c.f32x4const(1.0).get(S0[0]).f32x4div().set(RES[0]);
         for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 7:
         emitReadSrc(args[1], S0, snapKey, 1);
         c.f32x4const(1.0).get(S0[0]).f32x4abs().f32x4const(1e-30).f32x4fmax().f32x4sqrt().f32x4div().set(RES[0]);
         for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 8:
         emitReadSrc(args[1], S0, snapKey, 7); emitReadSrc(args[2], S1, snapKey, 7);
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
         c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).set(t0);
         c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(RES[0]);
         for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 9:
         emitReadSrc(args[1], S0, snapKey, 15); emitReadSrc(args[2], S1, snapKey, 15);
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
@@ -2333,16 +2478,16 @@ function emitSMPixelShader(desc, env) {
         c.fma(() => c.get(S0[2]), () => c.get(S1[2]), () => c.get(t0)).set(t0);
         c.fma(() => c.get(S0[3]), () => c.get(S1[3]), () => c.get(t0)).set(RES[0]);
         for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
-      case 10: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4fmin().set(RES[m]); emitWriteDst(dstTok, RES); break;
-      case 11: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4fmax().set(RES[m]); emitWriteDst(dstTok, RES); break;
-      case 14: emitReadSrc(args[1], S0, snapKey, 1); c.get(S0[0]).call(fnExp2).set(RES[0]); for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]); emitWriteDst(dstTok, RES); break;
-      case 15: emitReadSrc(args[1], S0, snapKey, 1); c.get(S0[0]).call(fnLog2).set(RES[0]); for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]); emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
+      case 10: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4fmin().set(RES[m]); emitDst(RES); break;
+      case 11: emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S1[m]).f32x4fmax().set(RES[m]); emitDst(RES); break;
+      case 14: emitReadSrc(args[1], S0, snapKey, 1); c.get(S0[0]).call(fnExp2).set(RES[0]); for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]); emitDst(RES); break;
+      case 15: emitReadSrc(args[1], S0, snapKey, 1); c.get(S0[0]).call(fnLog2).set(RES[0]); for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]); emitDst(RES); break;
       case 18:
         emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); emitReadSrc(args[3], S2, snapKey, dm);
         for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.fma(() => c.get(S0[m]), () => c.get(S1[m]).get(S2[m]).f32x4sub(), () => c.get(S2[m])).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
-      case 19: emitReadSrc(args[1], S0, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S0[m]).f32x4floor().f32x4sub().set(RES[m]); emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
+      case 19: emitReadSrc(args[1], S0, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S0[m]).f32x4floor().f32x4sub().set(RES[m]); emitDst(RES); break;
       case 20: case 21: case 22: case 23: case 24: {
         const rows = { 20: 4, 21: 3, 22: 4, 23: 3, 24: 2 }[op], full = op === 20 || op === 21;
         emitReadSrc(args[1], S0, snapKey, full ? 15 : 7);
@@ -2357,25 +2502,43 @@ function emitSMPixelShader(desc, env) {
           c.get(t0).set(RES[r]);
         }
         for (let r = rows; r < 4; r++) if (dm & (1 << r)) c.f32x4const(r === 3 ? 1 : 0).set(RES[r]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       }
-      case 32:
-        emitReadSrc(args[1], S0, snapKey, 1); emitReadSrc(args[2], S1, snapKey, 1);
-        c.get(S0[0]).get(S1[0]).call(fnPow).set(RES[0]);
+      case 32: {
+        emitReadSrc(args[1], S0, snapKey, 1);
+        // Fast exact guard when exponent is a large def constant (e.g. pow(NdotH, 1200) on BFME2/RotWK/AotR terrain):
+        // if all 4 lanes have |x| < 2^(-26/Y), |x|^Y < 1.5e-8 (< 4e-6/255) -> 0.0 without calling log2+exp2!
+        let constExp = null;
+        if (regType(args[2]) === 2 && ((args[2] >> 24) & 0xf) === 0 && defsF.has(args[2] & 0x7ff)) {
+          const yv = defsF.get(args[2] & 0x7ff)[(args[2] >> 16) & 3];
+          if (yv >= 16.0) constExp = yv;
+        }
+        if (constExp !== null) {
+          const thresh = Math.pow(2, -26 / constExp);
+          c.get(S0[0]).f32x4abs().f32x4const(thresh).f32x4ge().v128anytrue().if_(T.v128);
+            c.get(S0[0]).f32x4const(constExp).call(fnPow);
+          c.else_();
+            c.f32x4const(0.0);
+          c.end().set(RES[0]);
+        } else {
+          emitReadSrc(args[2], S1, snapKey, 1);
+          c.get(S0[0]).get(S1[0]).call(fnPow).set(RES[0]);
+        }
         for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
+      }
       case 33:
         emitReadSrc(args[1], S0, snapKey, 7); emitReadSrc(args[2], S1, snapKey, 7);
         c.get(S0[1]).get(S1[2]).f32x4mul().get(S0[2]).get(S1[1]).f32x4mul().f32x4sub().set(RES[0]);
         c.get(S0[2]).get(S1[0]).f32x4mul().get(S0[0]).get(S1[2]).f32x4mul().f32x4sub().set(RES[1]);
         c.get(S0[0]).get(S1[1]).f32x4mul().get(S0[1]).get(S1[0]).f32x4mul().f32x4sub().set(RES[2]);
         c.f32x4const(1.0).set(RES[3]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 34:
         emitReadSrc(args[1], S0, snapKey, dm);
         for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.f32x4const(1.0).get(S0[m]).f32x4const(0).f32x4gt().v128and().f32x4const(1.0).get(S0[m]).f32x4const(0).f32x4lt().v128and().f32x4sub().set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
-      case 35: emitReadSrc(args[1], S0, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).f32x4abs().set(RES[m]); emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
+      case 35: emitReadSrc(args[1], S0, snapKey, dm); for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).f32x4abs().set(RES[m]); emitDst(RES); break;
       case 36:
         emitReadSrc(args[1], S0, snapKey, 7);
         c.get(S0[0]).get(S0[0]).f32x4mul().set(t0);
@@ -2384,14 +2547,14 @@ function emitSMPixelShader(desc, env) {
         c.f32x4const(1.0).get(t0).f32x4div().set(t0);
         for (let m = 0; m < 3; m++) if (dm & (1 << m)) c.get(S0[m]).get(t0).f32x4mul().set(RES[m]);
         if (dm & 8) c.f32x4const(1.0).set(RES[3]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 37:
         emitReadSrc(args[1], S0, snapKey, 1);
         if (dm & 1) c.get(S0[0]).call(fnCos).set(RES[0]);
         if (dm & 2) c.get(S0[0]).call(fnSin).set(RES[1]);
         if (dm & 4) c.f32x4const(0).set(RES[2]);
         if (dm & 8) c.f32x4const(0).set(RES[3]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 80: {
         emitReadSrc(args[1], S0, snapKey, 1);
         c.get(S0[0]).f32x4const(0.5).f32x4gt().set(cMaskV);
@@ -2402,7 +2565,7 @@ function emitSMPixelShader(desc, env) {
         }
         emitReadSrc(args[2], S1, snapKey, dm); emitReadSrc(args[3], S2, snapKey, dm);
         for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S1[m]).get(S2[m]).get(cMaskV).i32x4select().set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       }
       case 88: {
         const sk = sinkMap.get(idx);
@@ -2417,27 +2580,27 @@ function emitSMPixelShader(desc, env) {
           emitReadSrc(args[1], S0, snapKey, dm); emitReadSrc(args[2], S1, snapKey, dm); emitReadSrc(args[3], S2, snapKey, dm);
           for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S1[m]).get(S2[m]).get(S0[m]).f32x4const(0).f32x4ge().i32x4select().set(RES[m]);
         }
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       }
       case 90:
         emitReadSrc(args[1], S0, snapKey, 3); emitReadSrc(args[2], S1, snapKey, 3); emitReadSrc(args[3], S2, snapKey, 1);
         c.get(S0[0]).get(S1[0]).f32x4mul().set(t0);
         c.fma(() => c.get(S0[1]), () => c.get(S1[1]), () => c.get(t0)).get(S2[0]).f32x4add().set(RES[0]);
         for (let m = 1; m < 4; m++) if (dm & (1 << m)) c.get(RES[0]).set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 91:
         emitReadSrc(args[1], S0, snapKey, dm);
         for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S0[m]).i32x4shuffle(1, 1, 3, 3).get(S0[m]).get(S0[m]).i32x4shuffle(0, 0, 2, 2).f32x4sub().set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 92:
         emitReadSrc(args[1], S0, snapKey, dm);
         for (let m = 0; m < 4; m++) if (dm & (1 << m)) c.get(S0[m]).get(S0[m]).i32x4shuffle(2, 3, 2, 3).get(S0[m]).get(S0[m]).i32x4shuffle(0, 1, 0, 1).f32x4sub().set(RES[m]);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       case 64:
         if (is14 || sm2) {
           if (args.length > 1) emitReadSrc(args[1], RES, snapKey, dm);
           else for (let m = 0; m < 4; m++) if (dm & (1 << m)) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.set(RES[m]); }
-          emitWriteDst(dstTok, RES);
+          emitDst(RES);
         } else {
           const tv = tReg.get(dn & 7);
           for (let m = 0; m < 4; m++) { getVar(OV.TEX0 + (dn & 7) * 16 + m * 4, m === 3 ? 1 : 0); c.f32x4sat().set(tv[m]); }
@@ -2453,8 +2616,31 @@ function emitSMPixelShader(desc, env) {
         c.v128anytrue().eqz().br_if(skipQuad);
         break;
       case 66: {
+        const pcfRest = pcf4Map.get(idx);
         const jPair = pairMap.get(idx);
-        if (jPair !== undefined && fnPackedPair >= 0) {
+        if (pcfRest && fnSampleR32f4x >= 0) {
+          // Fused 4-tap linear R32F shadow PCF: single call + hoisted descriptor/clamp setup!
+          const sn = args[2] & 0xf, stOff = DRAW_PS.STAGES + sn * 16;
+          const all4 = [idx, pcfRest[0], pcfRest[1], pcfRest[2]];
+          const uLocs = [S0[0], S0[2], S1[0], S1[2]];
+          const vLocs = [S0[1], S0[3], S1[1], S1[3]];
+          for (let q = 0; q < 4; q++) {
+            emitReadSrc(insns[all4[q]].args[1], S2, undefined, 3);
+            c.get(S2[0]).set(uLocs[q]); c.get(S2[1]).set(vLocs[q]);
+          }
+          c.get(dsPtr).i32(stOff).add();
+          for (let q = 0; q < 4; q++) c.get(uLocs[q]).get(vLocs[q]);
+          c.call(fnSampleR32f4x).set(t3).set(t2).set(t1).set(t0);
+          const res4 = [t0, t1, t2, t3];
+          for (let q = 0; q < 4; q++) {
+            const qi = all4[q], dTok = insns[qi].args[0], lMask = liveOutMask[qi] || 15;
+            c.get(res4[q]).set(RES[0]);
+            if (lMask & 2) c.f32x4const(1.0).set(RES[1]);
+            if (lMask & 4) c.f32x4const(1.0).set(RES[2]);
+            if (lMask & 8) c.f32x4const(1.0).set(RES[3]);
+            emitWriteDst(dTok, RES, lMask);
+          }
+        } else if (jPair !== undefined && fnPackedPair >= 0) {
           const insB = insns[jPair];
           const snA = args[2] & 0xf, snB = insB.args[2] & 0xf;
           const stA = DRAW_PS.STAGES + snA * 16, stB = DRAW_PS.STAGES + snB * 16;
@@ -2462,16 +2648,22 @@ function emitSMPixelShader(desc, env) {
           c.get(dsPtr).i32(stA).add().get(dsPtr).i32(stB).add().get(S0[0]).get(S0[1]).call(fnPackedPair);
           c.set(t3).set(t2); // t2 = pkA, t3 = pkB
           const unpackOne = (pkLoc, stOff, dTok, outMask) => {
-            c.get(dsPtr).i32load(stOff + 4).i32(1 << 24).and().eqz().if_();
+            const doLin = () => {
               c.f32x4const(inv255).set(t1);
               if (outMask & 1) c.get(pkLoc).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[0]);
               if (outMask & 2) c.get(pkLoc).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[1]);
               if (outMask & 4) c.get(pkLoc).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[2]);
               if (outMask & 8) c.get(pkLoc).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[3]);
-            c.else_();
-              c.get(pkLoc).i32(1).call(fnUnpack).set(RES[3]).set(RES[2]).set(RES[1]).set(RES[0]);
-            c.end();
-            emitWriteDst(dTok, RES);
+            };
+            if (!desc.anySrgbTex) doLin();
+            else {
+              c.get(dsPtr).i32load(stOff + 4).i32(1 << 24).and().eqz().if_();
+                doLin();
+              c.else_();
+                c.get(pkLoc).i32(1).call(fnUnpack).set(RES[3]).set(RES[2]).set(RES[1]).set(RES[0]);
+              c.end();
+            }
+            emitWriteDst(dTok, RES, outMask);
           };
           unpackOne(t2, stA, dstTok, liveOutMask[idx] || 15);
           unpackOne(t3, stB, insB.args[0], liveOutMask[jPair] || 15);
@@ -2483,12 +2675,12 @@ function emitSMPixelShader(desc, env) {
       case 95: {
         emitReadSrc(args[1], S0, snapKey, 11);
         emitSample(args[2] & 0xf, S0, RES, false, 2, dm);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       }
       case 93: {
         emitReadSrc(args[1], S0, snapKey, 3);
         emitSample(args[2] & 0xf, S0, RES, false, 0, dm);
-        emitWriteDst(dstTok, RES); break;
+        emitDst(RES); break;
       }
       case 67: case 68: {
         emitReadSrc(args[1], S0, snapKey, 3);
@@ -2569,8 +2761,10 @@ function emitSMPixelShader(desc, env) {
   }
   if (unsupported.size && log) log(`d3d-soft: unsupported PS opcodes: ${[...unsupported].join(',')}`);
 
-  const outV = sm2 ? oC0 : rReg.get(0);
-  c.get(outV[0]).set(resR); c.get(outV[1]).set(resG); c.get(outV[2]).set(resB); c.get(outV[3]).set(resA);
+  if (!sm2) {
+    const outV = rReg.get(0);
+    c.get(outV[0]).set(resR); c.get(outV[1]).set(resG); c.get(outV[2]).set(resB); c.get(outV[3]).set(resA);
+  }
 }
 
 // ============================================================================

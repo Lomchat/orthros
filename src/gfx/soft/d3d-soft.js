@@ -620,7 +620,7 @@ export class SoftDevice {
         sKey += (s.cube ? 'c' : s.volume ? 'v' : s.projected ? 'p' : 't');
         if (s.ch < 4) sKey += s.ch;
       }
-      psCoreKey = `ps${dev.api9 ? 9 : 8}:${hashCode(ps.code)}:${sKey}:${canIntSM ? 1 : 0}:u${uSign}`;
+      psCoreKey = `ps${dev.api9 ? 9 : 8}:${hashCode(ps.code)}:${sKey}:${canIntSM ? 1 : 0}:${anySrgbTex ? 1 : 0}:u${uSign}`;
     } else {
       let sKey = '';
       for (let i = 0; i < stageCount; i++) {
@@ -636,7 +636,7 @@ export class SoftDevice {
       const tc = performance.now();
       const actStages = stages.slice(0, stageCount);
       const compiled = compilePsPipeline({
-        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, uSign,
+        psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, anySrgbTex, uSign,
         cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
         projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
         specular, flat, alphaTest, fog, rtFmt: tgt.fmt,
