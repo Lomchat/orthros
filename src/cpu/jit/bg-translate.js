@@ -371,18 +371,19 @@ function warmFunc(env, fn, len, fpc) {
 // ---- Paced pre-warming queues (TurboFan ahead of time without starving 4 cores)
 let warmOn = false, warmPhase = 0; // 0 = boot, 1 = menu/load (pre-warm next phase), 2 = active 3D play
 let warmUrgent = [], warmLearned = [], warmTimer = null;
-let warmStats = { warmed: 0, consol: 0, ms: 0, skipped: 0 }, warmReported = 0;
-const WARM_URGENT_MAX = 32, WARM_LEARNED_MAX = 256;
+let warmStats = { warmed: 0, consol: 0, learned: 0, ms: 0, skipped: 0 }, warmReported = 0;
+const WARM_URGENT_MAX = 32, WARM_LEARNED_MAX = 256, WARM_LEARNED_BUDGET = 1800;
 
 function clearWarmQueues() {
   clearTimeout(warmTimer); warmTimer = null;
   warmUrgent = []; warmLearned = [];
-  warmStats = { warmed: 0, consol: 0, ms: 0, skipped: 0 }; warmReported = 0;
+  warmStats = { warmed: 0, consol: 0, learned: 0, ms: 0, skipped: 0 }; warmReported = 0;
 }
 
 function scheduleWarm(delayMs) {
   if (!warmOn || warmTimer) return;
-  if (!warmUrgent.length && (!warmLearned.length || warmPhase === 0)) return;
+  const canLearned = warmLearned.length > 0 && warmPhase >= 1 && warmStats.learned < WARM_LEARNED_BUDGET;
+  if (!warmUrgent.length && !canLearned) return;
   warmTimer = setTimeout(warmStep, delayMs);
   warmTimer.unref?.();
 }
@@ -396,6 +397,7 @@ function reportWarm(force = false) {
 
 function enqueueWarm(module, inst, items, urgent) {
   if (!warmOn || !module || !items.length) return;
+  if (!urgent && warmStats.learned >= WARM_LEARNED_BUDGET) return;
   // Don't retain extra dummy instances while queued for later phases; warmStep instantiates lazily.
   const entry = { module, inst: urgent || warmPhase >= 1 ? inst : null, items, i: 0, urgent };
   const q = urgent ? warmUrgent : warmLearned;
@@ -409,36 +411,42 @@ function warmStep() {
   warmTimer = null;
   if (!warmOn || !mem) return;
   const hasUrgent = warmUrgent.length > 0;
-  // Never warm learned batches during boot (warmPhase === 0): save TurboFan CPU for menu/load (warmPhase === 1),
-  // where the game thread sleeps ~24 ms/frame and LIFO hits upcoming load/play regions first.
-  if (!hasUrgent && (!warmLearned.length || warmPhase === 0)) { reportWarm(true); return; }
+  // Never warm learned batches during boot (warmPhase === 0) or past the per-process learned budget:
+  // save TurboFan CPU and WASM code space for genuinely hot functions without starving 4 cores during load.
+  if (!hasUrgent && (!warmLearned.length || warmPhase === 0 || warmStats.learned >= WARM_LEARNED_BUDGET)) {
+    if (warmStats.learned >= WARM_LEARNED_BUDGET) warmLearned = [];
+    reportWarm(true);
+    return;
+  }
   // Yield learned warming briefly whenever a fresh translation batch just ran
   if (!hasUrgent && performance.now() - lastBatchAt < (warmPhase === 1 ? 20 : 35)) { scheduleWarm(30); return; }
   const env = getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer);
   // LIFO: warm urgent cold batches first, then the most recently translated (upcoming-phase) learned batches
   const q = hasUrgent ? warmUrgent : warmLearned;
-  const maxFns = hasUrgent ? (warmPhase === 0 ? 3 : 6) : warmPhase === 1 ? 8 : 3;
-  const maxBytes = hasUrgent ? (warmPhase === 0 ? 20000 : 36000) : warmPhase === 1 ? 48000 : 20000;
-  const gapMs = hasUrgent ? (warmPhase === 0 ? 45 : 25) : warmPhase === 1 ? 20 : 60;
+  const maxFns = hasUrgent ? (warmPhase === 0 ? 3 : 6) : warmPhase === 1 ? 6 : 3;
+  const maxBytes = hasUrgent ? (warmPhase === 0 ? 20000 : 36000) : warmPhase === 1 ? 36000 : 20000;
+  const gapMs = hasUrgent ? (warmPhase === 0 ? 45 : 25) : warmPhase === 1 ? 25 : 60;
   const t0 = performance.now();
   let fns = 0, bytes = 0;
-  while (q.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 5) {
+  while (q.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 4) {
+    if (!hasUrgent && warmStats.learned >= WARM_LEARNED_BUDGET) { warmLearned = []; break; }
     const top = q[q.length - 1];
     if (!top.inst) {
       try { top.inst = new WebAssembly.Instance(top.module, env.imports); } catch { q.pop(); continue; }
     }
-    while (top.i < top.items.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 5) {
+    while (top.i < top.items.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 4) {
+      if (!hasUrgent && warmStats.learned >= WARM_LEARNED_BUDGET) break;
       const it = top.items[top.i++];
       const fn = top.inst.exports['r' + it.k];
       if (!fn) continue;
-      if (warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; fns++; bytes += it.len; }
+      if (warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; if (!hasUrgent) warmStats.learned++; fns++; bytes += it.len; }
       else warmStats.skipped++;
     }
     if (top.i >= top.items.length) { top.module = null; top.inst = null; q.pop(); }
   }
   warmStats.ms += performance.now() - t0;
   reportWarm(false);
-  if (warmUrgent.length || (warmPhase >= 1 && warmLearned.length)) scheduleWarm(gapMs);
+  if (warmUrgent.length || (warmPhase >= 1 && warmLearned.length && warmStats.learned < WARM_LEARNED_BUDGET)) scheduleWarm(gapMs);
   else reportWarm(true);
 }
 
@@ -450,17 +458,18 @@ function pickBatchWarmItems(codes, out, urgent) {
     const len = codes[r.k].length;
     const blocks = r.blocks?.length ?? 1;
     const loops = r.stats?.loops ?? 0;
-    const hasFpc = r.fpc !== null && r.fpc !== undefined;
+    // Note: do NOT use r.fpc !== null to bypass the size/loop gate — games running in 24-bit x87 mode
+    // (BFME1: fpc=0x000) have non-null fpc on >99% of regions, which would flood TurboFan with cold regions.
     if (urgent) {
-      if (len < 256) continue;
+      if (len < 512 && !(len >= 256 && loops > 0)) continue;
     } else {
-      if (len < 1024 && !(len >= 512 && (loops > 0 || hasFpc))) continue;
+      if (!(loops > 0 && len >= 512) && len < 2048) continue;
     }
-    const score = (loops ? 4 : 0) + (hasFpc ? 2 : 0) + Math.min(4, blocks >> 2) + Math.min(4, len / 2048);
+    const score = (loops ? 6 : 0) + Math.min(4, blocks >> 2) + Math.min(4, len / 2048);
     cands.push({ k: r.k, len, fpc: r.fpc, score });
   }
-  cands.sort((a, b) => b.score - a.score);
-  return urgent ? cands : cands.slice(0, 12);
+  cands.sort((a, b) => b.score - a.score || b.len - a.len);
+  return urgent ? cands : cands.slice(0, 6);
 }
 
 function batch(m, reply) {
@@ -488,15 +497,16 @@ function batch(m, reply) {
 function consolidateBatch(m, reply) {
   const t0 = performance.now();
   const codes = [], names = [], entries = [], cands = [];
+  const smallTest = m.items.length < 32 || !!opts.warmSync;
   for (let i = 0; i < m.items.length; i++) {
     const it = m.items[i], code = it.code;
     if (it.hints) code.hints = it.hints;
     codes.push(code);
     names.push('r_' + (it.entry >>> 0).toString(16));
     entries.push([it.fnIdx, it.entry]);
-    if (code.length >= 256) {
-      const loops = it.loops ?? 0, blocks = it.blocks ?? 1, hasFpc = it.fpc !== null && it.fpc !== undefined;
-      const score = (loops ? 4 : 0) + (hasFpc ? 2 : 0) + Math.min(4, blocks >> 2) + Math.min(4, code.length / 2048);
+    const loops = it.loops ?? 0, blocks = it.blocks ?? 1;
+    if (smallTest ? code.length >= 256 : (loops > 0 && code.length >= 512) || code.length >= 1536) {
+      const score = (loops ? 6 : 0) + Math.min(4, blocks >> 2) + Math.min(4, code.length / 2048);
       cands.push({ k: i, len: code.length, fpc: it.fpc ?? null, score });
     }
   }
@@ -513,11 +523,12 @@ function consolidateBatch(m, reply) {
   };
   if (!warmOn || !module || !cands.length) { finish(); return; }
   cands.sort((a, b) => b.score - a.score || b.len - a.len);
-  const list = cands.slice(0, 128);
+  const maxConsol = smallTest ? 128 : warmPhase === 0 ? 24 : 64;
+  const list = cands.slice(0, maxConsol);
   const env = getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer);
   if (!inst) { try { inst = new WebAssembly.Instance(module, env.imports); } catch { finish(); return; } }
   // Small modules (e.g. unit tests calling handleMessage synchronously) warm synchronously and reply immediately.
-  if (codes.length < 32 || opts.warmSync) {
+  if (smallTest) {
     const tw0 = performance.now();
     for (const it of list) {
       const fn = inst.exports['r' + it.k];
@@ -532,17 +543,17 @@ function consolidateBatch(m, reply) {
   let pos = 0;
   const step = () => {
     const ts0 = performance.now();
-    const limFns = warmPhase === 0 ? 4 : 8;
-    const limBytes = warmPhase === 0 ? 24000 : 48000;
+    const limFns = warmPhase === 0 ? 4 : 6;
+    const limBytes = warmPhase === 0 ? 20000 : 36000;
     let fns = 0, bytes = 0;
-    while (pos < list.length && fns < limFns && bytes < limBytes && performance.now() - ts0 < 5) {
+    while (pos < list.length && fns < limFns && bytes < limBytes && performance.now() - ts0 < 4) {
       const it = list[pos++];
       const fn = inst.exports['r' + it.k];
       if (fn && warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; warmStats.consol++; fns++; bytes += it.len; }
       else warmStats.skipped++;
     }
     warmStats.ms += performance.now() - ts0;
-    if (pos < list.length) { const tm = setTimeout(step, warmPhase === 0 ? 25 : 15); tm.unref?.(); }
+    if (pos < list.length) { const tm = setTimeout(step, warmPhase === 0 ? 30 : 20); tm.unref?.(); }
     else { const tm = setTimeout(finish, 35); tm.unref?.(); } // brief settle for V8 background TurboFan threads
   };
   step();
