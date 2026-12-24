@@ -156,7 +156,12 @@ async function setProfileAside(key) {
 /** What Orthros needs from the browser; the first missing piece, or null. */
 function missingFeature() {
   if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') return TEXT.noIsolation;
-  if (typeof OffscreenCanvas === 'undefined' || !new OffscreenCanvas(1, 1).getContext('webgl2')) return TEXT.noWebgl;
+  if (typeof OffscreenCanvas === 'undefined') return TEXT.noWebgl;
+  const hasWebgl2 = !!new OffscreenCanvas(1, 1).getContext('webgl2');
+  // Without WebGL2, the WASM SIMD software renderer runs on a 2D OffscreenCanvas
+  const simd = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 22, 1, 20, 0, 253, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11]);
+  const hasSoft = !!new OffscreenCanvas(1, 1).getContext('2d') && WebAssembly.validate(simd);
+  if (!hasWebgl2 && !hasSoft) return TEXT.noWebgl;
   // WASM tail calls (return_call_indirect): a module using one validates only where they are supported
   const tail = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 4, 4, 1, 112, 0, 1, 10, 9, 1, 7, 0, 65, 0, 19, 0, 0, 11]);
   if (!WebAssembly.validate(tail)) return TEXT.noTail;
