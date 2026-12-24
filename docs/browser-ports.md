@@ -5475,6 +5475,13 @@ right alone.
   processor, 5 of 27 lowered the resolution where 11 did.
 - **The mouse a screen freed** (`debugScreen.ts` `freeMouse`): the loading screen of a portal frees the mouse; closed before the
   browser said so, the loss passed for the player's Esc and the pause menu opened by itself — which holds a private world.
+- **Flat pictures seen at last** (`three/entity/EntityMesh.ts`, `experienceOrb.ts`; found by a tester, in every release before): a
+  model cube with a place in the texture for each face got no coordinate at all, so experience orbs, the fishing float and the
+  dragon's fireball were never drawn. An orb is now the game's (`ExperienceOrbRenderer`): one of eleven pictures by its worth
+  (its `value` from 1.21.5 on, its spawn's `count` before), its colour going from green to yellow, 0.3 of a block, in front of the camera.
+- **A section the shared buffer refuses** (`three/globalLegacyBuffer.ts` `addSection`): "offset is out of bounds" once in a tester's
+  evening, by water; not found by reading nor by 770,000 random operations at the real sizes. The section then gets a mesh of its
+  own instead of being lost, and the page's error record says the figures.
 - **F3's "GPU: n%"** (`debugProfiler.ts`): the page times the card too since 0209, one such query at a time; the client's then waited
   for ever on one that had not begun, and the figure stayed at 0 %.
 In the parts themselves: a private world's pause holds every entity (`gameClock.ts` `isEntityFrozen`: an arrow went 71 blocks
