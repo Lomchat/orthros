@@ -135,6 +135,8 @@ export const LIB_KERNELS = Object.freeze([
   // The DXT block encoders of D3DX linked into a program: stdcall (block out, 16 RGBA float texels, dither), reached
   // through the surface codec's function pointer. dxt-kernels.js says what they compute; their code runs ~7 300 (DXT1, a map load's mean) and more
   // instructions a block (`n`: charged, about that)
+  // RefPack's decompressor (Electronic Arts' archives: every file of a SAGE game's .big), linked into the program: exact, integers only
+  { name: 'refpack!decode', kind: 'refpack', linked: true, ref: 0xaa17e0, first: 0x51, quick: 0x67627d92, ranges: [[0, 0x1bc]], relocs: [], data: [], hash: [0xe75ca21f, 0xeb24ad30], k: {} },
   dxtKernel('dxt1', ['color', 'fit', 'to565', 'from565'], { fn: 'bc1', n: 7300, quick: 0x95c8f033, hash: [0x6b100fc, 0x9803fb59] }),
   dxtKernel('dxt3', ['color', 'fit', 'to565', 'from565'], { fn: 'bc2', n: 7800, quick: 0x5c05ec2e, hash: [0xc00ab258, 0x440df726] }),
   dxtKernel('dxt5', ['color', 'fit', 'to565', 'from565', 'fitAlpha'], { fn: 'bc3', n: 10000, quick: 0x548227d5, hash: [0x1808ad8b, 0xdb6aa21f] }),
@@ -226,8 +228,9 @@ export function matchLibKernel(u8, eip, on = null) {
 const P = { ENTRY: 0, STATE: 1, EAX: 2, ECX: 3, EDX: 4, EBX: 5, ESP: 6, EBP: 7, ESI: 8, EDI: 9, EFL: 10, LZOP: 11, LZRES: 12, LZA: 13, LZB: 14, IC: 15 };
 // locals after the parameters
 const L_S = 16, L_T = 17, L_TW = 18, L_CW = 19, L_G = 20, L_HI = 21, L_LO = 22, L_N = 23, L_X = 24, L_R = 25;
+const L_X_LEN = 36, L_DIST = 37;
 const L_B1 = 26, L_B2 = 27, L_LEN = 28, L_I = 29, L_U = 30, L_J = 31, L_Q = 32, L_XB = 33, L_TB = 34, L_RB = 35;
-const LOCALS = [T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.f64, T.f64, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i64, T.i64, T.i64, T.i64];
+const LOCALS = [T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.f64, T.f64, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i64, T.i64, T.i64, T.i64, T.i32, T.i32];
 
 /**
  * The kernel functions' module: memory, table and the runtime's chain stub imported; one exported function `k<i>` per
@@ -253,8 +256,9 @@ export function buildLibKernelModule(opts = {}) {
     else if (d.kind === 'tolower') emitTolower(c, fallback, KERNEL_LOCALS, null, null, d.k);
     else if (d.kind === 'strtok') emitStrtok(c, fallback, KERNEL_LOCALS, null, null, d.k);
     else if (d.kind === 'dxt') emitDxt(c, dxt[d.fn], d, fallback);
+    else if (d.kind === 'refpack') emitRefpack(c, fallback);
     else throw new Error(`libkernels: unknown kind ${d.kind}`);
-    emitReturn(c, chainIdx, opts.chain !== false, d.kind === 'dxt' ? 12 : 0);
+    emitReturn(c, chainIdx, opts.chain !== false, d.linked ? 12 : 0); // (stdcall, three arguments)
     c.end(); // fallback: the original code from its entry (Jit.run: EXIT_STEP; the instruction stepped charged here, as a region charges its own)
     c.get(P.IC).i32(1).sub().set(P.IC);
     REGION_ARG_OFFSETS.forEach((off, k) => c.get(P.STATE).get(2 + k).i32store(off));
@@ -317,6 +321,95 @@ function emitDxt(c, fn, d, fallback) {
   c.get(L_B1).get(L_B2).get(L_S).i32load(12).call(fn);
   c.i32(0).set(P.EAX);
   c.i32(d.n).set(L_N);
+}
+/**
+ * RefPack: decode(dst, src, consumed*) — stdcall; eax = the length the stream announces, *consumed = the bytes read. After a header (two bytes of type, a compressed length when its bit 8 is set, the length: 3
+ * bytes, 4 with bit 15), commands of one to four bytes: up to 3 literal bytes then a copy of 3 to 1 028 from up to 131 072
+ * back, or 4 to 112 literals; the last ends the stream with 0 to 3. The code copies a byte at a time; here the bytes past a
+ * copy's end may be written ahead of the output that replaces them, never past the announced length (a stream that
+ * announces more than it holds leaves up to 16 such bytes after its output).
+ * The exact way (nothing it does then differs: the bytes written so far are those the code writes first) for a null
+ * source, an output or a source outside the user space, an output holding translated code, a source inside the output or
+ * reached by it, output past the announced length, a copy from before the output's start.
+ */
+function emitRefpack(c, fallback) {
+  const DST = L_B1, SRC = L_B2, D = L_I, SP = L_J, END = L_LEN, N = L_U, B = L_HI, REF = L_LO, LIM = L_CW, OUT = L_T, F = L_TW;
+  guardStack(c, fallback, 24, 16);
+  c.get(L_S).i32load(4).tee(DST).set(D); c.get(L_S).i32load(8).tee(SRC).set(SP); c.get(L_S).i32load(12).set(OUT);
+  const inUser = (a, n) => { a(); c.i32(0x10000).sub().i32(0x7eb00000 - 0x10000 - n).gt_u().br_if(fallback); };
+  inUser(() => c.get(DST), 0); inUser(() => c.get(SRC), 16);
+  // the header
+  const u8 = (o = 0) => c.get(SP).i32load8u(o), be = (o, n) => { u8(o); for (let i = 1; i < n; i++) { c.i32(8).shl(); u8(o + i); c.or(); } }, skip = (n) => c.get(SP).i32(n).add().set(SP);
+  u8(0); c.set(B); skip(2);
+  c.get(B).i32(0x80).and(); const long = c.if_();
+  c.get(SP).get(B).i32(1).and().i32(2).shl().add().set(SP); be(0, 4); c.set(L_X_LEN); skip(4);
+  c.else_();
+  c.get(SP).get(B).i32(1).and().i32(3).mul().add().set(SP); be(0, 3); c.set(L_X_LEN); skip(3);
+  c.end(); void long;
+  c.get(L_X_LEN).i32(0x40000000).gt_u().br_if(fallback);
+  c.get(DST).get(L_X_LEN).add().set(END);
+  inUser(() => c.get(END), 0);
+  // the output's pages: no translated code, no page never mapped
+  c.get(L_X_LEN); const some = c.if_();
+  c.get(DST).i32(12).shr_u().set(N); const pages = c.loop();
+  c.get(N).i32load8u(SMC_MAP_BASE).i32(SMC_CODE | SMC_WATCH | SMC_NULL).and().br_if(fallback);
+  c.get(N).i32(1).add().tee(N).get(END).i32(1).sub().i32(12).shr_u().le_u().br_if(pages); c.end(); void pages;
+  c.end(); void some;
+  // the source ends by LIM: the output's start when it lies before it, else the end of the user space
+  c.get(SRC).get(DST).sub().get(L_X_LEN).lt_u().br_if(fallback);
+  c.get(DST).i32(0x7eb00000).get(SRC).get(DST).lt_u().select().set(LIM);
+  c.i32(24).set(L_N);
+  // copy N bytes (N > 0) forward from REF to D; D, REF past them left to the caller
+  const room = () => c.get(D).get(N).add().get(END).gt_u().br_if(fallback); // (output past the announced length)
+  const more = () => c.get(SP).get(N).add().get(LIM).gt_u().br_if(fallback); // (literals past the source's end)
+  const bytes = () => { c.i32(0).set(F); const l = c.loop(); c.get(D).get(F).add().get(REF).get(F).add().i32load8u(0).i32store8(0); c.get(F).i32(1).add().tee(F).get(N).lt_u().br_if(l); c.end(); void l; };
+  const copyFar = (near) => { // (no overlap within 16 bytes, or a source elsewhere; `near`: without the room to write past the end)
+    c.get(D).get(N).add().i32(16).add().get(END).le_u(); const wide = c.if_();
+    c.i32(0).set(F); const l = c.loop(); c.get(D).get(F).add().get(REF).get(F).add().v128load(0).v128store(0); c.get(F).i32(16).add().tee(F).get(N).lt_u().br_if(l); c.end(); void l;
+    c.else_(); near(); c.end(); void wide;
+  };
+  const done = c.block(), next = c.loop();
+  c.get(SP).get(LIM).ge_u().br_if(fallback);
+  u8(0); c.set(B);
+  const lits = c.block(), refs = c.block();
+  c.get(B).i32(0xe0).ge_u().br_if(refs);
+  // two, three or four bytes: `N` literals (0-3), then a copy — its length in L_G, its distance in F
+  c.get(B).i32(0x80).and().eqz(); const two = c.if_();
+  c.get(B).i32(3).and().set(N); c.get(B).i32(0x60).and().i32(3).shl(); u8(1); c.add().i32(1).add().set(L_DIST); c.get(B).i32(2).shr_u().i32(7).and().i32(3).add().set(L_G); skip(2);
+  c.else_();
+  c.get(B).i32(0x40).and().eqz(); const three = c.if_();
+  u8(1); c.i32(6).shr_u().set(N); u8(1); c.i32(0x3f).and().i32(8).shl(); u8(2); c.add().i32(1).add().set(L_DIST); c.get(B).i32(0x3f).and().i32(4).add().set(L_G); skip(3);
+  c.else_();
+  c.get(B).i32(3).and().set(N); c.get(B).i32(0x10).and().i32(12).shl(); be(1, 2); c.add().i32(1).add().set(L_DIST); c.get(B).i32(0x0c).and().i32(6).shl(); u8(3); c.add().i32(5).add().set(L_G); skip(4);
+  c.end(); void three; c.end(); void two;
+  c.get(L_N).get(N).i32(6).mul().add().get(L_G).i32(3).shl().add().i32(26).add().set(L_N);
+  c.get(D).get(N).add().get(L_G).add().get(END).gt_u().br_if(fallback); more();
+  // (0 to 3 literals: four bytes at once, the copy after them at least three)
+  c.get(D).i32(4).add().get(END).le_u(); const four = c.if_(); c.get(D).get(SP).i32load(0, 0).i32store(0, 0); c.else_(); c.get(D).get(SP).get(N).memcopy(); c.end(); void four;
+  c.get(D).get(N).add().set(D); c.get(SP).get(N).add().set(SP);
+  c.get(D).get(DST).sub().get(L_DIST).lt_u().br_if(fallback); // (from before the output)
+  c.get(D).get(L_DIST).sub().set(REF); c.get(L_G).set(N);
+  c.get(L_DIST).i32(16).ge_u(); const far = c.if_(); copyFar(bytes); c.else_();
+  // (nearer: the bytes repeat; one by one, but for a run of one byte)
+  c.get(L_DIST).i32(1).eq(); const run = c.if_(); c.get(D).get(REF).i32load8u(0).get(N).memfill(); c.else_();
+  bytes();
+  c.end(); void run; c.end(); void far;
+  c.get(D).get(N).add().set(D);
+  c.br(next);
+  c.end(); void refs;
+  // 4 to 112 literals, or the last 0 to 3
+  skip(1);
+  c.get(B).i32(0x1f).and().i32(2).shl().i32(4).add().tee(N).i32(112).gt_u().br_if(lits);
+  room(); more(); c.get(SP).set(REF); copyFar(() => c.get(D).get(SP).get(N).memcopy());
+  c.get(D).get(N).add().set(D); c.get(SP).get(N).add().set(SP); c.get(L_N).get(N).i32(6).mul().add().i32(20).add().set(L_N);
+  c.br(next);
+  c.end(); void lits;
+  c.get(B).i32(3).and().set(N); room(); more();
+  c.get(D).get(SP).get(N).memcopy(); c.get(SP).get(N).add().set(SP); c.get(L_N).get(N).i32(6).mul().add().i32(30).add().set(L_N);
+  c.br(done);
+  c.end(); void next; c.end(); void done;
+  c.get(OUT); const o = c.if_(); c.get(OUT).get(SP).get(SRC).sub().i32store(0); c.end(); void o;
+  c.get(L_X_LEN).tee(P.EAX).set(P.ECX); c.get(SRC).set(P.EDX); // (its pop ecx: the slot of the length)
 }
 /** S - d (as an address with a negative static offset: the base computed) */
 function at(c, d) { c.get(L_S).i32(d).sub(); }

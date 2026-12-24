@@ -569,11 +569,34 @@ if (opt('mem')) {
     if (h < heapAt.length && el >= heapAt[h] * 1000) { const f = path.join(keepDir ?? '.', `heap-${heapAt[h]}s.heapsnapshot`); v8.writeHeapSnapshot(f); console.log(`[mem] heap snapshot ${f}`); h++; }
   };
 }
-// (as the page and the CLI start it: the manifest's patches of the game's code and its working directory included)
+// --snap-out <file> --snap-at <mark>: the machine kept at that scenario mark (docs/snapshot.md: <file>, and the profile as it
+// was then in <file>.profile), then the run ends. --snap <file> (with --save a copy of its .profile): the run goes on
+// from there instead of starting the game, its --input played from its first step — a map load measured in the time it
+// takes, without the start and the menus before it. The JIT starts empty, as after a restore in the page; both runs need
+// the same tree (state-owning code) and the same kind of clock
+const snapIn = opt('snap'), snapOut = opt('snap-out');
+if (snapIn) {
+  const { restoreVm } = await import('../../src/core/vm-snapshot.js'), { decodeSnapshot } = await import('../../src/core/snapshot.js'), t = performance.now();
+  restoreVm(vm, decodeSnapshot(new Uint8Array(fs.readFileSync(snapIn))));
+  if (vm.restoring) await vm.restoring;
+  if (vm.group?.foreground && vm.group.foreground !== vm) { vm = vm.group.foreground; globalThis.__vm = vm; }
+  console.log(`[snap] restored in ${(performance.now() - t).toFixed(0)} ms`);
+} else // (as the page and the CLI start it: the manifest's patches of the game's code and its working directory included)
 vm.createProcess({ exePath: normalizeWin(manifest.mount + '\\' + manifest.exe), args: manifest.args, env: manifest.env, dllOverrides: manifest.dllOverrides, patches: manifest.patches, cwd: manifest.cwd ? normalizeWin(manifest.mount + '\\' + manifest.cwd) : undefined });
 if (learnedHeat) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
 acct.enter(ACCT.guest); // (as the browser worker's slices: the VM's own sections enter their categories)
 // (a failure exit — the game's own crash handler ending the process, as BFME1's exit 666 — prints the report the page
 // sends with its exit event: the exceptions raised last, the files opened, the threads' state; Vm.exitProcess)
-try { const r = vm.run(); if (vm.exitReport) console.log(vm.exitReport); report(Number.isFinite(r) ? `exited with code ${r}` : 'exited'); } catch (e) { if (e.report) console.log(e.report); report(`stopped (${String(e.message ?? e).split('\n')[0].slice(0, 120)})`); } // (a guest crash: its report first)
+const runToMark = async () => {
+  const { captureVm, notQuiet } = await import('../../src/core/vm-snapshot.js'), { encodeSnapshot } = await import('../../src/core/snapshot.js'), at = opt('snap-at');
+  for (;;) {
+    const r = rootVm.runFor(performance.now() + 20); if (r.state === 'exited') return r.code;
+    scenario.tick();
+    if (scenario.phase?.label !== at || notQuiet(rootVm)) continue;
+    const bytes = encodeSnapshot(captureVm(rootVm, { manifest: target }));
+    fs.writeFileSync(snapOut, bytes); fs.rmSync(snapOut + '.profile', { recursive: true, force: true }); fs.cpSync(saveDir, snapOut + '.profile', { recursive: true });
+    console.log(`[snap] ${snapOut}: ${(bytes.length / 1048576).toFixed(0)} MiB at the mark ${at}`); process.exit(0);
+  }
+};
+try { const r = snapOut ? await runToMark() : vm.run(); if (vm.exitReport) console.log(vm.exitReport); report(Number.isFinite(r) ? `exited with code ${r}` : 'exited'); } catch (e) { if (e.report) console.log(e.report); report(`stopped (${String(e.message ?? e).split('\n')[0].slice(0, 120)})`); } // (a guest crash: its report first)
 if (!keepDir) fs.rmSync(saveDir, { recursive: true, force: true });
