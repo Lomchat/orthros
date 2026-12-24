@@ -5338,10 +5338,13 @@ the player ("Timed out"): its keep-alive waited behind the land.
 sends a chunk, the nearest to the player first, whenever the link takes one.
 - **What is on its way is known from the page's receipts** (text messages `got:<bytes>:<ms>`, one every 15 ms at most): the land
   may make an answer wait about 100 ms on a full link. Late by more than 150 ms, what is allowed on its way is set to what the link
-  carried in the last second and a half; in time, it grows. A link always full is left to empty every 10 s, for its bare round trip.
+  carried in the last second and a half; in time, it grows. A chunk goes whole: its own passage (12 KB at 85 KB/s: 140 ms) is not
+  counted as waiting. At least 6 KB may always be on their way: this first fell below nothing with such chunks, and the land stopped
+  for good. A link always full is left to empty every 10 s, for its bare round trip.
 - **The order is the server's**, but for a chunk held and what is said after it of that chunk (its blocks, light, block entities,
   block events), which follow it. A chunk the page already has is never held, so an acknowledgement never passes a change of a block
-  the player touched. A chunk taken back (`unload_chunk`) or left behind in another world before its turn is never sent. The first
+  the player touched. A chunk taken back (`unload_chunk`) or left behind in another world before its turn is never sent; the
+  unload itself is always passed on (after a respawn in the same world the page still has the columns it had). The first
   9 chunks of an arrival go as they come. An entity may come before its land: the renderer shows none beyond 10 blocks before its
   chunk is drawn, and its physics wait for it.
 - **The packets are the client's to name**: before its first byte the page tells the numbers of its version's packets
@@ -5352,20 +5355,23 @@ sends a chunk, the nearest to the player first, whenever the link takes one.
 
 | link, FC2M2's copy, 26.3 | an answer on arrival (10 s), median / 95 % | standing | in flight at 11 blocks/s | chunks at 1 / 5 / 20 s | 9 / 49 / all 473 chunks |
 | --- | --- | --- | --- | --- | --- |
-| 85 KB/s | 16903 / 21456 → 205 / 297 ms | 99 / 107 → 129 / 143 ms | 710 / 1321 → 198 / 261 ms | 12 / 72 / 326 → 11 / 67 / 298 | 0.78 / 3.5 / 28.4 → 0.76 / 3.6 / 31.8 s |
-| 200 KB/s | 3315 / 5367 → 214 / 244 ms | 131 / 145 → 97 / 137 ms | 135 / 572 → 134 / 254 ms | 27 / 182 / all → 24 / 176 / all | 0.47 / 1.6 / 12.1 → 0.48 / 1.7 / 12.5 s |
-| 500 KB/s | 168 / 185 → 124 / 164 ms | 121 / 123 → 114 / 131 ms | 129 / 265 → 109 / 224 ms | 44 / 336 / all → 44 / 339 / all | 0.40 / 1.1 / 6.8 → 0.38 / 1.1 / 6.8 s |
-| 4 MB/s | 131 / 141 → 122 / 141 ms | 111 / 115 → 115 / 121 ms | 106 / 154 → 117 / 145 ms | 44 / 336 / all → 41 / 338 / all | 0.40 / 1.1 / 6.8 → 0.40 / 1.1 / 6.8 s |
+| 85 KB/s | 16954 / 21356 → 235 / 316 ms | 114 / 128 → 124 / 131 ms | 686 / 1343 → 237 / 316 ms | 12 / 72 / 328 → 11 / 70 / 308 | 0.74 / 3.4 / 28.3 → 0.74 / 3.5 / 30.3 s |
+| 200 KB/s | 3350 / 5331 → 229 / 263 ms | 115 / 126 → 98 / 104 ms | 130 / 574 → 133 / 270 ms | 28 / 181 / all → 26 / 176 / all | 0.50 / 1.6 / 12.2 → 0.50 / 1.7 / 12.6 s |
+| 500 KB/s | 145 / 175 → 125 / 147 ms | 124 / 126 → 133 / 137 ms | 120 / 251 → 128 / 228 ms | 42 / 334 / all → 43 / 335 / all | 0.44 / 1.1 / 6.8 → 0.40 / 1.1 / 6.8 s |
+| 4 MB/s | 115 / 121 → 126 / 135 ms | 88 / 94 → 117 / 119 ms | 102 / 146 → 101 / 135 ms | 47 / 339 / all → 42 / 337 / all | 0.36 / 1.0 / 6.8 → 0.41 / 1.1 / 6.8 s |
 
-The bench is the one above (80 ms, TLS, a 256 KB relay, 3 passes alternated, medians, the machine loaded at 26 to 77), 2 ms of the
+The bench is the one above (80 ms, TLS, a 256 KB relay, 3 passes alternated, medians, the machine loaded at 23 to 79; a pass's answers move by some 30 ms with the server's tick), 2 ms of the
 page's thread a chunk added. In flight the land goes as far ahead as before (11 chunks). In simulation the answers do not drift over
-ten minutes on a full link (130 / 180 ms) and the land takes 95 % of it; a link that changes between 500 and 85 KB/s is followed.
-Older and newer clients on that server, 85 KB/s, one pass each, on arrival, medians: 26.4 16425 → 219 ms, 26.1 16586 → 215, 1.21.4
-17075 → 211, 1.20.4 16961 → 211, 1.16.5 9133 → 228, 1.12.2 1123 → 168 (the only one timed by one completion at a time). A vanilla
-1.16.5 server at 85 KB/s: dropped 3 times of 3 → 235 / 296 ms, in flight 163 / 233; at 500 KB/s and 4 MB/s as before (82 ms; at 500
-the 95 % of an arrival goes from 86 to 240). A private 26.4 world: as before. Four teleports in a row over a 85 KB/s link, one to the
-Nether, blocks changed near and far meanwhile: 39 s → 0.4 s, and the 473 chunks left are the server's, block for block.
-The gateway's work: 0.5 ms of CPU for a second of flight.
+ten minutes on a full link (275 / 390 ms); a link that changes between 500 and 85 KB/s is followed.
+Heavier land (a scripted server, 75 chunks a second), received in 60 s: 8 KB chunks at 85 KB/s 4844 → 4636 KB, 12 KB 4844 → 4755; at 200
+KB/s, 8 KB 11262 → 11192, 20 KB 11404 → 11246.
+Older and newer clients on that server, 85 KB/s, one pass each, on arrival, medians: 26.4 16308 → 262 ms, 1.16.5 9177 → 265, 1.12.2
+2715 → 224 (the only one timed by one completion at a time); 26.1, 1.21.4, 1.20.4 some 17000 → 215 (before heavy chunks were
+seen to). A vanilla 1.16.5 server at 85 KB/s: dropped 2 times of 2 → 282 / 366 ms, in flight 191 / 305; at 500 KB/s and 4 MB/s as
+before (82 ms; at 500 the 95 % of an arrival goes from 87 to 246). A private 26.4 world: as before. Four teleports in a row over a 85
+KB/s link, one to the Nether, blocks changed near and far meanwhile: 17 to 39 s, and land still missing 45 s later → 0.6 s, and the 473
+chunks left are the server's (against a run at 4 MB/s, but for the grass sheep ate from one run to the next).
+The gateway's work: 0.3 ms of CPU for a second of flight.
 
 **Asking for a shorter view was tried first and left**: Paper sends a whole ring, or a row, at 75 chunks a second whatever the view.
 At 85 KB/s, one pass each: a view of 6 chunks, 8.5 s on arrival and 0.4 / 1.05 s in flight; of 4, 3.7 s and 0.24 / 0.8 s; the view
@@ -5377,14 +5383,15 @@ own client gets.
 
 FC2M2's own rate can now be raised (`player-max-chunk-send-rate`, with `player-max-chunk-load-rate` a third above; measured on a
 copy, 3 passes, not changed on the live server): at 4 MB/s 49 chunks come in 1.06, 0.55, 0.51 s and all of them in 6.9, 3.4, 2.1 s
-at 75, 150, 300 a second, and the answers at 85 KB/s stay (208 to 220 ms on arrival at 150 and 300). But the page's thread is then taken for 15, 23, 44 ms
+at 75, 150, 300 a second, and the answers at 85 KB/s stay as they are at 75. But the page's thread is then taken for 15, 23, 44 ms
 of any 50 on arrival (95 %, at 2.7 ms a chunk): 150 is the most to give. In flight it is 38 ms at any of them, before and after
 alike: Paper sends a new row of chunks at once.
 
-Limits: at 85 KB/s the far land is whole 3.4 s later on arrival (12 %). A teleport to land the server must read first is still
-answered up to 3 s late, by the server itself (the same at 4 MB/s, before and after). Up to 8 MB of land is held for a player, then
-the server waits, as before. Not measured: the real Cloudflare, a browser. Tests: `tests/minecraft-land.test.js` (the world a page is
-left with against the server's, whatever is held; a link in small), `landReceipts.test.ts` (each version's packets as the gateway
+Limits: at 85 KB/s the far land is whole 2 s later on arrival (7 %). A teleport to land the server must read first is still
+answered 3 to 6 s late, by the server itself (the same at 4 MB/s, before and after). Up to 8 MB of land is held for a player (FC2M2 has
+2.4 to send), then the server waits, and its answers with it, as before; not in the middle of a bundle, whose end must be read for
+the land to go on. Not measured: the real Cloudflare, a browser. Tests: `tests/minecraft-land.test.js` (the world a page is
+left with against the server's, whatever is held; a link in small, with chunks heavy for it; an open bundle), `landReceipts.test.ts` (each version's packets as the gateway
 reads them).
 
 ### What flies, and who walks, between the server's updates
