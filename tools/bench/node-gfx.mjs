@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { WebGLDevice } from '../../src/gfx/d3d8-webgl.js';
 import { RenderLink, Recorder } from '../../src/gfx/d3d-recorder.js';
 import { noopGl } from './noop-gl.mjs';
+import { CorpusCapture } from './corpus-capture.mjs';
 import { PROGRAM_GLSL_VERSION, ffKeyRegenerable } from '../../src/gfx/program-id.js';
 
 /**
@@ -45,7 +46,11 @@ export function installNodeGfx(host, kind, o = {}) {
     };
     if (sh !== null) link.streamHash = () => { link.drain(); return `${(sh.h >>> 0).toString(16).padStart(8, '0')} (${sh.words} words)`; };
     host.gfx = { createDevice: (d) => (dev = new Recorder(link, d)) };
-  } else if (kind !== 'none') throw new Error(`--gfx ${kind}: backend, recorder or none`);
+  } else if (kind === 'corpus') { // (a few frames written to a file for tools/bench/frame-corpus.mjs: corpus-capture.mjs)
+    const g = new CorpusCapture(process.env.ORTHROS_CORPUS ?? '', o.log ?? console.log).gfx();
+    link = g.link;
+    host.gfx = { canvasResized: g.canvasResized, createDevice: (d) => (dev = g.createDevice(d)) };
+  } else if (kind !== 'none') throw new Error(`--gfx ${kind}: backend, recorder, corpus or none`);
   return { kind, link, pcache, gl: host.gfx?.gl ?? null, device: () => dev };
 }
 
