@@ -5262,6 +5262,60 @@ prediction no longer runs at all: it made a physics context at each move of each
 ticks on stone, ice, soul sand, against a wall and in water, an item is within 3 mm of the server's, a TNT and an orb within 1 mm, a
 falling block exact until it lands. On slime an item's later bounces are up to 8 cm lower (the server's word at each landing puts it right).
 
+### The picture's own cost, an integrated chip's settings
+
+The owner (2026-12-24, r24): "lag in general", on a laptop with a graphics card and on one with an integrated Intel Iris Xe. What a
+frame cost whatever it showed, and the automatic settings, `src-patches/0215-graphics-card.patch` (r25; the renderer's `three/`):
+
+- **The vignette alone went through a target.** The world, then the hand, were drawn into a texture of the window's size with its
+  depth texture, then copied to the canvas darkened (`postProcessing.ts`). It is now a quad blended over the canvas after the hand, as
+  the game's (`Hud.extractVignette`, blend `ZERO, ONE_MINUS_SRC_COLOR`), and nothing at all in full light or with F1, where it
+  darkens nothing. An effect that needs the frame in a texture (FXAA, bloom, the game's post effects) still makes the target.
+- **`preserveDrawingBuffer` is off everywhere** (the browser copied each frame to keep it) and its row gone from the options. The canvas is
+  empty again once shown, and a frame limit (Max Framerate, the menus' 60, AFK) skips some of the display's frames: F2 and a
+  world's icon ask the renderer for a frame of their own (`GraphicsBackend.drawFrame`), then read it.
+- **Animated textures are drawn into the atlas by the graphics card** (`atlasFrames.ts`), as the game does (26.3
+  `SpriteContents.AnimationState.drawToAtlas`): a picture — a frame, or one of the steps between two — is sent once, with its mip
+  levels, the first time it shows, into a texture of 1.75 MB, and copied from it to the atlas after that, a call a level. Nothing is left to send,
+  seen or not, so what is on screen is not tracked. Where a texture cannot be drawn to, the old way, its blended steps now kept.
+- **RGSS reads a mip level less** where it weighs nothing (the footprint exactly on a level: the ground from about 9 to 15 blocks
+  away): the same colour.
+- **An integrated chip is a class of its own** (`gpuTier.ts` `isIntegratedGpu`: Intel's but Arc, as the game's
+  `GlHeuristics.guessDeviceType`, and AMD's small ones), between the weak phones and a graphics card. Its defaults are four rows of the
+  game's Fast preset: Render Distance 8, Texture Filtering None (mip levels kept), Cloud Distance 32, Improved Fog off (it blends every pixel
+  of the terrain over the sky). What the player set stays, a chosen preset with all its rows (`graphicsPresets.ts`
+  `keepChosenGraphics`); a render distance of 10, which was saved for everyone, is let go of once.
+- **The automatic settings work together.** The resolution could not go under a CSS pixel (nothing to lower at 100 %, a fifth at 125 %)
+  and the distance did not move while the graphics card was the limit: each waited for the other. Now slow frames (median over
+  20 ms) that are the graphics card's lower the resolution first, to 1280x720 pixels at least (the interface is the page's, always
+  sharp), then the distance, to 4 chunks at least; the main thread's — the frame's own work and what delayed it — lower the distance
+  at once, never the pixels. Up again, the resolution first, the distance once it is whole. A step up that fails is tried again after
+  1, 2, 4… minutes; steps down that change nothing (a display or an energy saver at 30 images a second) are undone.
+- **A graphics card keeps everything**: no cap at 60 images a second any more after a few hitches (a 144 Hz laptop was held there), no
+  distance lowered for hitches. Only frames slow one after the other lower its resolution, or its distance if the main thread is at fault.
+- `powerPreference: high-performance` is asked for. Chrome on Windows does not listen: Windows' own graphics settings say which card it uses.
+
+Compared and counted on this server, which has no graphics card (2026-12-24, load 60 to 108): the renderer's own modules of both states and three.js in
+Node, on the software driver (Mesa, GLES 3), a fixed scene of 160 blocks each way. The atlases are the same byte for byte, level by level, over 48
+ticks (336 images); 16 frames — day, dusk, night, red border, F1, no vignette, FXAA, with RGSS and without — differ by 1/255 at most, where the
+vignette is now rounded by the blend. At 1920x1080:
+
+| | r24 | now |
+| --- | --- | --- |
+| Full-screen target for the vignette | 16.6 MB, one more pass | none; one blended quad in the dark |
+| Copy of the frame by the browser (its size; not in the times below) | 8.3 MB read, 8.3 written | none |
+| Animated textures, uploads a tick (20 a second; mip levels 4) | 179 (348 at worst), 70 KB | 4 the first minute, then 0.02, 1.4 KB; 6 draws of 18,000 texels |
+| … their time on the main thread, median and p95 | 0.08 and 0.42 ms | 0.03 and 0.05 ms |
+| Texture reads a pixel of terrain, a plain with pillars | 2.37 (RGSS) | 1.99 (RGSS), 1.16 (None) |
+| The software driver's frame by day, median of 40 (p95) | 119 ms (179) | 86 (149) with RGSS, 67 (97) with an integrated chip's None |
+| … at night | 103 ms (154) | 82 (158), 58 (83) |
+
+(RGSS reads 8 to 10 texels only where the texture is minified, 17 % of that view's terrain; the others read one.) On modelled machines, ten minutes
+each: a frame of 50 ms goes from 23 to 48 images a second (720 lines, 4 chunks), one of 30 ms on a 1080p screen at 100 % from 33 to 54
+(780 lines, 10 chunks), a slow main thread from 31 to 47 (5 to 6 chunks), and a graphics card at 144 Hz with 8 hitches a minute from 60
+to 143, nothing lowered. Models, not machines: what an Iris Xe gains is to be read in the sessions' records (`gpu`, below, "What the server
+learns of a session").
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
@@ -6238,13 +6292,13 @@ no account of the game's publisher — single player (an Orthros account's priva
   kept — the client stores only values that differ from its defaults, so everyone else gets the new ones at once): the
   renderer's Vanilla visual preset (no swaying plants, colour grading — which would tint over the lightmap — or sun
   shadows, vanilla face shading, and vanilla's vignette — dark edges in dark places — but on weak mobile GPUs, which
-  skip its full-screen pass; the renderer's own cheap-effects preset, the one a fresh install used to get, is shown as
+  skipped its full-screen pass (none since r25); the renderer's own cheap-effects preset, the one a fresh install used to get, is shown as
   Extra instead of Default), FOV 70 (the renderer's default), the black block outline as vanilla draws it (0x66000000:
   40 % opacity, `Window.getAppropriateLineWidth` 2.5 px, more above 1920 px), Master Volume and Music 100 %, the same
   frame rate when the client's frame loses the keyboard focus (`backgroundRendering: 'full'`: a click on Orthros' header
   no longer throttled the world to 20 fps; the player's Max Framerate still applies — the renderer's `applyFpsLimit`
-  dropped every cap with 'full' — and a hidden tab still stops). Render distance 10 on computers (3 on other touch
-  devices, 2 on weak mobile GPUs, as before), with the renderer's adaptive pacing on (it lowers the distance a step
+  dropped every cap with 'full' — and a hidden tab still stops). Render distance 10 on computers (8 on an integrated chip
+  since r25: "The picture's own cost"; 3 on other touch devices, 2 on weak mobile GPUs, as before), with the renderer's adaptive pacing on (it lowers the distance a step
   while play stutters, then raises it back); the slider goes from 2 to 32 (16 in the in-browser single player, which
   generates what it sends: it is never asked for more). The distance drawn is vanilla's `getEffectiveRenderDistance`:
   the player's, at most the server's view distance (the login packet's, then `update_view_distance`'s; also when the
@@ -9386,10 +9440,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   above; no page error, no request outside the site. The first join takes 2.1 KB more (brotli). Unit tests:
   `src/mineflayer/playerEffects.test.ts` (the store's blends, countdown, a new player) and
   `src/equipmentOverlays.test.ts` (the slot ids, the pumpkin's default and its removal).
-  Not done: the vignette is still drawn by the renderer's final pass, under the page's in-wall, water, fire and totem
+  Not done: the vignette is still drawn by the renderer (over its canvas since r25, "The picture's own cost"), under the page's in-wall, water, fire and totem
   layers (the game draws it with the HUD, over them: the in-wall overlay at a tenth of its brightness and the water at
-  0.1 hide the difference; moving it into the page would need a blend layer over the canvas and the renderer's pass
-  off); an item activation whose item is a block shows the totem; a glint on the activated item; a camera overlay of a
+  0.1 hide the difference; moving it into the page would need a blend layer over the canvas); an item activation whose item is a block shows the totem; a glint on the activated item; a camera overlay of a
   texture outside the resource packs, the `misc/` overlays and the atlases shows the missing texture; the third-person
   camera drawn by the renderer keeps its own collision (a 0.25 sphere), the tests use the game's 8 rays; the
   renderer's worn armour (`three/entity/armorLayers.ts` `armorAssetOf`) still reads minecraft-data's slot names as
@@ -9447,7 +9500,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   resource pack's own are never drawn over, whenever it is switched on — these, the dyed shulker boxes' and the pots' —,
   and the game's are fetched when it is switched off (`lateBlockTextures.test.ts`).
   **Mipmap Levels** 4 and **Texture Filtering** RGSS, the game's own (its Fancy preset, `GraphicsPreset`), are the
-  defaults of a computer, where far terrain shimmered without them; phones, tablets and software renderers keep the
+  defaults of a computer (Texture Filtering None on an integrated chip since r25), where far terrain shimmered without them; phones, tablets and software renderers keep the
   plain atlas. The filtered atlas is the terrain's alone (`worldRendererThree` `terrainAtlas`, `three/terrainAtlas.ts`):
   the hand, the items, the entities and the particles read the plain one, the nearest texel at any distance, as with the
   game's own samplers — shared, as it was for who chose a preset, it took a held torch's thickness, the dyed shulker
