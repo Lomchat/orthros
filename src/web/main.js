@@ -19,7 +19,8 @@ import { linkRate } from '../vfs/data-client.js';
 import { dataWorkerWanted } from '../vfs/net-link.js';
 import { gpuInfo, gpuClass } from './gpu-class.js';
 import { vkOfCode } from '../win32/vk-scan.js';
-import { largestMode, parseMode as screenParam } from '../win32/display-modes.js';
+import { displayModes, parseMode as screenParam } from '../win32/display-modes.js';
+import { pickCappedMode } from '../gfx/render-scale.js';
 import { profileIniUsesMode } from '../vfs/profile-ini.js';
 import { PerfSession } from './perf-page.js';
 import { TimerHelper, browserVariants, createWaitProbe } from './timer-helper.js';
@@ -315,12 +316,12 @@ async function start(name, language = null) {
   // screen, the harness's runs keeping the resolution their scenarios were written for)
   const screenPx = screenParam(params.get('screen')) ?? [Math.round(screen.width * (devicePixelRatio || 1)), Math.round(screen.height * (devicePixelRatio || 1))];
   const { width: gw, height: gh } = manifest.display;
-  // Cap automatic first-launch resolution by GPU class so integrated/software GPUs never start in 1440p/4K
-  const gpuKind = gpuClass(gpuInfo().renderer);
-  const autoScreenPx = !params.has('screen') && (gpuKind === 'software' || gpuKind === 'integrated')
-    ? [Math.min(screenPx[0], gpuKind === 'software' ? 1024 : 1920), Math.min(screenPx[1], gpuKind === 'software' ? 768 : 1080)]
-    : screenPx;
-  opts.displayMode = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? largestMode({ width: gw, height: gh, nominal: [gw, gh], screenSize: autoScreenPx }).join('x') : '';
+  // Cap automatic first-launch display mode on software (~1024x768) and integrated (~1920x1080) GPUs while preferring
+  // a comparable-area mode matching the player's screen aspect ratio; discrete GPUs stay uncapped (opt-out: ?capres=0 / ORTHROS_CAP_AUTO_RES=0).
+  const capAutoRes = params.get('capres') !== '0' && !/(?:^|,)ORTHROS_CAP_AUTO_RES=0(?:,|$)/.test(opts.dbg);
+  const gpuKind = capAutoRes && !params.has('screen') ? gpuClass(gpuInfo().renderer) : 'discrete';
+  const availModes = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? displayModes({ width: gw, height: gh, nominal: [gw, gh], screenSize: screenPx }) : null;
+  opts.displayMode = availModes ? pickCappedMode(availModes, screenPx, gpuKind).join('x') : '';
   // (this browser's snapshot of the game, docs/snapshot.md: the machine goes on from it)
   let snapshot = null;
   const sources = await sourcesReq;

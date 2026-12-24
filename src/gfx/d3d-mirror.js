@@ -105,8 +105,10 @@ export class Replayer {
     m.gfx = g;
     if (g && this.ack) {
       const ack = this.ack, proto = Object.getPrototypeOf(g);
-      g.glTexture = function (t) { const r = proto.glTexture.call(this, t); if (t.acked !== t.gen) { t.acked = t.gen; if (t.slot >= 0) ack[t.slot] = t.gen; } return r; };
-      g.glBuffer = function (b, kind) { const r = proto.glBuffer.call(this, b, kind); if (b.acked !== b.gen) { b.acked = b.gen; if (b.slot >= 0) ack[b.slot] = b.gen; } return r; };
+      const ackRes = (r) => { if (r && r.acked !== r.gen) { r.acked = r.gen; if (r.slot >= 0) ack[r.slot] = r.gen; } };
+      g.ackRes = ackRes;
+      g.glTexture = function (t) { const r = proto.glTexture.call(this, t); ackRes(t); return r; };
+      g.glBuffer = function (b, kind) { const r = proto.glBuffer.call(this, b, kind); ackRes(b); return r; };
     }
     return g;
   }
@@ -254,11 +256,12 @@ export class Replayer {
         for (const f of x.faces ?? []) for (const l of f) { l.mem = 0; this.res.delete(l.id); }
         break;
       }
-      case OP.SURF_MEM: { const s = this.res.get(a[0]); if (s) s.mem = a[1]; break; }
-      case OP.SURF_DIRTY: { const s = this.res.get(a[0]); if (!s) break; if (a[2]) s.markLocked(a[2]); else s.dirty = true; if (s.owner) s.owner.gen = a[1] | 0; break; }
-      case OP.BUF_DIRTY: { const b = this.res.get(a[0]); if (!b) break; b.mem = a[4]; b.gen = a[1] | 0; b.dirty = true; g?.bufferUpdated(b, a[2], a[3]); break; }
+      case OP.SURF_MEM: { const s = this.res.get(a[0]); if (s) { g?.beforeWrite?.(s); s.mem = a[1]; g?.surfaceUpdated?.(s); } break; }
+      case OP.SURF_DIRTY: { const s = this.res.get(a[0]); if (!s) break; g?.beforeWrite?.(s); if (a[2]) s.markLocked(a[2]); else s.dirty = true; if (s.owner) s.owner.gen = a[1] | 0; g?.surfaceUpdated?.(s); break; }
+      case OP.BUF_DIRTY: { const b = this.res.get(a[0]); if (!b) break; g?.lockBuffer?.(b, 0); b.mem = a[4]; b.gen = a[1] | 0; b.dirty = true; g?.bufferUpdated(b, a[2], a[3]); break; }
       case OP.BUF_DATA: {
         const b = this.res.get(a[0]); if (!b) break;
+        g?.lockBuffer?.(b, 0);
         const bytes = a[3], sh = b.shadow ??= new Uint8Array(b.length);
         sh.set(bytes, a[1]);
         if (a[2] === 0) { b.dirty = true; g?.bufferUpdated(b, a[1], bytes.length); }
@@ -269,9 +272,9 @@ export class Replayer {
         g?.predictPrograms?.({ at: a[0], af: a[1], fog: a[2], table: a[3], vs: unpack(a[4]), ps: unpack(a[5]) });
         break;
       }
-      case OP.TEX_LOD: { const t = this.res.get(a[0]); if (t) t.lod = a[1]; break; }
+      case OP.TEX_LOD: { const t = this.res.get(a[0]); if (t) { g?.beforeWrite?.(t); t.lod = a[1]; } break; }
       case OP.PROBE: if (m) { m.probeTf = a[0] >>> 0; m.probeSv = a[1] >>> 0; } break; // (the game's TEXTUREFACTOR before the next draw: draw-probe.js)
-      case OP.VOL_MEM: { const t = this.res.get(a[0]); const l = t?.levels?.[a[1]]; if (l) { l.mem = a[2]; l.dirty = true; t.gen = a[3] | 0; } break; } // (its memory, or new contents: uploaded at the next use, its generation acknowledged then)
+      case OP.VOL_MEM: { const t = this.res.get(a[0]); const l = t?.levels?.[a[1]]; if (l) { g?.beforeWrite?.(t); l.mem = a[2]; l.dirty = true; t.gen = a[3] | 0; } break; } // (its memory, or new contents: uploaded at the next use, its generation acknowledged then)
       case OP.SHADER9: { const code = Uint32Array.from(a[3]); this.shaders.set(a[0], { kind: a[1] ? 'ps' : 'vs', code, handle: a[2], version: code[0] >>> 0 }); break; }
       case OP.SHADER8: this.shaders.set(a[0], a[1] ? { handle: a[2], code: Uint32Array.from(a[5]) } : { handle: a[2], decl: Uint32Array.from(a[4]), code: a[5] ? Uint32Array.from(a[5]) : null, usage: a[3] }); break;
       case OP.SHADER_DELETE: { const s = this.shaders.get(a[0]); if (!s) break; this.shaders.delete(a[0]); if (s.decl || s.kind === 'vs') g?.deleteVertexShader(s); else g?.deletePixelShader(s); break; }
