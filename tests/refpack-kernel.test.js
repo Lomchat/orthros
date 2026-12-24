@@ -76,3 +76,16 @@ test("RefPack's decompressor linked into a program: the kernel against its own c
   const f = B.jit.stats.libFallbacks;
   assert.ok(f > 0 && f <= left, `${f} calls left to the code, at most the ${left} odd ones`);
 });
+
+test('a direct call to it leaves the caller\'s region for the kernel (its code is not taken into the region)', { skip }, () => {
+  const B = machine({ libKernels: true }), entry = LIB_KERNELS.find((d) => d.kind === 'refpack').ref, CALLER = AREA + 0x80000, s = stream(40);
+  // push [esp+12] three times ; call decode ; ret 12
+  const rel = (entry - (CALLER + 17)) | 0, code = [0xff, 0x74, 0x24, 12, 0xff, 0x74, 0x24, 12, 0xff, 0x74, 0x24, 12, 0xe8, rel & 255, (rel >> 8) & 255, (rel >> 16) & 255, (rel >> 24) & 255, 0xc2, 12, 0];
+  const area = new Uint8Array(SIZE), src = [...s.head(s.out), ...s.body]; area.set(src, 0x40000); area.set(code, 0x80000);
+  const direct = B.call(entry, area, [AREA + 0x100, AREA + 0x40000, 0]), out = B.mem.u8.slice(AREA + 0x100, AREA + 0x100 + s.out);
+  const calls = B.jit.libCalls(B.jit.libLive.get(entry));
+  const viaCall = B.call(CALLER, area, [AREA + 0x100, AREA + 0x40000, 0]);
+  assert.equal(viaCall[1], direct[1]); assert.deepEqual(B.mem.u8.slice(AREA + 0x100, AREA + 0x100 + s.out), out);
+  assert.equal(B.jit.libCalls(B.jit.libLive.get(entry)), calls + 1, 'the kernel ran');
+  assert.ok([...B.jit.byEntry.get(CALLER).blocks].every((b) => b.eip >= CALLER && b.eip < CALLER + code.length), "the region: the caller's own code");
+});

@@ -153,6 +153,12 @@ export function libKernelDefs(v) {
   const on = new Set(LIB_KERNELS.filter((d) => names.has(d.name) || names.has(d.name.slice(d.name.indexOf('!') + 1))));
   return on.size ? on : null;
 }
+let linkedOf = null, linkedDefs = null;
+/** ... those of `v` that are linked into programs (`linked`), or null; the last answer kept (asked at every region's discovery) */
+export function linkedKernelDefs(v) {
+  if (v !== linkedOf) { const on = libKernelDefs(v), l = on === null ? [] : [...on].filter((d) => d.linked); linkedOf = v; linkedDefs = l.length ? new Set(l) : null; }
+  return linkedDefs;
+}
 
 /**
  * The definitions by the first byte of their code (`first`: a probe before hashing), then by which of the QUICK bytes are
