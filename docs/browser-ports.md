@@ -35,7 +35,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
 | `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
-| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-light-check.mjs` (single player's light against what a vanilla 1.21.4 server saved, `squid-light-traces.json`; the older versions, a repaired world), `light-tables.mjs` with `DumpLightTables.java` (what light does in each block state), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
+| `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-horse-check.mjs` (single player's horses and leads against a vanilla 1.21.4 server's traces, `squid-horse-traces.json`), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-light-check.mjs` (single player's light against what a vanilla 1.21.4 server saved, `squid-light-traces.json`; the older versions, a repaired world), `light-tables.mjs` with `DumpLightTables.java` (what light does in each block state), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
 | `data/engines/<release>/` | installed engines: `xash3d-web-1.2.2` (browser), `xash3d-web-1.2.2-cs16-15278ca-r2` and `…-arsenal-r12` (the same engine with Counter-Strike modules built from source), `xash3d-dedicated-e0ece3d` (native dedicated server), `revc-web-e312f97-r1` (reVC built from source) and `revc-web-e312f97-plus-r1` (with Orthros' additions), `minecraft-web-client-3.3.0-orthros-r<n>` (the Minecraft web client built from source), `minecraft-sounds-26.1` / `-26.3` (the game's sounds it plays) and `minecraft-server-26.4` (Mojang's server of private worlds; `minecraft-server-26.3` and `-26.1.2` before it: the way back, the tables read in their classes) | no |
 | `data/engines/src/` | upstream checkouts at their pinned commits: `xash3d-fwgs` (builds the dedicated server), `cs16-client` with its submodules (builds the Counter-Strike modules), `webxash3d-fwgs-cstrike` and `hlsdk-portable` (reference for later work), `reVC` (Orthros' fork) with its submodules, `emscripten-4.0.23-cache` (Emscripten's SDL2 and mpg123 ports, for builds without network), `minecraft-web-client-3.3.0.tar.gz` and `minecraft-renderer-0.1.157.tar.gz` (the Minecraft client's and its renderer's sources), `minecraft-data-3.117.0-orthros.2.tgz` (the client's minecraft-data with 26.2 and 26.3, made by `tools/minecraft/minecraft-data.mjs`) | no |
@@ -4781,6 +4781,93 @@ Not changed, and why:
 - **Minecarts do not ride rails in single player**, and **`/give` takes no item components**: limits of Space Squid, the
   same on r20 (on r22 they do and it does: "Single player minecarts, rails and riding" and "Single player commands" below).
 
+### Minecraft client r24: boats, horses and the animals of the land
+
+Source patches `0201` to `0207` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), nearly all of them on Space Squid, this browser's own worlds:
+
+| patch | what it does | where |
+| --- | --- | --- |
+| `0201-single-player-boats` | every boat, raft and chest boat, afloat, driven, ridden by two, broken, saved, tick by tick the 1.21.4 server's; the client drives a boat from 1.9 on, stopped by the entities in its way | "Single player boats" |
+| `0202-single-player-horses` | horses, donkeys, mules, skeleton and zombie horses from their birth to what they leave, tamed, fed, bred, saddled, ridden; the lead, on every mob the game leads; spawn eggs of every mob; the client drives a mount from 1.9 on | "Single player horses and leads" |
+| `0203-single-player-creatures` | the animals born with new land, the same ones at the same places as the game's; ten kinds that were missing, their days, voices and coats; no animal lost nor doubled by a page that closes, nor a region file made unreadable | "Single player: the animals born with the land" |
+| `0204-single-player-r24-assembly` | what the reviews had left and what joins the three (below) | this section |
+| `0205-single-player-r24-fixes` | what the review of the four together found (below) | this section |
+| `0206-r24-evening` | what playing it found: the death screen's buttons, a mount's preview, who rides a boat turned as the game's (below) | this section |
+| `0207-r24-rearing-mount` | the eyes and the body of who rides a rearing horse moved with it, on every server (below) | this section |
+
+The three were made and reviewed apart, each on r23; their Space Squids were merged as sources, one after the other, so
+`patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that point. **One code for what they share**: whoever is ridden is a
+kind (`serv.vehicles.kinds`, `living/herd.js` `ridable`; what one has: the top of `vehicles/minecart.js`) with `controller`, `tickOwn`, `push`, `seat`, `openInventory`, `startJump`; one
+`vehicles/driven.js` takes the moves of a boat's driver and of a horse's, one wait after a `/tp` (`player.pendingTeleport`); one `vehicles/physics.js` moves boats, carts and
+horses, one table has each block's friction (`vehicles/blocks.js`), one a horse's strength (`living/horse.js` `ROLLS`) and its names in each version's NBT (`living/horseData.js` `attributeNbt`:
+those of 1.20.5 to 1.21.1 were not the game's).
+
+**What joins them** (`0204`, and in `0202` and `0203` what could not wait):
+- **Horses and donkeys are born with the land**, as `living/horse.js` makes one: the game's draws, their strength, coat, `random_spawn_bonus`, a foal now and then; tamed, saddled and led like any other.
+- **Leads** hold the land's animals too (`creatures/life.js`: they come after who leads them, and stroll within five blocks of their fence), and, from 1.21 on, **boats**
+  (`AbstractBoat`: pulled past 6 blocks by its own rule, its lead fallen past 10, saved, tied and untied as a mob's).
+- **A lead does not cross worlds**: whoever is sent to the Nether tied to a fence kept that fence as its holder for good, free of nothing and refusing any other lead. As in the
+  game, its lead is looked for again where it is, and falls.
+- **What a player rides is always in one of the two files that may have it**, its chunk's or its rider's, whenever the page closes: got on, it stays in its chunk's until its rider's data have it
+  (`entityStore.js` `inOrder`, `serv.savedRides`); got off, the chunk has it before their data let it go (`world.js`). In both, the rider's is kept. r22 and r23 had a moment with neither.
+- **Leaving a world waits for its players' last save** (`logout.js`): opened again at once, the file was read as it was being written, and its player taken for a new one.
+- **A pen with water in it holds**: the way out of a pond (`life.js` `climbOut`) looked for room where the animal stood, not where it went, and lifted it over the fence it swam against: 15 of 24 out within four
+  minutes of one bucket, none now (a vanilla server: none).
+- The bees, piglins, hoglins and striders of 1.15 and 1.16, which minecraft-data calls `UNKNOWN`, are living beings to the client (`entityDimensions.ts` `LIVING_TYPES`, one list for four): a boat went into them, refused at each tick.
+
+**What the review of the four found** (`0205`):
+- **Before 1.17, a chunk whose cart or animal had just crossed into another region's file was not written** when both were let go together: what was put in the cart in that second was lost, a cow killed then was
+  alive again. The write waited for that file in `entities/`, a folder those versions do not have (`entityStore.js` `writeAll`). r23 had not this fault.
+- **A piston pushes a horse and a boat as `Entity.move` does** (`serv.vehicles.moveByPiston`): the horse up a block or a slab and onto a chest boat, the boat against another; the fence pushed from under a lead's knot breaks it at
+  once. What a piston could not push far enough stands in its arm and goes no further back than the next quarter of a block, as in the game's shape of a piston's head (`vehicles/blocks.js` `inQuarters`).
+- **The animals born with the land say so themselves** (`flyingsquidBorn`: their chunk, how many were born there), so that a copy to an account knows them after r23 has saved the world, and **leave a large
+  copy with their land** when nothing has happened to them ("Single player: the animals born with the land").
+
+**What playing it found** (`0206`; the first two are on every server, and in r23):
+- **The death screen's two buttons could stay disabled for good.** Its second of waiting was one timer, and a browser's may fire a little before `performance.now()` has come that far: the screen found it was not time yet and
+  nothing asked again. `src/react/afterElapsed.ts` (a unit test) waits for what is left. With every such timer 2 ms early, 2 deaths in the void out of 3 stuck before, none of 4 after.
+- **A mount's preview drew a donkey without a chest with its bags**: the world's mesh was copied without its skeleton, so in the pose it was made in, with all its parts. `MountModelViewer.tsx` gives the copy bones of its own
+  and follows the entity's each frame: its pose, and the saddle or the armour put on with the window open.
+- **Who sits in a boat somebody drives** (`AbstractBoat.positionRider`, `clampRotation`). A vanilla server does not turn them with the boat — how far it turned is known to its driver's client alone —, it only keeps them within
+  105 degrees of its bow, as Space Squid did, but only once they were 8 degrees past it: exactly now. Missing were: on the server, the head of an animal in a full boat, 90 or 270 degrees to the side by its id, a breeze left
+  as it looks, and a `/tp` that turns a vehicle turning its riders by as much (from 1.21.2); on the client, the riders turned with the boat it drives (mineflayer's `turnOtherBoatRiders`) and a mob's head drawn from its yaw and the
+  boat's (minecraft-renderer's `boatRiderTurn`): a pig's was held 75 degrees aside.
+
+**A rearing mount takes its riders with it** (`0207`; on every server, and in r23). At each jump the horse ridden rears, and the first-person view went inside its head and neck: the renderer had the pose, the rider
+stayed at his seat.
+- **The game** (`AbstractHorse.getPassengerAttachmentPoint`; `positionRider` up to 1.20.1; the same numbers from 1.18.2 to 26.4): the rider goes 0.15 up and 0.7 back, times how far the horse stands and, from 1.20.2, its size,
+  turned by its yaw, a tick behind the pose (`standAnimO`). Horses, donkeys, mules, skeleton and zombie horses; a llama and a camel never rear (`canPerformRearing`). The mount ridden is drawn whole in first person, as
+  here (`LevelExtractor.extractVisibleEntities` leaves out the player alone). The crosshair and the reach start from the eyes so moved.
+- **The client.** mineflayer counts how far each horse stands, by its flag (`tickRearing`, `entity.standAnimO`, the event `entityRearing`), and moves the player, so his crosshair and reach (`syncEntityWithVehicle`);
+  `src/mineflayer/riders.ts` moves the others. The renderer moves its camera, the player's model and the other riders by the state it poses the horse with (`mountModels.ts` `equineRidersStand`,
+  `vehiclePassengerUpdate.ts` `rearingOffset`), so that the view and the neck go together at any frame rate; the client gives it the place without the rearing (`cameraMovementMode.ts` `seatedPosition`).
+- **Its driver's client rears it at once** up to 1.19.3 and from 1.21.5 (`standIfPossible`, `isEffectiveAi`), before the server says so; between them it waits for the server's word. It always waited: on a 1.21.5 or later server the horse
+  stopped for eight ticks or so on landing (`allowStandSliding` lost) where the game's gallops on.
+- **A mount of another size** (the `scale` attribute): who drives it sits at its seat times that size (mineflayer's `getModernPassengerOffset`).
+- **Space Squid** already had the rider's place on its side (`living/horse.js` `seat`). Where he gets off comes from the mount's own place, not his.
+
+Checked: `squid-horse-check.mjs`, act `rearing` (a horse, a donkey turned 57 degrees), against the vanilla 1.21.4 server; the rider's place is read by a marker summoned at him, for a passenger's `Pos` in
+`data get` has its vehicle's x and z (`Entity.saveWithoutId`). `vehicles-check.cjs horse`, the same against a vanilla 26.1.2 server, on a horse of scale 1.5. A unit test (`entityLiveState.test.ts`), with those numbers.
+In a browser (SwiftShader, 7 to 12 frames a second, frame by frame, before and after), in single player (1.21.4) and on a scratch vanilla 26.3 server: a jump on flat land, on the spot, then up a step (one block in single
+player, two on the server), a donkey's (single player); the inside of the head filled the view for the whole of the jump, the neck stands before the player now, his eyes 0.994 up and 0.7 back once reared, as the server has him; in F5 the
+same; another player's jump seen from the side (the server), the rider on his saddle. A boat and a minecart: the same seat as before, to a thousandth. Before, on that server, was r23's build. Not seen: a skeleton or a zombie horse, servers before 1.21.4, a real GPU.
+
+**Checked** on them together, without a browser: `squid-check`, `squid-redstone-check`, `squid-minecart-check`, `squid-commands-check`, `squid-light-check`, `squid-boat-check`, `squid-horse-check`
+and `squid-creatures-check` (`tools/minecraft/*.mjs`, the eight side by side in two minutes and a half: the longest have their parts in three or four processes), `tsc`, the client's 429 unit tests and `make test`. New against the vanilla 1.21.4 server: six boats tied to
+fences and one held by a player, tick by tick; a horse tied to a fence sent to the Nether. What failed on the packages as they came and holds now: the lead across worlds, the watered
+pen, a horse in neither file (looked for after each write of both, the player's file as slow as a browser's). Once: a world with a ridden horse, a donkey's chest, a mule, a cow and a chest boat on leads and a pig in a
+boat, copied to an account (`world-import-materialize.mjs`: all there, each once) and opened by r23's Space Squid, then by this one: nothing lost (r23 shows no boat and keeps them).
+With `--deep`, the land of the 38 biomes: 310 to 321 animals from one run to another where the game has 314 (trees do not grow the same each time), and a kind may once fall under what the check asks of it (12 wolves
+for 21, one run in four).
+In a browser (2026-12-24, SwiftShader at 7 to 10 frames a second, fr-FR): the whole ride of "Single player horses and leads" and its review's; the lake of "Single player boats" crossed, a pig aboard, a chest boat, left and opened again
+aboard; a boat put on a lead, pulled, tied, a cow led and tied, both there and tied once the world is opened again; a savanna's eighteen animals, the same ones after the world was left. No page error, no request outside the site. Not
+seen again on the four together: older versions, a second player over LAN (Node alone). While the machine was busy (a load of 15), a first run of the ride missed its dismount and stopped there; alone, it went through.
+The evening's three, the same way (2026-12-24): a donkey's window bare, then saddled in it, a mule's with its chest, a horse's with its armour; a boat turned five times with a pig behind, across it, its head 90 degrees from its body,
+then 105 at most; four deaths in the void. No page error.
+
+**Cost** (KB of 1,024 bytes, here and in the three sections): 40.2 KB more in brotli in single player's chunk (261.4 KB in r23, 301.6: 6.8 for the boats, 22.7 for the horses, 9.8 for the animals, the rest for what joins them), 40 being what the three might take together; the title screen
+648.8 KB as r23 (648.6), a join 1,783.5 KB after it, 4 more (mineflayer and its physics, which drive a boat and a mount from 1.9 on; 1.5 for `0207`), under the ceilings of 667 and 1,825. A tick: 0.04 ms for two boats in the page; in Node 0.4 ms for 200 cows (0.3 far from every player), the horses' in their section.
+
 ### Minecraft client r23: light in single player
 
 | patch | what it does | where |
@@ -4834,7 +4921,7 @@ nothing for the light, a pane of glass (prismarine-chunk made it with no sky lig
 beside a lamp. Checked by opening with r22's server and client worlds this one saved (rock over a cave, a torch on it; 1.21.4, 1.18.2, 1.16.5 and
 1.12.2): the light is right there (in 1.17.1 r22 draws its own worlds wrong already). 36 generated chunks: 5.7 KB each, 3.5 ms to save, as on r22.
 
-**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning, no crops, no random
+**What reads it**: the daylight detector, alone (it had a search of its own). Space Squid has no natural spawning (the animals born with the land since r24: below), no crops, no random
 ticks, no mob burning by day; its spawners still ignore light, as their own comment says: rules not written, not light's defect.
 
 **On the client**, the light of these worlds, 1.14 and later, is drawn as the server tells it: `ServerLightSession` (minecraft-renderer,
@@ -4879,6 +4966,110 @@ it in the drawing; a torch 0.5 and 0.6 to 4; a `/fill` of 32,768 blocks 7 to 22 
 and the meshes; 1.5 s and 0.42 on r22); TNT 14.6 and 8.2 over its whole explosion; a generated chunk 0.7 (median of 25; 13.8 at most, the first ones); a lamp blinking at
 the corner of four chunks 0.3 to 0.6 and 0.6 to 2.8 at each change, 1.8.8 to 1.20.4 alike. Reading a chunk's light in the client takes 2.8 ms less (a copy of its bytes, no longer each block set). Single player's
 chunk is 3.6 KB more in brotli (261.4), the title screen 648.5 and a join 1,780.0 KB (ceilings 667 and 1,825).
+
+### Single player: the animals born with the land
+
+Since r24 (`src-patches/0203-single-player-creatures.patch`) a browser world's new land has its animals, as the game's. There was no natural spawning at all: no animal but by an egg, a
+command or a spawner. Space Squid's dependency patch, `dist/lib/creatures/` and `modules/creatures.js`; `patches/minecraft-worldgen.patch`
+gives a chunk the biomes of the cells beside it (`biomesAround`).
+
+**Born as the game makes them** (`creatures/worldSpawn.js`: `NoiseBasedChunkGenerator.spawnOriginalMobs`, `NaturalSpawner.
+spawnMobsForChunkGeneration`, 1.21.4). One chunk in ten, as it is made, gets a herd of its biome's. All of it is drawn from the world's seed and the
+chunk's place, by two of the game's own random sources, so it is not only alike: **on the same land they are the same animals**, at the
+same places, turned the same way, with the same coats, the same young ones, the same fox with the same egg in its mouth and
+the same horse's health, speed and jump. On the land a vanilla 1.21.4 server had made (2,832 chunks around its 38 biomes with
+creatures, 314 animals), ours are its own, to the last bit.
+The biomes' lists, weights, groups, chances, the blocks each is born on and the biomes that give a coat are the vanilla data pack's
+(`creatures/tables.json`, `tools/minecraft/creature-tables.mjs`; a version before 1.20.5 has the lists of then), what a block is to an animal that looks for a place
+worked out from its shape (`creatures/placement.js`: the game's answer for the 27,866 states of 1.21.4). None in a flat world (`FlatLevelSource`), in the
+End, nor in a chunk a world already has: a world of r23 keeps its empty land, its new land has them. None either with the rule
+`spawn_mobs` off: 1.21.4 made them all the same, the game has listened to the rule since (26.4's `NaturalSpawner`).
+
+**Which ones**: sheep, pigs, chickens, cows, horses, rabbits, wolves, mooshrooms, and those Space Squid did not play: **llamas, goats, foxes, pandas,
+parrots, ocelots, turtles, polar bears, frogs and armadillos** (their life is a wandering animal's: health, drops, experience, voices, coats; no
+taming, no charge, no nest, no swimming home; a parrot walks). The horses and the donkeys are those of "Single player horses and leads". That is every creature a biome of 1.21.4 gives its new
+land but the Nether's strider, which walks on lava. Not born with the land in the game either, and not played: axolotls,
+squids and fish (they come with time), bees (their nests), camels and cats (villages), sniffers, allays.
+
+**Saved once.** A chunk's animals go to its record in `entities/` as it is made, whoever asked for it, before anybody has the chunk
+(`entityStore.js` `keepGenerated`; the mineshafts' chest minecarts with them: those of a chunk made and put away before a player had it were lost). A page closed
+before the land itself was written makes the land again and not them. The record says so (`flyingsquidGenerated` 3; 2 with a mineshaft's carts, 1 its carts alone, r22 and r23's), and
+the copy of the world to an account (`WorldImportTerrain.java`) makes those chunks with the game's own rule off: the browser's animals, not
+those and the game's beside them (where our land gave a chunk none and the game's own gives it some — a tree elsewhere —, it has the game's). A world saved by r24 opens
+in r23, where the kinds r23 does not play stand still, and back. r23 writes the marks of the chunks it saves back as 1: each animal says too, in its own NBT, which chunk it was born with (`flyingsquidBorn`, which r23
+keeps as it read it), and the copy gives that chunk no other herd, wherever the animal is now. The limit: a chunk whose animals are all dead, saved by r23 since, has the game's in the copy.
+A record with nothing but such animals, none changed but for its place and its age, is marked (`flyingsquidAsBorn`; one hurt, named, tamed, led, dyed or shorn, a stack beside them: not marked): a copy too large to send whole
+leaves it out with its land when each of its herds is there, all of it on land left out (`src/untouchedLand.ts`), and the game makes the land and its herd when somebody comes: of a flight over 914 chunks, the 45 records there were.
+
+**Nor lost nor doubled by a page that closes** while the entities are written, one chunk after the other. One that had walked from a chunk to the next was, for the time of a save, in two
+records or in none, and nothing sorted it out: r23 did the same, few of its worlds had anything that walks. Now the chunk an entity came to is written before the one it left
+(`entityStore.js` `inOrder`; two chunks that exchanged some: one is written with both, then again), chunks let go together included, and what is read is only who is not in the world already nor was
+written elsewhere since (`onlyHere`; `PersistentEntitySectionManager.addEntityUuid`): a file cut between two writes may have an animal twice, the world opened from it has it once, and
+the file too at its next save. Minecarts, their riders and stacks on the ground alike. Before 1.17, entities are in their chunk's own record: written in that order inside a region
+file, but two chunks that exchange some at the same save are not covered.
+In the page, what is written to a region file is one thing and the browser's storage another: each file goes there whole, by itself, after it. So the chunk somebody left waits for the file
+of the one they came to when that is another region's (its `stat` waits for its copy: `browserfs.ts`). And three faults of older releases that a page closed at the wrong moment met — of the blocks'
+files as of the entities' —: a file that grew while it was copied was stored with its new size and its bytes of before, and **opened no more** (`browserfs`' patch: a page thrown away in the browser session
+below lost its sixteen animals so; one already in that state opens again with the bytes it has); a chunk that moved to free sectors had its offset written before itself, and the sectors it
+left were free before that (`prismarine-provider-anvil`'s: now as `RegionFile.write`). A young animal sent (`/tp`) to land nobody has was never put away, nor
+who was with it in that chunk, so lost with the world left: its age counted as a birth to come. Now whoever is in a chunk nobody has goes to its file a second later, and at once when the
+whole world is saved.
+
+**Their days** (`creatures/life.js`), after the game's goals, without its paths: mostly they stand; a stroll one tick in 120 to a place within ten blocks, on grass
+if there is some, never into water nor off a cliff nor into what it cannot jump; a look at a player or about; a run when hurt, from who did it (nothing ran before); a young one after its elders, grown up
+in 20 minutes; a wolf and those who saw it, a polar bear, a zombified piglin struck strike back (no mob had answered a blow). Their own voices, a hurt's and a death's in place of the player's.
+One an egg, a spawner or a bare `/summon` makes has a coat of its own; one of a saved world or of a `/summon`'s NBT the coat it says (`creatures/looks.js`, by
+each version's indexes). A sheep leaves its colour's wool, a shorn one none, a young one nothing; a fox what it holds, whole, whoever killed it (`Fox.dropAllDeathLoot`).
+
+**A fence holds them**, as a wall and a shut gate do. Every mob went over: it jumped twice (what told it it was on the ground was the last tick's: `onFloor` now, set as it moves), 1.59 blocks high where
+the game's reach 1.25, and the top half of a fence did not exist for who was over its block (`entityPhysics.js` `collisionBoxes` looks a block lower). And a stroll stops before a column
+higher than a jump, 1.125 (`life.js` `isShut`; the game's paths do not enter one), as before two blocks: 26 animals of 13 kinds were all out of a pen within 200 seconds, none is after 600, at ticks
+of 30 to 100 ms, struck or not, in 1.8.8, 1.12.2 and 1.21.4. Before 1.13 a state does not say what a fence, a wall or a
+pane is joined to, and what is thin went between two posts: they are joined for the mobs as the game's are (`joinedBlock`). A young one grown up against a fence is moved off it (`Entity.fudgePositionAfterSizeChange`), not lifted onto it,
+in the middle of a step too (the move of its small body is dropped), and a quarter of a block further than the game looks when it must: between two posts of a wall. Where it has no room at all it stays young until it has some (the game leaves it in
+the blocks; here what is in a block is lifted out through it). 800 young ones grown up in small pens of fence and of wall: none out. On hilly land their strolls go a third
+farther than before, up as often as down.
+
+**Beside land that is not there** nothing moves: an animal, a stack, an orb that stands over the border of a chunk nobody has keeps still until that chunk is there (`entityPhysics.js` `stepBody`; the game
+does not tick an entity beside one either). What is not there was full blocks up to the sky, and the rule that lifts a body out of the block it is in lifted it through them, six blocks a tick: with the client's own
+distances (simulation 12, render 10) an animal in seventy of a three-minute walk went up to y 1,378, and died of it or was saved up there. r23 did the same to the few animals it had, and **those it saved in the sky
+still fall when their chunk is read**: nothing tells them from one that a player put there. Now none: 272 cows over the borders in 1.21.4, 72 in 1.8.8, a walk away and back, the world closed and opened again; nor of 229 wild ones over two such walks.
+
+**Out of a pond** level with its bank they climb, the monsters too: one that swims against what stops it, free and out of the water 0.6 higher, rises by 0.3 a tick (`life.js` `climbOut`; `LivingEntity.travelInFluid`, `Entity.isFree`). None did: sixteen of sixteen
+do within three minutes, as on a vanilla 1.21.4 server with the same pond and animals, and none out of a pen with water poured in it. Out of one a block lower than its bank none does, there or here: a ditch of water still holds them.
+
+**What they cost.** Further than 32 blocks from every player an animal is asleep, as in the game (`Mob.checkDespawn`'s `noActionTime`); one that stands
+still is not moved, only the blocks that hold it are looked at: the floor dug under it, it falls at the next tick. A move no longer looks at every entity of the world to find
+the players, nor builds a block object for each block it meets. In Node, 250 cows cost a tick 10.1 ms in r23, 0.35 now. A survival world in a savanna: 62 animals
+with a render distance of 8 chunks (289), 0.3 ms a tick for them all; 102 with 12 (625), 0.45. In the page (SwiftShader, 2 to 4 frames a second, so all of it cold):
+a tick of 1.5 ms with 150 to 250 of them about the player (0.2 without), and 250 in sight cost a frame 10 ms of script (5 to 8 without, 16 with), 60 of them the same within what
+such frames vary. A chunk's draws take 0.05 to 0.1 ms, as it is made. Single player's chunk is 9.8 KB more in brotli (271.2 on r23 alone), the title screen and a join as in r23 (648.4 and 1,780.0 KB).
+
+`max-entities` (100, given by the client) stops nothing here: only Space Squid's own `/summonMany` and `/pile` read it.
+
+**What a player's client has of them** is kept one entity at a time (`spawn.js` `updateAndSpawn`): each one that came near made his list anew, and those left behind
+since — put away with their chunk after he was sent far — were never told gone: on coming back he found them beside themselves, still. He is told of what is about him as soon as he
+is there, not at his next step.
+
+**In the client** (real servers too): before 1.21.5 a frog and a cat were drawn by the later registries' order (a cold frog warm, a warm one temperate), and a wolf of 1.20.5
+to 1.21.4 always pale (`mobVariants.ts`).
+
+Not done: the climates' coats of 1.21.5's cows, pigs, chickens and sheep (their registries are not sent in single player). **The monsters and the later spawns**
+(`NaturalSpawner.spawnForChunk`, each tick), left to the owner: since r23 there is the light they need (`light/`: `getRawBrightness`), and
+`creatures/placement.js` answers for their places. They would still need: the mob caps by category and by player (`SpawnState`, `LocalMobCapCalculator`: 70 monsters over 289 chunks), the biomes'
+monster lists and their costs in the tables, each monster's own rule (`Monster.isDarkEnoughToSpawn`, a slime's chunk, a drowned's river), a search for paths — a zombie that
+walks straight into a wall is no danger —, burning by day, and the spawners' light rules; the despawn is there. Peaceful, the default difficulty and
+the night's bed already know monsters.
+
+Checked by `tools/minecraft/squid-creatures-check.mjs` (75 s, three processes) against `squid-creatures-traces.json`, recorded by `--vanilla`: the states; the land of six biomes
+made by the page's own generator (26.3's, whose trees and flowers are not all 1.21.4's: a try refused by a leaf, and the next draws are others): 52 animals in 293 chunks, the
+game's 50, 9 of the 14 herds the same to the letter; with `--deep`, 326 in 2,832 chunks, the game's 314, 73 of 119; saves, and the files as a browser keeps them after each copy it makes; an animal's days, two minutes of twenty in a pen, of twenty-four in one with water in it, a cow led and tied; cows over the borders of chunks let go and back; the packets of ten versions; the cost.
+The copy to an account: the full-depth `tests/minecraft-world-import-materialize.test.js` on the installed 26.4 server (a marked chunk has the browser's pig alone, one marked by r23 the game's herd, one whose mark r23 lost none but the pig that says it was born there). Once, a noise world of 89
+animals copied twice, as r24 left it and after r23 had saved it: 114 animals both times (the game's where our land gave none), none twice.
+In a browser (SwiftShader, one page, fr-FR), a new world of the seed 12345: pigs among sunflowers, eight armadillos of a savanna, cows and pale wolves in a taiga, brown ones in a
+forest; 70 blocks gone by the keyboard, the client's animals the server's all along; the world left and opened again with the same ones, none twice; sixteen animals of eight kinds in a pen over the corner of four region files, all in it after
+150 seconds of the server's ticks, the page thrown away nine times in the middle of its saves and opened again with the same sixteen each time; six animals out of a pond beside it, 224 blocks gone and come back, the twenty-two of them the same ones, none higher than it had jumped; no page error, no request
+outside the site. Not seen: a real GPU, a second browser.
 
 ### Minecraft client r22
 
@@ -6487,7 +6678,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   stand sliding its rider's jump allowed (AbstractHorse.tick), so a rearing horse stops under its rider again. The rider
   sits where Entity.positionRider puts it (1.20.2+): the 26.1 passenger attachment of each vehicle (horse 1.44375,
   donkey 1.1125, pig 0.86875…, a camel's two seats, a happy ghast's four, the boats' two and a chest boat's 0.15
-  forward) less the player's own 0.6. `vehicle_move` carries the vehicle's ground flag (1.21.2+); a passenger of a
+  forward), times the mount's size, less the player's own 0.6; on a rearing horse, up and back with it ("Minecraft client
+  r24", `0207`). `vehicle_move` carries the vehicle's ground flag (1.21.2+); a passenger of a
   vehicle it does not drive sends its look each tick and its input when it changes, never the server's position back (it
   did); the server's corrections (`vehicle_move`), its teleports of the vehicle and its velocity are taken, its other
   position updates of the driven vehicle are not (as the game's ClientPacketListener); every correction is taken and the
@@ -6503,7 +6695,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   patched mineflayer and physics-util as a 26.1 client of a scratch vanilla 26.1.2 server it starts and stops, 1.5 GB of
   heap; 90 s; `--running <log> --rcon-password <p>` for a scratch server already running, of another version with `--version
   <v>`; it refuses the live servers'
-  ports and a folder or log outside `/tmp/orthros-scratch/`), 15/15, every vehicle's server position equal to the
+  ports and a folder or log outside `/tmp/orthros-scratch/`), 15/15 (16 since r24: the rider's place on a rearing horse), every vehicle's server position equal to the
   client's after the drive and no "moved wrongly" or "moved too quickly": a horse (0.3 speed: 0.648 block a tick; a full
   charge 3.97 blocks up with 0.8 jump strength; taken back after a /tp of it), a boat on water (15.3 blocks in 55 ticks,
   turning), a chest boat on packed ice (46.6 blocks), a pig (boost synced), a wild sitting camel stood up, walked and
@@ -6516,7 +6708,16 @@ no account of the game's publisher — single player (an Orthros account's priva
   "moved wrongly", no page error; a wild camel (no Tame tag) walks with W (8.2 blocks) and dashes with a charged Space
   (14.7), its server position equal, the jump bar shown, no warning. The mount's hearts in the food bar's place are "The
   player's bars"', its inventory key "Screens the inventory library lacked"'. Boats' bubble columns: "Movement physics
-  leftovers". Not done: Space Squid single player (minecarts alone since r22).
+  leftovers". Since r24 a boat and a mount are driven so from 1.9 on, not 1.17.1 (the game's since then; before 1.9 the server
+  moves them by their rider's keys, `steer_vehicle` alone sent: before r24 a boat stood still on every server from 1.8 to 1.17), a boat's size
+  1.375 × 0.5625 in the versions whose minecraft-data has 1.8's, water that flows a block of its own before 1.13. In the
+  browser's single player: minecarts since r22, boats and horses since r24 ("Single player boats", "Single player horses and leads"). What is driven is stopped by
+  entities too since r24 (`EntityPhysics.moveEntity`, `vehicleColliders` of `BoatPhysics` and `HorsePhysics`, the physics world's `getVehicleCollisions`, `entityCollisions.ts`
+  `vehicleCollisions`): a boat or raft by all that can be pushed (`AbstractBoat.canVehicleCollide`: boats, minecarts, living
+  entities but bats, armour stands and ridden horses, players but spectators), another mount by what stops a player (boats,
+  shulkers); each where it is drawn — three ticks behind, as the game's client has it — and where the server last told it
+  is; never who rides with it. Before, each move into a moored boat or a cow was refused by the server, without end, and it was never
+  pushed. A teleport of the vehicle ridden (`entity_teleport` from 1.21.2) sets its motion too, and is read in degrees by who does not drive it.
 - **The player's movement** (`src-patches/0017-movement-physics.patch`, 2026-12-10, checked against the 26.3 jar's
   bytecode with javap): the client predicts its own player with `@nxg-org/mineflayer-physics-util` (a dependency patch),
   which the server only checks, so a wrong prediction is pulled back by Paper. minecraft-data's id table of the
@@ -6708,9 +6909,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   set 40 20s`; in a frozen world (`/tick freeze`) a 10 s shrink holds the border at 60, and it moves on once unfrozen
   (56.4 after 2 s); a player dropped onto a boat stands on it (y = boat + 0.5625, on the ground, no correction); six
   cows standing still against it push it 0.75 block in 3 s. Not done: the camera's entity is always the player
-  (spectating another entity keeps the player's border warning), a baby's box is half its kind's (some kinds' babies are
-  smaller), and the `scale` attribute does not size other entities' boxes, nor do their metadata (a slime's or magma
-  cube's size, a pufferfish's puff, a phantom's size: their kind's base box).
+  (spectating another entity keeps the player's border warning). The entities' boxes are `entityDimensions.ts`'s since r24 (a
+  baby's was halved twice), and nothing without life pushes the player in the versions up to 1.16.5, whose minecraft-data
+  calls every entity a mob.
 - **The game's clock**: `/tick` and the pause as the game's client has them
   (`src-patches/0095-tick-freeze-and-pause.patch`, 2026-12-11; read in the 26.3 client jar with javap:
   `TickRateManager`, `DeltaTracker.Timer`, `Minecraft.tick`/`getTickTargetMillis`, `Gui.tick`, `Hud.tick`,
@@ -7292,7 +7493,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   renderer's mesh sharing its geometries and textures, with materials of its own at their colour before the world's
   light — the game draws it at full brightness, the world's are dark at night or under a roof —, lit by the game's
   fixed lights for an entity in a screen (`Lighting` `ENTITY_IN_UI`), 17 GUI pixels a block,
-  turned towards the mouse as `renderEntityInInventoryFollowsMouse`, drawn by one renderer for the session: three.js
+  turned towards the mouse as `renderEntityInInventoryFollowsMouse`, in the pose it has in the world (r24), drawn by one renderer for the session: three.js
   hangs a dispose listener of each renderer on the world's shared geometries and textures, so a renderer per opening
   stayed reachable; the library's picture when it has none). The inventory key while riding a horse, donkey, mule,
   llama, camel, nautilus or a chest boat or raft asks the server (`entity_action` `open_inventory`, as the game's
@@ -11040,7 +11241,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   *Saved* (`vehicles/saved.js`) in the game's NBT: with its chunk's entities, its mobs in its `Passengers`; the one a player rides
   alone in the player's `RootVehicle`, back under the player when the world opens. A `RootVehicle` that is not ridden here (a
   world of the game's left on a horse, in a boat with a chest), or was left more than 8 blocks away, is nowhere else in the world's data: as the world opens it is
-  put with its chunk's entities (`serv.keepEntity`: a horse stands there, a boat is kept as it was read), and leaves the
+  put with its chunk's entities (`serv.keepEntity`: a camel stands there, a boat is kept as it was read), and leaves the
   player's data once written there. In every version (`modules/entityStore.js`: before 1.17 the entities are in their chunk's
   own data, with that version's ids, health and UUIDs).
   *Nothing a cart holds lost nor doubled* (the review of 2026-12-23): a cart counts the changes of what it holds
@@ -11086,7 +11287,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   broken container holds falls out as `Containers.dropContents` (10 to 30 items at a time, anywhere in its block), a dropper
   fills the first slot that takes its item, a hopper or a dispenser rolls the loot table of what nobody opened, a spectator
   takes nothing out of a window, `/kill` takes items away, `@s` is whatever runs the command.
-  `serv.vehicles` is what boats and mounts plug into: `kinds[name] = { item, interact, activate, tick, maxSpeed, slowdown,
+  `serv.vehicles` is what boats (r24, below) and mounts plug into: `kinds[name] = { item, interact, activate, tick, maxSpeed, slowdown,
   alongTrack, hurt, destroy, removed, analogOutput, data, save, load… }` (all described at the top of
   `vehicles/minecart.js`; `removed(cart, { destroyed })`: false when it is only put away with its chunk or its rider, what it
   holds staying in it; `container` or `commandBlock` true for a detector rail's comparator), `spawn(kind, world, position,
@@ -11097,7 +11298,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   Cost: nothing without a cart, about 0.03 ms a tick for one, 0.17 for ten, 1.3 for fifty (Node); 0.15 to 0.4 for ten of any
   other kind (a hopper's the most: 0.6 with 40 items about); 24 KB in brotli in single player's chunk.
   The save made as the game goes: once a second at most, 0.1 ms when nothing changed, 8 ms for twelve full carts that all did.
-  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~4 min): 37 scenarios whose
+  Checked without a browser by `node tools/minecraft/squid-minecart-check.mjs <client tree>` (~1 min 30 s, four processes): 37 scenarios whose
   every tick — each cart's place, motion, rotation and ground, each rail's state, the riders' places and health — is what a
   vanilla 1.21.4 server did with the same commands, packets and keys (`squid-minecart-traces.json`, recorded by
   `--vanilla`), to 1e-6 of a block: a straight line and its end, curves, slopes along x and z, powered rails and launchers, a
@@ -11139,8 +11340,122 @@ no account of the game's publisher — single player (an Orthros account's priva
   With it: a server teleport asked before the client had answered the one before was dropped (`safeZones.js`); a move the
   server refused was counted as walked; a `piston` pushing a cart. Not done: a hopper's cart under a furnace or a brewing stand
   (hoppers pass them by); the light a spawner asks for; before 1.13 the command's screen (its packet is the versions' after); a
-  cart through a Nether portal (a rider does not go through either); boats and mounts;
+  cart through a Nether portal (a rider does not go through either); the mounts but horses;
   the experiment's own behaviour; a cart does not burn in the client's eyes.
+- **Single player boats** (r24, `src-patches/0201-single-player-boats.patch`, 2026-12-24: the dependency patch of `@zardoy/flying-squid`, its `dist/lib/vehicles/boat.js`,
+  `driven.js`, `oldBoat.js` and `outlines.js`, over the minecarts' riding, physics, tracker and saves; read in the 1.21.4
+  server's classes with their names given back, decompiled): Space Squid had none — an item that did nothing, an entity
+  thrown at random by `/summon`. Every boat, raft and chest boat of the version is now the game's.
+  *The boat nobody drives* (`boat.js`: `AbstractBoat.tick`): in the water (borne by how deep it is, slowed by a tenth a
+  tick), in a current, under water, on each ground by its mean friction (ice, packed, blue, slime), in the air, set down on
+  the water it falls into; over a column of bubbles, thrown up or sunk without its riders after 60 ticks; its riders put out
+  after 60 ticks under water; pushed by the boats, the carts and the entities around; the mobs that touch it get in, but fish,
+  creakings and those as wide as it. What it goes through acts on it: lily pads break and fall, cobwebs, honey's side,
+  cactus, fire, lava (`physics.js`, which now follows a move of a block or more block by block, `boxTraverseBlocks`).
+  *Driven* (`driven.js`: `ServerGamePacketListenerImpl.handleMoveVehicle`, `handlePaddleBoat`, for any kind that says who drives it —
+  `controller(vehicle)`): each `vehicle_move` made again by the server, taken as it was sent, or sent back when it goes too
+  fast (not the one whose world it is), ends elsewhere or in something; the paddles told to the others, their sounds; the
+  first rider drives, the next one when it leaves; `/tp` of a vehicle told at once to who rides it (`entity_teleport`; before
+  1.21.2 the game told nobody: `vehicle_move` to its driver), and none of its driver's moves taken until its client has confirmed its
+  place (`updateAwaitingTeleport`: `player.pendingTeleport`): before, one such teleport in two was undone; `boat_one_cm`; a rider looks within 105 degrees of the bow; it gets off
+  on the ground beside it the way it looks (`getDismountLocationForPassenger`), else over the boat. Saved with its rider
+  (`RootVehicle`), its pig behind, and back under them.
+  *Put down* by its item on the water, the ice or the ground looked at (`BoatItem`: the ray over the blocks' outlines —
+  grass, a snow layer, a rail: `outlines.js`, by hand from the classes; what hangs on a wall is looked through —, turned as the player,
+  nothing where there is no room), by a dispenser on or in the water, by `/summon`; broken as a cart is, its named item left.
+  *On a lead* from 1.21 on (`living/leash.js`): put on, tied to a fence, pulled, dropped, saved.
+  *With a chest*: 27 slots as a chest minecart's (`variants.js` `container`): opened by sneaking, by who cannot get in and with the inventory
+  key aboard (`openInventory(vehicle, player)`), loot tables, hoppers, what it holds fallen out once.
+  *The versions*: exact in 1.21.4; from 1.21.2 a type for each, before one `boat` (and `chest_boat` from 1.19) with its wood in
+  its data and `Type`; before 1.21.2 a fall that breaks it into three planks and two sticks — from 1.9 only from the heights
+  where a tick ends just over the ground: 12, 13, 49, 51, 111, 114 blocks, as in the game —; before 1.9 (`oldBoat.js`) another
+  boat, moved by the server by its rider's keys, one rider, broken by a wall at speed (1.8.8's own `EntityBoat` and
+  `ItemBoat`, decompiled; no trace of a 1.8 server compared).
+  Cost: nothing without a boat, 0.04 ms a tick for one, 0.24 for ten, 1.7 for fifty (Node); 6.8 KB in brotli in single player's
+  chunk (261.4 KB in r23, 268.3). What stops the boat driven: under 0.1 ms of the page a tick with 200 entities around, nothing on foot nor
+  for the items, orbs and lit TNT the client moves by itself (asked by `BoatPhysics` and `HorsePhysics` alone: were `EntityPhysics` to
+  ask, 400 items would take 22 ms a tick for 11, 1000 of them 78 for 15).
+  Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min, three processes): 23 scenarios whose every tick —
+  each boat's place, motion, rotation, ground and riders, each rider's place, the packets of a player nearby — is what a
+  vanilla 1.21.4 server did with the same commands, clicks and packets (`squid-boat-traces.json`, recorded by `--vanilla`), to
+  1e-6 of a block: still water, on a lead, currents and a waterfall, nine grounds, falls, boats against each other and against carts, who gets in and where they sit,
+  bubbles both ways, a boat kept under water, lily pads, what hurts it, plates, a tripwire, pistons — into the open, against a boat, a cow and a slab, a fence with a knot — and a blast, put down by hand (13 looks) and by
+  dispensers, broken, over and under hoppers, driven by its rider's packets — into a wall, too fast, twice a tick, into another boat —, `/tp`ed under its rider, eight places to get off at, which way who rides it looks as it is turned by `/tp` and by its driver. Then a boat driven by the client's own
+  physics (mineflayer's plugin with `@nxg-org/mineflayer-physics-util` and `entityCollisions.ts`, compiled from the client's sources: `squid-harness.mjs`
+  `physics: true`), in 1.21.4 and 1.16.5: through a stack afloat, past a moored boat and a cow it pushes away, its moves taken (130 refused with
+  the blocks alone in its way), no such boxes asked for what the client moves by itself, then `/tp`ed ten times under its driver, turned with a pig behind; a world left
+  aboard and opened again, a chest boat's window and what it holds after a page closed, two players aboard, the driver leaving, the
+  world closed on both, `/tp` and `/kill`; and 1.21.6, 1.21.1, 1.20.4, 1.19.3, 1.16.5, 1.12.2, 1.9.4 and 1.8.8 — put down, afloat,
+  driven, saved aboard and in the world, hit, fallen, their packets written and read by each protocol. The two checks of vehicles
+  share their drivers (`squid-vehicle-drivers.mjs`). A world of r24 with two chest boats opened and saved by r23 keeps them; copied to an account
+  (`world-import-materialize.mjs`) it has them once, with what they hold, the player aboard.
+  Checked 2026-12-24 in a browser (`tools/with-browser-slot.sh`, the dev build, fr-FR, SwiftShader at 5 to 8 frames a second), one page
+  of 117 s in a creative superflat world with a lake dug by `/fill`: a boat put on the water with the right button and got on, across the
+  lake with W (0.396 blocks a tick, a lily pad broken on the way, picked up aboard), turned with A and D, backwards with S, off with Shift on
+  the far shore; a pig got in by itself and sailed behind the player, seen from outside; a chest boat opened with Shift and the right button and
+  with the inventory key aboard, 32 diamonds in it; Save and Quit aboard, opened again aboard, going on; the server's and the client's
+  places the same once at rest; 0.06 ms of the page's thread a tick for two boats. Then boats driven in 1.12.2, 1.16.5 (by the client, which stood still there before) and
+  1.8.8 (by the keys, broken by the shore at speed). Two pages, the world opened to LAN: the guest sees the host's boat sail, gets on behind them,
+  drives it once they are off; `/tp`ed with both aboard, both are where it is, and so when the guest drives. On the lake again, the host against a
+  moored boat: it pushes it 5 blocks ahead, slides past and goes on, no move refused; eight `/tp` aboard, none undone. No request outside the site; no page error but one seen in new worlds of 1.12.2 and 1.16.5 (the player's
+  file written twice at once as the world is made, `EEXIST`: r23's Space Squid writes it at the same moments).
+  With it: before 1.9 an item used in the air (a bucket too) is a `block_place` on no face, which Space Squid ignored; a world or a server
+  of 1.8 threw at every tick in `src/animateTick.ts` (its chunks ask a `Vec3`).
+  Not done: a boat through a portal; Space Squid's own mobs and stacks on the ground do not stand on a boat
+  (its physics looks at blocks alone); the kick of who floats a boat in the air.
+- **Single player horses and leads** (r24, `src-patches/0202-single-player-horses.patch`, 2026-12-24: Space Squid's new `dist/lib/living/`, `vehicles/driven.js`, and what they needed of
+  `vehicles/` and `modules/`; read in the 1.21.4 server's classes): a horse was a mob like any other, 20 hearts, no coat, which could
+  only be hit. Horses, donkeys, mules, skeleton and zombie horses are now the game's, from their birth to what they leave.
+  *Born* (`living/horse.js`: `AbstractHorse`, `Horse`, `Donkey`, `Mule`…) by an egg, `/summon`, a spawner, with the game's draws: health, speed and
+  jump, coat and marking shared by a group, a foal one time in five, `random_spawn_bonus`; told and saved by each version's names and places
+  (`living/horseData.js`), an `EntityHorse` of a type before 1.11. A horse r23 saved, which said nothing of its own, gets what it was never
+  given as it is read. A spawn egg, any mob's (`modules/useItem.js`): the mob in the middle of the block, on what is there, turned any way, named as its egg,
+  with its `entity_data`, the egg gone — minecraft-data lists nine `mobs` in 1.21.4, so most eggs did nothing.
+  *What a player does to it*: fed (health, growth, temper, love, each food's own), got on, thrown off or tamed with its hearts or its
+  smoke, saddled, armoured, given a chest, named, by a click or in its window (sneaking and the right button, or the inventory key on its
+  back), by a dispenser; bred (a mule of the two, its strength from its parents' as the game mixes them).
+  *Ridden*: its client moves it (`vehicle_move`), `vehicles/driven.js` replays the move with its collisions as `handleMoveVehicle` and
+  sends it back where it stands when it cannot; its jump, its rearing, falls for it and its riders, water (off its back once under it, but a
+  skeleton horse's, since 1.13: the tag `DISMOUNTS_UNDERWATER`),
+  the place its rider gets off at, `horse_one_cm`; saved with its rider (`RootVehicle`) and found again under them. Before 1.9 the server moves
+  it by its rider's keys, whose client counts the jump's charge alone. The client drove no mount nor boat of a server before 1.17.1: it does from
+  1.9 (mineflayer and physics-util's patches); before 1.19.4 it drew every horse white, without saddle nor chest, before 1.11 as a grey box
+  (`src/mineflayer/oldHorses.ts`), and before 1.14 its window without it (`src/windowTypes.ts`).
+  *Its own life*: `living/living.js` (`LivingEntity` and `Mob`: the tick, travel, the controls, blows, armour, fire, drowning, freezing, death), `living/navigation.js`
+  (`WalkNodeEvaluator`, `PathFinder`, `GroundPathNavigation`, `RandomPos`: what each of the 27,866 states is to a walker, as the game's
+  classes answer) and `living/goals.js` (its goals: panic, running mad under a wild ride, breeding, tempted, following its mother, strolling, looking,
+  standing up, floating). Its voice, steps and gallop. What it wears and holds falls when it dies, `mob_drops` or not as the game has it.
+  It dies over 20 ticks (`dyingTicks`: `deathTime` is how long an entity lasts in Space Squid), its rider still on it and driving it, its saddle on it;
+  saved meanwhile, it dies on in the world opened again, what it leaves dropped once.
+  *Sent elsewhere* (`/tp`, a cart too): its riders go along, to another world as well (`Entity.teleportCrossDimension`). A client takes no word of the
+  place of what it drives but `entity_teleport` (1.21.2 on; before, where the game tells it nothing and it comes back, `vehicle_move`), and its moves
+  from where it was are not taken until it has answered. The same for any player who changes worlds (`player.changingWorld`): a move from the world
+  they left was taken in the next one.
+  *Between versions*: what it wears, its owner, its attributes and its chest are read under every version's names and written under this one's alone
+  (what was taken off a horse was on it again in a world opened in 1.21.4 then in 1.21.6); a chest's slots counted from 2 before 1.20.5, from 0 since, by its own stacks.
+  *The lead* (`living/leash.js`: `Leashable`, `LeadItem`, `LeashFenceKnotEntity`), on the horses, on every mob of Space Squid the game leads and on the boats: held, tied to a
+  fence, untied, pulled past 6 blocks, broken past 10, dropped, saved with its mob, drawn by each version's packet.
+  A horse stays `type: 'mob'` for the rest of Space Squid (commands, blows, spawners), with `livingKind`; `serv.horses` (`spawn`, `fromEgg`, `fromNbt`,
+  `openWindow`, `all`…), `serv.leashes` (`setLeashedTo`, `drop`, `isLeashed`…). Another mount plugs in as a kind (the
+  top of `vehicles/minecart.js`): `controller(e)`, its rider whose moves `serv.vehicles.driven.move` takes, `tickOwn`, `push`, `openInventory`, `startJump`.
+  Cost (r24 whole, Node, the mean of a tick with them about the player): nothing without a horse, 0.3 ms for 10, 0.8 for 30, 1.7 for 60; one tick in a hundred 2 to 3.5, the worst 5, a way looked for; 22.7 KB in brotli in single player's
+  chunk.
+  Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~1 min 30 s, four processes), against what a vanilla 1.21.4 server did with the same
+  commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): eleven scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, a piston's among them — up a block, a slab, onto a chest boat —, blows, dying; the ways
+  walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 248 acts by what the player's client is told, the
+  horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, rearing, dispensers, eggs, dying under a rider, sent elsewhere
+  and to the Nether, under a rider or tied to a fence, under water); the saves both
+  ways; 3,000 births of each kind against the game's distributions; then lives (tamed, thrown off, a guest over LAN, left and opened on its back,
+  a donkey's 64 diamonds through an explosion, one got off and on while the world is saved, looked for in the files after each write, `/tp` with moves on their way, drowned, left as it died, a horse of r23) and ten versions from 1.8.8 to 1.21.6, their packets written and
+  read by each protocol, a horse and a donkey of each opened in the next. Once: a world with a ridden horse, a donkey's chest and led mobs copied to an account
+  (`world-import-materialize.mjs`: all there, each once), and opened by r23's Space Squid then by this one (nothing lost).
+  In a browser (2026-12-24, SwiftShader, fr-FR, one page of 91 s): a wild horse got on, tamed, left with Shift, its window, saddled by a shift
+  click, armoured, over a hill, through a pond, over a fence with a charged jump, its window with E from its back, Save and Quit and opened
+  again on its back, led, tied to a fence; a donkey with its chest, a mule, a foal, the two undead, seen; the same ride in 1.16.5, 1.12.2, 1.10.2, 1.9.4 and 1.8.8; in 1.21.4
+  and 1.16.5, one killed under its rider (it falls over, gone at tick 20), sent four times while driven, to the Nether and back, a skeleton horse under water.
+  Not done: the skeleton horse's trap (lightning brings none), mobs riding a horse of their own will (a jockey keeps its place, its mount does as it
+  likes), Protection and the other enchantments of an armour; pigs, striders, camels and llamas, which are not ridden (their saddles and
+  chests are kept).
 - **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
   `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
   `/help`, `/kick`, `/kill`, `/loot`, `/msg`, `/tell` and `/w`, `/particle`, `/playsound`, `/say`, `/seed`, `/setblock`, `/summon`,

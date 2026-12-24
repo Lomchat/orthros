@@ -22,8 +22,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { loadSquid, sleep, until, within } from './squid-harness.mjs';
-import { FLOOR_Y, playerActions, squidStage, useCommand, vanillaStage } from './vanilla-harness.mjs';
+import { inProcesses, loadSquid, sleep, until, within } from './squid-harness.mjs';
+import { CART_PACKETS, compareTraces, held, recordTraces, vehicleDrivers } from './squid-vehicle-drivers.mjs';
+import { FLOOR_Y, playerActions, squidStage, useCommand } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,7 @@ const scratch = `/tmp/orthros-scratch/squid-minecart-check/${process.pid}`;
 const h = loadSquid(tree, { squid: arg('--squid'), anvil: arg('--anvil'), windows: arg('--windows') });
 const { Vec3 } = h.req('vec3');
 const snbt = h.req('flying-squid/dist/lib/snbt');
+const drivers = vehicleDrivers(h, { scratch });
 
 // ================================================================================================ the scenarios
 // (each on the stone floor at y 10, a scenario's place cleared before the next one)
@@ -789,401 +791,6 @@ const SCENARIOS = {
 /** the carts an item places */
 const KIND_ITEMS = ['chest_minecart', 'hopper_minecart', 'furnace_minecart', 'tnt_minecart', 'command_block_minecart'];
 
-// ================================================================================================ the two servers
-/** the packets a player gets of the carts, as text (`name {…}`), the entity ids and the UUIDs left out, the two forms of a
- * motion (the packet's, the in-memory client's) one */
-const CART_PACKETS = ['spawn_entity', 'rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position', 'entity_velocity', 'set_passengers', 'entity_metadata', 'entity_destroy', 'entity_status'];
-const packetRecorder = (bot, isCart) => {
-  const got = [];
-  /** (each cart's together, as they first came: the server goes through its entities in no order of theirs; the windows last) */
-  const known = [];
-  const add = (id, text) => { if (id !== undefined && !known.includes(id)) known.push(id); got.push([id === undefined ? Infinity : known.indexOf(id), text]); };
-  /** (a text's fields in one order, the time in a command's output left out) */
-  const words = ({ value }) => (Array.isArray(value) ? value : value.value).map((w) => (typeof w === 'object' ? plain(w) : String(w)));
-  const plain = (v) => (Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, k === 'with' ? words(v[k]) : plain(v[k])])) : typeof v === 'string' ? v.replace(/^\[\d\d:\d\d:\d\d\]/, '[time]') : v);
-  // (nor what a name does under the mouse: its entity's UUID)
-  bot._client.on('open_window', ({ windowId, inventoryType, windowTitle }) => {
-    const { hoverEvent, insertion, ...title } = plain(windowTitle).value ?? {};
-    add(undefined, `open_window ${inventoryType} ${JSON.stringify(title)}`);
-  });
-  bot._client.on('close_window', () => add(undefined, 'close_window'));
-  for (const name of CART_PACKETS) {
-    bot._client.on(name, (p) => {
-      if (!isCart(p)) return;
-      if (p.passengers) p = { entityId: p.entityId, passengers: p.passengers.length };
-      const { entityId, entityIds, objectUUID, entityUUID, playerUUID, uuid, velocityX, velocityY, velocityZ, ...rest } = p;
-      // (the metadata's order is not the game's: by index)
-      if (rest.metadata) rest.metadata = [...rest.metadata].sort((a, b) => a.key - b.key).map(({ key, type, value }) => [key, type, plain(value)]);
-      add(entityId ?? entityIds[0], `${name} ${JSON.stringify(rest, Object.keys(rest).length ? undefined : null)}`);
-    });
-  }
-  return { count: () => got.length, /** the first `n` since the last time */ take: (n = got.length) => got.splice(0, n).sort(([a], [b]) => (a === b ? 0 : a - b)).map(([, text]) => text) };
-};
-const startSprinting = (bot, entityId) => bot._client.write('entity_action', { entityId, actionId: 'start_sprinting', jumpBoost: 0 });
-const ENTITY_KEYS = ['Pos', 'Motion', 'Rotation'];
-/** an entity's NBT (typed) as a trace has it: a cart's place, motion, rotation, whether it is on the ground, its riders; a
- * mob's place and health (its own physics is Space Squid's) */
-const entitySample = (nbt) => {
-  if (!nbt) return null;
-  const numbers = (k) => (nbt[k]?.value?.value ?? []).map(Number);
-  return nbt.FlippedRotation
-    ? [...ENTITY_KEYS.flatMap(numbers), Number(nbt.OnGround?.value ?? 0), nbt.Passengers?.value?.value?.length ?? 0] : [...numbers('Pos'), Number(nbt.Health?.value ?? 0)];
-};
-
-/** what a cart (or a block: its slots) holds, from its NBT, as text; undefined for a plain cart */
-const HELD = ['LootTable', 'Enabled', 'Fuel', 'PushX', 'PushZ', 'fuse', 'SuccessCount', 'Delay'];
-const held = (nbt) => {
-  if (!nbt) return null;
-  const fields = HELD.filter((k) => nbt[k]).map((k) => `${k} ${typeof nbt[k].value === 'number' ? Number(nbt[k].value.toFixed(6)) + 0 : nbt[k].value}`);
-  if (nbt.Items) fields.push(`[${(nbt.Items.value.value ?? []).map(({ Slot, id, count }) => `${Slot.value} ${id.value.replace('minecraft:', '')} ${count.value}`).join(', ')}]`);
-  return fields.length ? fields.join(', ') : undefined;
-};
-/** the stacks on the ground, as text: how many of each item, its name */
-const lying = (items) => {
-  const all = new Map();
-  for (const { Item: { value: { id, count, components } } } of items) {
-    const name = components?.value?.['minecraft:custom_name']?.value;
-    const key = `${id.value.replace('minecraft:', '')}${name ? ` ${name}` : ''}`;
-    all.set(key, (all.get(key) ?? 0) + (count?.value ?? 1));
-  }
-  return [...all].map(([key, n]) => `${n} ${key}`).sort().join(', ');
-};
-/** a scenario's entity gone at its first tick is not the scenario's: a monster in a Peaceful world is taken away, and what it
- * was there to show compares nothing with nothing */
-const stillThere = (name) => {
-  let checked = 0;
-  return (tracked, { e }) => {
-    for (; checked < tracked.length; checked++) assert.ok(e[checked], `${name}: ${tracked[checked].tag ?? 'the player'} is gone after its first tick`);
-  };
-};
-
-async function squidDriver(name) {
-  const stage = await squidStage(h, path.join(scratch, name));
-  const { serv, bot, player, errors, cmd, actions, tick, state, stop } = stage;
-  assert.ok(serv.vehicles, 'Space Squid has vehicles (serv.vehicles)');
-  let watched = [];
-  const tracked = [], trace = [], there = stillThere(name);
-  let packets;
-  const tagged = (tag) => Object.values(serv.entities).find((e) => (e.savedNbt?.Tags?.value?.value ?? []).includes(tag));
-  const nbtOf = (e) => (e.type === 'player'
-    ? { Pos: { value: { value: [e.position.x, e.position.y, e.position.z] } } } : serv.entityToNbt(e));
-  /** (every cart there was) */
-  const carts = new Set();
-  serv.on('newEntity', (e) => { if (/minecart$/.test(serv.mcData.entities[e.entityType]?.name)) carts.add(e.id); });
-  let slots = [], counted = [];
-  const d = {
-    async sample(label, items) {
-      const nbts = tracked.map(({ e }) => (e.removed || !serv.entities[e.id] ? null : nbtOf(e)));
-      const k = [...nbts.map(held), ...slots.map((p) => held(stage.L.getBlockEntity(p))), ...counted.map((name) => `${Object.values(serv.entities).filter((e) => e.name === name).length} ${name}`), ...(items ? [items] : [])];
-      trace.push({ t: label, s: watched.map(state), e: nbts.map(entitySample), ...(packets ? { p: packets.take() } : {}), ...(k.some((v) => v) ? { k } : {}) });
-    },
-    cmd: async (c) => { const r = await cmd(c); if (r?.error && !/^(commands|argument\.entity\.notfound)\./.test(r.error)) errors.push(`${c}: ${r.error}`); await sleep(0); },
-    async watch(list) { watched = list; await d.sample('start'); },
-    async ticks(n) { for (let i = 0; i < n; i++) { await tick(); if (packets) await sleep(10); await d.sample(trace.length); there(tracked, trace.at(-1)); } },
-    async track(tag) { const e = tagged(tag); assert.ok(e, `${name}: ${tag} is there`); tracked.push({ tag, e }); await d.sample(`track ${tag}`); },
-    /** the slots of container blocks, from now on in each sample; how many entities of some types there are */
-    async slots(list) { slots = list.map((p) => new Vec3(...p)); },
-    async count(...names) { counted = names; },
-    items: (label) => d.sample(label, lying(Object.values(serv.entities).filter((e) => e.name === 'item').map(nbtOf))),
-    async cart(tag, x, y, z, nbt = '{}', kind = 'minecart') { await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag, kind); },
-    async mob(tag, type, x, y, z) { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]}`); await d.track(tag); },
-    async trackNew(tag, type, at) {
-      const e = Object.values(serv.entities).filter((o) => o.name === type && !tracked.some((t) => t.e === o)).sort((a, b) => a.position.distanceTo(new Vec3(...at)) - b.position.distanceTo(new Vec3(...at)))[0];
-      assert.ok(e, `${name}: a ${type} near ${at}`);
-      tracked.push({ tag, e });
-      await d.sample(`track ${tag}`);
-    },
-    async trackPlayer() { tracked.push({ tag: 'player', e: player }); await d.sample('player'); },
-    async use(p, options = {}) {
-      await player.teleport(new Vec3(p[0] + 0.5, p[1] + 1, p[2] - 1.5));
-      await sleep(10);
-      await actions.use(p, options);
-      await d.sample(`use ${p}`);
-    },
-    async place(item, against, options = {}) {
-      player.inventory.updateSlot(36, new serv.PrismarineItem(serv.mcData.itemsByName[item].id, 1));
-      player.heldItemSlot = 0;
-      await player.teleport(new Vec3(against[0] + 0.5, against[1] + 1.5, against[2] - 2.5));
-      await sleep(10);
-      await actions.use(against, options);
-    },
-    async fill(p, item, count = 1) {
-      const pos = new Vec3(...p);
-      const be = await serv.containers.entityAt(player.world, pos, stage.S.name(stage.L.getBlockState(pos)));
-      serv.containers.writeSlots(be, [new serv.PrismarineItem(serv.mcData.itemsByName[item].id, count)]);
-    },
-    /** a right click on a cart, from a place, an item in hand */
-    async interact(tag, { item, from, stay }) {
-      const { e } = tracked.find((t) => t.tag === tag);
-      if (item) player.inventory.updateSlot(36, new serv.PrismarineItem(serv.mcData.itemsByName[item].id, 5));
-      player.heldItemSlot = 0;
-      if (!stay) await player.teleport(new Vec3(...from));
-      await sleep(20);
-      bot._client.write('use_entity', { target: e.id, mouse: 0, hand: 0, sneaking: false });
-      await sleep(30);
-      await d.sample(`interact ${tag}`);
-    },
-    async mount(tag, { stay } = {}) {
-      const { e } = tracked.find((t) => t.tag === tag);
-      if (!stay) await player.teleport(new Vec3(e.position.x, e.position.y, e.position.z + 1.5));
-      await sleep(20);
-      bot._client.write('use_entity', { target: e.id, mouse: 0, hand: 0, sneaking: false });
-      await sleep(20);
-      assert.equal(player.vehicle, e, `${name}: the player got on (it is ${player.vehicle?.name}, at ${player.position})`);
-      await d.sample('mount');
-    },
-    async attack(tag, { stay, look, sprint, from = 1.5 } = {}) {
-      const { e } = tracked.find((t) => t.tag === tag);
-      if (!stay) await player.teleport(new Vec3(e.position.x, e.position.y, e.position.z - from));
-      await sleep(10);
-      if (look) actions.look(...look);
-      if (sprint) startSprinting(bot, player.id);
-      bot._client.write('use_entity', { target: e.id, mouse: 1, sneaking: false });
-      await sleep(20);
-      await d.sample(`attack ${tag}`);
-    },
-    async hold(name, knockback) {
-      const item = name === 'air' ? null : new serv.PrismarineItem(serv.mcData.itemsByName[name].id, 1);
-      if (knockback) item.enchants = [{ name: 'knockback', lvl: knockback }];
-      player.inventory.updateSlot(36, item);
-      player.heldItemSlot = 0;
-    },
-    async keys(inputs, look) {
-      if (look) actions.look(look.yaw, look.pitch);
-      bot._client.write('player_input', { inputs });
-      await sleep(20);
-    },
-    async sneak() { bot._client.write('entity_action', { entityId: player.id, actionId: 'start_sneaking', jumpBoost: 0 }); await sleep(20); },
-    async stand(p) { await player.teleport(new Vec3(...p)); await sleep(20); },
-    async packets() { packets = packetRecorder(bot, (p) => [p.entityId, ...(p.entityIds ?? [])].some((id) => carts.has(id))); },
-    live: () => d.sample('live'), frozen: async () => {}
-  };
-  return { ...stage, d, trace: () => trace, stop: async () => { await sleep(50); await stop(); } };
-}
-
-async function vanillaDriver(server, name, registry) {
-  const stage = await vanillaStage(h, server, registry);
-  const { run, bot, actions, gameTime, step, readState, stop } = stage;
-  let watched = [], live = false, now = 0, packets;
-  const carts = new Set();
-  let kinds = new Map();
-  bot._client.on('spawn_entity', (p) => { const { name } = registry.entities[p.type]; if (/minecart$/.test(name)) { carts.add(p.entityId); kinds.set(name, p.entityId); } });
-  let slots = [], counted = [];
-  const tracked = [], trace = [], there = stillThere(name);
-  const nbtOf = async (selector) => {
-    const out = await run(`data get entity ${selector}`);
-    const at = out.indexOf('{');
-    return at < 0 ? undefined : snbt.parse(out.slice(at)).value;
-  };
-  /** the cart the bot's client has at a place, once it has it (a look sent first, as a client's after a teleport: the
-   * server sends the chunks and entities around a player when it moves) */
-  const cartSeen = async (x, y, z, kind = 'minecart') => {
-    await sleep(100);
-    actions.look(0, 0);
-    const find = () => Object.values(bot.entities).find((e) => e.name === kind && e.position.distanceTo(new Vec3(x, y, z)) < 0.5);
-    await until(`the cart at ${x} ${y} ${z} seen`, find, 20000);
-    return find();
-  };
-  /** the game running: the start of a tick */
-  const nextTick = async () => { const before = await gameTime(); await until('a new tick', async () => (await gameTime()) > before); };
-  const sampleNow = async (label, items) => {
-    const s = [], e = [], k = [];
-    for (const t of tracked) {
-      if (t.player) { const nbt = await nbtOf('Testeur'); e.push(nbt.Pos.value.value.map(Number)); k.push(undefined); continue; }
-      const nbt = await nbtOf(t.selector);
-      e.push(entitySample(nbt));
-      k.push(held(nbt));
-    }
-    for (const p of watched) s.push(await readState(p));
-    for (const p of slots) { const out = await run(`data get block ${p.join(' ')}`); k.push(held(snbt.parse(out.slice(out.indexOf('{'))).value)); }
-    for (const name of counted) k.push(`${Number(/count: (\d+)/.exec(await run(`execute if entity @e[type=${name}]`))?.[1] ?? 0)} ${name}`);
-    if (items) k.push(items);
-    return { t: label, s, e, ...(k.some((v) => v) ? { k } : {}) };
-  };
-  const d = {
-    /** (while the game runs: all of it read within one tick) */
-    async sample(label, items) {
-      for (let tries = 0; ; tries++) {
-        const before = await gameTime(), sample = await sampleNow(label, items);
-        // (the tick's packets arrive with it)
-        let sent = 0;
-        if (packets) { await sleep(20); sent = packets.count(); }
-        if (!live || (await gameTime()) === before) {
-          // (what is done between two ticks is done within one)
-          if (live && typeof label !== 'number' && label !== 'live') assert.equal(before, now, `${name}: ${label} within its tick`);
-          now = before;
-          if (packets) sample.p = packets.take(sent);
-          trace.push(sample);
-          return;
-        }
-        if (tries > 20) throw new Error(`${name}: ${label} takes more than a tick to read`);
-      }
-    },
-    cmd: async (c) => { const r = await run(c); if (/Unknown|Incorrect|Expected|Invalid|Unable/.test(r)) throw new Error(`vanilla: ${c}: ${r}`); },
-    async watch(list) { watched = list; await d.sample('start'); },
-    async ticks(n) {
-      for (let i = 0; i < n; i++) {
-        if (live) {
-          const next = now + 1;
-          await until('the next tick', async () => (await gameTime()) >= next, 5000);
-        } else await step();
-        const last = now;
-        await d.sample(trace.length);
-        there(tracked, trace.at(-1));
-        if (live) assert.equal(now, last + 1, 'every tick read');
-      }
-    },
-    async track(tag, kind) { tracked.push({ tag, kind, selector: `@e[tag=${tag},limit=1]` }); await d.sample(`track ${tag}`); },
-    async slots(list) { slots = list; },
-    async count(...names) { counted = names; },
-    async items(label) {
-      const all = [];
-      for (;;) {
-        await run('tag @e[type=item,tag=!read,limit=1] add reading');
-        const nbt = await nbtOf('@e[tag=reading,limit=1]');
-        if (!nbt) break;
-        all.push(nbt);
-        await run('tag @e[tag=reading] add read');
-        await run('tag @e[tag=reading] remove reading');
-      }
-      await d.sample(label, lying(all));
-    },
-    async cart(tag, x, y, z, nbt = '{}', kind = 'minecart') { await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag, kind); },
-    async mob(tag, type, x, y, z) { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]}`); await d.track(tag); },
-    async trackNew(tag, type, at) { await d.cmd(`tag @e[type=${type},x=${at[0]},y=${at[1]},z=${at[2]},limit=1,sort=nearest] add ${tag}`); await d.track(tag, type); },
-    async trackPlayer() { tracked.push({ player: true }); await d.sample('player'); },
-    async use(p, options = {}) {
-      await run(`tp Testeur ${p[0] + 0.5} ${p[1] + 1} ${p[2] - 1.5}`);
-      await sleep(100);
-      await actions.use(p, options);
-      await d.sample(`use ${p}`);
-    },
-    async place(item, against, options = {}) {
-      await run(`item replace entity Testeur hotbar.0 with ${item}`);
-      await run(`tp Testeur ${against[0] + 0.5} ${against[1] + 1.5} ${against[2] - 2.5}`);
-      await sleep(100);
-      await actions.use(against, options);
-    },
-    async fill(p, item, count = 1) { await d.cmd(`item replace block ${p.join(' ')} container.0 with ${item} ${count}`); },
-    async interact(tag, { item, from, stay }) {
-      const { selector, kind } = tracked.find((t) => t.tag === tag);
-      let target = { id: kinds.get(kind) };
-      if (item) await d.cmd(`item replace entity Testeur hotbar.0 with ${item} 5`);
-      if (!stay) {
-        const { Pos } = await nbtOf(selector);
-        await run(`tp Testeur ${from.join(' ')}`);
-        target = await cartSeen(...Pos.value.value, kind);
-      }
-      bot._client.write('use_entity', { target: target.id, mouse: 0, hand: 0, sneaking: false });
-      await sleep(stay ? 30 : 150);
-      await d.sample(`interact ${tag}`);
-    },
-    /** (`stay`: near it already, within the tick) */
-    async mount(tag, { stay } = {}) {
-      const { selector } = tracked.find((t) => t.tag === tag);
-      let target = { id: [...carts].at(-1) };
-      if (!stay) {
-        const { Pos } = await nbtOf(selector);
-        const [x, y, z] = Pos.value.value;
-        await run(`tp Testeur ${x} ${y} ${z + 1.5}`);
-        target = await cartSeen(x, y, z);
-        // (sent just after a tick: got on, then read, before the next one)
-        await nextTick();
-      }
-      bot._client.write('use_entity', { target: target.id, mouse: 0, hand: 0, sneaking: false });
-      await until('the player got on', async () => (await nbtOf(selector)).Pos && /has the following/.test(await run('data get entity Testeur RootVehicle.Entity.id')), 3000);
-      await d.sample('mount');
-    },
-    async attack(tag, { stay, look, sprint, from = 1.5 } = {}) {
-      const { selector, kind } = tracked.find((t) => t.tag === tag);
-      const { Pos } = await nbtOf(selector);
-      const [x, y, z] = Pos.value.value;
-      if (!stay) await run(`tp Testeur ${x} ${y} ${z - from}`);
-      const target = stay ? { id: [...carts].at(-1) } : await cartSeen(x, y, z, kind);
-      if (look) actions.look(...look);
-      if (sprint) startSprinting(bot, bot.entity.id);
-      bot._client.write('use_entity', { target: target.id, mouse: 1, sneaking: false });
-      await sleep(stay ? 20 : 150);
-      await d.sample(`attack ${tag}`);
-    },
-    async hold(name, knockback) { await d.cmd(`item replace entity Testeur hotbar.0 with ${name}${knockback ? `[enchantments={levels:{"minecraft:knockback":${knockback}}}]` : ''}`); },
-    async keys(inputs, look) {
-      const before = await gameTime();
-      if (look) actions.look(look.yaw, look.pitch);
-      bot._client.write('player_input', { inputs });
-      await run('time query gametime');
-      assert.equal(await gameTime(), before, 'the keys within the tick');
-    },
-    async sneak() { bot._client.write('entity_action', { entityId: bot.entity.id, actionId: 'start_sneaking', jumpBoost: 0 }); await run('time query gametime'); },
-    async stand(p) { await run(`tp Testeur ${p.join(' ')}`); await sleep(200); actions.look(0, 0); await sleep(1500); },
-    async packets() { packets = packetRecorder(bot, (p) => [p.entityId, ...(p.entityIds ?? [])].some((id) => carts.has(id))); },
-    /** the game running, five ticks a second (a cart a player rides is never frozen) */
-    async live(rate = 5) { live = true; await run(`tick rate ${rate}`); await run('tick unfreeze'); await sleep(500); await nextTick(); await d.sample('live'); },
-    async frozen() { live = false; await run('tick freeze'); await run('tick rate 20'); }
-  };
-  return { d, trace: () => trace, stop };
-}
-
-// ------------------------------------------------------------------------------------------------ the traces' file
-/** kept small: each sample only what changed since the one before — [label, [[block, state]…], [[entity, its numbers | null]…]] */
-const packTrace = (trace) => {
-  const palette = [], index = new Map();
-  const named = (s) => { if (!index.has(s)) { index.set(s, palette.length); palette.push(s); } return index.get(s); };
-  let ps = [], pe = [], pk = [];
-  const samples = trace.map(({ t, s, e, p, k = [] }) => {
-    const ds = s.map(named).flatMap((v, i) => (ps[i] === v ? [] : [[i, v]]));
-    const de = e.flatMap((v, i) => (JSON.stringify(pe[i]) === JSON.stringify(v) ? [] : [[i, v]]));
-    ps = s.map(named);
-    pe = e;
-    // (what is held, null for nothing)
-    const now = k.map((v) => v ?? null), dk = Array.from({ length: Math.max(now.length, pk.length) }, (_, i) => i).flatMap((i) => ((pk[i] ?? null) === (now[i] ?? null) ? [] : [[i, now[i] ?? null]]));
-    pk = now;
-    return [t, ds, de, ...(p || dk.length ? [p ?? 0] : []), ...(dk.length ? [dk] : [])];
-  });
-  return { palette, samples };
-};
-const unpackTrace = ({ palette, samples }) => {
-  let s = [], e = [], k = [];
-  return samples.map(([t, ds, de, p, dk = []]) => {
-    s = [...s];
-    e = [...e];
-    for (const [i, v] of ds) s[i] = palette[v];
-    for (const [i, v] of de) e[i] = v;
-    k = [...k];
-    for (const [i, v] of dk) k[i] = v;
-    return { t, s, e, k, ...(p ? { p } : {}) };
-  });
-};
-const readTraces = () => (fs.existsSync(TRACES) ? JSON.parse(fs.readFileSync(TRACES, 'utf8')).scenarios : {});
-const writeTraces = (scenarios) => fs.writeFileSync(TRACES, JSON.stringify({ version: '1.21.4', recorded: 'by squid-minecart-check.mjs --vanilla: a vanilla 1.21.4 server, read after each tick', scenarios })
-  .replace(/\],\["/g, '],\n["').replace(/\],\[(\d+),\[\[/g, '],\n[$1,[[').replace(/"palette":/g, '\n"palette":') + '\n');
-
-/** the numbers of two entities apart by more than 1e-6 (a rotation: 1e-3 of a degree, floats), or undefined */
-const NAMES = ['x', 'y', 'z', 'motion x (a mob: its health)', 'motion y', 'motion z', 'yaw', 'pitch', 'on the ground', 'riders'];
-const entityDifference = (a, b) => {
-  if (!a || !b) return a === b ? undefined : `${a ? 'still there' : 'gone'}, vanilla: ${b ? 'still there' : 'gone'}`;
-  for (let i = 0; i < b.length; i++) {
-    const far = Math.abs((a[i] ?? 0) - b[i]);
-    if (far > (i === 6 || i === 7 ? 1e-3 : 1e-6)) return `${NAMES[i]} ${a[i]}, vanilla ${b[i]}`;
-  }
-  return undefined;
-};
-const traceDifference = (mine, theirs) => {
-  for (let i = 0; i < Math.max(mine.length, theirs.length); i++) {
-    const a = mine[i], b = theirs[i];
-    if (!a || !b) return `sample ${i}: ${a ? 'only Space Squid has it' : 'only vanilla has it'} (${(a ?? b).t})`;
-    if (String(a.t) !== String(b.t)) return `sample ${i}: ${a.t} here, ${b.t} in vanilla`;
-    for (let j = 0; j < b.s.length; j++) if (a.s[j] !== b.s[j]) return `sample ${i} (${a.t}), block ${j}: ${a.s[j]}\n    vanilla: ${b.s[j]}`;
-    for (let j = 0; j < b.e.length; j++) {
-      const far = entityDifference(a.e[j], b.e[j]);
-      if (far) return `sample ${i} (${a.t}), entity ${j}: ${far}`;
-    }
-    for (let j = 0; j < Math.max(b.k.length, a.k?.length ?? 0); j++) if ((a.k?.[j] ?? null) !== (b.k[j] ?? null)) return `sample ${i} (${a.t}), what ${j} holds: ${a.k?.[j]}\n    vanilla: ${b.k[j]}`;
-    if (b.p && JSON.stringify(a.p) !== JSON.stringify(b.p)) return `sample ${i} (${a.t}), the packets of the tick: ${a.p.join(', ')}\n    vanilla: ${b.p.join(', ')}`;
-  }
-  return '';
-};
-
 // ================================================================================================ what a trace does not show
 /** a world opened again, no tick before the check's own */
 const openAgain = async (world, options = {}) => {
@@ -1394,7 +1001,7 @@ async function extras() {
   await player.teleport(at(8.5, Y, 30.5));
   await sleep(300);
 
-  // ---- saved on what is not ridden here (a world of the game's left on a horse, in a boat with a chest): nowhere else in the
+  // ---- saved on what is not ridden here (a world of the game's left on a camel, on a strider): nowhere else in the
   // world's data than the player's, it is put with its chunk's entities, once, whole, and stays there; so is a cart left far
   // behind (clients before r22 kept what a player was once saved on), the player where they were
   const nbt = req('prismarine-nbt');
@@ -1406,7 +1013,7 @@ async function extras() {
   const string = (value) => ({ type: 'string', value }), compound = (value) => ({ type: 'compound', value });
   const saddle = compound({ id: string('minecraft:saddle'), count: { type: 'int', value: 1 } });
   await leave();
-  for (const [n, vehicle] of [[1, { id: string('minecraft:horse'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:oak_chest_boat'), Items: { type: 'list', value: { type: 'compound', value: [{ Slot: { type: 'byte', value: 3 }, ...saddle.value }] } } }], [3, { id: string('minecraft:minecart') }]]) {
+  for (const [n, vehicle] of [[1, { id: string('minecraft:camel'), CustomName: string('"Ficelle"'), SaddleItem: saddle }], [2, { id: string('minecraft:strider'), Saddle: { type: 'byte', value: 1 }, CustomName: string('"Braise"') }], [3, { id: string('minecraft:minecart') }]]) {
     const data = await readPlayer();
     const UUID = { type: 'intArray', value: [11, 22, 33, n] };
     const here = data.value.Pos.value.value, far = n === 3 ? 90 : 0;
@@ -1879,7 +1486,8 @@ async function saves() {
         if (window.slots[slot] !== was) moved++;
         assert.deepEqual([w.sums(), errors], [all, []], `the key ${key + 1} over the slot ${slot} (click ${i})`);
       }
-      assert.ok(Date.now() - started < 20000, 'each at once');
+      // (18 to 20 s with nothing wrong, most of it the count of every stack after each click)
+      assert.ok(Date.now() - started < 60000, 'each at once');
       window.close();
       await sleep(50);
     }
@@ -1965,6 +1573,24 @@ async function saves() {
     await until(`${version}: its chunk again`, () => w.carts().length === 1);
     await sleep(100);
     assert.deepEqual(entities(), wanted.slice(1).filter((e) => !/^item/.test(e)), `${version}: back with its chunk`);
+    // (one gone into another region's chunk, more put in it, another mob dead, their player far away at once: written as they are)
+    const crossing = await w.summon('chest', 1.5, y, 4.5);
+    crossing.slots[0] = w.item('stone', 5);
+    await w.serv.saveEverything();
+    w.serv.vehicles.teleport(crossing, at(-2.5, y, 4.5));
+    crossing.slots[1] = w.item('diamond', 7);
+    for (const e of Object.values(w.serv.entities)) if (/^cow$/i.test(e.name)) e.destroy();
+    await w.tick(3);
+    await w.player.teleport(at(600.5, y, 6.5));
+    await until(`${version}: both chunks left`, () => w.carts().length === 0, 12000);
+    await w.serv.saveEverything();
+    assert.deepEqual(w.warned.filter((m) => /save|Entit/.test(m)), [], `${version}: saved without a word`);
+    await w.stop();
+    w = await open(folder, version, { savingInterval: false, 'view-distance': 3 });
+    await w.player.teleport(at(4.5, y, 6.5));
+    await until(`${version}: both regions' chunks`, () => w.carts().length === 2);
+    await sleep(100);
+    assert.deepEqual([entities(), w.sums()], [['chest_minecart chest_minecart', 'minecart minecart', 'pig 10 minecart'], { emerald: 9, stone: 5, diamond: 7 }], `${version}: over the border`);
     await w.stop();
   });
   assert.deepEqual(failures, [], `what carts hold is lost or doubled:\n${failures.join('\n')}`);
@@ -2139,40 +1765,25 @@ async function main() {
     const port = Number(arg('--port') ?? 26101);
     const server = await vanillaServer({ dir: path.join(scratch, 'vanilla'), port });
     server.port = port;
-    const registry = h.req('prismarine-registry')('1.21.4');
-    const recorded = readTraces();
     try {
-      for (const name of names) {
-        const { d, trace, stop } = await vanillaDriver(server, name, registry);
-        try { await SCENARIOS[name](d); } finally { await stop(); }
-        recorded[name] = packTrace(trace());
-        process.stderr.write(`vanilla ${name}: ${trace().length} samples\n`);
-        writeTraces(recorded);
-      }
+      await recordTraces(h, drivers, { server, scenarios: SCENARIOS, names, file: TRACES, by: 'squid-minecart-check.mjs' });
     } finally { await server.stopServer(); }
     return;
   }
-  const recorded = readTraces();
-  const failures = [];
-  if (!only || only.includes('extras')) {
+  // (the parts in four processes, side by side)
+  if (!only) {
+    const half = names.length >> 1;
+    return inProcesses(import.meta.url, [['saves'], ['extras', 'kinds', 'versions'], names.slice(0, half), names.slice(half)]);
+  }
+  if (only.includes('extras')) {
     await extras();
     process.stderr.write('extras: got off by sneaking, a teleport, a kill; what breaks a cart and what it leaves; a rider\'s fall and death\n');
   }
-  if (!only || only.includes('kinds')) await extrasKinds();
-  if (!only || only.includes('saves')) await saves();
-  if (!only || only.includes('versions')) await versions();
-  for (const name of names) {
-    const { d, trace, errors, stop } = await squidDriver(name);
-    try { await SCENARIOS[name](d); } finally { await stop(); }
-    const diff = recorded[name] ? traceDifference(trace(), unpackTrace(recorded[name])) : 'no vanilla trace recorded';
-    if (errors.length) failures.push(`${name}: ${errors[0]}`);
-    if (diff) failures.push(`${name}: ${diff}`);
-    process.stderr.write(`${name}: ${diff ? 'DIFFERS' : 'as vanilla'} (${trace().length} samples)\n`);
-    if (args.includes('--print')) {
-      const theirs = recorded[name] ? unpackTrace(recorded[name]) : [];
-      trace().forEach((a, i) => process.stderr.write(`  ${a.t}\t${a.s.join(' | ')}\n${a.e.map((e, j) => `    ${j} ${JSON.stringify(e)}\n      ${JSON.stringify(theirs[i]?.e[j])}`).join('\n')}\n`));
-    }
-  }
+  if (only.includes('kinds')) await extrasKinds();
+  if (only.includes('saves')) await saves();
+  if (only.includes('versions')) await versions();
+  // (a horse gets a point of its health back one tick in 900, by chance: AbstractHorse.aiStep)
+  const failures = await compareTraces(drivers, { scenarios: SCENARIOS, names, file: TRACES, print: args.includes('--print'), chanceless: ['riderFalls'] });
   assert.deepEqual(failures, [], `Space Squid's minecarts are not the game's:\n${failures.join('\n')}`);
 }
 

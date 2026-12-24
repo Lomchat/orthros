@@ -1,0 +1,946 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 999a497..7e4473d 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -4694,10 +4694,10 @@ index 0000000000000000000000000000000000000000..b045318ce0c59cfeed5f55c63246f03a
+ +}
+ diff --git a/dist/lib/creatures/life.js b/dist/lib/creatures/life.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..498a705121e7d82fd6571139f970b306808d9af8
++index 0000000000000000000000000000000000000000..6f66d36bce3286a0a8a8584984587679c4228bac
+ --- /dev/null
+ +++ b/dist/lib/creatures/life.js
+-@@ -0,0 +1,470 @@
++@@ -0,0 +1,472 @@
+ +"use strict";
+ +// (Orthros) How an animal spends its day, after the game's goals (Cow.registerGoals and the others', 1.21.4), without its paths:
+ +// mostly it stands — a stroll now and then to a place it sees fit, ten blocks away at most (WaterAvoidingRandomStrollGoal), a
+@@ -4943,11 +4943,13 @@ index 0000000000000000000000000000000000000000..498a705121e7d82fd6571139f970b306
+ +    /** the fluid its feet are in (`inWater` says no of one that floats, its body out of it) */
+ +    const fluidAt = ({ world, position: { x, y, z } }) => bitsOf.facts(stateAt(world, Math.floor(x), Math.floor(y), Math.floor(z)) ?? 0).fluid;
+ +    /** LivingEntity.travelInFluid: one that swims against a bank, free and out of the fluid 0.6 higher (Entity.isFree), rises
+-+     * by 0.3 a tick: out of a pond level with its bank, not of one a block lower */
+-+    const climbOut = (mob) => {
+++     * by 0.3 a tick: out of a pond level with its bank, not of one a block lower. (ux, uz): the way it goes — its room is looked
+++     * for there, where it touches a fence it was free and climbed over it, tick after tick */
+++    const climbOut = (mob, ux, uz) => {
+ +        if (!mob.hitWall || mob.onFloor || mob.isFlyer || !fluidAt(mob))
+ +            return;
+-+        const { position: { x, z }, size, world } = mob, half = size.x / 2 - 1e-3, y = mob.position.y + 0.6 + Math.max(0, mob.velocity.y) / 20;
+++        const { size, world } = mob, half = size.x / 2 - 1e-3, y = mob.position.y + 0.6 + Math.max(0, mob.velocity.y) / 20;
+++        const x = mob.position.x + ux * 0.15, z = mob.position.z + uz * 0.15;
+ +        const box = [x - half, y, z - half, x + half, y + size.y, z + half];
+ +        for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]); bx++)
+ +            for (let by = Math.floor(y); by <= Math.floor(box[4]); by++)
+@@ -4983,7 +4985,7 @@ index 0000000000000000000000000000000000000000..498a705121e7d82fd6571139f970b306
+ +            if (!stopped && mob.onFloor)
+ +                mob.velocity.y = 7.6;
+ +            else if (!stopped)
+-+                climbOut(mob);
+++                climbOut(mob, ux, uz);
+ +        }
+ +        life.gone = (life.gone ?? 0) + pace * 0.03;
+ +        if (life.gone > 1) {
+@@ -5359,7 +5361,7 @@ index 0000000000000000000000000000000000000000..72c4bd616024592dc7ebfbc5963fc100
+ +{"version":"1.21.4","spawns":{"armadillo 6 1 2":"badlands eroded_badlands","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4,parrot 40 1 2,panda 80 1 2":"bamboo_jungle","strider 60 1 2":"basalt_deltas crimson_forest nether_wastes soul_sand_valley warped_forest","turtle 5 2 5":"beach","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4":"birch_forest dark_forest old_growth_birch_forest","pig 1 1 2,rabbit 2 2 6,sheep 2 2 4":"cherry_grove","polar_bear 1 1 2":"deep_frozen_ocean frozen_ocean","rabbit 4 2 3":"desert","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,rabbit 4 2 3":"flower_forest","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,wolf 5 4 4":"forest","goat 5 1 3":"frozen_peaks jagged_peaks","wolf 1 1 1,rabbit 8 2 3,fox 4 2 4":"grove","rabbit 10 2 3,polar_bear 1 1 2":"ice_spikes snowy_plains","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4,parrot 40 1 2,panda 1 1 2":"jungle","frog 10 2 5":"mangrove_swamp","donkey 1 1 2,rabbit 2 2 6,sheep 2 2 4":"meadow","mooshroom 8 4 8":"mushroom_fields","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,wolf 8 4 4,rabbit 4 2 3,fox 8 2 4":"old_growth_pine_taiga old_growth_spruce_taiga snowy_taiga taiga","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 5 2 6,donkey 1 1 3":"plains sunflower_plains","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1,armadillo 10 2 3":"savanna windswept_savanna","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1,armadillo 10 2 3,llama 8 4 4,wolf 8 4 8":"savanna_plateau","rabbit 4 2 3,goat 5 1 3":"snowy_slopes","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4,wolf 8 2 4":"sparse_jungle","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,frog 10 2 5":"swamp","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,llama 5 4 6":"windswept_forest windswept_gravelly_hills windswept_hills","armadillo 6 1 2,wolf 2 4 8":"wooded_badlands"},"chance":{"0.03":"badlands eroded_badlands","0.07":"ice_spikes snowy_plains","0.04":"wooded_badlands"},"before":{"1.20.5":{"":"badlands eroded_badlands wooded_badlands","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,wolf 8 4 4,rabbit 4 2 3,fox 8 2 4":"grove","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1":"savanna windswept_savanna","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1,llama 8 4 4":"savanna_plateau","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4":"sparse_jungle"}},"ground":{"animal":"grass_block","rabbit":"grass_block snow snow_block sand","wolf":"grass_block snow snow_block coarse_dirt podzol","fox":"grass_block snow snow_block podzol coarse_dirt","goat":"grass_block stone snow snow_block packed_ice gravel","armadillo":"grass_block terracotta white_terracotta yellow_terracotta orange_terracotta red_terracotta brown_terracotta light_gray_terracotta red_sand coarse_dirt","parrot":"grass_block air jungle_leaves oak_leaves spruce_leaves pale_oak_leaves dark_oak_leaves acacia_leaves birch_leaves azalea_leaves flowering_azalea_leaves mangrove_leaves cherry_leaves dark_oak_log dark_oak_wood stripped_dark_oak_log stripped_dark_oak_wood pale_oak_log pale_oak_wood stripped_pale_oak_log stripped_pale_oak_wood oak_log oak_wood stripped_oak_log stripped_oak_wood acacia_log acacia_wood stripped_acacia_log stripped_acacia_wood birch_log birch_wood stripped_birch_log stripped_birch_wood jungle_log jungle_wood stripped_jungle_log stripped_jungle_wood spruce_log spruce_wood stripped_spruce_log stripped_spruce_wood mangrove_log mangrove_wood stripped_mangrove_log stripped_mangrove_wood cherry_log cherry_wood stripped_cherry_log stripped_cherry_wood crimson_stem stripped_crimson_stem crimson_hyphae stripped_crimson_hyphae warped_stem stripped_warped_stem warped_hyphae stripped_warped_hyphae","mooshroom":"mycelium","frog":"grass_block mud mangrove_roots muddy_mangrove_roots","polar_bear":"ice","turtle":"sand red_sand suspicious_sand"},"biomes":{"spawns_white_rabbits":"snowy_plains ice_spikes frozen_ocean snowy_taiga frozen_river snowy_beach frozen_peaks jagged_peaks snowy_slopes grove","spawns_gold_rabbits":"desert","spawns_snow_foxes":"snowy_plains ice_spikes frozen_ocean snowy_taiga frozen_river snowy_beach frozen_peaks jagged_peaks snowy_slopes grove","spawns_cold_variant_frogs":"snowy_plains ice_spikes frozen_peaks jagged_peaks snowy_slopes frozen_ocean deep_frozen_ocean grove deep_dark frozen_river snowy_taiga snowy_beach the_end end_highlands end_midlands small_end_islands end_barrens","spawns_warm_variant_frogs":"desert warm_ocean bamboo_jungle jungle sparse_jungle savanna savanna_plateau windswept_savanna nether_wastes soul_sand_valley crimson_forest warped_forest basalt_deltas badlands eroded_badlands wooded_badlands mangrove_swamp","polar_bears_spawn_on_alternate_blocks":"frozen_ocean deep_frozen_ocean"},"wolves":{"ashen":"snowy_taiga","black":"old_growth_pine_taiga","chestnut":"old_growth_spruce_taiga","pale":"taiga","rusty":"bamboo_jungle jungle sparse_jungle","snowy":"grove","spotted":"savanna savanna_plateau windswept_savanna","striped":"badlands eroded_badlands wooded_badlands","woods":"forest"}}
+ diff --git a/dist/lib/creatures/worldSpawn.js b/dist/lib/creatures/worldSpawn.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d8bf891b6
++index 0000000000000000000000000000000000000000..473ee690290f75b2b7027e6d707b9cb7d3c93e56
+ --- /dev/null
+ +++ b/dist/lib/creatures/worldSpawn.js
+ @@ -0,0 +1,356 @@
+@@ -5379,6 +5381,8 @@ index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d
+ +const { BITS, createPlacement } = require("./placement");
+ +const { uuidFields } = require("../nbtValues");
+ +const { itemDataToNbt } = require("../itemNbt");
+++const { ROLLS } = require("../living/horse");
+++const { attributeNbt } = require("../living/horseData");
+ +const f = Math.fround;
+ +const int = (value) => ({ type: 'int', value });
+ +const byte = (value) => ({ type: 'byte', value });
+@@ -5398,7 +5402,7 @@ index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d
+ + * What each kind's checkSpawnRules, getWalkTargetValue and finalizeSpawn have of its own: `tree`: born on leaves too
+ + * (heightmap MOTION_BLOCKING); `anywhere`: SpawnPlacementTypes.NO_RESTRICTIONS; `ground`: the blocks it is born on (tables.json;
+ + * an animal's by default); `home`: the block it likes whatever the light; `free`: the block it can be born in;
+-+ * `young`: its group's babies — how likely after the first one, 0 none —; `make(m)`: its coat and the rest: { random, group,
+++ * `horse`: one of living/horse.js's, born as they make one; `young`: its group's babies — how likely after the first one, 0 none —; `make(m)`: its coat and the rest: { random, group,
+ + * biome(), nbt }, what its first draws are, before the group's own.
+ + */
+ +const KINDS = {
+@@ -5487,27 +5491,26 @@ index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d
+ +    mooshroom: { ground: 'mooshroom', home: 'mycelium', make({ nbt }) { nbt.Type = string('red'); } },
+ +    armadillo: { ground: 'armadillo', make() { } },
+ +    horse: {
+++        horse: true,
+ +        make({ random, group, nbt, attributes }) {
+ +            // (Horse: the group's colour, its own markings; AbstractHorse.randomizeAttributes, an AgeableMobGroupData of its
+ +            // own colour's: young ones at the rate of the others)
+ +            group.coat ??= random.nextIntBound(7);
+ +            nbt.Variant = int(group.coat | random.nextIntBound(5) << 8);
+-+            const health = f(f(15 + random.nextIntBound(8)) + random.nextIntBound(9));
+-+            const speed = (f(0.45) + random.nextDouble() * 0.3 + random.nextDouble() * 0.3 + random.nextDouble() * 0.3) * 0.25;
+-+            const jump = f(0.4) + random.nextDouble() * 0.2 + random.nextDouble() * 0.2 + random.nextDouble() * 0.2;
+-+            Object.assign(attributes, { max_health: health, movement_speed: speed, jump_strength: jump });
+++            for (const name of ['max_health', 'movement_speed', 'jump_strength'])
+++                attributes[name] = ROLLS[name](random);
+ +        }
+ +    },
+ +    donkey: {
+-+        young: f(0.2),
+-+        make({ random, attributes }) { attributes.max_health = f(f(15 + random.nextIntBound(8)) + random.nextIntBound(9)); }
+++        horse: true, young: f(0.2),
+++        make({ random, attributes }) { attributes.max_health = ROLLS.max_health(random); }
+ +    },
+ +    llama: {
+ +        make({ random, group, nbt, attributes }) {
+ +            nbt.Strength = int(1 + random.nextIntBound(random.nextFloat() < f(0.04) ? 5 : 3));
+ +            group.coat ??= random.nextIntBound(4);
+ +            nbt.Variant = int(group.coat);
+-+            attributes.max_health = f(f(15 + random.nextIntBound(8)) + random.nextIntBound(9));
+++            attributes.max_health = ROLLS.max_health(random);
+ +        }
+ +    }
+ +};
+@@ -5659,8 +5662,10 @@ index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d
+ +                            if (young > 0 && group.size > 0 && region.nextFloat() <= young)
+ +                                m.baby = true;
+ +                            group.size++;
+-+                            region.nextDouble();
+-+                            region.nextDouble();
+++                            // (its random_spawn_bonus: RandomSource.triangle)
+++                            const bonus = 0.11485000000000001 * (region.nextDouble() - region.nextDouble());
+++                            if (kind.horse)
+++                                m.followBonus = bonus;
+ +                            if (region.nextFloat() < f(0.05))
+ +                                nbt.LeftHanded = byte(1);
+ +                            kind.made?.(m);
+@@ -5680,18 +5685,15 @@ index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d
+ +        }
+ +        return made;
+ +    };
+++    const attributeForm = attributeNbt(since);
+ +    /** its attributes' own values, in the version's form (AttributeInstance.save) */
+-+    const attributesNbt = (attributes) => {
+++    const attributesNbt = (attributes, bonus) => {
+ +        const entries = Object.entries(attributes);
+ +        if (!entries.length)
+ +            return {};
+-+        const now = since('1.20.5');
+-+        const group = since('1.21.2') ? '' : 'generic.';
+-+        const base = (value) => ({ type: 'double', value });
+-+        // (a horse's jump before 1.20.5: horse.jump_strength)
+-+        const idOf = (name) => `minecraft:${name === 'jump_strength' && !now ? 'horse.' : group}${name}`;
+-+        return now ? { attributes: list('compound', entries.map(([name, value]) => ({ id: string(idOf(name)), base: base(value) }))) }
+-+            : { Attributes: list('compound', entries.map(([name, value]) => ({ Name: string(idOf(name)), Base: base(value) }))) };
+++        const { list: name, id, base, idOf, followBonus } = attributeForm;
+++        const one = ([name, value]) => ({ [id]: string(idOf(name)), [base]: { type: 'double', value } });
+++        return { [name]: list('compound', [...entries.map(one), ...(bonus === undefined ? [] : [{ ...one(['follow_range', 16]), ...followBonus(bonus) }])]) };
+ +    };
+ +    /** what it holds (a fox) */
+ +    const heldNbt = (name) => {
+@@ -5700,12 +5702,12 @@ index 0000000000000000000000000000000000000000..375f28c76b19d30fdba0e5df81803f4d
+ +        const stack = { id: string(`minecraft:${name}`), ...itemDataToNbt(new serv.PrismarineItem(mcData.itemsByName[name].id, 1), mcData) };
+ +        return since('1.21.5') ? { equipment: { type: 'compound', value: { mainhand: { type: 'compound', value: stack } } } } : { HandItems: list('compound', [stack, {}]) };
+ +    };
+-+    const asSaved = (type, pos, yaw, { nbt, attributes, baby, holds }) => {
+++    const asSaved = (type, pos, yaw, { nbt, attributes, baby, holds, followBonus }) => {
+ +        return {
+ +            id: string(`minecraft:${type}`), Pos: list('double', pos), Rotation: list('float', [yaw, 0]), Motion: list('double', [0, 0, 0]),
+ +            ...uuidFields(uuid_1345_1.v4(), mcData), Age: int(baby ? BABY : 0), ForcedAge: int(0),
+ +            ...(attributes.max_health ? { Health: { type: 'float', value: attributes.max_health } } : {}),
+-+            ...attributesNbt(attributes), ...nbt, ...heldNbt(holds)
+++            ...attributesNbt(attributes, followBonus), ...nbt, ...heldNbt(holds)
+ +        };
+ +    };
+ +    /** what a kind has of its own when it is born alone (Mob.finalizeSpawn, no group): its NBT, drawn anew */
+@@ -8682,10 +8684,10 @@ index 0000000000000000000000000000000000000000..ae534b878e1a9c52f2832f701799b8cc
+ +}
+ diff --git a/dist/lib/living/horse.js b/dist/lib/living/horse.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..b761aa7326e2fc948c3761baa6c24038396d8186
++index 0000000000000000000000000000000000000000..ff218175a656b97d515d208ec7c0900928730866
+ --- /dev/null
+ +++ b/dist/lib/living/horse.js
+-@@ -0,0 +1,618 @@
++@@ -0,0 +1,620 @@
+ +"use strict";
+ +// (Orthros) Horses, donkeys, mules, skeleton and zombie horses as the game has them (1.21.4: AbstractHorse, Horse,
+ +// AbstractChestedHorse, Donkey, Mule, SkeletonHorse, ZombieHorse, AgeableMob, Animal), over living/living.js: born with
+@@ -8712,14 +8714,16 @@ index 0000000000000000000000000000000000000000..b761aa7326e2fc948c3761baa6c24038
+ +    skeleton_horse: { ...UNDEAD, loot: 'bone', type: 4, waterSlowDown: f(0.96), swims: true }
+ +};
+ +exports.KINDS = KINDS;
+-+/** generateMaxHealth, generateSpeed, generateJumpStrength: by what each random number is */
+++/** generateMaxHealth, generateSpeed, generateJumpStrength, by a RandomSource (those born with the land: creatures/worldSpawn.js) */
+ +const ROLLS = {
+-+    max_health: (r) => 15 + Math.floor(r() * 8) + Math.floor(r() * 9),
+-+    movement_speed: (r) => (f(0.45) + r() * 0.3 + r() * 0.3 + r() * 0.3) * 0.25,
+-+    jump_strength: (r) => f(0.4) + r() * 0.2 + r() * 0.2 + r() * 0.2
+++    max_health: (r) => 15 + r.nextIntBound(8) + r.nextIntBound(9),
+++    movement_speed: (r) => (f(0.45) + r.nextDouble() * 0.3 + r.nextDouble() * 0.3 + r.nextDouble() * 0.3) * 0.25,
+++    jump_strength: (r) => f(0.4) + r.nextDouble() * 0.2 + r.nextDouble() * 0.2 + r.nextDouble() * 0.2
+ +};
+-+const least = () => 0, most = () => 1;
+-+const LIMITS = { max_health: [15, 30], movement_speed: [f(ROLLS.movement_speed(least)), f(ROLLS.movement_speed(most))], jump_strength: [f(ROLLS.jump_strength(least)), f(ROLLS.jump_strength(most))] };
+++exports.ROLLS = ROLLS;
+++const anyhow = { nextIntBound: nextInt, nextDouble: () => Math.random() };
+++const least = { nextIntBound: () => 0, nextDouble: () => 0 }, most = { nextIntBound: (n) => n - 1, nextDouble: () => 1 };
+++const LIMITS = Object.fromEntries(Object.entries(ROLLS).map(([name, roll]) => [name, [f(roll(least)), f(roll(most))]]));
+ +/** AnimalArmorItem's ArmorMaterials: [defence, toughness] */
+ +const ARMOR = { leather: [3, 0], iron: [5, 0], golden: [7, 0], diamond: [11, 2] };
+ +const armorOf = (item) => { const m = /^(\w+)_horse_armor$/.exec(item?.name ?? ''); return m && ARMOR[m[1]]; };
+@@ -8844,7 +8848,7 @@ index 0000000000000000000000000000000000000000..b761aa7326e2fc948c3761baa6c24038
+ +        }
+ +        group ??= { size: 0, babies: f(0.2) };
+ +        for (const name of own.born)
+-+            e.attributes[name] = ROLLS[name](Math.random);
+++            e.attributes[name] = ROLLS[name](anyhow);
+ +        // (its health stays what its type has, as far as its own strength goes: LivingEntity.onAttributeUpdated)
+ +        e.maxHealth = f(e.attributes.max_health);
+ +        e.setHealth(Math.min(e.health, e.maxHealth));
+@@ -9306,10 +9310,10 @@ index 0000000000000000000000000000000000000000..b761aa7326e2fc948c3761baa6c24038
+ +}
+ diff --git a/dist/lib/living/horseData.js b/dist/lib/living/horseData.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..77286229f4ec2c1b9dc35fde6740d329b4530702
++index 0000000000000000000000000000000000000000..864a323c82c0afc706df4c27f981983d106c9297
+ --- /dev/null
+ +++ b/dist/lib/living/horseData.js
+-@@ -0,0 +1,289 @@
++@@ -0,0 +1,294 @@
+ +"use strict";
+ +// (Orthros) What the clients have of a horse, in each version's form: its data (SynchedEntityData: LivingEntity's, Mob's,
+ +// AgeableMob's, AbstractHorse's, Horse's — other places and bits in every version before 1.19.4 —), its attributes (its
+@@ -9343,6 +9347,15 @@ index 0000000000000000000000000000000000000000..77286229f4ec2c1b9dc35fde6740d329
+ +    max_health: ['generic.max_health', 'generic.maxHealth'], movement_speed: ['generic.movement_speed', 'generic.movementSpeed'],
+ +    jump_strength: ['horse.jump_strength', 'horse.jumpStrength', 'generic.jump_strength'], follow_range: ['generic.follow_range', 'generic.followRange']
+ +};
+++/** an entity's attributes in a version's NBT (AttributeMap.save): the list's name, an entry's fields, each attribute's id, its name back */
+++const attributeNbt = (from) => ({
+++    ...(from('1.21') ? { list: 'attributes', id: 'id', base: 'base' } : { list: 'Attributes', id: 'Name', base: 'Base' }),
+++    idOf: (name) => (from('1.21.2') ? `minecraft:${name}` : from('1.20.5') ? `minecraft:generic.${name}` : from('1.16') ? `minecraft:${ATTRIBUTES[name][0]}` : ATTRIBUTES[name][1]),
+++    nameOf: (id) => ATTRIBUTE_OF.get(String(id ?? '').replace('minecraft:', '')),
+++    // (its random_spawn_bonus, in the versions that name it so: Mob.finalizeSpawn)
+++    followBonus: (bonus) => (bonus !== undefined && from('1.21') ? { modifiers: list('compound', [{ amount: double(bonus), id: string('minecraft:random_spawn_bonus'), operation: string('add_multiplied_base') }]) } : {})
+++});
+++exports.attributeNbt = attributeNbt;
+ +const ATTRIBUTE_OF = new Map(Object.entries(ATTRIBUTES).flatMap(([name, others]) => [name, ...others].map((other) => [other, name])));
+ +function createHorseData(serv, { KINDS, saved, tell }) {
+ +    const { mcData } = serv;
+@@ -9439,17 +9452,13 @@ index 0000000000000000000000000000000000000000..77286229f4ec2c1b9dc35fde6740d329
+ +    // ------------------------------------------------------------------------------------------ saved
+ +    const stackToNbt = (item) => { const { Slot, ...rest } = serv.containers.itemToNbt(item, 0); return compound(rest); };
+ +    const stackFromNbt = (tag) => (tag?.type === 'compound' && tag.value.id ? serv.containers.itemFromNbt(tag.value) : null);
+-+    const lists = from('1.21') ? { list: 'attributes', id: 'id', base: 'base' } : { list: 'Attributes', id: 'Name', base: 'Base' };
+-+    const idOf = (name) => (from('1.21.2') ? `minecraft:${name}` : from('1.20.5') ? `minecraft:${ATTRIBUTES[name].at(-1)}` : from('1.16') ? `minecraft:${ATTRIBUTES[name][0]}` : ATTRIBUTES[name][1]);
+-+    const nameOf = (id) => ATTRIBUTE_OF.get(String(id ?? '').replace('minecraft:', ''));
+++    const { idOf, nameOf, followBonus, ...lists } = attributeNbt(from);
+ +    const attributesToNbt = (e) => {
+ +        const all = (e.savedNbt?.[lists.list]?.value?.value ?? []).filter((a) => !nameOf(a[lists.id]?.value));
+ +        for (const name of ['max_health', 'movement_speed', 'jump_strength', 'follow_range']) {
+-+            const bonus = name === 'follow_range' && e.followBonus !== undefined;
+ +            all.push({
+ +                [lists.id]: string(idOf(name)), [lists.base]: double(name === 'follow_range' ? 16 : e.attributes[name]),
+-+                // (its random_spawn_bonus, in the versions that name it so)
+-+                ...(bonus && from('1.21') ? { modifiers: list('compound', [{ amount: double(e.followBonus), id: string('minecraft:random_spawn_bonus'), operation: string('add_multiplied_base') }]) } : {})
+++                ...(name === 'follow_range' ? followBonus(e.followBonus) : {})
+ +            });
+ +        }
+ +        return list('compound', all);
+@@ -9601,15 +9610,15 @@ index 0000000000000000000000000000000000000000..77286229f4ec2c1b9dc35fde6740d329
+ +}
+ diff --git a/dist/lib/living/leash.js b/dist/lib/living/leash.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069f9323759
++index 0000000000000000000000000000000000000000..745893629dc173f15da1f887c9605f41bb4f050c
+ --- /dev/null
+ +++ b/dist/lib/living/leash.js
+-@@ -0,0 +1,258 @@
++@@ -0,0 +1,269 @@
+ +"use strict";
+ +// (Orthros) The lead, as the game has it (1.21.4: Leashable, LeashFenceKnotEntity, LeadItem, FenceBlock): a mob held by a player
+ +// or by a knot on a fence, pulled past 6 blocks, let go past 10 with its lead left; what the players are told of it, how it
+-+// is saved. A mob led: `leash` { holder } or, as it was saved, { delayed: { uuid } | { pos } } until its holder is there.
+-+// The horses of living/horse.js walk after their holder by their own goals; Space Squid's other mobs (creatures/life.js, modules/mobs.js) by
+++// is saved. From 1.21 on a boat too (AbstractBoat's own pull). A mob led: `leash` { holder } or, as it was saved, { delayed: { uuid } | { pos } } until its holder is there.
+++// The horses of living/horse.js and the boats are ticked with their own; the horses walk after their holder by their own goals; Space Squid's other mobs (creatures/life.js, modules/mobs.js) by
+ +// `serv.leashes.follow(mob)`.
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.createLeashes = createLeashes;
+@@ -9629,7 +9638,8 @@ index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069
+ +    /** Space Squid's own mobs that are led, or were when they were saved: ticked here (the horses in their own tick) */
+ +    const led = new Set();
+ +    /** Mob.canBeLeashed */
+-+    const canBeLeashed = (e) => e.type === 'mob' && !e.dead && !NEVER.test(nameOf(e)) && !(isMonster(e.name) && nameOf(e) !== 'hoglin') && !(nameOf(e) === 'wolf' && e.ai?.state?.angryUntil > Date.now());
+++    const canBeLeashed = (e) => (e.vehicleKind ? from('1.21') && !!serv.vehicles.kinds[e.vehicleKind].boat && !e.removed : isLed(e));
+++    const isLed = (e) => e.type === 'mob' && !e.dead && !NEVER.test(nameOf(e)) && !(isMonster(e.name) && nameOf(e) !== 'hoglin') && !(nameOf(e) === 'wolf' && e.ai?.state?.angryUntil > Date.now());
+ +    /** ClientboundSetEntityLinkPacket: 0 for nobody (-1 before 1.9) */
+ +    const linkPacket = (e, holder) => ({ entityId: e.id, vehicleId: holder?.id ?? (from('1.9') ? 0 : -1), leash: true });
+ +    const link = (e, holder) => tell.all(e, 'attach_entity', linkPacket(e, holder));
+@@ -9649,7 +9659,7 @@ index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069
+ +    /** Leashable.setLeashedTo */
+ +    const setLeashedTo = (e, holder) => {
+ +        e.leash = { holder };
+-+        if (!e.livingKind)
+++        if (e.type === 'mob' && !e.livingKind)
+ +            led.add(e);
+ +        changed(e);
+ +        link(e, holder);
+@@ -9763,6 +9773,8 @@ index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069
+ +        }
+ +    };
+ +    const distance = (a, b) => { const x = f(a.position.x - b.position.x), y = f(a.position.y - b.position.y), z = f(a.position.z - b.position.z); return f(Math.sqrt(x * x + y * y + z * z)); };
+++    /** Entity.checkSlowFallDistance */
+++    const slowFall = (e) => { if (e.motion.y > -0.5 && e.fallDistance > 1) e.fallDistance = 1; };
+ +    /** Leashable.tickLeash */
+ +    const tick = (L, e) => {
+ +        if (!e.leash)
+@@ -9783,12 +9795,22 @@ index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069
+ +            if (d > 6 && e.is('eating'))
+ +                e.setFlag('eating', false);
+ +        }
+-+        else
+++        else if (e.type === 'mob')
+ +            e.restriction = { x: Math.floor(holder.position.x), y: Math.floor(holder.position.y), z: Math.floor(holder.position.z), radius: 5 };
+ +        if (d > 10) {
+ +            drop(e);
+ +            e.goals?.allow(1, false);
+ +        }
+++        else if (d > 6 && e.vehicleKind) {
+++            // (AbstractBoat.elasticRangeLeashBehaviour)
+++            const [x, y, z] = ['x', 'y', 'z'].map((axis) => holder.position[axis] - e.position[axis]), m = e.motion;
+++            const n = Math.sqrt(x * x + y * y + z * z), k = (d - 6) / n;
+++            const pull = (m.x * x + m.y * y + m.z * z) * k > 0 ? f(0.15) : f(0.2);
+++            m.x += x * k * pull;
+++            m.y += y * k * pull;
+++            m.z += z * k * pull;
+++            slowFall(e);
+++        }
+ +        else if (d > 6) {
+ +            const pull = (axis) => { const v = (holder.position[axis] - e.position[axis]) / d; return Math.sign(v) * v * v * 0.4; };
+ +            const [x, y, z] = [pull('x'), pull('y'), pull('z')];
+@@ -9796,9 +9818,7 @@ index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069
+ +                e.motion.x += x;
+ +                e.motion.y += y;
+ +                e.motion.z += z;
+-+                // (Entity.checkSlowFallDistance)
+-+                if (e.motion.y > -0.5 && e.fallDistance > 1)
+-+                    e.fallDistance = 1;
+++                slowFall(e);
+ +            }
+ +            else if (e.velocity && !e.vehicle)
+ +                e.velocity = e.velocity.offset(x * 20, y * 20, z * 20);
+@@ -9831,21 +9851,21 @@ index 0000000000000000000000000000000000000000..04a885ff6cba5295323f1d32e110c069
+ +    };
+ +    // ------------------------------------------------------------------------------------------ saved
+ +    const int = (value) => ({ type: 'int', value });
+-+    /** Leashable.writeLeashData: `leash` from 1.20.5, `Leash` before; undefined in both for one that is free */
+++    /** Leashable.writeLeashData: `leash` from 1.20.5, `Leash` before; nothing for one that is free */
+ +    const toNbt = (e) => {
+ +        const { holder, delayed } = e.leash ?? {};
+ +        const pos = holder?.isKnot ? holder.block : delayed?.pos, uuid = holder && !holder.isKnot ? holder.savedUuid ?? holder.uuid : delayed?.uuid;
+ +        const now = from('1.20.5');
+ +        const tag = pos ? (now ? { type: 'intArray', value: [pos.x, pos.y, pos.z] } : { type: 'compound', value: { X: int(pos.x), Y: int(pos.y), Z: int(pos.z) } })
+ +            : uuid ? { type: 'compound', value: uuidFields(uuid, mcData) } : undefined;
+-+        return { leash: now ? tag : undefined, Leash: now ? undefined : tag, Leashed: now || from('1.21') ? undefined : e.type === 'mob' && tag ? { type: 'byte', value: 1 } : undefined };
+++        return !tag ? {} : now ? { leash: tag } : { Leash: tag, Leashed: { type: 'byte', value: 1 } };
+ +    };
+ +    const fromNbt = (e, nbt) => {
+ +        const tag = nbt.leash ?? nbt.Leash;
+ +        const uuid = tag?.type === 'compound' ? uuidIn(tag.value) : undefined;
+ +        const at = tag?.type === 'intArray' && tag.value.length === 3 ? [...tag.value] : tag?.type === 'compound' && tag.value.X ? [tag.value.X, tag.value.Y, tag.value.Z].map((t) => intOf(t)) : undefined;
+ +        e.leash = uuid ? { delayed: { uuid } } : at ? { delayed: { pos: { x: at[0], y: at[1], z: at[2] } } } : undefined;
+-+        if (e.leash && !e.livingKind)
+++        if (e.leash && e.type === 'mob' && !e.livingKind)
+ +            led.add(e);
+ +    };
+ +    // (Mob.startRiding: a mob that gets on something leaves its lead)
+@@ -15861,10 +15881,10 @@ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..88b675b82e2dd71adf12c0fb7c17b2be
+                  await entity.sendPosition(position, onGround);
+ diff --git a/dist/lib/modules/entityStore.js b/dist/lib/modules/entityStore.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798aecf9b7ffa
++index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892d6eddc52
+ --- /dev/null
+ +++ b/dist/lib/modules/entityStore.js
+-@@ -0,0 +1,601 @@
++@@ -0,0 +1,634 @@
+ +"use strict";
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = void 0;
+@@ -15942,7 +15962,7 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +        const { leash, Leash, Leashed, ...kept } = e.savedNbt ?? {};
+ +        return {
+ +            ...kept,
+-+            ...Object.fromEntries(Object.entries(lead).filter(([, tag]) => tag)),
+++            ...lead,
+ +            id: { type: 'string', value: idOf(e.name) },
+ +            Pos: list('double', [e.position.x, e.position.y, e.position.z]),
+ +            // (blocks per tick in the game, per second here)
+@@ -16066,13 +16086,17 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +    };
+ +    if (!worldFolder || noWorldRegion)
+ +        return;
+++    /** the UUIDs a player's saved form takes along (its RootVehicle: the vehicle, its other riders) */
+++    serv.ridesOf = (player) => { const root = player.serv?.vehicles?.rootVehicleOf(player)?.value.Entity?.value; return idsIn(root ? [root] : []); };
+++    /** those of each player's data as last written, by the player's UUID (world.js); none of one not written since they came */
+++    serv.savedRides = new Map();
+ +    const Anvil = (0, prismarine_provider_anvil_1.Anvil)(worldSaveVersion ?? version);
+ +    // ---------------------------------------------------------------- where they are written, one task at a time in each world
+ +    const stores = new Map();
+ +    const storeOf = (world) => {
+ +        let store = stores.get(world);
+ +        if (!store)
+-+            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), generated: new Map(), homes: new Map(), strays: new Set(), leaving: undefined, tasks: Promise.resolve() });
+++            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), generated: new Map(), homes: new Map(), strays: new Set(), owed: new Map(), leaving: undefined, tasks: Promise.resolve() });
+ +        return store;
+ +    };
+ +    // Each entity once, whenever the page closes: one that walks from a chunk to the next is in two files, written one after the
+@@ -16090,7 +16114,7 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +    };
+ +    /** saved entities of a chunk without those that are elsewhere; the riders of such a vehicle by themselves */
+ +    const onlyHere = (store, key, entities) => {
+-+        const there = new Set(Object.values(serv.entities).filter((e) => e.world === store.world).map(uuidOf));
+++        const there = new Set(Object.values(serv.entities).map(uuidOf));
+ +        const sift = (nbt) => {
+ +            const uuid = uuidIn(nbt), riders = ridersIn(nbt);
+ +            const isElsewhere = !!uuid && (there.has(uuid) || (store.homes.get(uuid) ?? key) !== key);
+@@ -16197,11 +16221,13 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +    /**
+ +     * The chunks to write one after the other, [change, entities, whether it is all of it]: one that somebody left once the
+ +     * chunk they are in is written. Those that wait for each other: one of them with who left it too, then again. One who is
+-+     * where nothing can be written yet (a chunk still to be read) stays in the record of the chunk it left until then.
+++     * where nothing can be written yet (a chunk still to be read) stays in the record of the chunk it left until then, and so does
+++     * what a player took along whose data do not have it yet (world.js; `store.owed`: by chunk, who is to go from its record).
+ +     * `change.failed`: it was not written; `change.after`: the chunks where those who left it are.
+ +     */
+ +    const inOrder = function* (store, changes) {
+-+        const left = [...changes], to = new Map(), waiting = new Map(), live = new Map();
+++        const left = [...changes], to = new Map(), waiting = new Map(), live = new Map(), written = new Map();
+++        const asItIs = (e) => written.get(e) ?? written.set(e, toNbt(e)).get(e);
+ +        const isTo = (change) => change.ids.forEach((id) => to.set(id, change));
+ +        left.forEach(isTo);
+ +        const gone = ({ chunk, key, ids }) => [...chunk.had].filter((id) => !ids.has(id) && store.homes.get(id) === key);
+@@ -16210,12 +16236,21 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +                if (to.has(id))
+ +                    continue;
+ +                if (!live.size)
+-+                    Object.values(serv.entities).forEach((e) => { if (e.world === store.world) live.set(uuidOf(e), e); });
+++                    Object.values(serv.entities).forEach((e) => live.set(uuidOf(e), e));
+ +                let e = live.get(id);
+ +                while (e?.vehicle)
+ +                    e = e.vehicle;
+-+                // (dead, or a player takes it along)
+-+                if (!e || !isSaved(e))
+++                if (!e || !isKept(e))
+++                    continue;
+++                if (!isSaved(e)) {
+++                    const player = serv.vehicles.riding.indirectPassengers(e).find((rider) => rider.type === 'player');
+++                    if (player && !serv.savedRides.get(player.uuid)?.has(id)) {
+++                        waiting.set(id, e);
+++                        (store.owed.get(change.key) ?? store.owed.set(change.key, new Set()).get(change.key)).add(id);
+++                    }
+++                    continue;
+++                }
+++                if (e.world !== store.world)
+ +                    continue;
+ +                const key = chunkOf(e), chunk = store.chunks.get(key);
+ +                const other = chunk && changeOf(chunk, living(store.world).get(key) ?? [], true);
+@@ -16236,7 +16271,7 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +                return left.forEach(({ chunk }) => { chunk.who = chunk.content = undefined; });
+ +            const change = left[i], { chunk, key, all, ids } = change;
+ +            const stay = gone(change).filter((id) => to.has(id) || waiting.has(id));
+-+            const others = new Set(stay.map((id) => to.get(id)?.all.find((nbt) => idsIn([nbt]).has(id)) ?? toNbt(waiting.get(id))));
+++            const others = new Set(stay.map((id) => to.get(id)?.all.find((nbt) => idsIn([nbt]).has(id)) ?? asItIs(waiting.get(id))));
+ +            change.failed = undefined;
+ +            change.after = [...chunk.had].filter((id) => !ids.has(id) && !stay.includes(id)).map((id) => store.homes.get(id)).filter((home) => home && home !== key);
+ +            yield [change, [...all, ...others]];
+@@ -16250,6 +16285,7 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +            }
+ +            isHome(store, key, ids, [...chunk.had].filter((id) => !stay.includes(id)));
+ +            chunk.had = new Set([...ids, ...stay]);
+++            ids.forEach((id) => store.owed.get(key)?.delete(id));
+ +            if (isLast && stay.length)
+ +                chunk.who = chunk.content = undefined;
+ +            for (const id of ids)
+@@ -16457,7 +16493,24 @@ index 0000000000000000000000000000000000000000..0aea962b7cdd3eead48fa233211798ae
+ +            }
+ +            return undefined;
+ +        }
+-+        return inTurn(store, () => writeAll(store, changesOf(store, moved)));
+++        return inTurn(store, async () => {
+++            const changes = changesOf(store, moved);
+++            // (the chunks put away while they still had what a player took, whose data have it since)
+++            const taken = new Set([...serv.savedRides.values()].flatMap((ids) => [...ids]));
+++            for (const [key, owed] of moved ? store.owed : []) {
+++                const gone = new Set([...owed].filter((id) => taken.has(id)));
+++                gone.forEach((id) => owed.delete(id));
+++                if (!owed.size)
+++                    store.owed.delete(key);
+++                if (!gone.size || store.chunks.has(key))
+++                    continue;
+++                const [x, z] = key.split(',').map(Number), record = await read(store, x, z) ?? [];
+++                const all = record.filter((nbt) => ![...idsIn([nbt])].some((id) => gone.has(id))), ids = idsIn(all);
+++                if (all.length !== record.length)
+++                    changes.push({ chunk: { x, z, kept: all, had: ids }, key, all, ids });
+++            }
+++            return writeAll(store, changes);
+++        });
+ +    };
+ +    /** every world's entities written, with the world's saves (world.js): `moved` false, those that came or went or whose
+ +     * contents changed */
+@@ -18713,18 +18766,22 @@ index 2a6859b84d1ae04cff553f27af8013d790bdd670..5696c776422df2b768556cafda32eb15
+      serv._logBuffer ??= [];
+      serv._errorBuffer ??= [];
+ diff --git a/dist/lib/modules/logout.js b/dist/lib/modules/logout.js
+-index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..8accc956202004d8775a7772a509b040f4a86b81 100644
++index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..88cf78ba4400221ba0b0389fac23ed3fcba2edb9 100644
+ --- a/dist/lib/modules/logout.js
+ +++ b/dist/lib/modules/logout.js
+-@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
++@@ -4,8 +4,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
+  };
+  Object.defineProperty(exports, "__esModule", { value: true });
+  exports.player = exports.server = void 0;
+ +const game_1 = require("../commands/game");
+  const once_1 = __importDefault(require("@tootallnate/once"));
+  const server = function (serv) {
+++    /** (Orthros) the last save of each player who leaves, until it is done */
+++    serv.lastSaves = new Set();
+      serv.quit = async (reason = 'Server closed') => {
+-@@ -15,24 +16,34 @@ const server = function (serv) {
++         serv.cleanupFunctions.forEach(fn => {
++             try {
++@@ -15,24 +18,37 @@ const server = function (serv) {
+                  serv.err('[quit] Error in cleanup function: ' + err);
+              }
+          });
+@@ -18738,6 +18795,9 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..8accc956202004d8775a7772a509b040
+ -            return (0, once_1.default)(player, 'disconnected');
+ +            return gone;
+          }));
+++        // (Orthros) and what is saved of them written: a world opened again at once read the file as it was being written, and
+++        // took its player for a new one
+++        await Promise.allSettled(serv.lastSaves);
+ +        const closed = (0, once_1.default)(serv._server, 'close');
+          serv._server.close();
+ -        await (0, once_1.default)(serv._server, 'close');
+@@ -18766,20 +18826,23 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..8accc956202004d8775a7772a509b040
+                  player.bridge.player_info({
+                      action: {
+                          remove_player: true,
+-@@ -52,7 +63,10 @@ const player = function (player, serv, { worldFolder }) {
++@@ -52,7 +68,13 @@ const player = function (player, serv, { worldFolder }) {
+              delete serv.uuidToPlayer[player.uuid];
+              player.disconnected = true;
+          }
+ -        player.save?.();
+ +        // (Orthros) not a player who left before being in the world (world.js inWorld): its data not all read yet,
+ +        // saving it wrote it empty — a LAN guest leaving during its join lost its inventory
+-+        if (player.inWorld)
+-+            player.save?.();
+++        if (player.inWorld && player.save) {
+++            const saved = player.save();
+++            serv.lastSaves.add(saved);
+++            saved.catch(() => { }).then(() => serv.lastSaves.delete(saved));
+++        }
+      });
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..3adb6e73deabf55dc846934284ac639624829de4 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4f7b85ccf 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -1,9 +1,10 @@
+@@ -19319,7 +19382,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..3adb6e73deabf55dc846934284ac6396
+              mob.velocity.y = 7.6;
+          if ((mob.inWater || mob.inLava) && !mob.isFlyer)
+              mob.velocity.y = Math.max(mob.velocity.y, 3);
+-+        serv.creatures?.life.climbOut(mob);
+++        serv.creatures?.life.climbOut(mob, dx / len, dz / len);
+      };
+      const wander = (mob, speed, now) => {
+ +        // (Orthros) led by a player or tied to a fence: after them (PathfinderMob.closeRangeLeashBehaviour)
+@@ -25662,10 +25725,10 @@ index 75386c263323afad52b8d7f5b8fecf6da7438bf9..721bf6cf6d2866b310dba2b743598ce5
+  };
+  exports.server = server;
+ diff --git a/dist/lib/modules/tp.js b/dist/lib/modules/tp.js
+-index e8906acb06182467743b45ee5bc5ebf9010153b8..955056276961544143e9d1773d818a8d55edc176 100644
++index e8906acb06182467743b45ee5bc5ebf9010153b8..6b21ad56a274dfadc968f65bcf4bce51a6800efd 100644
+ --- a/dist/lib/modules/tp.js
+ +++ b/dist/lib/modules/tp.js
+-@@ -1,60 +1,122 @@
++@@ -1,60 +1,128 @@
+  "use strict";
+ -var __importDefault = (this && this.__importDefault) || function (mod) {
+ -    return (mod && mod.__esModule) ? mod : { "default": mod };
+@@ -25713,7 +25776,13 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..955056276961544143e9d1773d818a8d
+ +        for (const p of serv.players)
+ +            p.nearbyEntities = p.nearbyEntities.filter(other => other !== e);
+ +        e.nearbyEntities = [];
+++        // (Entity.teleportCrossDimension: made anew there from its save, who or what holds its lead looked for there)
+++        const lead = e.leash && serv.leashes.toNbt(e);
+ +        e.world = world;
+++        if (lead) {
+++            e.restriction = null;
+++            serv.leashes.fromNbt(e, lead);
+++        }
+ +    };
+ +    /** Entity.teleportTo: its place, its rotation (degrees), its world */
+ +    const teleportTo = (e, world, at, { yaw, pitch }) => {
+@@ -25738,18 +25807,6 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..955056276961544143e9d1773d818a8d
+ +            if (e.world === world) {
+ +                e.teleport(at, turn);
+ +                return settled();
+-+            }
+-+            // (Entity.teleportCrossDimension: its riders each sent there, from its side to its side, then on it again)
+-+            const from = e.position, riders = [...e.passengers].map((rider) => ({ rider, beside: rider.position.minus(from) }));
+-+            for (const { rider } of [...riders].reverse())
+-+                serv.vehicles.stopRiding(rider, { stay: true });
+-+            goTo(e, world);
+-+            e.teleport(at, turn);
+-+            // (told there as a new one: a rider's client, once told it drives it, takes no more word of where it is)
+-+            serv.vehicles.tracker.start(e);
+-+            for (const { rider, beside } of riders) {
+-+                teleportTo(rider, world, at.plus(beside), game.rotationOf(rider));
+-+                serv.vehicles.startRiding(rider, e, true);
+              }
+ -            else if (args.length === 3 || args.length === 4) {
+ -                if (args.length === 3 && !ctx.player)
+@@ -25777,6 +25834,18 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..955056276961544143e9d1773d818a8d
+ -                        z += 0.5 * (Math.sign(z) || 1);
+ -                    e.teleport(new vec3_1.Vec3(x, y, z));
+ -                }
+++            // (Entity.teleportCrossDimension: its riders each sent there, from its side to its side, then on it again)
+++            const from = e.position, riders = [...e.passengers].map((rider) => ({ rider, beside: rider.position.minus(from) }));
+++            for (const { rider } of [...riders].reverse())
+++                serv.vehicles.stopRiding(rider, { stay: true });
+++            goTo(e, world);
+++            e.teleport(at, turn);
+++            // (told there as a new one: a rider's client, once told it drives it, takes no more word of where it is)
+++            serv.vehicles.tracker.start(e);
+++            for (const { rider, beside } of riders) {
+++                teleportTo(rider, world, at.plus(beside), game.rotationOf(rider));
+++                serv.vehicles.startRiding(rider, e, true);
++             }
+ +            e.updateAndSpawn();
+ +            return settled();
+ +        }
+@@ -25817,7 +25886,7 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..955056276961544143e9d1773d818a8d
+ +            for (const e of targets) {
+ +                check(at);
+ +                teleportTo(e, to.world, at.clone(), look);
+-             }
+++            }
+ +            source.success(tr(`commands.teleport.success.entity.${count}`, [named, game.displayName(to)]));
+ +            return targets.length;
+ +        }
+@@ -26135,10 +26204,10 @@ index 5bae5bc1104de458debea214e1e4f32ac3b490bc..e5ad00b472a766697482282d65031dc1
+  exports.server = server;
+ diff --git a/dist/lib/modules/vehicles.js b/dist/lib/modules/vehicles.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e599f9226b3578ace57d6bceab77f77a812e6cff
++index 0000000000000000000000000000000000000000..ad290f6da1c4013d969433caf144da97af1b19fd
+ --- /dev/null
+ +++ b/dist/lib/modules/vehicles.js
+-@@ -0,0 +1,764 @@
++@@ -0,0 +1,773 @@
+ +"use strict";
+ +// (Orthros) Vehicles in Space Squid: the minecarts, the boats and riding, as the vanilla 1.21.4 server has them — what a
+ +// cart does on the rails (vehicles/minecart.js, over vehicles/physics.js: Entity.move), a boat on the water (vehicles/boat.js),
+@@ -26205,6 +26274,9 @@ index 0000000000000000000000000000000000000000..e599f9226b3578ace57d6bceab77f77a
+ +    const remove = (e, { unloaded = false } = {}) => {
+ +        if (e.removed)
+ +            return;
+++        // (AbstractBoat.remove)
+++        if (!unloaded)
+++            serv.leashes.drop(e);
+ +        e.removed = true;
+ +        carts.delete(e);
+ +        kindOf(e)?.removed?.(e, { destroyed: !unloaded });
+@@ -26639,7 +26711,8 @@ index 0000000000000000000000000000000000000000..e599f9226b3578ace57d6bceab77f77a
+ +        // (Player.interactOn: a spectator opens what a cart holds, nothing else)
+ +        if (player.dead || (player.gameMode === 3 && !kindOf(e)?.container) || !physics.inReach(player, e))
+ +            return false;
+-+        return !!kindOf(e)?.interact?.(e, player, hand, { riding });
+++        // (Entity.interact: a boat's lead first)
+++        return (player.gameMode !== 3 && serv.leashes.interact(player, e, hand)) || !!kindOf(e)?.interact?.(e, player, hand, { riding });
+ +    };
+ +    /** Player.getCurrentItemAttackStrengthDelay: 20 ticks over the held item's attack speed (1.9+) */
+ +    const attackDelay = (name) => {
+@@ -26750,6 +26823,7 @@ index 0000000000000000000000000000000000000000..e599f9226b3578ace57d6bceab77f77a
+ +     * game has one nobody rides, and stays in the player's (player.savedRootVehicle) until it is written there — for good in
+ +     * a world whose entities are not saved (before 1.17). So is one the player left since: a client before r22 kept what it
+ +     * was saved on at every save, however far they went */
+++    const idsOf = (nbt) => new Set([uuidIn(nbt), ...(nbt.Passengers?.value?.value ?? []).flatMap((rider) => [...idsOf(rider)])]);
+ +    const loadRootVehicle = (player) => {
+ +        const tag = player.savedRootVehicle, root = tag?.value;
+ +        if (!root?.Entity?.value || !player.world) {
+@@ -26757,6 +26831,10 @@ index 0000000000000000000000000000000000000000..e599f9226b3578ace57d6bceab77f77a
+ +            return;
+ +        }
+ +        const near = savedWith(player, root.Entity.value);
+++        // (in its chunk's file too, a page closed as they got on or off: theirs is the one that goes with the rest of their data)
+++        if (near)
+++            for (const e of [...carts, ...herd.all].filter((one) => !one.vehicle && idsOf(root.Entity.value).has(one.uuid) && !riding.indirectPassengers(one).some((rider) => rider.type === 'player')))
+++                putAway(e);
+ +        const e = near ? fromNbt(player.world, root.Entity.value) : undefined;
+ +        const uuid = uuidIn(root, 'Attach');
+ +        const seat = e && [e, ...riding.indirectPassengers(e)].find((p) => p.uuid === uuid);
+@@ -27197,7 +27275,7 @@ index 9d777f38beef956bd396e076e7913792b9983bfb..ae703124e68d988ea4d27a7ad19efebc
+ +};
+ +exports.player = player;
+ diff --git a/dist/lib/modules/world.js b/dist/lib/modules/world.js
+-index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a76947b55e 100644
++index da3339e628360f8b3dbacb33afed4ef90056bf27..088b774921a98532c25eb6ec739bdc8e40ed3899 100644
+ --- a/dist/lib/modules/world.js
+ +++ b/dist/lib/modules/world.js
+ @@ -53,12 +53,30 @@ const biomeFix_1 = require("../worldGenerations/biomeFix");
+@@ -27969,7 +28047,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+          };
+          await (0, levelDat_1.writeLevelDat)(worldFolder + '/level.dat', newLevelDat);
+          serv.levelData = {
+-@@ -682,9 +1041,33 @@ const player = function (player, serv, settings) {
++@@ -682,9 +1041,50 @@ const player = function (player, serv, settings) {
+          // todo check can fly!!
+          player.flying = flags & 2;
+      });
+@@ -27982,9 +28060,26 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+ +        return now;
+ +    };
+ +    player.save = () => save(settings.worldFolder ? player.asItIs() : player);
+-+    const save = async (player) => {
+-+        return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), theFlattening, settings.useInMemoryStorage ?? true);
+++    // (Orthros) what they ride goes from a chunk's file to theirs and back: they had it before the chunk lets it go
+++    // (entityStore.js `inOrder`: `serv.savedRides`), the chunk has it before they let it go. One save after the other, as asked
+++    let saving = Promise.resolve();
+++    const save = (player) => {
+++        const mine = saving.then(() => saveInTurn(player));
+++        saving = mine.catch(() => { });
+++        return mine;
+      };
+++    const saveInTurn = async (player) => {
+++        const rides = serv.ridesOf?.(player);
+++        if (rides && [...serv.savedRides.get(player.uuid) ?? [undefined]].some((uuid) => !rides.has(uuid)))
+++            await serv.saveEntities({ moved: false }).catch(() => { });
+++        const saved = await write(player);
+++        if (rides)
+++            serv.savedRides.set(player.uuid, rides);
+++        return saved;
+++    };
+++    const write = async (player) => {
+++        return await playerDat.save(player, settings.worldFolder || undefined, serv.supportFeature('attributeSnakeCase'), theFlattening, settings.useInMemoryStorage ?? true);
+++    };
+ +    // (Orthros) in the world once spawned: its inventory and the rest of its data are there, the game's saves write it;
+ +    // a change of its inventory written a second later (serv.flushPlayersSoon)
+ +    player.once('spawned', () => {
+@@ -28005,7 +28100,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+      player._unloadChunk = (chunkX, chunkZ) => {
+          serv._unloadPlayerChunk(chunkX, chunkZ, player);
+          if (serv.supportFeature('unloadChunkByEmptyChunk')) {
+-@@ -703,38 +1086,18 @@ const player = function (player, serv, settings) {
++@@ -703,38 +1103,18 @@ const player = function (player, serv, settings) {
+              });
+          }
+      };
+@@ -28049,7 +28144,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+              const chunkBuffer = chunk.dump();
+              const bitMap = chunk.getMask();
+              player._client.write('map_chunk', {
+-@@ -761,27 +1124,10 @@ const player = function (player, serv, settings) {
++@@ -761,27 +1141,10 @@ const player = function (player, serv, settings) {
+                  }, // FIXME: fake heightmap
+                  chunkData: chunkBuffer,
+                  blockEntities: [],
+@@ -28080,7 +28175,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+              Object.assign(serv.overworld.blockEntityData, column.blockEntities);
+              for (const key in column.blockEntities ?? []) {
+                  const blockEntity = column.blockEntities[key];
+-@@ -821,6 +1167,10 @@ const player = function (player, serv, settings) {
++@@ -821,6 +1184,10 @@ const player = function (player, serv, settings) {
+      };
+      const CHUNK_PREFETCH = 8;
+      player.sendNearbyChunks = (viewDistance, group = false, abortSignal) => {
+@@ -28091,7 +28186,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+          player.lastPositionChunkUpdated = player.position;
+          const playerChunkX = Math.floor(player.position.x / 16);
+          const playerChunkZ = Math.floor(player.position.z / 16);
+-@@ -848,7 +1198,7 @@ const player = function (player, serv, settings) {
++@@ -848,7 +1215,7 @@ const player = function (player, serv, settings) {
+          return todo.reduce((acc, { chunkX, chunkZ }, i) => {
+              const p = acc
+                  .then(() => {
+@@ -28100,7 +28195,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+                      return;
+                  serv.abortSignal.throwIfAborted();
+                  for (let k = 1; k <= CHUNK_PREFETCH; k++)
+-@@ -858,7 +1208,7 @@ const player = function (player, serv, settings) {
++@@ -858,7 +1225,7 @@ const player = function (player, serv, settings) {
+                  return col;
+              })
+                  .then((column) => {
+@@ -28109,7 +28204,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+                      return;
+                  return player.sendChunk(chunkX, chunkZ, column);
+              });
+-@@ -886,6 +1236,15 @@ const player = function (player, serv, settings) {
++@@ -886,6 +1253,15 @@ const player = function (player, serv, settings) {
+              angle: 0,
+          });
+      };
+@@ -28125,7 +28220,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+      player._unloadAllChunks = () => {
+          Object.keys(player.loadedChunks)
+              .map((key) => key.split(',').map(a => parseInt(a)))
+-@@ -894,11 +1253,23 @@ const player = function (player, serv, settings) {
++@@ -894,11 +1270,23 @@ const player = function (player, serv, settings) {
+      player.changeWorld = async (world, opt) => {
+          if (player.world === world && !opt?.force)
+              return Promise.resolve();
+@@ -28149,7 +28244,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+          if (typeof opt.gamemode !== 'undefined') {
+              if (opt.gamemode !== player.gameMode)
+                  player.prevGameMode = player.gameMode;
+-@@ -914,17 +1285,25 @@ const player = function (player, serv, settings) {
++@@ -914,17 +1302,25 @@ const player = function (player, serv, settings) {
+                  gamemode: opt.gamemode || player.gameMode,
+                  levelType: 'default',
+                  isDebug: false,
+@@ -28176,7 +28271,7 @@ index da3339e628360f8b3dbacb33afed4ef90056bf27..489e23969dc62f7515dd671af40b85a7
+          player.emit('change_world');
+          await player.waitPlayerLogin();
+          player.sendRestMap();
+-@@ -936,5 +1315,7 @@ exports.usedServerPathsV1 = [
++@@ -936,5 +1332,7 @@ exports.usedServerPathsV1 = [
+      'level.dat',
+      'playerdata',
+      'Warp files',
+@@ -33791,10 +33886,10 @@ index 0000000000000000000000000000000000000000..99e5470de1bb7f2a1e530f87dedca515
+ +}
+ diff --git a/dist/lib/vehicles/boat.js b/dist/lib/vehicles/boat.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..5a208649f1f48c3534fcf64dec1d8ef2e9bd73a9
++index 0000000000000000000000000000000000000000..3c72122a395bec82b65fd1785a159cb5d943497d
+ --- /dev/null
+ +++ b/dist/lib/vehicles/boat.js
+-@@ -0,0 +1,448 @@
++@@ -0,0 +1,454 @@
+ +"use strict";
+ +// (Orthros) The boats and the rafts, with or without a chest, as the game's AbstractBoat, Boat, Raft and AbstractChestBoat
+ +// (1.21.4) and VehicleEntity: afloat, under water, on each ground by its friction, in the air, over a bubble column; pushed
+@@ -34113,6 +34208,7 @@ index 0000000000000000000000000000000000000000..5a208649f1f48c3534fcf64dec1d8ef2
+ +            remove(b);
+ +        b.setData('flags', b.fireTicks > 0 ? 1 : 0);
+ +        b.firstTick = false;
+++        serv.leashes.tick(L, b);
+ +    };
+ +    // ------------------------------------------------------------------------------------------ what it meets
+ +    /** AbstractBoat.push: another boat beside it, anything else that is not above it */
+@@ -34228,7 +34324,12 @@ index 0000000000000000000000000000000000000000..5a208649f1f48c3534fcf64dec1d8ef2
+ +            },
+ +            /** AbstractChestBoat.openCustomInventoryScreen: the inventory key aboard */
+ +            openInventory: chest ? (b, player) => base.interact(b, player) : undefined,
+-+            save: (b) => ({ ...base.save?.(b), ...(own ? {} : { Type: { type: 'string', value: wood } }) }),
+++            save: (b) => ({ ...base.save?.(b), ...(own ? {} : { Type: { type: 'string', value: wood } }), ...serv.leashes.toNbt(b) }),
+++            load(b, nbt) {
+++                base.load?.(b, nbt);
+++                if (since('1.21'))
+++                    serv.leashes.fromNbt(b, nbt);
+++            },
+ +        }];
+ +    };
+ +    const kinds = Object.fromEntries([...woods, 'pale_oak'].flatMap((wood) => (since('1.19') ? [boat(wood, false), boat(wood, true)] : [boat(wood, false)])).filter(([, { item }]) => mcData.itemsByName[item]));
+diff --git a/src/mineflayer/combat.ts b/src/mineflayer/combat.ts
+index 0a39cde..0810740 100644
+--- a/src/mineflayer/combat.ts
++++ b/src/mineflayer/combat.ts
+@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer'
+ import type { Entity } from 'prismarine-entity'
+ import { isRedirectableProjectile } from 'mineflayer-mouse/dist/reach'
+ import { contro } from '../controls'
++import { LIVING_TYPES } from './entityDimensions'
+ import { attackIndicatorState, attackStrengthDelay, attackStrengthScale, attributeValue, findAttribute } from './attackStrength'
+ import { effectiveComponent, type ComponentItem } from './itemDefaults'
+ import { isDragonPart } from './entityBoxes'
+@@ -26,8 +27,6 @@ window.addEventListener('blur', () => {
+ /** the local player as mineflayer and its physics keep it: their sprint state */
+ type PlayerEntity = Entity & { sprinting?: boolean }
+ 
+-const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'passive', 'animal', 'ambient', 'water_creature', 'living'])
+-
+ /**
+  * Targets the client's own Player.attack hits too (hurtClient true: RemotePlayer, VehicleEntity, EndCrystal, ShulkerBullet):
+  * only they slow the attacker down there; other hits stop the sprint from the server (its entity data). Not a hanging entity
+diff --git a/src/mineflayer/entityCollisions.ts b/src/mineflayer/entityCollisions.ts
+index 2f212fb..d9be067 100644
+--- a/src/mineflayer/entityCollisions.ts
++++ b/src/mineflayer/entityCollisions.ts
+@@ -10,6 +10,7 @@
+ //   server refuses each move into one.
+ import type { Bot } from 'mineflayer'
+ import { states } from 'minecraft-protocol'
++import { LIVING_TYPES } from './entityDimensions'
+ 
+ type Box = { minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number }
+ type EntityLike = {
+@@ -41,8 +42,6 @@ export type CollisionBot = Pick<Bot, 'entity' | 'entities' | 'registry'> & {
+ /** Direction (its 3D data value: down, up, north, south, west, east): its step, and its opposite. */
+ const DIRECTION_STEPS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const
+ const OPPOSITE_DIRECTION = [1, 0, 3, 2, 5, 4]
+-/** The living entities' kinds in the version data (minecraft-data's entity types). */
+-const LIVING_TYPES = new Set(['player', 'mob', 'hostile', 'animal', 'ambient', 'water_creature', 'passive', 'living'])
+ /** What minecraft-data calls a mob too in the versions from 1.11 to 1.16.5, as every entity */
+ const LIFELESS = /arrow|fireball|firework|orb$|xp_|^item|item_frame|painting|leash_knot|tnt$|falling_block|cloud|fangs|crystal|lightning|spit$|bullet|snowball|egg$|pearl|eye_of_ender|bottle|potion|trident|skull$|bobber/
+ /** AbstractHorse and its kinds: pushed by nobody while ridden (AbstractHorse.isPushable) */
+diff --git a/src/mineflayer/entityDimensions.ts b/src/mineflayer/entityDimensions.ts
+index 0710d78..0ccc662 100644
+--- a/src/mineflayer/entityDimensions.ts
++++ b/src/mineflayer/entityDimensions.ts
+@@ -60,8 +60,9 @@ const BABY_SIZE: Record<string, [number, number] | number> = {
+   zombified_piglin: [0.49, 0.98],
+ }
+ 
+-/** minecraft-data's kinds of living entities (the scale attribute and the sleeping size apply to them) */
+-const LIVING_TYPES = new Set(['mob', 'animal', 'hostile', 'passive', 'ambient', 'water_creature', 'living', 'player'])
++/** minecraft-data's kinds of living entities (the scale attribute and the sleeping size apply to them); `UNKNOWN`: the bees of
++ * its 1.15 and 1.16, the piglins, hoglins, zoglins and striders of its 1.16 */
++export const LIVING_TYPES = new Set(['mob', 'animal', 'hostile', 'passive', 'ambient', 'water_creature', 'living', 'player', 'UNKNOWN'])
+ 
+ const SNIFFER_DIGGING = 5
+ const DIRECTION_DOWN = 0
+diff --git a/src/mineflayer/plugins/riptide.ts b/src/mineflayer/plugins/riptide.ts
+index 99e3766..aa193d9 100644
+--- a/src/mineflayer/plugins/riptide.ts
++++ b/src/mineflayer/plugins/riptide.ts
+@@ -1,6 +1,7 @@
+ import type { Bot } from 'mineflayer'
+ import type { Entity } from 'prismarine-entity'
+ import { livingFlagsKey } from '../useItemLocal'
++import { LIVING_TYPES } from '../entityDimensions'
+ 
+ /**
+  * (Orthros) Riptide as the game's client runs it (TridentItem, LivingEntity, 26.x): a trident enchanted with it is only
+@@ -19,8 +20,6 @@ const THROW_THRESHOLD_TICKS = 10
+ const SPIN_TICKS = 20
+ /** TridentItem.releaseUsing: on the ground, the player first moves this much up */
+ const GROUND_LIFT = Math.fround(1.199_999_9)
+-/** the entity types of minecraft-data whose entities are LivingEntity */
+-const LIVING_TYPES = new Set(['player', 'mob', 'animal', 'hostile', 'passive', 'water_creature', 'ambient', 'living'])
+ 
+ /** An enchantment's level on a stack: its enchantments component (ids of the registry: the server's), else its NBT */
+ export const enchantmentLevel = (bot: Bot, item: ItemLike, name: string): number => {
+diff --git a/src/mineflayer/worldCollisions.test.ts b/src/mineflayer/worldCollisions.test.ts
+index 2df1697..dcea39d 100644
+--- a/src/mineflayer/worldCollisions.test.ts
++++ b/src/mineflayer/worldCollisions.test.ts
+@@ -133,6 +133,8 @@ describe('collisions besides blocks (26.1)', () => {
+     // (0.4 apart: 0.4 / sqrt(0.4) = 0.632, × min(1, 1/sqrt(0.4)) = 1, × 0.05)
+     expect(push.x).toBeCloseTo(-0.05 * 0.4 / Math.sqrt(0.4), 6)
+     expect(push.z).toBeCloseTo(0, 9)
++    // (a piglin of 1.16, whose kind minecraft-data calls UNKNOWN: the server refused each move of a boat into it)
++    expect(entityPushes(botWith(at, [{ ...cow, name: 'piglin', type: 'UNKNOWN' }])).x).toBeLessThan(0)
+     const never = { collisionRule: 'never' }
+     expect(entityPushes(botWith(at, [cow], { teamMap: { 'cow-uuid': never } })).x).toBe(0)
+     const boat = { name: 'oak_boat', position: new Vec3(0.5, GROUND - 0.5625, 1) }

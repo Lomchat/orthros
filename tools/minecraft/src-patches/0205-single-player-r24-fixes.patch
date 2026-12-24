@@ -1,0 +1,529 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 7e4473d..98904e8 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -5361,10 +5361,10 @@ index 0000000000000000000000000000000000000000..72c4bd616024592dc7ebfbc5963fc100
+ +{"version":"1.21.4","spawns":{"armadillo 6 1 2":"badlands eroded_badlands","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4,parrot 40 1 2,panda 80 1 2":"bamboo_jungle","strider 60 1 2":"basalt_deltas crimson_forest nether_wastes soul_sand_valley warped_forest","turtle 5 2 5":"beach","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4":"birch_forest dark_forest old_growth_birch_forest","pig 1 1 2,rabbit 2 2 6,sheep 2 2 4":"cherry_grove","polar_bear 1 1 2":"deep_frozen_ocean frozen_ocean","rabbit 4 2 3":"desert","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,rabbit 4 2 3":"flower_forest","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,wolf 5 4 4":"forest","goat 5 1 3":"frozen_peaks jagged_peaks","wolf 1 1 1,rabbit 8 2 3,fox 4 2 4":"grove","rabbit 10 2 3,polar_bear 1 1 2":"ice_spikes snowy_plains","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4,parrot 40 1 2,panda 1 1 2":"jungle","frog 10 2 5":"mangrove_swamp","donkey 1 1 2,rabbit 2 2 6,sheep 2 2 4":"meadow","mooshroom 8 4 8":"mushroom_fields","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,wolf 8 4 4,rabbit 4 2 3,fox 8 2 4":"old_growth_pine_taiga old_growth_spruce_taiga snowy_taiga taiga","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 5 2 6,donkey 1 1 3":"plains sunflower_plains","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1,armadillo 10 2 3":"savanna windswept_savanna","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1,armadillo 10 2 3,llama 8 4 4,wolf 8 4 8":"savanna_plateau","rabbit 4 2 3,goat 5 1 3":"snowy_slopes","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4,wolf 8 2 4":"sparse_jungle","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,frog 10 2 5":"swamp","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,llama 5 4 6":"windswept_forest windswept_gravelly_hills windswept_hills","armadillo 6 1 2,wolf 2 4 8":"wooded_badlands"},"chance":{"0.03":"badlands eroded_badlands","0.07":"ice_spikes snowy_plains","0.04":"wooded_badlands"},"before":{"1.20.5":{"":"badlands eroded_badlands wooded_badlands","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,wolf 8 4 4,rabbit 4 2 3,fox 8 2 4":"grove","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1":"savanna windswept_savanna","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,horse 1 2 6,donkey 1 1 1,llama 8 4 4":"savanna_plateau","sheep 12 4 4,pig 10 4 4,chicken 10 4 4,cow 8 4 4,chicken 10 4 4":"sparse_jungle"}},"ground":{"animal":"grass_block","rabbit":"grass_block snow snow_block sand","wolf":"grass_block snow snow_block coarse_dirt podzol","fox":"grass_block snow snow_block podzol coarse_dirt","goat":"grass_block stone snow snow_block packed_ice gravel","armadillo":"grass_block terracotta white_terracotta yellow_terracotta orange_terracotta red_terracotta brown_terracotta light_gray_terracotta red_sand coarse_dirt","parrot":"grass_block air jungle_leaves oak_leaves spruce_leaves pale_oak_leaves dark_oak_leaves acacia_leaves birch_leaves azalea_leaves flowering_azalea_leaves mangrove_leaves cherry_leaves dark_oak_log dark_oak_wood stripped_dark_oak_log stripped_dark_oak_wood pale_oak_log pale_oak_wood stripped_pale_oak_log stripped_pale_oak_wood oak_log oak_wood stripped_oak_log stripped_oak_wood acacia_log acacia_wood stripped_acacia_log stripped_acacia_wood birch_log birch_wood stripped_birch_log stripped_birch_wood jungle_log jungle_wood stripped_jungle_log stripped_jungle_wood spruce_log spruce_wood stripped_spruce_log stripped_spruce_wood mangrove_log mangrove_wood stripped_mangrove_log stripped_mangrove_wood cherry_log cherry_wood stripped_cherry_log stripped_cherry_wood crimson_stem stripped_crimson_stem crimson_hyphae stripped_crimson_hyphae warped_stem stripped_warped_stem warped_hyphae stripped_warped_hyphae","mooshroom":"mycelium","frog":"grass_block mud mangrove_roots muddy_mangrove_roots","polar_bear":"ice","turtle":"sand red_sand suspicious_sand"},"biomes":{"spawns_white_rabbits":"snowy_plains ice_spikes frozen_ocean snowy_taiga frozen_river snowy_beach frozen_peaks jagged_peaks snowy_slopes grove","spawns_gold_rabbits":"desert","spawns_snow_foxes":"snowy_plains ice_spikes frozen_ocean snowy_taiga frozen_river snowy_beach frozen_peaks jagged_peaks snowy_slopes grove","spawns_cold_variant_frogs":"snowy_plains ice_spikes frozen_peaks jagged_peaks snowy_slopes frozen_ocean deep_frozen_ocean grove deep_dark frozen_river snowy_taiga snowy_beach the_end end_highlands end_midlands small_end_islands end_barrens","spawns_warm_variant_frogs":"desert warm_ocean bamboo_jungle jungle sparse_jungle savanna savanna_plateau windswept_savanna nether_wastes soul_sand_valley crimson_forest warped_forest basalt_deltas badlands eroded_badlands wooded_badlands mangrove_swamp","polar_bears_spawn_on_alternate_blocks":"frozen_ocean deep_frozen_ocean"},"wolves":{"ashen":"snowy_taiga","black":"old_growth_pine_taiga","chestnut":"old_growth_spruce_taiga","pale":"taiga","rusty":"bamboo_jungle jungle sparse_jungle","snowy":"grove","spotted":"savanna savanna_plateau windswept_savanna","striped":"badlands eroded_badlands wooded_badlands","woods":"forest"}}
+ diff --git a/dist/lib/creatures/worldSpawn.js b/dist/lib/creatures/worldSpawn.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..473ee690290f75b2b7027e6d707b9cb7d3c93e56
++index 0000000000000000000000000000000000000000..9cb7888aedfdff108a44c84b125bc0b0e8786a79
+ --- /dev/null
+ +++ b/dist/lib/creatures/worldSpawn.js
+-@@ -0,0 +1,356 @@
++@@ -0,0 +1,362 @@
+ +"use strict";
+ +// (Orthros) The animals born with the land (NaturalSpawner.spawnMobsForChunkGeneration, NoiseBasedChunkGenerator.
+ +// spawnOriginalMobs, 1.21.4): when a chunk is made, one in ten gets a group of its biome's creatures — which, how many, where,
+@@ -5683,6 +5683,12 @@ index 0000000000000000000000000000000000000000..473ee690290f75b2b7027e6d707b9cb7
+ +                }
+ +            }
+ +        }
+++        // (the chunk each was born with and how many were, kept with it wherever it goes — by a client before r24 too, which does
+++        // not keep its chunk's own mark, entityStore.js: the copy the game makes of the land gives that chunk no other herd,
+++        // world-import-materialize.mjs)
+++        if (since('1.17'))
+++            for (const nbt of made)
+++                nbt.flyingsquidBorn = { type: 'intArray', value: [chunkX, chunkZ, made.length] };
+ +        return made;
+ +    };
+ +    const attributeForm = attributeNbt(since);
+@@ -15881,10 +15887,10 @@ index 667ff4fa6341aa39cb46ff5db3709a1aea664681..88b675b82e2dd71adf12c0fb7c17b2be
+                  await entity.sendPosition(position, onGround);
+ diff --git a/dist/lib/modules/entityStore.js b/dist/lib/modules/entityStore.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892d6eddc52
++index 0000000000000000000000000000000000000000..223a593d68e34ce8ba486170ecdfdda50510fb8f
+ --- /dev/null
+ +++ b/dist/lib/modules/entityStore.js
+-@@ -0,0 +1,634 @@
++@@ -0,0 +1,667 @@
+ +"use strict";
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.server = void 0;
+@@ -15926,8 +15932,21 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +};
+ +/** on the record of a chunk whose generator put entities in it (1.17 on): they have been in this world, so the copy the game
+ + * makes of the land (Orthros' tools/minecraft/WorldImportTerrain.java) does not get its own again beside them: 1 a mineshaft's
+-+ * chest minecarts, 2 the animals too (since r24) */
+++ * chest minecarts, 2 the animals too, 3 the animals alone (since r24) */
+ +const GENERATED = 'flyingsquidGenerated';
+++/** on the record of a chunk with nobody but animals born with the land — its own or a neighbour's — and nothing changed of them but
+++ * their place: an archive that leaves the land out leaves them out with it (src/untouchedLand.ts), the game makes both again */
+++const AS_BORN = 'flyingsquidAsBorn';
+++const areBorn = (entities) => entities.every((nbt) => nbt.flyingsquidBorn);
+++/** what an animal is, wherever it stands or looks and however old, as a number */
+++const PASSING = new Set(['Pos', 'Rotation', 'Motion', 'OnGround', 'FallDistance', 'Fire', 'Air', 'EatingHaystack', 'Age']);
+++const selfOf = (nbt) => {
+++    const text = JSON.stringify(nbt, (key, v) => (PASSING.has(key) ? undefined : typeof v === 'bigint' ? String(v) : v));
+++    let n = intOf(nbt.Age) > 0 ? 1 : 0;
+++    for (let i = 0; i < text.length; i++)
+++        n = Math.imul(n, 31) + text.charCodeAt(i) | 0;
+++    return n;
+++};
+ +const server = function (serv, options) {
+ +    const { worldFolder, noWorldRegion, version, worldSaveVersion } = options;
+ +    const mcData = serv.mcData;
+@@ -15984,10 +16003,10 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +    };
+ +    /** an entity's NBT as the game's commands compare it (a selector's nbt=): a player's, what their file has of them */
+ +    serv.entityNbt = (e) => {
+-+        if (e.vehicleKind || e.livingKind)
+-+            return { type: 'compound', value: toNbt(e) };
+-+        if (e.type !== 'player')
+-+            return { type: 'compound', value: toNbt({ ...e, velocity: e.velocity ?? new vec3_1.Vec3(0, 0, 0), bornTime: e.bornTime ?? Date.now() }) };
+++        if (e.type !== 'player') {
+++            const { flyingsquidBorn, ...value } = toNbt(e.vehicleKind || e.livingKind ? e : { ...e, velocity: e.velocity ?? new vec3_1.Vec3(0, 0, 0), bornTime: e.bornTime ?? Date.now() });
+++            return { type: 'compound', value };
+++        }
+ +        const stack = (item, slot) => ({ ...(slot === undefined ? {} : { Slot: byte(slot) }), id: { type: 'string', value: `minecraft:${item.name}` }, ...(0, itemNbt_1.itemDataToNbt)(item, mcData) });
+ +        const held = e.inventory.slots[36 + e.heldItemSlot];
+ +        const int = (value) => ({ type: 'int', value });
+@@ -16096,7 +16115,7 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +    const storeOf = (world) => {
+ +        let store = stores.get(world);
+ +        if (!store)
+-+            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), generated: new Map(), homes: new Map(), strays: new Set(), owed: new Map(), leaving: undefined, tasks: Promise.resolve() });
+++            stores.set(world, store = { world, dir: serv.entitiesDirOf(world), anvil: undefined, files: new Map(), chunks: new Map(), generated: new Map(), asBorn: new Set(), born: new Map(), homes: new Map(), strays: new Set(), owed: new Map(), leaving: undefined, tasks: Promise.resolve() });
+ +        return store;
+ +    };
+ +    // Each entity once, whenever the page closes: one that walks from a chunk to the next is in two files, written one after the
+@@ -16159,8 +16178,15 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +        const chunk = await anvilOf(store).loadRaw(x, z);
+ +        if (chunk?.value?.[GENERATED])
+ +            store.generated.set(keyOf(x, z), chunk.value[GENERATED].value);
+++        if (chunk?.value?.[AS_BORN]) {
+++            store.asBorn.add(keyOf(x, z));
+++            remember(store, chunk.value.Entities.value.value ?? []);
+++        }
+ +        return chunk ? chunk.value?.Entities?.value?.value ?? [] : undefined;
+ +    };
+++    /** saved animals nothing has happened to yet (`store.born`: by UUID, what each is) */
+++    const remember = (store, entities) => entities.forEach((nbt) => store.born.set(uuidIn(nbt), selfOf(nbt)));
+++    const areAsBorn = (store, entities) => areBorn(entities) && entities.every((nbt) => store.born.get(uuidIn(nbt)) === selfOf(nbt));
+ +    const write = async (store, x, z, entities) => {
+ +        if (inChunks) {
+ +            const column = await columnOf(store, x, z);
+@@ -16175,7 +16201,9 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +            store.made = fs_1.promises.mkdir(store.dir, { recursive: true }).catch(() => { });
+ +        await store.made;
+ +        store.files.set(anvilOf(store).regionFileName(x, z), true);
+-+        const save = (all) => anvilOf(store).saveRaw(x, z, { type: 'compound', name: '', value: { DataVersion: { type: 'int', value: mcData.version.dataVersion }, Position: { type: 'intArray', value: [x, z] }, Entities: list('compound', all), ...(store.generated.has(keyOf(x, z)) ? { [GENERATED]: byte(store.generated.get(keyOf(x, z))) } : {}) } });
+++        const mark = store.generated.get(keyOf(x, z)), asBorn = areAsBorn(store, entities);
+++        store.asBorn[asBorn ? 'add' : 'delete'](keyOf(x, z));
+++        const save = (all) => anvilOf(store).saveRaw(x, z, { type: 'compound', name: '', value: { DataVersion: { type: 'int', value: mcData.version.dataVersion }, Position: { type: 'intArray', value: [x, z] }, Entities: list('compound', all), ...(mark ? { [GENERATED]: byte(mark) } : {}), ...(asBorn ? { [AS_BORN]: byte(1) } : {}) } });
+ +        try {
+ +            await save(entities);
+ +        }
+@@ -16298,9 +16326,9 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +        for (const [change, entities] of inOrder(store, changes)) {
+ +            try {
+ +                // (in another region's file: in the page each is copied to the browser's storage by itself, after what is
+-+                // written in it; its `stat` waits for that)
+++                // written in it; its `stat` waits for that. Before 1.17 they are in their chunks' own data, saved in their order)
+ +                const fileOf = (key) => anvilOf(store).regionFileName(...key.split(',').map(Number));
+-+                for (const file of new Set(change.after.map(fileOf)))
+++                for (const file of inChunks ? [] : new Set(change.after.map(fileOf)))
+ +                    if (file !== fileOf(change.key))
+ +                        await fs_1.promises.stat(file);
+ +                await write(store, change.chunk.x, change.chunk.z, entities);
+@@ -16348,6 +16376,14 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +        }
+ +        store.leaving.set(key, { x, z, chunk, saved });
+ +    };
+++    /** the marks of a chunk its generator just made */
+++    const keepMark = (store, key, made, column) => {
+++        store.generated.set(key, !column.animalsBorn ? 1 : areBorn(made) ? 3 : 2);
+++        if (areBorn(made)) {
+++            store.asBorn.add(key);
+++            remember(store, made);
+++        }
+++    };
+ +    // (into its chunk's file as it is made, whoever asked for the chunk: one put away before a player had it was read from its
+ +    // region file since, without them. A chunk that has a record has had them: it is made again only when its own file was
+ +    // not written — a page closed between the two)
+@@ -16358,7 +16394,7 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +            return;
+ +        void inTurn(store, async () => {
+ +            if (!await read(store, x, z)) {
+-+                store.generated.set(keyOf(x, z), column.animalsBorn ? 2 : 1);
+++                keepMark(store, keyOf(x, z), made, column);
+ +                await write(store, x, z, made);
+ +                isHome(store, keyOf(x, z), idsIn(made));
+ +            }
+@@ -16393,7 +16429,10 @@ index 0000000000000000000000000000000000000000..820172efe5ad1f5d33cabe98ee23b892
+ +            chunk.who = whoIn(Object.values(serv.entities).filter((e) => !before.has(String(e.id)) && isSaved(e)));
+ +            chunk.content = contentOf(saved);
+ +            if (made.length)
+-+                store.generated.set(key, world.getLoadedColumn(x, z).animalsBorn ? 2 : 1);
+++                keepMark(store, key, made, world.getLoadedColumn(x, z));
+++            // (as they are written once they are in the world)
+++            if (store.asBorn.has(key))
+++                remember(store, Object.values(serv.entities).filter((e) => !before.has(String(e.id)) && isSaved(e)).map(toNbt));
+ +            // (to be written: for the first time, or without who is elsewhere)
+ +            if (made.length || saved.length !== record.length || saved.some((nbt, i) => nbt !== record[i]))
+ +                chunk.who = chunk.content = undefined;
+@@ -26204,10 +26243,10 @@ index 5bae5bc1104de458debea214e1e4f32ac3b490bc..e5ad00b472a766697482282d65031dc1
+  exports.server = server;
+ diff --git a/dist/lib/modules/vehicles.js b/dist/lib/modules/vehicles.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ad290f6da1c4013d969433caf144da97af1b19fd
++index 0000000000000000000000000000000000000000..a7a8aa209b7a2b39d1c796f109941afc930041c2
+ --- /dev/null
+ +++ b/dist/lib/modules/vehicles.js
+-@@ -0,0 +1,773 @@
++@@ -0,0 +1,786 @@
+ +"use strict";
+ +// (Orthros) Vehicles in Space Squid: the minecarts, the boats and riding, as the vanilla 1.21.4 server has them — what a
+ +// cart does on the rails (vehicles/minecart.js, over vehicles/physics.js: Entity.move), a boat on the water (vehicles/boat.js),
+@@ -26300,6 +26339,7 @@ index 0000000000000000000000000000000000000000..ad290f6da1c4013d969433caf144da97
+ +        kind.seat ??= minecarts.seat;
+ +        kind.statistic ??= 'minecart_one_cm';
+ +        kind.tickOwn = minecarts.tick;
+++        kind.move = minecarts.move;
+ +        kind.push = minecarts.push;
+ +    }
+ +    const boats = (version['<']('1.9') ? require("../vehicles/oldBoat").createOldBoat : require("../vehicles/boat").createBoats)(serv, { levelOf, physics, riding, remove, pushApart: minecarts.pushApart, container: variants.container });
+@@ -26872,8 +26912,20 @@ index 0000000000000000000000000000000000000000..ad290f6da1c4013d969433caf144da97
+ +        if (alone)
+ +            putAway(root);
+ +    };
+++    /** Entity.move of what a piston pushes (PistonMovingBlockEntity.moveEntityByPiston): a vehicle's or a horse's own — a step up,
+++     * a boat in its way —, then the blocks it is in (applyEffectsFromBlocks) */
+++    const moveByPiston = (L, e, x, y, z) => {
+++        const from = e.position, byClient = kindOf(e)?.controller?.(e)?.type === 'player';
+++        const own = kindOf(e)?.move;
+++        if (own)
+++            return own(L, e, x, y, z, { byClient });
+++        physics.move(L, e, x, y, z, { byClient });
+++        physics.applyBlockEffects(L, e, [...e.ways ?? [], [from, e.position]]);
+++        if (e.ways)
+++            e.ways = [];
+++    };
+ +    serv.vehicles = {
+-+        kinds, engine, riding, physics, tracker, driven, teleport, spawn,
+++        moveByPiston, kinds, engine, riding, physics, tracker, driven, teleport, spawn,
+ +        /** a player's look, in degrees */
+ +        lookOf: (player) => gameOf(serv).rotationOf(player), remove, putAway, tick, sendChanges, interact, attack, dispense, itemOf, dropAt, isKind,
+ +        summonedIds: Object.keys(summonedIds), kindOfSummoned: (id) => summonedIds[id], idOf: saved.idOf,
+@@ -31837,10 +31889,10 @@ index 0000000000000000000000000000000000000000..a30707381c24ff538d084131bfec3799
+ +}
+ diff --git a/dist/lib/redstone/pistons.js b/dist/lib/redstone/pistons.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..7380a2c7899b5541a886412a34a2803c58ca705b
++index 0000000000000000000000000000000000000000..042a5a6a0ffcbcb8bb5a7036ab81d8336b52ac9c
+ --- /dev/null
+ +++ b/dist/lib/redstone/pistons.js
+-@@ -0,0 +1,825 @@
++@@ -0,0 +1,838 @@
+ +"use strict";
+ +// (Orthros) Pistons for Space Squid, as the vanilla server of 1.21.4 runs them (its classes read with javap, Mojang's
+ +// names from the version's mappings), on the redstone engine (redstone/engine.js):
+@@ -32303,6 +32355,9 @@ index 0000000000000000000000000000000000000000..7380a2c7899b5541a886412a34a2803c
+ +     * Entity.move(MoverType.PISTON) `amount` toward `dir` — limitPistonMovement (±0.51 a tick on each axis), then stopped by
+ +     * the blocks */
+ +    const moveEntityByPiston = (L, entity, noclip, dir, amount) => {
+++        // (BlockAttachedEntity.move: a lead's knot breaks)
+++        if (entity.isKnot)
+++            return serv.leashes.breakKnot(entity);
+ +        const a = AXIS[dir];
+ +        let d = amount * (DX[dir] + DY[dir] + DZ[dir]);
+ +        if (d * d > 1e-7) {
+@@ -32317,6 +32372,17 @@ index 0000000000000000000000000000000000000000..7380a2c7899b5541a886412a34a2803c
+ +            if (Math.abs(d) <= 1e-5)
+ +                return;
+ +        }
+++        // (a vehicle or a horse: the game's own move, with its step up and the boats in its way)
+++        if (entity.vehicleKind || entity.livingKind) {
+++            L.world.pistonNoclip = noclip;
+++            try {
+++                serv.vehicles.moveByPiston(L, entity, a === 0 ? d : 0, a === 1 ? d : 0, a === 2 ? d : 0);
+++            }
+++            finally {
+++                L.world.pistonNoclip = undefined;
+++            }
+++            return;
+++        }
+ +        // (Entity.collide along that axis: the blocks' boxes it would enter stop it)
+ +        const box = engine.entityBox(entity);
+ +        const sweep = [...box];
+@@ -32349,8 +32415,7 @@ index 0000000000000000000000000000000000000000..7380a2c7899b5541a886412a34a2803c
+ +        }
+ +        // (Entity.move: whether it is on the ground worked out again only for a move along y — on it when stopped going
+ +        // down, verticalCollisionBelow —; a push along x or z leaves it as it was)
+-+        // (a vehicle's own move is the game's, which works it out each time: off it)
+-+        const onGround = a === 1 ? down && hit : !entity.vehicleKind && !!entity.onGround;
+++        const onGround = a === 1 ? down && hit : !!entity.onGround;
+ +        if (d !== 0) {
+ +            const to = entity.position.clone();
+ +            to.x += a === 0 ? d : 0;
+@@ -33811,10 +33876,10 @@ index 0000000000000000000000000000000000000000..52efe33fd3c066c9fc1542db4ef8762f
+ +}
+ diff --git a/dist/lib/vehicles/blocks.js b/dist/lib/vehicles/blocks.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..99e5470de1bb7f2a1e530f87dedca515145204c3
++index 0000000000000000000000000000000000000000..c93dfc9a09903ba67701d2718b8841edde72433b
+ --- /dev/null
+ +++ b/dist/lib/vehicles/blocks.js
+-@@ -0,0 +1,69 @@
++@@ -0,0 +1,75 @@
+ +"use strict";
+ +// (Orthros) What a vehicle or its riders meet of a block (its state's collision boxes, fluid, rail, how it slows what is on
+ +// it), for every version Space Squid plays: from the redstone tables where they are the version's (redstone/states.js),
+@@ -33836,6 +33901,12 @@ index 0000000000000000000000000000000000000000..99e5470de1bb7f2a1e530f87dedca515
+ +const IN_WATER = new Set(['bubble_column', 'kelp', 'kelp_plant', 'seagrass', 'tall_seagrass']);
+ +/** BlockTags.CLIMBABLE */
+ +const CLIMBABLE = /^(ladder|vine|scaffolding|(weeping|twisting|cave)_vines(_plant)?)$/;
+++/** a piston's head as the game's own shape has it (VoxelShape: cells, each stopping what is in the one before it): what the piston
+++ * could not push far enough stands in its arm, and goes no further back than the next quarter of a block */
+++const inQuarters = (boxes, facing) => {
+++    const a = /up|down/.test(facing) ? 1 : /north|south/.test(facing) ? 2 : 0;
+++    return boxes.flatMap((box) => Array.from({ length: (box[a + 3] - box[a]) * 4 }, (_, n) => box.map((v, i) => (i % 3 === a ? box[a] + (n + (i > 2 ? 1 : 0)) / 4 : v))));
+++};
+ +const isFull = (b) => b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 1 && b[4] === 1 && b[5] === 1;
+ +/** facts(state): { name, properties, boxes, fluid, rail, conductor, speed, friction, climbable, sturdy } */
+ +function createBlockFacts(serv, tables) {
+@@ -33867,7 +33938,7 @@ index 0000000000000000000000000000000000000000..99e5470de1bb7f2a1e530f87dedca515
+ +            rail.slope = rail.shape.startsWith('ascending');
+ +        }
+ +        return {
+-+            state, name, properties, boxes, shapes: boxes, full, fluid, rail,
+++            state, name, properties, boxes: name === 'piston_head' ? inQuarters(boxes, properties.facing) : boxes, shapes: boxes, full, fluid, rail,
+ +            conductor: tables ? tables.isConductor(state) : full && !NOT_CONDUCTORS.test(name),
+ +            /** the block's speed factor (Block.getSpeedFactor) */
+ +            speed: name === 'soul_sand' || name === 'honey_block' ? f(0.4) : 1,
+@@ -34568,10 +34639,10 @@ index 0000000000000000000000000000000000000000..684d4accd48710404db079c22ddc1bc9
+ +{"vehicle":{"allay":-0.03999999910593033,"bogged":0.699999988079071,"drowned":0.699999988079071,"evoker":0.6000000238418579,"ghast":-0.5,"giant":3.75,"husk":0.699999988079071,"illusioner":0.6000000238418579,"phantom":0.125,"piglin":0.699999988079071,"piglin_brute":0.699999988079071,"pillager":0.6000000238418579,"skeleton":0.699999988079071,"stray":0.699999988079071,"vex":-0.03999999910593033,"vindicator":0.6000000238418579,"wither_skeleton":0.875,"zombie":0.699999988079071,"zombie_villager":0.699999988079071,"zombified_piglin":0.699999988079071},"passenger":{"cat":[[0,0.512499988079071,0]],"chest_minecart":[[0,0.1875,0]],"chicken":[[0,0.7,-0.1]],"command_block_minecart":[[0,0.1875,0]],"cow":[[0,1.368749976158142,0]],"donkey":[[0,1.1124999523162842,0]],"drowned":[[0,2.012500047683716,0]],"elder_guardian":[[0,2.3506250381469727,0]],"ender_dragon":[[0,3,0]],"enderman":[[0,2.8062500953674316,0]],"endermite":[[0,0.23749999701976776,0]],"evoker":[[0,2,0]],"fox":[[0,0.6375,-0.25]],"frog":[[0,0.375,-0.25]],"furnace_minecart":[[0,0.1875,0]],"ghast":[[0,4.0625,0]],"goat":[[0,1.1124999523162842,0]],"guardian":[[0,0.9750000238418579,0]],"hoglin":[[0,1.493749976158142,0]],"hopper_minecart":[[0,0.1875,0]],"horse":[[0,1.443750023841858,0]],"husk":[[0,2.075000047683716,0]],"illusioner":[[0,2,0]],"llama":[[0,1.37,-0.3]],"minecart":[[0,0.1875,0]],"mooshroom":[[0,1.368749976158142,0]],"mule":[[0,1.212499976158142,0]],"ocelot":[[0,0.637499988079071,0]],"parrot":[[0,0.4625000059604645,0]],"phantom":[[0,0.3375000059604645,0]],"pig":[[0,0.8687499761581421,0]],"piglin":[[0,2.012500047683716,0]],"piglin_brute":[[0,2.012500047683716,0]],"pillager":[[0,2,0]],"ravager":[[0,2.2625,-0.0625]],"sheep":[[0,1.2374999523162842,0]],"silverfish":[[0,0.23749999701976776,0]],"skeleton_horse":[[0,1.318750023841858,0]],"sniffer":[[0,2.09375,0]],"spawner_minecart":[[0,0.1875,0]],"spider":[[0,0.7649999856948853,0]],"tnt_minecart":[[0,0.1875,0]],"trader_llama":[[0,1.37,-0.3]],"turtle":[[0,0.55625,-0.25]],"vex":[[0,0.737500011920929,0]],"vindicator":[[0,2,0]],"warden":[[0,3.1500000953674316,0]],"witch":[[0,2.262500047683716,0]],"wolf":[[0,0.81875,-0.0625]],"zoglin":[[0,1.493749976158142,0]],"zombie":[[0,2.012500047683716,0]],"zombie_horse":[[0,1.318750023841858,0]],"zombie_villager":[[0,2.125,0]],"zombified_piglin":[[0,2,0]]},"fall":{"allay":0,"bat":0,"bee":0,"blaze":0,"breeze":0,"camel":[6,0.5],"cat":0,"chicken":0,"donkey":[6,0.5],"fox":[5,1],"ghast":0,"horse":[6,0.5],"iron_golem":0,"llama":[6,0.5],"magma_cube":0,"mule":[6,0.5],"ocelot":0,"parrot":0,"phantom":0,"shulker":0,"skeleton_horse":[6,0.5],"snow_golem":0,"trader_llama":[6,0.5],"wither":0,"zombie_horse":[6,0.5]}}
+ diff --git a/dist/lib/vehicles/minecart.js b/dist/lib/vehicles/minecart.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..8274ca54e487dfb5bbd37d6fa9f5437631bdfd44
++index 0000000000000000000000000000000000000000..fc423fe735122bfb9c4c330d111a9bbd1ed9f170
+ --- /dev/null
+ +++ b/dist/lib/vehicles/minecart.js
+-@@ -0,0 +1,462 @@
++@@ -0,0 +1,463 @@
+ +"use strict";
+ +// (Orthros) The minecarts, as the game's AbstractMinecart with OldMinecartBehavior (1.21.4 without its minecart_improvements
+ +// experiment) and VehicleEntity: along the rails — straight, curved, sloped, powered (a push, a start against a solid
+@@ -34790,8 +34861,9 @@ index 0000000000000000000000000000000000000000..8274ca54e487dfb5bbd37d6fa9f54376
+ +    };
+ +    const maxSpeed = (c) => { const v = inWater(c) ? 0.2 : 0.4; return kindOf(c).maxSpeed?.(c, v) ?? v; };
+ +    /** AbstractMinecart.move: Entity.move — soul sand does not slow it on a rail —, then the blocks it is in */
+-+    const moveCart = (L, c, x, y, z) => {
+++    const moveCart = (L, c, x, y, z, options) => {
+ +        move(L, c, x, y, z, {
+++            ...options,
+ +            speedFactor: () => (at(L, Math.floor(c.position.x), Math.floor(c.position.y), Math.floor(c.position.z)).rail ? 1 : physics.blockSpeedFactor(L, c))
+ +        });
+ +        physics.applyBlockEffects(L, c);
+@@ -35032,7 +35104,7 @@ index 0000000000000000000000000000000000000000..8274ca54e487dfb5bbd37d6fa9f54376
+ +    };
+ +    /** AbstractMinecart.getPassengerAttachmentPoint: villagers sit lower */
+ +    const seat = (c, rider) => (rider.name === 'villager' || rider.name === 'wandering_trader' ? [0, 0, 0] : undefined);
+-+    return { tick, push, pushApart, hurtServer, breakCart, dismountLocation, seat, isMinecart, motionDirection };
+++    return { tick, move: moveCart, push, pushApart, hurtServer, breakCart, dismountLocation, seat, isMinecart, motionDirection };
+ +}
+ diff --git a/dist/lib/vehicles/mth.js b/dist/lib/vehicles/mth.js
+ new file mode 100644
+@@ -35332,10 +35404,10 @@ index 0000000000000000000000000000000000000000..85d2bb30f42c2f304ab5cc9f2ccb1896
+ +};
+ diff --git a/dist/lib/vehicles/physics.js b/dist/lib/vehicles/physics.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..d56f9d1ba8d2a8bae114de6e33066378b850fe29
++index 0000000000000000000000000000000000000000..da0bf0b1b03edbdda85e7e1bcba5c8e5691b946a
+ --- /dev/null
+ +++ b/dist/lib/vehicles/physics.js
+-@@ -0,0 +1,805 @@
++@@ -0,0 +1,808 @@
+ +"use strict";
+ +// (Orthros) An entity's own physics as the game's (net.minecraft.world.entity.Entity, 1.21.4), for what Space Squid must
+ +// move exactly as the vanilla server: vehicles. Entity.move and its collisions (Shapes.collide axis by axis, the entities
+@@ -35758,9 +35830,12 @@ index 0000000000000000000000000000000000000000..d56f9d1ba8d2a8bae114de6e33066378
+ +        // (Mth.equal: within 1e-5)
+ +        const hitX = Math.abs(cx - x) >= f(1e-5), hitZ = Math.abs(cz - z) >= f(1e-5);
+ +        e.horizontalCollision = hitX || hitZ;
+-+        // (worked out by every move of the server's: along a rail, at one height, it is on no ground)
+-+        e.onGround = y !== cy && y < 0;
+-+        checkSupport(L, e, cx, cz);
+++        // (worked out by every move of the server's: along a rail, at one height, it is on no ground; one a client drives, by a
+++        // move up or down alone: isControlledByOrIsLocalPlayer)
+++        if (y !== 0 || !byClient) {
+++            e.onGround = y !== cy && y < 0;
+++            checkSupport(L, e, cx, cz);
+++        }
+ +        const on = onPos(L, e, f(0.2));
+ +        const ground = at(L, on.x, on.y, on.z);
+ +        if (!byClient)
+diff --git a/src/untouchedLand.ts b/src/untouchedLand.ts
+index b0d34c2..c03900b 100644
+--- a/src/untouchedLand.ts
++++ b/src/untouchedLand.ts
+@@ -1,22 +1,37 @@
+ // Orthros: the land of a browser world nobody ever touched, left out of an archive that would be too large to send:
+ // Orthros' copy makes it again, the same, from the world's seed (its terrain is generated by the game anyway). Space Squid
+-// saves a chunk it just made with LastUpdate 0, until a block or a container of it changes. Loaded for such a world only.
++// saves a chunk it just made with LastUpdate 0, until a block or a container of it changes. The animals born there go with
++// it when they are as they were born (entityStore.js marks their records): the game gives the chunk its herd again. Loaded for
++// such a world only.
+ import fs from 'fs'
+ 
+ const SECTOR = 4096
+-const REGION = /^((?:DIM-1\/|DIM1\/)?)region\/r\.(-?\d+)\.(-?\d+)\.mca$/
+-const NAME = new TextEncoder().encode('LastUpdate')
++const REGION = /^((?:DIM-1\/|DIM1\/)?)(region|entities)\/r\.(-?\d+)\.(-?\d+)\.mca$/
++const LONG = 4; const BYTE = 1; const INT_ARRAY = 11
+ 
+ const inflate = async (bytes: Uint8Array) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer())
+ 
+-/** a saved chunk's LastUpdate is 0 (an NBT long: its type, its name, its value); false too for one that is not read */
++/** where the values of the tags so named are in a document (NBT: a tag's type, its name's length, its name, its value) */
++const valuesOf = (nbt: Uint8Array, type: number, name: string) => {
++  const tag = [type, name.length >> 8, name.length & 255, ...new TextEncoder().encode(name)]
++  const found: number[] = []
++  for (let at = nbt.indexOf(type); at >= 0; at = nbt.indexOf(type, at + 1)) if (tag.every((byte, i) => nbt[at + i] === byte)) found.push(at + tag.length)
++  return found
++}
++
++/** a saved chunk's LastUpdate is 0; false too for one that is not read */
+ const isUntouched = (nbt: Uint8Array) => {
+-  let at = -1
+-  do {
+-    at = nbt.indexOf(NAME[0]!, at + 1)
+-    if (at < 0) return false
+-  } while (nbt[at - 3] !== 4 || NAME.some((byte, i) => nbt[at + i] !== byte))
+-  return nbt.subarray(at + NAME.length, at + NAME.length + 8).every(byte => byte === 0)
++  const [at] = valuesOf(nbt, LONG, 'LastUpdate')
++  return at !== undefined && nbt.subarray(at, at + 8).every(byte => byte === 0)
++}
++
++/** What a chunk's entities record says of a herd: `own`, whether its generator put animals in it; `born`, of each of those in it the chunk
++ * it was born with and how many were. Undefined for a record to be kept: something else is there, or was, or an animal is not as it was born. */
++const herdIn = (nbt: Uint8Array) => {
++  const [mark] = valuesOf(nbt, BYTE, 'flyingsquidGenerated')
++  if (!valuesOf(nbt, BYTE, 'flyingsquidAsBorn').length || (mark !== undefined && nbt[mark] !== 3)) return undefined
++  const view = new DataView(nbt.buffer, nbt.byteOffset, nbt.byteLength)
++  return { own: mark !== undefined, born: valuesOf(nbt, INT_ARRAY, 'flyingsquidBorn').map(at => ({ home: `${view.getInt32(at + 4)},${view.getInt32(at + 8)}`, count: view.getInt32(at + 12) })) }
+ }
+ 
+ /** The record of a region file's slot (x + z * 32): its sectors' place, or undefined without a chunk. */
+@@ -48,39 +63,64 @@ export const withoutChunks = (region: Uint8Array, out: (slot: number) => boolean
+ /**
+  * The touched chunks of a world read from its files, and what its archive leaves out with them: `trim(name, bytes, margin)`,
+  * a file of it as it goes in (undefined: not at all) — the chunks nobody touched further than `margin` chunks from any that
+- * was. `overworld` false: the Overworld whole (a superflat one without settings of its own, made before r18, is copied as it is).
++ * was, and the records of the herds born there that are whole and all of them on such land. `overworld` false: the Overworld whole
++ * (a superflat one without settings of its own, made before r18, is copied as it is).
+  */
+ export const untouchedLand = async (worldPath: string, { overworld = true } = {}) => {
+   const touched = new Set<string>()
+   const untouched = new Set<string>()
+-  for (const dimension of [...overworld ? [''] : [], 'DIM-1/', 'DIM1/']) {
++  const herds = new Map<string, NonNullable<ReturnType<typeof herdIn>>>()
++  const dimensions = [...overworld ? [''] : [], 'DIM-1/', 'DIM1/']
++  for (const folder of [...dimensions.map(dimension => `${dimension}region`), ...overworld ? ['entities'] : []]) {
+     // eslint-disable-next-line no-await-in-loop
+-    for (const file of await fs.promises.readdir(`${worldPath}/${dimension}region`).catch(() => undefined) ?? []) {
+-      const [, , rx, rz] = REGION.exec(`${dimension}region/${file}`) ?? []
++    for (const file of await fs.promises.readdir(`${worldPath}/${folder}`).catch(() => undefined) ?? []) {
++      const [, dimension, kind, rx, rz] = REGION.exec(`${folder}/${file}`) ?? []
+       if (rx === undefined) continue
+       // eslint-disable-next-line no-await-in-loop
+-      const region = new Uint8Array(await fs.promises.readFile(`${worldPath}/${dimension}region/${file}`))
++      const region = new Uint8Array(await fs.promises.readFile(`${worldPath}/${folder}/${file}`))
+       for (let slot = 0; slot < 1024; slot++) {
+         const record = recordOf(region, slot)
+         if (!record) continue
+         // eslint-disable-next-line no-await-in-loop
+         const nbt = await inflate(region.subarray(record.start + 5, record.start + 4 + record.length)).catch(() => new Uint8Array())
+-        ;(isUntouched(nbt) ? untouched : touched).add(`${dimension}${Number(rx) * 32 + slot % 32},${Number(rz) * 32 + (slot >> 5)}`)
++        const key = `${dimension}${Number(rx) * 32 + slot % 32},${Number(rz) * 32 + (slot >> 5)}`
++        if (kind === 'region') { (isUntouched(nbt) ? untouched : touched).add(key) } else {
++          const herd = herdIn(nbt)
++          if (herd) herds.set(key, herd)
++        }
+       }
+     }
+   }
++  /** whether a chunk is left out */
++  const isOut = (key: string, margin: number) => {
++    if (!untouched.has(key)) return false
++    const [, dimension, x, z] = /^(.*?)(-?\d+),(-?\d+)$/.exec(key)!
++    for (let dx = -margin; dx <= margin; dx++) for (let dz = -margin; dz <= margin; dz++) if (touched.has(`${dimension}${Number(x) + dx},${Number(z) + dz}`)) return false
++    return true
++  }
++  /** the records left out with them: one that stays keeps those of the herds that have an animal there */
++  const recordsOut = (margin: number) => {
++    const out = new Set([...herds.keys()].filter(key => isOut(key, margin)))
++    for (let before = -1; before !== out.size;) {
++      before = out.size
++      const there = new Map<string, number>()
++      for (const key of out) for (const { home } of herds.get(key)!.born) there.set(home, (there.get(home) ?? 0) + 1)
++      for (const key of out) {
++        const { own, born } = herds.get(key)!
++        if (born.some(({ home, count }) => !out.has(home) || there.get(home) !== count) || (own && !there.has(key))) out.delete(key)
++      }
++    }
++    return out
++  }
++  let known: { margin: number, records: Set<string> } | undefined
+   return {
+     trim (name: string, bytes: Uint8Array, margin: number) {
+-      const [, dimension, rx, rz] = REGION.exec(name) ?? []
++      const [, dimension, kind, rx, rz] = REGION.exec(name) ?? []
+       if (dimension === undefined) return bytes
+-      const near = (x: number, z: number) => {
+-        for (let dx = -margin; dx <= margin; dx++) for (let dz = -margin; dz <= margin; dz++) if (touched.has(`${dimension}${x + dx},${z + dz}`)) return true
+-        return false
+-      }
++      if (kind === 'entities' && known?.margin !== margin) known = { margin, records: recordsOut(margin) }
+       return withoutChunks(bytes, slot => {
+-        const x = Number(rx) * 32 + slot % 32
+-        const z = Number(rz) * 32 + (slot >> 5)
+-        return untouched.has(`${dimension}${x},${z}`) && !near(x, z)
++        const key = `${dimension}${Number(rx) * 32 + slot % 32},${Number(rz) * 32 + (slot >> 5)}`
++        return kind === 'region' ? isOut(key, margin) : known!.records.has(key)
+       })
+     }
+   }
+diff --git a/src/worldArchive.test.ts b/src/worldArchive.test.ts
+index 6bb3b2f..c7253eb 100644
+--- a/src/worldArchive.test.ts
++++ b/src/worldArchive.test.ts
+@@ -67,3 +67,37 @@ test('a copy too large to send leaves out the land nobody touched, never a chunk
+   expect([10, 13].map(slot => record(kept, slot).equals(record(saved, slot)))).toEqual([true, true])
+   expect(chunksIn(await near.file('entities/r.0.0.mca')!.async('uint8array'))).toEqual([0, 10, 13, 31])
+ })
++
++test('the animals born on the land left out go with it when each of their herd is there as it was born, and only then', async () => {
++  /** entities records by slot: the chunks its animals were born with ([x, how many were]), its marks */
++  const records = (chunks: Record<number, { born: Array<[number, number]>, mark?: number, asBorn?: boolean }>) => {
++    const header = Buffer.alloc(8192)
++    return Buffer.concat([header, ...Object.entries(chunks).map(([x, { born, mark, asBorn = true }], i) => {
++      const packed = deflateSync(nbt.writeUncompressed(nbt.comp({
++        Entities: nbt.list(nbt.comp(born.map(([home, count]) => ({ id: nbt.string('minecraft:cow'), flyingsquidBorn: nbt.intArray([home, 0, count]) })))),
++        ...(mark ? { flyingsquidGenerated: nbt.byte(mark) } : {}), ...(asBorn ? { flyingsquidAsBorn: nbt.byte(1) } : {}),
++      }) as any))
++      const record = Buffer.alloc(4096)
++      record.writeUInt32BE(packed.length + 1); record[4] = 2; packed.copy(record, 5)
++      header.writeUInt32BE((2 + i) * 256 + 1, Number(x) * 4)
++      return record
++    })])
++  }
++  const land = region([[0, 250], ...Array.from({ length: 13 }, (_, i) => [6 + i, 0] as [number, number])])
++  files.set('/world/region/r.0.0.mca', land).set('/world/entities/r.0.0.mca', records({
++    0: { born: [[0, 1]], mark: 3 }, // where something was changed
++    6: { born: [[6, 2], [6, 2]], mark: 3 },
++    7: { born: [[7, 2]], mark: 3 }, 8: { born: [[7, 2]] }, // one gone next door
++    9: { born: [[9, 2]], mark: 3 }, // one dead
++    10: { born: [[10, 2]], mark: 3 }, 11: { born: [[10, 2], [11, 1]], asBorn: false, mark: 3 }, // one beside a tamed one
++    12: { born: [], mark: 3 }, // all dead
++    13: { born: [[13, 1]], mark: 2 }, // a mineshaft's cart was there
++    14: { born: [] },
++    15: { born: [[15, 2], [16, 1]], mark: 3 }, 16: { born: [[15, 2]], mark: 3 },
++    17: { born: [[17, 2], [40, 1]], mark: 3 }, 18: { born: [[17, 2]] }, // one of a chunk that is not there
++  }))
++  directories.set('/world', ['level.dat', 'region', 'entities']).set('/world/entities', ['r.0.0.mca'])
++  const zip = await JSZip.loadAsync(Buffer.from(await (await createWorldCopyZip('/world', 60_000)).arrayBuffer()))
++  expect(chunksIn(await zip.file('region/r.0.0.mca')!.async('uint8array'))).toEqual([0])
++  expect(chunksIn(await zip.file('entities/r.0.0.mca')!.async('uint8array'))).toEqual([0, 9, 10, 11, 12, 13, 17, 18])
++})

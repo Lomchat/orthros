@@ -95,15 +95,25 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
     .map(([id, from]) => [id, checked.files.get(`stats/${from}.json`)]);
   const squidFlat = checked.terrain === 'flat' && !checked.flat;
   const states = new Map(), flats = new Map(), copied = []; // (copied: a superflat Overworld's chunks, kept as they are)
-  const generated = {}, carts = []; // (the chunks whose generator's entities Space Squid put in its world: entityStore.js; the chest minecarts there are)
+  // (the chunks whose generator's entities Space Squid put in its world: entityStore.js; those whose animals are among them; the
+  // chest minecarts there are. The animals say it too — `flyingsquidBorn`: the chunk of the Overworld each was born with, wherever
+  // it is now —: a client before r24 that saved the world again wrote its chunks' records back without their herds' mark)
+  const generated = {}, herds = new Set(), carts = [];
+  const bornIn = ({ flyingsquidBorn: at, Passengers: riders }) => {
+    if (at?.length === 3) herds.add(`${Number(at[0])},${Number(at[1])}`);
+    if (Array.isArray(riders)) riders.forEach(bornIn);
+  };
+  if (level.Player.RootVehicle?.Entity) bornIn(level.Player.RootVehicle.Entity);
   for (const dimension of Object.keys(DIMENSIONS)) {
     // (one saved as it walked into the next chunk is in the file of the one it left: the game puts it where it stands)
     for (const { Entities, Position, flyingsquidGenerated } of chunksOf(checked, dimension, 'entities')) {
       for (const entity of Entities) {
         need(typeof entity?.id === 'string' && /^[a-z0-9_.:/-]{1,128}$/.test(entity.id) && entity.Pos?.length === 3 && entity.Pos.every(Number.isFinite), 'source-entities', entity?.id);
         if (entity.id === 'minecraft:chest_minecart' && entity.UUID?.length === 4) carts.push([...entity.UUID]);
+        bornIn(entity);
       }
       if (flyingsquidGenerated) (generated[DIMENSIONS[dimension]] ??= []).push([...Position]);
+      if (flyingsquidGenerated > 1 && dimension === '') herds.add([...Position].join());
     }
     const asItIs = dimension === '' && squidFlat;
     for (const chunk of chunksOf(checked, dimension, 'region')) {
@@ -131,7 +141,8 @@ export function browserWorldMaterializationPlan(inputBuffer, player) {
   const chunks = copied.filter((c) => c.entities || [...c.names].some((name) => !made.has(name))).map((c) => c.at);
   // (the End's fight as Space Squid keeps it: won, or still to come)
   const end = checked.files.get('flyingsquid-end.json'), dragonKilled = !!end && JSON.parse(end.toString('utf8'))?.dragonKilled === true;
-  return { checked, level, uuid, dragonKilled, gameType, states: [...states.values()], chunks, others, generated, carts, stats, settings: requested.world,
+  const born = herds.size ? { overworld: [...herds].map((at) => at.split(',').map(Number)) } : {};
+  return { checked, level, uuid, dragonKilled, gameType, states: [...states.values()], chunks, others, generated, born, carts, stats, settings: requested.world,
     terrain: checked.terrain, biome: checked.biome, flat: checked.terrain === 'flat' ? flat : undefined, squidFlat };
 }
 
@@ -183,8 +194,8 @@ export async function materializeBrowserWorld(inputBuffer, stagingWorldDir, { pl
     await fs.writeFile(path.join(work, 'source-level.dat'), forJava(plan.checked.files.get('level.dat')), { mode: 0o600 });
     await fs.writeFile(path.join(work, 'source-player.dat'), gzipSync(javaNbt(plan.checked.playerNbt)), { mode: 0o600 });
     for (const id of plan.others) await fs.writeFile(path.join(work, `${id}.dat`), forJava(plan.checked.files.get(`playerdata/${id}.dat`)), { mode: 0o600 });
-    const { settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, generated, carts } = plan;
-    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, generated, carts, ...BLOCKS }), { mode: 0o600 });
+    const { settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, generated, born, carts } = plan;
+    await fs.writeFile(path.join(work, 'config.json'), JSON.stringify({ ...settings, uuid, terrain, biome, flat, squidFlat, dragonKilled, gameType, states, chunks, others, generated, born, carts, ...BLOCKS }), { mode: 0o600 });
     const options = { signal, deadline, cwd: work };
     await run(java, ['-Xmx256m', '-XX:ActiveProcessorCount=2', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-cp', cp, '-d', work,
       ...['WorldImportItems', 'WorldImportPlayerFix', 'WorldImportTerrain', 'WorldImportMaterialize'].map((name) => path.join(here, `${name}.java`))], options);

@@ -49,6 +49,16 @@ export const playerActions = (bot, Vec3) => {
       last = Date.now();
       // (the changes the use made: sent before its acknowledgement, read on the server itself anyway)
       await sleep(30);
+    },
+    /** the held item used in the air (use_item: where the player looks) */
+    async useItem(toYaw, toPitch) {
+      await sleep(Math.max(0, 20 - (Date.now() - last)));
+      const id = ++sequence;
+      look(toYaw, toPitch);
+      await sleep(20);
+      bot._client.write('use_item', { hand: 0, sequence: id, rotation: { x: toYaw, y: toPitch } });
+      last = Date.now();
+      await sleep(80);
     }
   };
 };
@@ -66,7 +76,7 @@ export const openedWindow = (bot) => {
 export async function squidStage(h, world, options = {}) {
   const { Vec3 } = h.req('vec3');
   // (every scenario's place ticking, as the vanilla server's chunks are forced to: within the simulation distance)
-  const { serv, bot, player, stop } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12, ...options });
+  const { serv, bot, player, stop, join } = await h.start(world, { gameMode: 1, 'view-distance': 4, 'simulation-distance': 12, ...options });
   serv.stopTickInterval();
   const engine = serv.redstone;
   if (!engine) throw new Error('Space Squid runs no redstone (serv.redstone)');
@@ -83,7 +93,7 @@ export async function squidStage(h, world, options = {}) {
   await cmd(`fill 0 ${FLOOR_Y} 0 31 ${FLOOR_Y} 127 stone`);
   await player.teleport(new Vec3(-2, FLOOR_Y + 1, 0));
   return {
-    serv, bot, player, engine, S, L, errors, cmd, stop, actions: playerActions(bot, Vec3), windowId: openedWindow(bot),
+    serv, bot, player, engine, S, L, errors, cmd, stop, join, actions: playerActions(bot, Vec3), windowId: openedWindow(bot),
     state: (p) => { const s = L.getBlockState(new Vec3(...p)); return stateString(S.name(s), S.props(s)); },
     async tick() { serv.tickCount++; serv.emit('tick', 0.05, serv.tickCount); await sleep(0); }
   };
@@ -93,7 +103,7 @@ export async function squidStage(h, world, options = {}) {
 export async function vanillaStage(h, server, registry) {
   const { Vec3 } = h.req('vec3');
   const run = (c) => server.rcon.run(c);
-  const bot = h.mineflayer.createBot({ host: '127.0.0.1', port: server.port, username: 'Testeur', version: '1.21.4', auth: 'offline', plugins: { physics: false } });
+  const bot = h.mineflayer.createBot({ host: '127.0.0.1', port: server.port, username: 'Testeur', version: '1.21.4', auth: 'offline', plugins: h.STILL });
   bot.lookAt = async () => {};
   const actions = playerActions(bot, Vec3);
   const windowId = openedWindow(bot);

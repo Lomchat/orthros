@@ -1,0 +1,878 @@
+diff --git a/patches/@zardoy__flying-squid@0.0.141.patch b/patches/@zardoy__flying-squid@0.0.141.patch
+index 98904e8..7af2aa9 100644
+--- a/patches/@zardoy__flying-squid@0.0.141.patch
++++ b/patches/@zardoy__flying-squid@0.0.141.patch
+@@ -18881,7 +18881,7 @@ index 16c2e91891f0f9599a4548b1e7147bc9bedc6f64..88cf78ba4400221ba0b0389fac23ed3f
+  };
+  exports.player = player;
+ diff --git a/dist/lib/modules/mobs.js b/dist/lib/modules/mobs.js
+-index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4f7b85ccf 100644
++index 75d830e61bc9c28194c3c493755ba71349b97168..c12bc396ec21c9d7be46b2b2f3d8b82bea4f1c69 100644
+ --- a/dist/lib/modules/mobs.js
+ +++ b/dist/lib/modules/mobs.js
+ @@ -1,9 +1,10 @@
+@@ -19364,7 +19364,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+              }
+          }
+      };
+-@@ -208,7 +539,9 @@ const server = function (serv, options) {
++@@ -208,7 +539,14 @@ const server = function (serv, options) {
+      const face = (mob, dx, dz, force = false) => {
+          if (Math.abs(dx) < 1e-3 && Math.abs(dz) < 1e-3)
+              return;
+@@ -19372,10 +19372,15 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+ +        let yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+ +        if (mob.vehicle)
+ +            yaw = serv.vehicles?.riderYaw(mob, yaw) ?? yaw;
+++        // (on what turns it — a boat —: told from its seat, riding.js positionRider)
+++        if (mob.vehicle && serv.vehicles.turnsRiders(mob.vehicle)) {
+++            mob.yaw = mob.yawDeg = yaw;
+++            return;
+++        }
+          const last = mob.sentYaw;
+          if (!force && last !== undefined && Math.abs(((yaw - last + 540) % 360) - 180) < 8)
+              return;
+-@@ -229,16 +562,29 @@ const server = function (serv, options) {
++@@ -229,16 +567,29 @@ const server = function (serv, options) {
+          mob._writeOthersNearby('entity_status', { entityId: mob.id, entityStatus: 3 });
+          const def = (0, exports.defOf)(mob.name);
+          const lootingless = killer?.type === 'player';
+@@ -19412,7 +19417,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+          }
+          serv.emit('mobDied', mob, killer);
+          mob.setTimeout(() => { if (serv.entities[mob.id])
+-@@ -270,12 +616,17 @@ const server = function (serv, options) {
++@@ -270,12 +621,17 @@ const server = function (serv, options) {
+          mob.velocity.z = dz / len * speed;
+          face(mob, dx, dz);
+          // a block in the way: hop over it (one block steps), swim up in water
+@@ -19431,7 +19436,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+          const s = mob.ai.state;
+          if (!s.until || now > s.until) {
+              s.until = now + 2000 + Math.random() * 4000;
+-@@ -302,8 +653,13 @@ const server = function (serv, options) {
++@@ -302,8 +658,13 @@ const server = function (serv, options) {
+              case 'neutral': {
+                  const target = ai.kind === 'neutral' ? provoked : nearest(mob, def.aggro ?? 16);
+                  if (!target || target.world !== mob.world) {
+@@ -19447,7 +19452,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+                      else
+                          wander(mob, speed * 0.6, now);
+                      return;
+-@@ -339,7 +695,7 @@ const server = function (serv, options) {
++@@ -339,7 +700,7 @@ const server = function (serv, options) {
+                          mob.dead = true;
+                          mob.ai = undefined;
+                          mob.destroy();
+@@ -19456,7 +19461,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+                      }
+                  }
+                  else {
+-@@ -403,17 +759,10 @@ const server = function (serv, options) {
++@@ -403,17 +764,10 @@ const server = function (serv, options) {
+                  }
+                  return;
+              }
+@@ -19477,7 +19482,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+              default:
+          }
+      };
+-@@ -428,6 +777,12 @@ const server = function (serv, options) {
++@@ -428,6 +782,12 @@ const server = function (serv, options) {
+                  continue;
+              if (mob.stunUntil && now < mob.stunUntil)
+                  continue;
+@@ -19490,7 +19495,7 @@ index 75d830e61bc9c28194c3c493755ba71349b97168..8018cb5e36450c87d50260cff127e2b4
+              try {
+                  tickMob(mob, now);
+              }
+-@@ -435,10 +790,21 @@ const server = function (serv, options) {
++@@ -435,10 +795,21 @@ const server = function (serv, options) {
+                  serv.warn?.('mob ai: ' + e.stack);
+              }
+          }
+@@ -25764,10 +25769,10 @@ index 75386c263323afad52b8d7f5b8fecf6da7438bf9..721bf6cf6d2866b310dba2b743598ce5
+  };
+  exports.server = server;
+ diff --git a/dist/lib/modules/tp.js b/dist/lib/modules/tp.js
+-index e8906acb06182467743b45ee5bc5ebf9010153b8..6b21ad56a274dfadc968f65bcf4bce51a6800efd 100644
++index e8906acb06182467743b45ee5bc5ebf9010153b8..9a4b911a70bfec3bda755c7ba987c33434e3c117 100644
+ --- a/dist/lib/modules/tp.js
+ +++ b/dist/lib/modules/tp.js
+-@@ -1,60 +1,128 @@
++@@ -1,60 +1,132 @@
+  "use strict";
+ -var __importDefault = (this && this.__importDefault) || function (mod) {
+ -    return (mod && mod.__esModule) ? mod : { "default": mod };
+@@ -25808,6 +25813,7 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..6b21ad56a274dfadc968f65bcf4bce51
+ -                    throw new user_error_1.default('Invalid target');
+ -                entitiesFrom.forEach(e => e.teleport(entityTo.position));
+ +    const game = (0, game_1.gameOf)(serv);
+++    const turnsWithIt = serv.mcData.version['>=']('1.21.2');
+ +    /** an entity out of its world into another, where nobody has it yet: updateAndSpawn shows it, once it has its place —
+ +     * those near it before are not near it any more, even who is in that world too */
+ +    const goTo = (e, world) => {
+@@ -25874,7 +25880,8 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..6b21ad56a274dfadc968f65bcf4bce51
+ -                    e.teleport(new vec3_1.Vec3(x, y, z));
+ -                }
+ +            // (Entity.teleportCrossDimension: its riders each sent there, from its side to its side, then on it again)
+-+            const from = e.position, riders = [...e.passengers].map((rider) => ({ rider, beside: rider.position.minus(from) }));
+++            const from = e.position, before = { yaw: e.yRot, pitch: e.xRot };
+++            const riders = [...e.passengers].map((rider) => ({ rider, beside: rider.position.minus(from) }));
+ +            for (const { rider } of [...riders].reverse())
+ +                serv.vehicles.stopRiding(rider, { stay: true });
+ +            goTo(e, world);
+@@ -25882,7 +25889,9 @@ index e8906acb06182467743b45ee5bc5ebf9010153b8..6b21ad56a274dfadc968f65bcf4bce51
+ +            // (told there as a new one: a rider's client, once told it drives it, takes no more word of where it is)
+ +            serv.vehicles.tracker.start(e);
+ +            for (const { rider, beside } of riders) {
+-+                teleportTo(rider, world, at.plus(beside), game.rotationOf(rider));
+++                // (turned by as much as it is, from 1.21.2: Entity.calculatePassengerTransition)
+++                const look = game.rotationOf(rider);
+++                teleportTo(rider, world, at.plus(beside), turnsWithIt ? { yaw: look.yaw + turn.yaw - before.yaw, pitch: look.pitch + turn.pitch - before.pitch } : look);
+ +                serv.vehicles.startRiding(rider, e, true);
+              }
+ +            e.updateAndSpawn();
+@@ -26243,10 +26252,10 @@ index 5bae5bc1104de458debea214e1e4f32ac3b490bc..e5ad00b472a766697482282d65031dc1
+  exports.server = server;
+ diff --git a/dist/lib/modules/vehicles.js b/dist/lib/modules/vehicles.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..a7a8aa209b7a2b39d1c796f109941afc930041c2
++index 0000000000000000000000000000000000000000..5f120f0a3b9391259497e77b58e3ce7796feb314
+ --- /dev/null
+ +++ b/dist/lib/modules/vehicles.js
+-@@ -0,0 +1,786 @@
++@@ -0,0 +1,792 @@
+ +"use strict";
+ +// (Orthros) Vehicles in Space Squid: the minecarts, the boats and riding, as the vanilla 1.21.4 server has them — what a
+ +// cart does on the rails (vehicles/minecart.js, over vehicles/physics.js: Entity.move), a boat on the water (vehicles/boat.js),
+@@ -26492,13 +26501,18 @@ index 0000000000000000000000000000000000000000..a7a8aa209b7a2b39d1c796f109941afc
+ +        if (damage > 0)
+ +            serv.hurt(rider, damage, { cause: 'fall', knockback: 0 });
+ +    };
+++    const turnsWithIt = mcData.version['>=']('1.21.2');
+ +    /** Entity.teleportTo: a vehicle placed elsewhere (turned as `yaw` and `pitch`, else as it is) with its riders (ServerPlayer's
+-+     * told their place) */
+++     * told their place; from 1.21.2 turned by as much as it is, Entity.calculatePassengerTransition) */
+ +    const teleport = (e, to, { yaw, pitch } = {}) => {
+ +        if (e.vehicle)
+ +            riding.stopRiding(e, { stay: true });
+ +        const turned = yaw !== undefined && (yaw !== e.yRot || pitch !== e.xRot);
+ +        e.position = new vec3_1.Vec3(to.x, to.y, to.z);
+++        const ridersTurn = turned && turnsWithIt;
+++        if (ridersTurn)
+++            for (const rider of riding.indirectPassengers(e))
+++                riding.turn(rider, f(yaw - e.yRot), f(pitch - e.xRot));
+ +        if (turned) {
+ +            e.yRot = yaw;
+ +            e.xRot = pitch;
+@@ -26511,7 +26525,7 @@ index 0000000000000000000000000000000000000000..a7a8aa209b7a2b39d1c796f109941afc
+ +            for (const rider of vehicle.passengers) {
+ +                riding.positionRider(vehicle, rider);
+ +                if (rider.type === 'player')
+-+                    riding.sendPlace(rider, { awaited: rider === driver });
+++                    riding.sendPlace(rider, { awaited: rider === driver, turned: ridersTurn });
+ +                place(rider);
+ +            }
+ +        };
+@@ -26934,7 +26948,8 @@ index 0000000000000000000000000000000000000000..a7a8aa209b7a2b39d1c796f109941afc
+ +        minecartsIn: (world, box) => [...carts].filter((c) => c.isMinecart && c.world === world && !c.removed && physics.intersects(physics.boxOf(c), box)),
+ +        nameOf: saved.displayName, nameOfItem: saved.nameOfItem,
+ +        /** how far a mob may turn on what it rides (AbstractBoat.clampRotation) */
+-+        riderYaw: (e, yaw) => kindOf(e.vehicle)?.riderYaw?.(e.vehicle, yaw) ?? yaw,
+++        riderYaw: (e, yaw) => kindOf(e.vehicle)?.riderYaw?.(e.vehicle, yaw, e) ?? yaw,
+++        turnsRiders: (vehicle) => !!kindOf(vehicle)?.riderYaw,
+ +        /** ServerboundPlayerCommandPacket.OPEN_INVENTORY: what is ridden opened (HasCustomInventoryScreen) */
+ +        openInventory: (player) => (player.vehicle && kindOf(player.vehicle)?.openInventory?.(player.vehicle, player)),
+ +        /** ServerboundPlayerCommandPacket.START_RIDING_JUMP: a mount's jump, as much as its rider's client charged it */
+@@ -33957,10 +33972,10 @@ index 0000000000000000000000000000000000000000..c93dfc9a09903ba67701d2718b8841ed
+ +}
+ diff --git a/dist/lib/vehicles/boat.js b/dist/lib/vehicles/boat.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..3c72122a395bec82b65fd1785a159cb5d943497d
++index 0000000000000000000000000000000000000000..029c14aeba400111e60a229d77ebd552bd3ebeb7
+ --- /dev/null
+ +++ b/dist/lib/vehicles/boat.js
+-@@ -0,0 +1,454 @@
++@@ -0,0 +1,458 @@
+ +"use strict";
+ +// (Orthros) The boats and the rafts, with or without a chest, as the game's AbstractBoat, Boat, Raft and AbstractChestBoat
+ +// (1.21.4) and VehicleEntity: afloat, under water, on each ground by its friction, in the air, over a bubble column; pushed
+@@ -34314,11 +34329,15 @@ index 0000000000000000000000000000000000000000..3c72122a395bec82b65fd1785a159cb5
+ +        const y = since('1.20.2') ? b.raft ? f(HEIGHT * f(0.8888889)) : f(HEIGHT / 3) : b.raft ? 0.25 : -0.1;
+ +        return [ahead * sin(turn), y, ahead * cos(turn)];
+ +    };
+-+    /** AbstractBoat.clampRotation: a rider looks within 105 degrees of its bow */
+-+    const riderYaw = (b, yaw) => {
+++    /** AbstractBoat.clampRotation: a rider looks within 105 degrees of its bow (a breeze as it likes: CAN_TURN_IN_BOATS) */
+++    const riderYaw = (b, yaw, rider) => {
+++        if (rider.name === 'breeze')
+++            return yaw;
+ +        const turn = f(wrapDegrees(f(yaw - b.yRot)));
+ +        return f(yaw + f(clamp(turn, -105, 105) - turn));
+ +    };
+++    /** AbstractBoat.positionRider: an animal in a full boat sits across it, its head too, to one side or the other by its id */
+++    const riderSide = (b, rider) => (b.passengers.length === seatsOf(b) && isAnimal(rider) ? (rider.id % 2 === 0 ? 90 : 270) : 0);
+ +    /** AbstractBoat.getDismountLocationForPassenger: beside it where the rider looks, on the ground there or a block under;
+ +     * over the boat where there is water or no room */
+ +    const dismountLocation = (b, rider) => {
+@@ -34382,7 +34401,7 @@ index 0000000000000000000000000000000000000000..3c72122a395bec82b65fd1785a159cb5
+ +                        b.setData('bubbleTime', BUBBLE_TIME);
+ +                };
+ +            },
+-+            tickOwn: tick, push, seat, riderYaw, dismountLocation, controller: driverOf,
+++            tickOwn: tick, push, seat, riderYaw, riderSide, dismountLocation, controller: driverOf,
+ +            setPaddles(b, left, right) { b.setData('paddleLeft', left); b.setData('paddleRight', right); },
+ +            canAddPassenger: (b) => b.passengers.length < seatsOf(b) && !b.eyesInWater,
+ +            /** AbstractBoat.interact, AbstractChestBoat.interact: aboard, else its chest — by sneaking, or when it is full */
+@@ -36218,10 +36237,10 @@ index 0000000000000000000000000000000000000000..da0bf0b1b03edbdda85e7e1bcba5c8e5
+ +}
+ diff --git a/dist/lib/vehicles/riding.js b/dist/lib/vehicles/riding.js
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..3ffb4444793bf9a59432010e10070071b2ad6df8
++index 0000000000000000000000000000000000000000..bf65d36e6af72ef05e8e14a2228cfc7c1c3e3de4
+ --- /dev/null
+ +++ b/dist/lib/vehicles/riding.js
+-@@ -0,0 +1,318 @@
++@@ -0,0 +1,358 @@
+ +"use strict";
+ +// (Orthros) Riding, as the game's Entity, LivingEntity and ServerPlayer have it (1.21.4), for any vehicle: an entity's
+ +// `vehicle` and `passengers`; getting on (startRiding: not while sneaking, nor within 60 ticks of a dismount but for a
+@@ -36231,12 +36250,13 @@ index 0000000000000000000000000000000000000000..3ffb4444793bf9a59432010e10070071
+ +// their vehicle's (ServerLevel.tickPassenger). The packets are tracker.js's (set_passengers, then the player who got off
+ +// placed). A vehicle's kind (vehicles/minecart.js KINDS, vehicles/boat.js, living/herd.js `ridable`) may have
+ +// canAddPassenger(vehicle, rider), seat(vehicle, rider, index) → [x, y, z] turned with it, dismountLocation(vehicle, rider)
+-+// → Vec3 (undefined: on top of it), riderYaw(vehicle, yaw) (how far one on it may look), statistic, controller(vehicle)
+++// → Vec3 (undefined: on top of it), riderYaw(vehicle, yaw, rider) (how far one on it may look; its
+++// head from there: riderSide(vehicle, rider)), statistic, controller(vehicle)
+ +// (getControllingPassenger: vehicles/driven.js, the client that moves it).
+ +Object.defineProperty(exports, "__esModule", { value: true });
+ +exports.createRiding = createRiding;
+ +const vec3_1 = require("vec3");
+-+const { f, sin, cos } = require("./mth");
+++const { f, sin, cos, packDegrees } = require("./mth");
+ +const { vehicle: VEHICLE_ATTACHMENTS, passenger: PASSENGER_ATTACHMENTS } = require("./entityTables.json");
+ +const BOARDING_COOLDOWN = 60;
+ +/** Player.DEFAULT_VEHICLE_ATTACHMENT */
+@@ -36286,18 +36306,57 @@ index 0000000000000000000000000000000000000000..3ffb4444793bf9a59432010e10070071
+ +        const p = vehicle.position;
+ +        const kind = kindOf(vehicle);
+ +        placeRider(rider, p.x + x, p.y + (modern || kind?.boat || vehicle.livingKind ? y : 0) - attachmentOf(rider), p.z + z);
+-+        // (AbstractBoat.clampRotation: turned with the boat it is in — a player as the server has it, its client does the same)
+++        // (AbstractBoat.positionRider, clampRotation: turned by the boat it is in — a player as the server has it, its client
+++        // does the same. How far the boat turned, its deltaRotation, only the client that drives it knows)
+ +        if (!kind?.riderYaw)
+ +            return;
+-+        const yaw = rider.type === 'player' ? rider.lookYaw ?? 0 : rider.yawDeg ?? 0, turned = kind.riderYaw(vehicle, yaw);
+-+        if (Math.abs(turned - yaw) <= 0.01)
+-+            return;
+++        const yaw = rider.type === 'player' ? rider.lookYaw ?? 0 : rider.yawDeg ?? 0, turned = kind.riderYaw(vehicle, yaw, rider);
+ +        if (rider.type === 'player')
+ +            rider.lookYaw = turned;
+-+        else if (rider.livingKind)
+-+            rider.yRot = rider.yHeadRot = turned;
+++        else if (rider.livingKind) {
+++            const side = kind.riderSide(vehicle, rider);
+++            rider.yRot = turned;
+++            rider.yBodyRot = f(vehicle.yRot + side);
+++            rider.yHeadRot = f(turned + side);
+++        }
+ +        else if (rider.type === 'mob')
+-+            serv.faceTowards?.(rider, -Math.sin(turned * Math.PI / 180), Math.cos(turned * Math.PI / 180));
+++            tellLook(rider, vehicle, turned, f(turned + kind.riderSide(vehicle, rider)));
+++    };
+++    /** where a mob in a boat looks, told when it changed (ServerEntity.sendChanges) */
+++    const tellLook = (rider, vehicle, turned, look) => {
+++        const yaw = packDegrees(turned), head = packDegrees(look), told = rider.toldAboard;
+++        rider.yaw = rider.yawDeg = turned;
+++        if (told?.vehicle === vehicle && told.yaw === yaw && told.head === head)
+++            return;
+++        rider.toldAboard = { vehicle, yaw, head };
+++        rider._writeOthersNearby('entity_look', { entityId: rider.id, yaw, pitch: packDegrees(rider.life?.pitch ?? 0), onGround: !!rider.onGround });
+++        rider._writeOthersNearby('entity_head_rotation', { entityId: rider.id, headYaw: head });
+++        // (what the others were last told, once it is off: mobs.js, creatures/life.js)
+++        rider.sentYaw = turned;
+++        if (rider.life)
+++            Object.assign(rider.life, { told: turned, head });
+++    };
+++    /** a rider turned as what it rides is by a teleport (its head with it: Entity.teleportSetPosition) */
+++    const turn = (rider, dYaw, dPitch) => {
+++        const tilt = (pitch) => f(Math.min(Math.max(f((pitch ?? 0) + dPitch), -90), 90));
+++        if (rider.type === 'player') {
+++            rider.lookYaw = f((rider.lookYaw ?? 0) + dYaw);
+++            rider.lookPitch = tilt(rider.lookPitch);
+++        }
+++        else if (rider.livingKind || rider.vehicleKind) {
+++            rider.yRot = f(rider.yRot + dYaw);
+++            rider.xRot = tilt(rider.xRot);
+++            if (rider.livingKind)
+++                rider.yHeadRot = rider.yRot;
+++        }
+++        else if (rider.type === 'mob') {
+++            const yaw = f((rider.yawDeg ?? 0) + dYaw);
+++            // (told from its seat, in what turns it)
+++            if (kindOf(rider.vehicle)?.riderYaw)
+++                rider.yaw = rider.yawDeg = yaw;
+++            else
+++                serv.faceTowards?.(rider, -Math.sin(yaw * Math.PI / 180), Math.cos(yaw * Math.PI / 180));
+++        }
+ +    };
+ +    // ------------------------------------------------------------------------------------------ getting on
+ +    const canRide = (rider) => !rider.crouching && serv.tickCount >= (rider.boardingAllowedAt ?? 0);
+@@ -36335,8 +36394,8 @@ index 0000000000000000000000000000000000000000..3ffb4444793bf9a59432010e10070071
+ +            sendPlace(player);
+ +    };
+ +    /** ServerGamePacketListenerImpl.teleport: the player's place told, its look kept (Relative.ROTATION). `awaited`: of a rider
+-+     * sent elsewhere with what they drive, whose moves until they have it are from where they were */
+-+    const sendPlace = (player, { awaited = false } = {}) => {
+++     * sent elsewhere with what they drive, whose moves until they have it are from where they were; `turned`: its look told too */
+++    const sendPlace = (player, { awaited = false, turned = false } = {}) => {
+ +        const { x, y, z } = player.position;
+ +        // (its client's moves ignored until it has got it, its next one from there: safeZones.js; none awaited of a rider,
+ +        // whose place is its seat)
+@@ -36344,8 +36403,8 @@ index 0000000000000000000000000000000000000000..3ffb4444793bf9a59432010e10070071
+ +        player.pendingTeleport = (player.vehicle && !awaited) || !confirms ? undefined : { position: player.position.clone(), teleportId: player.lastTeleportId + 1 };
+ +        const byName = serv.mcData.version['>=']('1.21.3');
+ +        player._client.write('position', {
+-+            x, y, z, dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0,
+-+            flags: byName ? { x: false, y: false, z: false, yaw: true, pitch: true, dx: false, dy: false, dz: false, yawDelta: false } : 0x18,
+++            x, y, z, dx: 0, dy: 0, dz: 0, yaw: turned ? player.lookYaw : 0, pitch: turned ? player.lookPitch : 0,
+++            flags: byName ? { x: false, y: false, z: false, yaw: !turned, pitch: !turned, dx: false, dy: false, dz: false, yawDelta: false } : 0x18,
+ +            teleportId: ++player.lastTeleportId
+ +        });
+ +    };
+@@ -36538,7 +36597,7 @@ index 0000000000000000000000000000000000000000..3ffb4444793bf9a59432010e10070071
+ +    const indirectPassengers = (vehicle) => vehicle.passengers.flatMap((p) => [p, ...indirectPassengers(p)]);
+ +    /** Entity.hasExactlyOnePlayerPassenger: such a vehicle is saved with its player (RootVehicle), not with its chunk */
+ +    const hasOnePlayer = (vehicle) => indirectPassengers(vehicle).filter((p) => p.type === 'player').length === 1;
+-+    return { startRiding, stopRiding, removeVehicle, ejectPassengers, positionRider, tickPassengers, placeAround, placeUp, fits, posesOf, seatHeight: (name) => PASSENGER_ATTACHMENTS[name][0][1], topOf, sendPlace, tellPlace, indirectPassengers, hasOnePlayer };
+++    return { startRiding, turn, stopRiding, removeVehicle, ejectPassengers, positionRider, tickPassengers, placeAround, placeUp, fits, posesOf, seatHeight: (name) => PASSENGER_ATTACHMENTS[name][0][1], topOf, sendPlace, tellPlace, indirectPassengers, hasOnePlayer };
+ +}
+ diff --git a/dist/lib/vehicles/saved.js b/dist/lib/vehicles/saved.js
+ new file mode 100644
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index dc38972..ac3bfa5 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -16382,7 +16382,7 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+      releaseWebGLRenderer(this.renderer)
+    }
+ diff --git a/src/three/entities.ts b/src/three/entities.ts
+-index b821d1897a4c4709676891643f85684014e4ff02..59d9a052f24971e35b8bff1302fcfa49c8f8dbb9 100644
++index b821d1897a4c4709676891643f85684014e4ff02..3efcd077efd4e7a43eab6bcc1470d33dcc1bba8f 100644
+ --- a/src/three/entities.ts
+ +++ b/src/three/entities.ts
+ @@ -3,6 +3,7 @@ import { UnionToIntersection } from 'type-fest'
+@@ -17490,8 +17490,8 @@ index b821d1897a4c4709676891643f85684014e4ff02..59d9a052f24971e35b8bff1302fcfa49
+ +    // (on a living mount its body is drawn as its mount's; a mob in a boat faces as the boat has it)
+ +    const { bodyYaw, headYRot } = livingMount
+ +      ? riderTurn(headYaw, livingMount.rotation.y)
+-+      : mount && isBoatEntityName(mount.originalEntity.name)
+-+        ? boatRiderTurn(headYaw, mount.rotation.y, maxHead, original.type === 'animal' && mount.originalEntity.passengers?.length === boatSeats(mount.originalEntity.name) ? original.id : undefined)
+++      : mount && isBoatEntityName(mount.originalEntity.name) && original.name !== 'breeze'
+++        ? boatRiderTurn(yaw, mount.rotation.y, original.type === 'animal' && mount.originalEntity.passengers?.length === boatSeats(mount.originalEntity.name) ? original.id : undefined)
+ +        : own
+ +    entity.rotation.y = bodyYaw
+ +    ud._bodyHeadYRot = headYRot
+@@ -22611,10 +22611,10 @@ index 0000000000000000000000000000000000000000..bb89039248b5a995b546c20067188027
+ +})
+ diff --git a/src/three/entity/bodyRotation.ts b/src/three/entity/bodyRotation.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..cc9889090535b6195d2f68724d022483729d57c8
++index 0000000000000000000000000000000000000000..cb4e5dad584f0d9ca6f394a8e6a16bc24dc758ba
+ --- /dev/null
+ +++ b/src/three/entity/bodyRotation.ts
+-@@ -0,0 +1,191 @@
++@@ -0,0 +1,192 @@
+ +//@ts-nocheck
+ +// (Orthros) The body's turn of a living entity as the game's client ticks it (26.3 client jar): the server sends where an
+ +// entity looks (its yRot and head yaw), not its body's yaw (yBodyRot), which each client works out at every tick of the
+@@ -22796,12 +22796,13 @@ index 0000000000000000000000000000000000000000..cc9889090535b6195d2f68724d022483
+ +}
+ +
+ +/**
+-+ * AbstractBoat.clampRotation: a mob in a boat faces as the boat does, its head within `maxHead` of that — `sideways`: an
+-+ * animal in a full boat, to one side or the other by its id (`boatYaw`: the renderer's)
+++ * AbstractBoat.positionRider, clampRotation: a mob in a boat faces as the boat does, its head turned from that as its yRot
+++ * (`yaw`) is from the boat's, 105 degrees at most, whatever head yaw the server tells — `sideways`: an animal in a full boat,
+++ * body and head, to one side or the other by its id (`yaw`, `boatYaw`: the renderer's)
+ + */
+-+export function boatRiderTurn(headYaw: number, boatYaw: number, maxHead: number, sideways?: number): { bodyYaw: number; headYRot: number } {
+++export function boatRiderTurn(yaw: number, boatYaw: number, sideways?: number): { bodyYaw: number; headYRot: number } {
+ +  const body = gameYRot(boatYaw) + (sideways === undefined ? 0 : sideways % 2 === 0 ? 90 : 270)
+-+  return { bodyYaw: rendererYaw(body), headYRot: clamp(wrapDegrees(gameYRot(headYaw) - body), -maxHead, maxHead) * DEG }
+++  return { bodyYaw: rendererYaw(body), headYRot: clamp(wrapDegrees(gameYRot(yaw) - gameYRot(boatYaw)), -105, 105) * DEG }
+ +}
+ +
+ +/** Mob.getMaxHeadYRot (an armadillo rolled up for fear: 0) */
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index 7ca3af5..02aac48 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -1125,7 +1125,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
+        if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
+          toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
+ diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
+-index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76ea6cef8bc 100644
++index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..5a22a3f929fd56f150b4962dd289fe1f8c631e27 100644
+ --- a/lib/plugins/physics.js
+ +++ b/lib/plugins/physics.js
+ @@ -34,8 +34,12 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
+@@ -1631,7 +1631,41 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      if (correction.kind !== 'vehicle_move') {
+        if (BOAT_PHYS_DEBUG) {
+          console.log(`[boat phys] ignoring correction kind=${correction.kind}`)
+-@@ -927,26 +1140,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -907,17 +1120,29 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++     boatCtx.state.updateControls(ControlStateHandler.COPY_BOT(bot))
++   }
++ 
++-  function clampPassengerYawRelativeToBoat () {
+++  function clampPassengerYawRelativeToBoat (rider = bot.entity) {
++     const vehicle = bot.vehicle
++     if (!vehicle) return
++ 
++-    let relativeYaw = bot.entity.yaw - vehicle.yaw
+++    let relativeYaw = rider.yaw - vehicle.yaw
++     const fullTurn = Math.PI * 2
++     relativeYaw = ((relativeYaw + Math.PI) % fullTurn + fullTurn) % fullTurn - Math.PI
++     if (relativeYaw > MAX_BOAT_PASSENGER_YAW_OFFSET) {
++-      bot.entity.yaw = vehicle.yaw + MAX_BOAT_PASSENGER_YAW_OFFSET
+++      rider.yaw = vehicle.yaw + MAX_BOAT_PASSENGER_YAW_OFFSET
++     } else if (relativeYaw < -MAX_BOAT_PASSENGER_YAW_OFFSET) {
++-      bot.entity.yaw = vehicle.yaw - MAX_BOAT_PASSENGER_YAW_OFFSET
+++      rider.yaw = vehicle.yaw - MAX_BOAT_PASSENGER_YAW_OFFSET
+++    }
+++  }
+++
+++  // AbstractBoat.positionRider for who else sits in the boat driven here: the server, which does not know how far it turned,
+++  // tells their look only when it changes it (a breeze looks as it likes: CAN_TURN_IN_BOATS)
+++  function turnOtherBoatRiders (turned) {
+++    for (const rider of bot.vehicle?.passengers ?? []) {
+++      if (!rider || rider === bot.entity || rider.name === 'breeze') continue
+++      const before = rider.yaw
+++      rider.yaw += turned
+++      clampPassengerYawRelativeToBoat(rider)
+++      if (Math.abs(rider.yaw - before) > 1e-4) bot.emit('entityMoved', rider)
++     }
++   }
++ 
++@@ -927,26 +1152,24 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      ensureVehicleRotationDefaults(vehicle)
+  
+@@ -1669,7 +1703,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      if (!isBoatController()) return
+  
+      if (BOAT_PHYS_DEBUG) {
+-@@ -964,16 +1175,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -964,16 +1187,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          boatCorrectionCount = 0
+        }
+        boatCorrectionCount++
+@@ -1700,7 +1734,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      if (!isHorseController()) return
+  
+      if (correction.kind === 'vehicle_move') {
+-@@ -982,12 +1204,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -982,12 +1216,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          horseCorrectionWindowStart = now
+          horseCorrectionCount = 0
+        }
+@@ -1718,7 +1752,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      pendingHorseCorrection = correction
+    })
+  
+-@@ -1003,9 +1227,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1003,9 +1239,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      }
+  
+      const oldPos = bot.entity.position.clone()
+@@ -1731,7 +1765,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+        syncEntityWithVehicle()
+      }
+      if (!bot.entity.position.equals(oldPos)) {
+-@@ -1041,9 +1265,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1041,9 +1277,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      horseCtx.state.updateFromHorseEntity(entity)
+    })
+  
+@@ -1758,7 +1792,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+  
+      const oldPos = bot.entity.position.clone()
+      syncEntityWithVehicle()
+-@@ -1055,7 +1295,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1055,7 +1307,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    function tickPhysics (now) {
+      if (bot._client.state !== 'play') return // do nothing outside of the play state (e.g. server transfer configuration phase)
+@@ -1768,7 +1802,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      const timestep = physicsTimestep
+      const onVehicle = bot.vehicle && bot.entity.vehicle
+      const boatController = onVehicle && isBoatController()
+-@@ -1068,18 +1309,15 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1068,18 +1321,15 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        destroyHorseContext()
+      }
+  
+@@ -1794,18 +1828,21 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+  
+      if (bot.blockAt(bot.entity.position) == null) return
+  
+-@@ -1119,7 +1357,9 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1119,7 +1369,12 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+              if (boatCtx.state.worldReady) {
+                boatCtx.state.applyToEntity(bot.vehicle)
+                boatTickPacketsReady = true
+ -              bot.emit('entityMoved', bot.vehicle)
+ +              sendBoatPaddles()
+ +              // AbstractBoat.positionRider: its rider turns with it (deltaRotation), then clampRotation below
+-+              if (Number.isFinite(boatCtx.state.yawVelocity)) bot.entity.yaw += boatCtx.state.yawVelocity
+++              if (Number.isFinite(boatCtx.state.yawVelocity)) {
+++                bot.entity.yaw += boatCtx.state.yawVelocity
+++                turnOtherBoatRiders(boatCtx.state.yawVelocity)
+++              }
+              }
+            }
+  
+-@@ -1134,6 +1374,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1134,6 +1389,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+            syncEntityWithVehicle()
+            clampPassengerYawRelativeToBoat()
+@@ -1814,7 +1851,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+          }
+        } else if (horseController) {
+          if (ensureHorseContext()) {
+-@@ -1145,13 +1387,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1145,13 +1402,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+              if (horseCtx.state.worldReady) {
+                horseCtx.state.applyToEntity(bot.vehicle)
+                horseTickPacketsReady = true
+@@ -1838,7 +1875,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+          ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
+          ectx.state.update(bot)
+  
+-@@ -1175,7 +1424,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1175,7 +1439,20 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+        bot.emit('entityPhysicsTick')
+      }
+  
+@@ -1860,7 +1897,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+  
+      // move this afterward to sync inputs.
+      if (bot.physicsEnabled && shouldUsePhysics) {
+-@@ -1298,6 +1560,38 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1298,6 +1575,38 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
+    }
+  
+@@ -1899,7 +1936,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+    function isEntityRemoved () {
+      if (bot.isAlive === true) deadTicks = 0
+      if (bot.isAlive === false && deadTicks <= 20) deadTicks++
+-@@ -1324,43 +1618,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1324,43 +1633,25 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      // elytra entity_action not to trail behind a movement packet.
+      tryStartPendingElytraFly(isJumpRisingEdge)
+  
+@@ -1957,7 +1994,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+  
+      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
+      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
+-@@ -1377,7 +1653,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1377,7 +1668,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+      const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
+  
+@@ -1965,7 +2002,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      const onBoat = bot.vehicle?.name === 'boat'
+      const boatController = onVehicle && isBoatController()
+      const horseController = onVehicle && isHorseController()
+-@@ -1419,11 +1694,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1419,11 +1709,16 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+          if (horseTickPacketsReady) {
+            sendControlledHorsePackets()
+          }
+@@ -1983,7 +2020,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      }
+  
+      if (lookUpdated) {
+-@@ -1699,13 +1979,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1699,13 +1994,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    }
+  
+    bot.setControlState = (control, state) => {
+@@ -2004,7 +2041,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      if (control === 'jump' && isElytraTakeoffControlActive()) return
+      if (controlState[control] === state) return
+  
+-@@ -1832,8 +2118,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1832,8 +2133,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    function flushReplies () {
+      clearTimeout(replyTimer)
+      replyTimer = null
+@@ -2021,7 +2058,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+    }
+  
+    bot._replyOnNextTick = (reply) => {
+-@@ -1918,10 +2210,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1918,10 +2225,27 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
+      const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
+      reply.teleport = true
+@@ -2049,7 +2086,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      if (bot.supportFeature('teleportUsesOwnPacket')) {
+        bot._client.write('teleport_confirm', { teleportId })
+      }
+-@@ -1994,11 +2303,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -1994,11 +2318,14 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+      respawnReply = null
+    }
+    bot.on('mount', () => {
+@@ -2065,7 +2102,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      ) {
+        shouldUsePhysics = true
+      } else {
+-@@ -2043,6 +2355,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2043,6 +2370,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+    bot.on('respawn', () => {
+      bot.entity.yawDegrees = new JavaFloat(0)
+      bot.entity.pitchDegrees = new JavaFloat(0)
+@@ -2074,7 +2111,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..1219ddbfafc4bc53658f79d274c3c76e
+      shouldUsePhysics = false
+      forceResetControls()
+      clearPendingElytraFly(new Error('Elytra flight cancelled due to respawn'))
+-@@ -2113,8 +2427,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
++@@ -2113,8 +2442,19 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+  
+    bot._horsePhysics = {
+      getCtx () { return horseCtx },
+diff --git a/src/react/DeathScreen.tsx b/src/react/DeathScreen.tsx
+index cd65dae..2f8b265 100644
+--- a/src/react/DeathScreen.tsx
++++ b/src/react/DeathScreen.tsx
+@@ -8,6 +8,7 @@ import { formatMessage, type MessageFormatPart } from '../chatUtils'
+ import { gameText } from '../gameLanguage'
+ import MessageFormatted from './MessageFormatted'
+ import Button from './Button'
++import { afterElapsed } from './afterElapsed'
+ import { withInjectableUi } from './extendableSystem'
+ 
+ type Props = {
+@@ -30,13 +31,9 @@ type Props = {
+ /** the screens' delayTicker: true once `ms` have passed since `since` */
+ const useElapsed = (since: number, ms: number) => {
+   const [, rerender] = useState(0)
+-  const left = since + ms - performance.now()
+-  useEffect(() => {
+-    if (left <= 0) return
+-    const timer = setTimeout(() => rerender(n => n + 1), left)
+-    return () => clearTimeout(timer)
+-  }, [since, left > 0])
+-  return left <= 0
++  const elapsed = since + ms - performance.now() <= 0
++  useEffect(() => (elapsed ? undefined : afterElapsed(since, ms, () => rerender(n => n + 1))), [since, ms, elapsed])
++  return elapsed
+ }
+ 
+ const DELAY_MS = 20 * 50
+diff --git a/src/react/afterElapsed.test.ts b/src/react/afterElapsed.test.ts
+new file mode 100644
+index 0000000..08af126
+--- /dev/null
++++ b/src/react/afterElapsed.test.ts
+@@ -0,0 +1,20 @@
++import { afterEach, expect, test, vi } from 'vitest'
++import { afterElapsed } from './afterElapsed'
++
++afterEach(() => {
++  vi.useRealTimers()
++  vi.restoreAllMocks()
++})
++
++test('a timer that fires before the clock is there is waited for again (the death screen\'s buttons stayed disabled)', () => {
++  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
++  const now = vi.spyOn(performance, 'now').mockReturnValue(100)
++  const times: number[] = []
++  afterElapsed(100, 1000, () => times.push(performance.now()))
++  now.mockReturnValue(1099.6)
++  vi.advanceTimersByTime(1000)
++  expect(times).toEqual([])
++  now.mockReturnValue(1100.6)
++  vi.advanceTimersByTime(1)
++  expect(times).toEqual([1100.6])
++})
+diff --git a/src/react/afterElapsed.ts b/src/react/afterElapsed.ts
+new file mode 100644
+index 0000000..284c5c6
+--- /dev/null
++++ b/src/react/afterElapsed.ts
+@@ -0,0 +1,15 @@
++/**
++ * (Orthros) `done` once `ms` have passed since `since`, a time of performance.now(): a timer may fire a little before that
++ * clock has come so far — it is waited for again, or what asks the clock then would find it is not time yet, with nothing
++ * left to ask again. Returns what gives it up.
++ */
++export const afterElapsed = (since: number, ms: number, done: () => void) => {
++  let timer: ReturnType<typeof setTimeout>
++  const wait = () => {
++    const left = since + ms - performance.now()
++    if (left <= 0) done()
++    else timer = setTimeout(wait, Math.ceil(left))
++  }
++  timer = setTimeout(wait, Math.max(0, Math.ceil(since + ms - performance.now())))
++  return () => clearTimeout(timer)
++}
+diff --git a/src/react/inventory/MountModelViewer.tsx b/src/react/inventory/MountModelViewer.tsx
+index cc62f95..93fd82d 100644
+--- a/src/react/inventory/MountModelViewer.tsx
++++ b/src/react/inventory/MountModelViewer.tsx
+@@ -2,7 +2,8 @@
+ // .renderEntityInInventoryFollowsMouse: 17 GUI pixels a block, its middle a quarter block above the panel's centre, turned
+ // towards the mouse, at full brightness, lit by the game's fixed lights for an entity in a screen — Lighting
+ // ENTITY_IN_UI) — the world renderer's mesh of that entity, copied (its textures, saddle, armour and chest as in the
+-// world), drawn by the preview's own renderer. Without the mesh, the library's picture of a horse or a llama.
++// world, and its pose there, frame by frame), drawn by the preview's own renderer. Without the mesh, the library's picture
++// of a horse or a llama.
+ import { useEffect, useRef, useState } from 'react'
+ import * as THREE from 'three'
+ import { useScale } from 'minecraft-inventory/src/context/ScaleContext'
+@@ -120,42 +121,82 @@ const previewMaterial = (material: THREE.Material, copies: Map<THREE.Material, T
+   return copy
+ }
+ 
+-/** An object and its children, their meshes sharing the world's geometries (Object3D.clone would copy userData as JSON:
+- * the renderer's hold circular references), with the preview's copies of its materials; name tags and sprites left out. */
+-const copyObject = (source: THREE.Object3D, copies: Map<THREE.Material, THREE.Material>): THREE.Object3D | undefined => {
+-  if (source instanceof THREE.Sprite || source.name === 'nametag') return
+-  const copy = source instanceof THREE.Mesh
+-    ? new THREE.Mesh(source.geometry, Array.isArray(source.material)
+-      ? source.material.map(m => previewMaterial(m, copies))
+-      : previewMaterial(source.material, copies))
+-    : new THREE.Object3D()
+-  copy.name = source.name
++/** Where an object is in its parent and whether it is drawn, as its source has it now */
++const copyPlace = (source: THREE.Object3D, copy: THREE.Object3D) => {
+   copy.position.copy(source.position)
+   copy.quaternion.copy(source.quaternion)
+   copy.scale.copy(source.scale)
+   copy.visible = source.visible
++}
++
++/** An object and its children, their meshes sharing the world's geometries (Object3D.clone would copy userData as JSON:
++ * the renderer's hold circular references), with the preview's copies of its materials; name tags and sprites left out.
++ * `made`: each object's copy. */
++const copyObject = (source: THREE.Object3D, copies: Map<THREE.Material, THREE.Material>, made: Map<THREE.Object3D, THREE.Object3D>): THREE.Object3D | undefined => {
++  if (source instanceof THREE.Sprite || source.name === 'nametag') return
++  const materials = source instanceof THREE.Mesh && (Array.isArray(source.material)
++    ? source.material.map(m => previewMaterial(m, copies))
++    : previewMaterial(source.material, copies))
++  const copy = source instanceof THREE.SkinnedMesh
++    ? new THREE.SkinnedMesh(source.geometry, materials as THREE.Material)
++    : source instanceof THREE.Mesh
++      ? new THREE.Mesh(source.geometry, materials as THREE.Material)
++      : source instanceof THREE.Bone ? new THREE.Bone() : new THREE.Object3D()
++  copy.name = source.name
++  copyPlace(source, copy)
+   copy.renderOrder = source.renderOrder
++  made.set(source, copy)
+   for (const child of source.children) {
+-    const c = copyObject(child, copies)
++    const c = copyObject(child, copies, made)
+     if (c) copy.add(c)
+   }
+   return copy
+ }
+ 
+-/** A copy of the world renderer's object of an entity and the materials it owns (disposed by its owner); undefined when
+- * it has none. */
++/** The copies of skinned meshes held by the copies of their bones: without them a model is drawn as it was made, all its
++ * parts there — a donkey's chests, which its model hides by their bones until it carries them */
++const bindSkeletons = (made: Map<THREE.Object3D, THREE.Object3D>) => {
++  const skeletons: THREE.Skeleton[] = []
++  for (const [source, copy] of made) {
++    if (!(source instanceof THREE.SkinnedMesh) || !(copy instanceof THREE.SkinnedMesh)) continue
++    const { bones, boneInverses } = source.skeleton
++    const skeleton = new THREE.Skeleton(bones.map(bone => (made.get(bone) ?? bone) as THREE.Bone), boneInverses)
++    skeletons.push(skeleton)
++    copy.bindMode = source.bindMode
++    copy.bind(skeleton, source.bindMatrix)
++    // (its bones move it: the sphere of its rest pose would cut it)
++    copy.frustumCulled = false
++  }
++  return skeletons
++}
++
++/** A copy of the world renderer's object of an entity and the materials and skeletons it owns (disposed by its owner);
++ * undefined when it has none. `follow`: the copy as the entity is now — its parts' pose, what it wears put on or taken off
++ * with the window open. */
+ const copyEntityObject = (entityId: number) => {
+   const source = (globalThis as any).world?.entities?.entities?.[entityId] as THREE.Object3D | undefined
+   if (!source) return
+   const copies = new Map<THREE.Material, THREE.Material>()
++  const made = new Map<THREE.Object3D, THREE.Object3D>()
+   try {
+-    const model = copyObject(source, copies)
++    const model = copyObject(source, copies, made)
+     if (!model) return
++    const skeletons = bindSkeletons(made)
++    made.delete(source)
++    const follow = () => {
++      for (const [from, copy] of made) copyPlace(from, copy)
++      for (const [from, copy] of copies) {
++        const { map } = from as THREE.MeshLambertMaterial
++        if ((copy as THREE.MeshLambertMaterial).map === map) continue
++        ;(copy as THREE.MeshLambertMaterial).map = map
++        copy.needsUpdate = true
++      }
++    }
+     model.position.set(0, 0, 0)
+     model.rotation.set(0, 0, 0)
+     model.scale.set(1, 1, 1)
+     model.visible = true
+-    return { model, materials: [...copies.values()] }
++    return { model, follow, owned: [...copies.values(), ...skeletons] }
+   } catch (err) {
+     console.warn('mount preview: no copy of the entity', err)
+     for (const material of copies.values()) material.dispose()
+@@ -179,7 +220,7 @@ export const MountModelViewer = ({ entityId, width, height, fallback }: {
+       setShown(false)
+       return
+     }
+-    const { model, materials } = copy
++    const { model, follow: followEntity, owned } = copy
+     const entityHeight = Number((bot.entities[entityId!] as any)?.height) || 1.6
+     const renderer = getPreviewRenderer()
+     renderer.setPixelRatio(window.devicePixelRatio || 1)
+@@ -206,8 +247,11 @@ export const MountModelViewer = ({ entityId, width, height, fallback }: {
+     let alive = true
+     let frame: number | undefined
+     const render = () => {
+-      frame = undefined
+-      if (alive && renderer.domElement.parentElement === container) renderer.render(scene, camera)
++      if (!alive) return
++      frame = requestAnimationFrame(render)
++      if (renderer.domElement.parentElement !== container) return
++      followEntity()
++      renderer.render(scene, camera)
+     }
+     // (the game: body turned by atan(dx / 40) × 20°, the view pitched by atan(dy / 40) × 20°, in GUI pixels)
+     const follow = (clientX: number, clientY: number) => {
+@@ -216,7 +260,6 @@ export const MountModelViewer = ({ entityId, width, height, fallback }: {
+       const dy = (rect.top + rect.height / 2 - clientY) / scale
+       model.rotation.y = Math.PI - Math.atan(dx / 40) * 20 * Math.PI / 180
+       pivot.rotation.x = -Math.atan(dy / 40) * 20 * Math.PI / 180
+-      frame ??= requestAnimationFrame(render)
+     }
+     const onPointerMove = (event: PointerEvent) => follow(event.clientX, event.clientY)
+     window.addEventListener('pointermove', onPointerMove)
+@@ -231,7 +274,7 @@ export const MountModelViewer = ({ entityId, width, height, fallback }: {
+       // (the copy's geometries and textures are the world's; its materials are its own: their dispose frees what the
+       // preview's renderer made of them)
+       pivot.clear()
+-      for (const material of materials) material.dispose()
++      for (const own of owned) own.dispose()
+       if (renderer.domElement.parentElement === container) renderer.domElement.remove()
+     }
+   }, [entityId, width, height, scale])

@@ -14,13 +14,12 @@
 //     1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1, its game frozen and stepped a tick at a time,
 //     its light read in what it saves
 import assert from 'node:assert';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { loadSquid, sleep, until } from './squid-harness.mjs';
+import { inProcesses, loadSquid, sleep, until } from './squid-harness.mjs';
 import { FLOOR_Y, squidStage, useCommand, vanillaStage } from './vanilla-harness.mjs';
 import { vanillaServer } from './vanilla-server.mjs';
 
@@ -720,19 +719,12 @@ async function record(names) {
 
 /** the whole check, in four processes at once */
 const SHARES = [['digging', 'lights', 'fills', 'pistons', 'nether', 'end', 'voidWorld'], ['through', 'roofs', 'everything', '1.21.4', '1.20.4'], ['1.8.8', '1.12.2', '1.17.1'], ['1.13.2', '1.16.5', 'repair', 'explosion', 'terrain', 'away', 'blocks']];
-async function all() {
-  assert.deepEqual(SHARES.flat().sort(), [...Object.keys(SCENARIOS), ...Object.keys(EXTRAS)].sort(), 'each scenario in a share');
-  const t0 = Date.now();
-  const codes = await Promise.all(SHARES.map((share) => new Promise((done) => {
-    spawn(process.execPath, [fileURLToPath(import.meta.url), ...args, '--only', share.join()], { stdio: 'inherit' }).on('close', done);
-  })));
-  assert.deepEqual(codes.map((code, i) => code && SHARES[i].join()).filter(Boolean), [], 'the shares that failed (above)');
-  process.stderr.write(`${((Date.now() - t0) / 1000).toFixed(0)} s in all\n`);
-}
-
 async function main() {
   const only = arg('--only')?.split(',');
-  if (!only && !args.includes('--vanilla')) return all();
+  if (!only && !args.includes('--vanilla')) {
+    assert.deepEqual(SHARES.flat().sort(), [...Object.keys(SCENARIOS), ...Object.keys(EXTRAS)].sort(), 'each scenario in a share');
+    return inProcesses(import.meta.url, SHARES);
+  }
   const names = Object.keys(SCENARIOS).filter((n) => !only || only.includes(n));
   if (args.includes('--vanilla')) return record(names);
   const recorded = readTraces(), failures = [], t0 = Date.now();
