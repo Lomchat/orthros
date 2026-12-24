@@ -313,7 +313,9 @@ export class WebGLDevice {
     this.programs = new Map(); // program key -> record (several keys share a record when they build the same sources)
     this.programsBySrc = new Map(); // programSourceKey -> record: GL programs by what GL compiles (see program-id.js)
     this.textures = new Map(); // resource id -> { tex, target }
-    this.dxtCopyBytes = 0; // bounded budget for render-side S3TC copies used by TexArrayPool
+    this.dxtStaging = new Set(); // FIFO/LRU staging queue for unpooled DXT copies (bounded at 8 MiB)
+    this.dxtStagingBytes = 0;
+    this.dxtPooledBytes = 0; // 24 MiB budget reserved strictly for DXT textures currently pooled in growing TexArray slabs
     this.texGen = 0; // (moves when the GL textures are all dropped: records kept on resources, see glTexture)
     this.buffers = new Map(); // resource id -> { buf, size }
     this.fbos = new Map(); // surface id -> fbo
@@ -510,7 +512,7 @@ export class WebGLDevice {
     this.floatExts();
     this.firstVertexConvention();
     this.programs.clear(); this.programsBySrc.clear(); this.progBySig?.clear(); this.lastProgram = null; if (this.pc) { this.pc.ready.clear(); this.pc.pending = 0; }
-    this.textures.clear(); this.dxtCopyBytes = 0; this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
+    this.textures.clear(); this.dxtStaging.clear(); this.dxtStagingBytes = 0; this.dxtPooledBytes = 0; this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
     this.staticPool?.reset(null); this.texArrPool?.reset(null);
     this.vaos?.clear(); this.vaosByBuf?.clear(); this.vaoGen = (this.vaoGen ?? 0) + 1; this.curVao = null; this.gamma = null;
     this.glCtx.uboPool = null; this.glCtx.uboGlobal = null; this.glCtx.uboFF = null; this.glCtx.uboInst = null; this.glCtx.uboVC = null; this.glCtx.uboPC = null;
@@ -545,7 +547,7 @@ export class WebGLDevice {
     const gl = this.gl;
     this.staticPool?.reset(gl); this.texArrPool?.reset(gl);
     for (const t of this.textures.values()) gl.deleteTexture(t.tex);
-    this.dxtCopyBytes = 0;
+    this.dxtStaging.clear(); this.dxtStagingBytes = 0; this.dxtPooledBytes = 0;
     for (const n of this.nullTex ?? []) if (n) gl.deleteTexture(n.tex);
     if (this.onesFbo) gl.deleteFramebuffer(this.onesFbo);
     for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb);
@@ -587,7 +589,7 @@ export class WebGLDevice {
     // a clear no longer drops the whole cache, so such entries would otherwise stay until the next drop)
     const t = this.textures.get(r.id);
     if (t) {
-      if (t.dxtCopyBytes) { this.dxtCopyBytes = Math.max(0, this.dxtCopyBytes - t.dxtCopyBytes); t.dxtCopy = null; t.dxtCopyBytes = 0; }
+      this.freeDxtCopy(t);
       gl.deleteTexture(t.tex); this.textures.delete(r.id);
       for (let i = 0; i < gs.tex.length; i++) if (gs.tex[i] === t.tex) gs.tex[i] = null;
     }
@@ -596,6 +598,68 @@ export class WebGLDevice {
     const levels = r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : []);
     for (const l of levels) { const f = this.fbos.get(l.id); if (f) { this.deleteTarget(f); this.fbos.delete(l.id); if (gs.fbo === f.fbo) gs.fbo = null; } }
     if (this.depths.size) this.dropDepths(levels.map((l) => l.id)); // (a depth surface's storages)
+  }
+  /** Release a texture's render-side DXT copy and return its bytes to staging or pooled budget. */
+  freeDxtCopy(g) {
+    if (!g) return;
+    if (g.dxtCopyBytes) {
+      if (g.dxtPooled) this.dxtPooledBytes = Math.max(0, this.dxtPooledBytes - g.dxtCopyBytes);
+      else this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes - g.dxtCopyBytes);
+    }
+    this.dxtStaging.delete(g);
+    g.dxtCopy = null; g.dxtCopyBytes = 0; g.dxtPooled = false;
+  }
+  /** Keep a render-side DXT level copy: unpooled textures share an 8 MiB FIFO staging cache; pooled textures get a dedicated 24 MiB budget. */
+  storeDxtLevel(g, level, data) {
+    const DXT_STAGING_MAX = 8 << 20, DXT_POOLED_MAX = 24 << 20;
+    const isPooled = g.dxtPooled || !!(g.res && this.texArrPool?.byTex.get(g.res));
+    const prevLen = g.dxtCopy?.[level]?.length ?? 0;
+    const delta = data.length - prevLen;
+    if (isPooled) {
+      if (!g.dxtPooled && g.dxtCopyBytes) {
+        this.dxtStaging.delete(g);
+        this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes - g.dxtCopyBytes);
+        this.dxtPooledBytes += g.dxtCopyBytes;
+        g.dxtPooled = true;
+      } else if (!g.dxtPooled) {
+        g.dxtPooled = true;
+      }
+      if (this.dxtPooledBytes + delta > DXT_POOLED_MAX) return;
+      g.dxtCopy ??= [];
+      g.dxtCopy[level] = data.slice();
+      g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + delta;
+      this.dxtPooledBytes = Math.max(0, this.dxtPooledBytes + delta);
+      return;
+    }
+    if (data.length > DXT_STAGING_MAX) return;
+    while (this.dxtStagingBytes + delta > DXT_STAGING_MAX && this.dxtStaging.size > 0) {
+      let victim = null;
+      for (const cand of this.dxtStaging) { if (cand !== g) { victim = cand; break; } }
+      if (!victim) break;
+      this.freeDxtCopy(victim);
+    }
+    if (this.dxtStagingBytes + delta > DXT_STAGING_MAX) return;
+    g.dxtCopy ??= [];
+    g.dxtCopy[level] = data.slice();
+    g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + delta;
+    this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes + delta);
+    this.dxtStaging.delete(g);
+    this.dxtStaging.add(g);
+  }
+  /** Move a DXT texture's copy from staging to the pooled budget once pooled, or drop it if its slab can no longer grow. */
+  promoteDxtCopy(g, keepForGrow) {
+    if (!g?.dxtCopy) return;
+    if (!keepForGrow) { this.freeDxtCopy(g); return; }
+    if (g.dxtPooled) return;
+    const bytes = g.dxtCopyBytes ?? 0;
+    this.dxtStaging.delete(g);
+    this.dxtStagingBytes = Math.max(0, this.dxtStagingBytes - bytes);
+    if (this.dxtPooledBytes + bytes <= (24 << 20)) {
+      g.dxtPooled = true;
+      this.dxtPooledBytes += bytes;
+    } else {
+      g.dxtCopy = null; g.dxtCopyBytes = 0; g.dxtPooled = false;
+    }
   }
   /** GL texture for a texture resource, uploading dirty levels. */
   glTexture(t) {
@@ -692,13 +756,7 @@ export class WebGLDevice {
         const data = this.mem.bytes(s.mem, surfaceBytes(s.fmt, s.width, s.height));
         this.uploadCompressedTex(alloc[slot] === glf, target, level, 0, 0, s.width, s.height, glf, data);
         alloc[slot] = glf;
-        if (keepDxt && (g.dxtCopy?.[level] || this.dxtCopyBytes + data.length <= (24 << 20))) {
-          g.dxtCopy ??= [];
-          const prevLen = g.dxtCopy[level]?.length ?? 0;
-          g.dxtCopy[level] = data.slice();
-          g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + data.length - prevLen;
-          this.dxtCopyBytes = Math.max(0, this.dxtCopyBytes + data.length - prevLen);
-        }
+        if (keepDxt) this.storeDxtLevel(g, level, data);
         return;
       }
       // rows of blocks of the rectangle: one view when they span whole block rows, else packed

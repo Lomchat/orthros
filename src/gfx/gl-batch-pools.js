@@ -272,7 +272,12 @@ export class StaticGeoPool {
   }
   ensureVb(dev, vb, stride) {
     const cur = this.byBuf.get(vb);
-    if (cur && cur.gen === this.gen && !cur.dead && cur.stride === stride) return cur;
+    if (cur && cur.gen === this.gen && !cur.dead) {
+      if (cur.stride === stride) return cur;
+      // Buffer read with a different stride: reclaim the old span and stop pooling it so alternating strides never leak slabs.
+      this.invalidateBuf(dev.gl, vb.id, true, vb, dev);
+      return null;
+    }
     if (!this.canPoolVb(vb, stride)) return null;
     // Upload/ensure the VB's own GL buffer first (acknowledges guest memory once via glBuffer; we never re-read guest memory).
     const g = dev.glBuffer(vb, 'vb');
@@ -553,6 +558,12 @@ export class TexArrayPool {
     const oldTex = slab.tex;
     slab.tex = newTex;
     slab.cap = newCap;
+    if (slab.dxt && slab.cap >= slab.maxCap) {
+      for (let l = 0; l < slab.used; l++) {
+        const e = slab.layerEntry[l];
+        if (e?.g) dev.freeDxtCopy?.(e.g);
+      }
+    }
     if (dev.gs?.tex) for (let u = 0; u < dev.gs.tex.length; u++) if (dev.gs.tex[u] === oldTex) dev.gs.tex[u] = null;
     gl.deleteTexture(oldTex);
     return true;
@@ -563,17 +574,19 @@ export class TexArrayPool {
     if (!spec) return null;
     const g = dev.glTexture(tex);
     if (!g || g.scale !== 1) return null;
-    if (spec.dxt && (!g.dxtCopy || g.dxtCopy.length < spec.levels)) return null;
     const cur = this.byTex.get(tex);
     if (cur && cur.gen === this.gen && !cur.dead) {
       const mem0 = tex.levels?.[0]?.mem ?? 0;
       if (cur.dirty || cur.texGen !== (tex.gen | 0) || cur.mem0 !== mem0 || cur.g !== g) {
+        if (spec.dxt && (!g.dxtCopy || g.dxtCopy.length < spec.levels)) return null;
         cur.g = g;
         if (!this.uploadLayer(dev, cur.slab, cur.layer, tex, g)) return null;
         cur.dirty = false; cur.texGen = tex.gen | 0; cur.mem0 = mem0;
+        if (spec.dxt) dev.promoteDxtCopy?.(g, cur.slab.cap < cur.slab.maxCap);
       }
       return cur;
     }
+    if (spec.dxt && (!g.dxtCopy || g.dxtCopy.length < spec.levels)) return null;
     let list = this.slabsBySpec.get(spec.key);
     if (!list) this.slabsBySpec.set(spec.key, (list = []));
     const maxSlabCap = Math.min(spec.dxt ? 64 : (spec.w * spec.h >= 262144 ? 32 : 64), this.maxLayers);
@@ -608,7 +621,7 @@ export class TexArrayPool {
           return null;
         }
       }
-      slab = { tex: arrTex, specKey: spec.key, w: spec.w, h: spec.h, levels: spec.levels, glf: spec.glf, dxt: spec.dxt, cap: initCap, used: 1, liveCount: 0, freeLayers: [], layerEntry: [] };
+      slab = { tex: arrTex, specKey: spec.key, w: spec.w, h: spec.h, levels: spec.levels, glf: spec.glf, dxt: spec.dxt, cap: initCap, maxCap: maxSlabCap, used: 1, liveCount: 0, freeLayers: [], layerEntry: [] };
       list.push(slab);
       layer = 0;
     }
@@ -617,6 +630,7 @@ export class TexArrayPool {
       else slab.freeLayers.push(layer);
       return null;
     }
+    if (spec.dxt) dev.promoteDxtCopy?.(g, slab.cap < slab.maxCap);
     const entry = { gen: this.gen, slab, layer, tex, g, texGen: tex.gen | 0, mem0: tex.levels[0].mem, dirty: false, dead: false };
     slab.layerEntry[layer] = entry;
     slab.liveCount++;

@@ -69,11 +69,14 @@ test('first-launch resolution cap prefers screen aspect ratio of comparable area
   // Software GPU (~1024x768 budget): picks 16:9 1280x720 on 16:9 screens, 16:10 1280x800 on 16:10, 1024x768 on 4:3 / 5:4
   assert.deepEqual(pick(3840, 2160, 'software'), [1280, 720]);
   assert.deepEqual(pick(1920, 1080, 'software'), [1280, 720]);
+  assert.deepEqual(pick(3440, 1440, 'software'), [1280, 720]);
+  assert.deepEqual(pick(2560, 1080, 'software'), [1280, 720]);
   assert.deepEqual(pick(2560, 1600, 'software'), [1280, 800]);
   assert.deepEqual(pick(1600, 1200, 'software'), [1024, 768]);
   assert.deepEqual(pick(1280, 1024, 'software'), [1024, 768]);
-  // Integrated GPU (~1920x1080 budget): 1920x1080 on 4K/1440p 16:9, 1920x1200 on 16:10, native 1600x1200 on 4:3
+  // Integrated GPU (~1920x1080 budget): 1920x1080 on 4K/1440p/ultrawide, 1920x1200 on 16:10, native 1600x1200 on 4:3
   assert.deepEqual(pick(3840, 2160, 'integrated'), [1920, 1080]);
+  assert.deepEqual(pick(3440, 1440, 'integrated'), [1920, 1080]);
   assert.deepEqual(pick(2560, 1440, 'integrated'), [1920, 1080]);
   assert.deepEqual(pick(2560, 1600, 'integrated'), [1920, 1200]);
   assert.deepEqual(pick(1600, 1200, 'integrated'), [1600, 1200]);

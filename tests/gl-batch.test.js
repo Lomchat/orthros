@@ -893,3 +893,36 @@ test('out-of-bounds IB refused from StaticGeoPool and flushBatch catches excepti
   assert.equal(vb1.dirty, true, 'bufferUpdated still applied after flush error');
   assert.equal(gfx.stats.errors, errBefore + 1, 'flush error counted');
 });
+
+test('DXT staging LRU reserves pooled budget, two-stride VB reclaims old span, and noopGl has copyBufferSubData (Minors C)', async () => {
+  // 1. Two-stride VB must reclaim old span and never leak slabs across alternating strides
+  const gl = mockGl({ parallel: true });
+  const s3tcExt = { COMPRESSED_RGBA_S3TC_DXT1_EXT: 0x83f1, COMPRESSED_RGBA_S3TC_DXT3_EXT: 0x83f2, COMPRESSED_RGBA_S3TC_DXT5_EXT: 0x83f3 };
+  const origExt = gl.getExtension;
+  gl.getExtension = (n) => (n === 'WEBGL_compressed_texture_s3tc' ? s3tcExt : origExt(n));
+  const u8 = new Uint8Array(0x40000);
+  const mem = { u8, u32: new Uint32Array(u8.buffer), bytes(a, n) { return u8.subarray(a, a + n); } };
+  const { dev } = fakeDevice(mem);
+  const gfx = new WebGLDevice(gl, dev, {});
+  const vb = { id: 500, mem: 0x1000, length: 960, usage: 0, dirty: false };
+  assert.ok(gfx.staticPool.ensureVb(gfx, vb, 24), 'first stride pools VB');
+  assert.equal(gfx.staticPool.ensureVb(gfx, vb, 32), null, 'second stride reclaims old span and stops pooling VB');
+  assert.equal(gfx.staticPool.slabsByStride.size, 0, 'empty old-stride slab deleted');
+  assert.equal(gfx.staticPool.ensureVb(gfx, vb, 24), null, 'alternating back stays unpooled (zero slab growth)');
+
+  // 2. Uploading many unpooled 512x512 DXT1 textures (> 30 MiB) must not starve newly pooled DXT textures
+  const mkDxt = (id) => ({ id, width: 512, height: 512, fmt: FMT.DXT1, usage: 0, gen: 1, levels: [{ id: id + 10000, width: 512, height: 512, fmt: FMT.DXT1, pitch: 1024, mem: 0x1000, dirty: true, uploaded: false }] });
+  for (let i = 0; i < 300; i++) gfx.glTexture(mkDxt(1000 + i));
+  assert.ok(gfx.dxtStagingBytes <= (8 << 20), `unpooled DXT staging bounded (${gfx.dxtStagingBytes})`);
+  assert.equal(gfx.dxtPooledBytes, 0, 'unpooled textures consume zero pooled budget');
+  const pooledTex = mkDxt(2000);
+  const ent = gfx.texArrPool.ensureLayer(gfx, pooledTex);
+  assert.ok(ent, 'newly uploaded DXT texture still pools cleanly after 300 unpooled DXT textures');
+  assert.ok(gfx.dxtPooledBytes > 0 && gfx.dxtPooledBytes <= (24 << 20), 'pooled texture moved to dedicated pooled budget');
+
+  // 3. noopGl exposes copyBufferSubData and WebGL2 pool methods
+  const { noopGl } = await import('../tools/bench/noop-gl.mjs');
+  const ngl = noopGl();
+  assert.equal(typeof ngl.copyBufferSubData, 'function');
+  assert.equal(typeof ngl.texStorage3D, 'function');
+});
