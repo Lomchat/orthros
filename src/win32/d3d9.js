@@ -2,9 +2,10 @@
 // memory, device state model) — DX9 vtables, vertex declarations, sampler states, shader objects
 // (vs/ps 1.x–2.x), state blocks, swap chain, queries. Rendering goes through the pluggable
 // backend (`vm.host.gfx`, see gfx/d3d8-webgl.js).
-import { snapKnown, snapClass } from '../core/snapshot.js';
+import { snapKnown, snapClass, cacheKey } from '../core/snapshot.js';
 import { readGuid, writeGuid, S_OK, S_FALSE, E_NOINTERFACE, E_POINTER, E_NOTIMPL, E_OUTOFMEMORY } from './com.js';
-import { d3dCore, FMT, FLOAT_FORMATS, floatFormat, D3D_OK, D3DERR_INVALIDCALL, D3DERR_NOTAVAILABLE, D3DERR_NOTFOUND, D3DERR_MOREDATA, surfacePitch, surfaceBytes, noteState, SAMP_NOTE_GROUPS, tracingResources, readShaderTokens, writeFloatTexels } from './d3d8.js';
+import { d3dCore, FMT, FLOAT_FORMATS, floatFormat, D3D_OK, D3DERR_INVALIDCALL, D3DERR_NOTAVAILABLE, D3DERR_NOTFOUND, D3DERR_MOREDATA, surfacePitch, surfaceBytes, noteState, noteStateId, SAMP_NOTE_GROUPS, tracingResources, readShaderTokens, writeFloatTexels } from './d3d8.js';
+const VS_CONST_U32 = cacheKey('d3d9.vsConstU32'), PS_CONST_U32 = cacheKey('d3d9.psConstU32');
 import { declLayout9, FREQ_INDEXED, FREQ_INSTANCE } from '../gfx/d3d9-shaders.js';
 import { StateTable } from './state-table.js';
 import { acct, C as ACCT } from '../core/frame-acct.js';
@@ -260,7 +261,7 @@ export function registerDirect3D9(api, vm) {
     CreateStateBlock(c) { const pp = c.arg(2); if (!pp) return D3DERR_INVALIDCALL; const id = this.newStateBlock(c.arg(1)); if (!id) return D3DERR_INVALIDCALL; mem.write32(pp, com.create(c.proc, 'IDirect3DStateBlock9', new StateBlock(this, id))); return D3D_OK; }
     EndStateBlock(c) { const pp = c.arg(1); if (!pp) return D3DERR_INVALIDCALL; let id = 0; const r = super.EndStateBlock({ ...c, out32: (i, v) => { id = v; } }); if (r !== D3D_OK) return r; mem.write32(pp, com.create(c.proc, 'IDirect3DStateBlock9', new StateBlock(this, id))); return D3D_OK; }
     GetSamplerState(c) { const s = samplerIndex(c.arg(1)); if (s >= this.samplers.length) return D3DERR_INVALIDCALL; c.out32(3, this.samplers[s].get(c.arg(2)) ?? 0); return D3D_OK; }
-    SetSamplerState(c) { const s = samplerIndex(c.arg(1)), type = c.arg(2), v = c.arg(3); if (s >= this.samplers.length) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.samp(this.recording, s, type, v); return D3D_OK; } if (this.samplers[s].get(type) === v) return D3D_OK; noteState(this, SAMP_NOTE_GROUPS[s] ?? 'samp' + s, type, v); this.samplers[s].set(type, v); this.gfx?.setSamplerState?.(s, type, v); return D3D_OK; }
+    SetSamplerState(c) { const s = samplerIndex(c.arg(1)), type = c.arg(2), v = c.arg(3); if (s >= this.samplers.length) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.samp(this.recording, s, type, v); return D3D_OK; } if (this.samplers[s].get(type) === v) return D3D_OK; if (s < 21) noteStateId(this, 9 + s, type, v); else noteState(this, SAMP_NOTE_GROUPS[s] ?? 'samp' + s, type, v); this.samplers[s].set(type, v); this.gfx?.setSamplerState?.(s, type, v); return D3D_OK; }
     GetTexture(c) { const st = samplerIndex(c.arg(1)), pp = c.arg(2); if (st >= this.textures.length || !pp) return D3DERR_INVALIDCALL; const t = this.textures[st]; mem.write32(pp, t); if (t) com.addRef(com.objectAt(t)); return D3D_OK; }
     SetTexture(c) { const st = samplerIndex(c.arg(1)), t = c.arg(2); if (st >= this.textures.length) return D3DERR_INVALIDCALL; return this.bindTexture(st, t); }
     SetScissorRect(c) { const p = c.arg(1); if (!p) return D3DERR_INVALIDCALL; const r = { l: mem.readS32(p), t: mem.readS32(p + 4), r: mem.readS32(p + 8), b: mem.readS32(p + 12) }; if (this.recording) { this.recording.scissor = r; return D3D_OK; } this.viewportVersion++; this.scissor = r; return D3D_OK; }
@@ -296,7 +297,23 @@ export function registerDirect3D9(api, vm) {
     }
     SetVertexShader(c) { const ptr = c.arg(1); const sh = ptr ? com.implAt(ptr) : null; if (ptr && !(sh instanceof Shader)) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.vs(this.recording, sh); return D3D_OK; } if (this.vsObj !== sh) this.programVersion++; this.vsObj = sh; this.vertexShader = sh ? sh.handle : 0; this.gfx?.setVertexShader?.(this.vertexShader, sh); return D3D_OK; }
     GetVertexShader(c) { c.out32(1, this.vsObj ? this.vsObj.ptr : 0); if (this.vsObj) com.addRef(com.objectAt(this.vsObj.ptr)); return D3D_OK; }
-    SetVertexShaderConstantF(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); if (reg + n > 256) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.consts(this, this.recording, 'vsF', reg, n, (i) => mem.readF32(p + 4 * i)); return D3D_OK; } this.constVersion++; this.vsConstVersion++; for (let i = 0; i < n * 4; i++) this.vsConst[reg * 4 + i] = mem.readF32(p + 4 * i); this.gfx?.constTouched?.(0, reg * 4, (reg + n) * 4); this.gfx?.setVertexShaderConstant?.(reg, n, this.vsConst); return D3D_OK; }
+    SetVertexShaderConstantF(c) {
+      const reg = c.arg(1), p = c.arg(2), n = c.arg(3);
+      if (reg + n > 256) return D3DERR_INVALIDCALL;
+      if (this.recording) { SB.rec.consts(this, this.recording, 'vsF', reg, n, (i) => mem.readF32(p + 4 * i)); return D3D_OK; }
+      const o = reg * 4, cnt = n * 4;
+      let changed = false;
+      if ((p & 3) === 0 && (p >>> 0) + cnt * 4 <= mem.u8.length) {
+        let cu = this[VS_CONST_U32];
+        if (!cu || cu.buffer !== this.vsConst.buffer) cu = this[VS_CONST_U32] = new Uint32Array(this.vsConst.buffer, this.vsConst.byteOffset, this.vsConst.length);
+        const u32 = mem.u32, q = p >>> 2;
+        for (let i = 0; i < cnt; i++) { const w = u32[q + i]; if (cu[o + i] !== w) { cu[o + i] = w; changed = true; } }
+      } else {
+        for (let i = 0; i < cnt; i++) { const v = mem.readF32(p + 4 * i); if (this.vsConst[o + i] !== v || v !== v) { this.vsConst[o + i] = v; changed = true; } }
+      }
+      if (changed) { this.constVersion++; this.vsConstVersion++; this.gfx?.constTouched?.(0, o, o + cnt); }
+      this.gfx?.setVertexShaderConstant?.(reg, n, this.vsConst); return D3D_OK;
+    }
     GetVertexShaderConstantF(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); if (reg + n > 256) return D3DERR_INVALIDCALL; for (let i = 0; i < n * 4; i++) mem.writeF32(p + 4 * i, this.vsConst[reg * 4 + i]); return D3D_OK; }
     SetVertexShaderConstantI(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); if (reg + n > 16) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.consts(this, this.recording, 'vsI', reg, n, (i) => mem.readS32(p + 4 * i)); return D3D_OK; } this.constVersion++; this.vsConstVersion++; for (let i = 0; i < n * 4; i++) this.vsConstI[reg * 4 + i] = mem.readS32(p + 4 * i); this.gfx?.constTouched?.(2, reg * 4, (reg + n) * 4); return D3D_OK; }
     GetVertexShaderConstantI(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); for (let i = 0; i < n * 4; i++) mem.write32(p + 4 * i, this.vsConstI[reg * 4 + i]); return D3D_OK; }
@@ -333,7 +350,23 @@ export function registerDirect3D9(api, vm) {
     }
     SetPixelShader(c) { const ptr = c.arg(1); const sh = ptr ? com.implAt(ptr) : null; if (ptr && !(sh instanceof Shader)) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.ps(this.recording, sh); return D3D_OK; } if (this.psObj !== sh) this.programVersion++; this.psObj = sh; this.pixelShader = sh ? sh.handle : 0; this.gfx?.setPixelShader?.(this.pixelShader, sh); return D3D_OK; }
     GetPixelShader(c) { c.out32(1, this.psObj ? this.psObj.ptr : 0); if (this.psObj) com.addRef(com.objectAt(this.psObj.ptr)); return D3D_OK; }
-    SetPixelShaderConstantF(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); if (reg + n > 32) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.consts(this, this.recording, 'psF', reg, n, (i) => mem.readF32(p + 4 * i)); return D3D_OK; } this.constVersion++; this.psConstVersion++; for (let i = 0; i < n * 4; i++) this.psConst[reg * 4 + i] = mem.readF32(p + 4 * i); this.gfx?.constTouched?.(1, reg * 4, (reg + n) * 4); this.gfx?.setPixelShaderConstant?.(reg, n, this.psConst); return D3D_OK; }
+    SetPixelShaderConstantF(c) {
+      const reg = c.arg(1), p = c.arg(2), n = c.arg(3);
+      if (reg + n > 32) return D3DERR_INVALIDCALL;
+      if (this.recording) { SB.rec.consts(this, this.recording, 'psF', reg, n, (i) => mem.readF32(p + 4 * i)); return D3D_OK; }
+      const o = reg * 4, cnt = n * 4;
+      let changed = false;
+      if ((p & 3) === 0 && (p >>> 0) + cnt * 4 <= mem.u8.length) {
+        let cu = this[PS_CONST_U32];
+        if (!cu || cu.buffer !== this.psConst.buffer) cu = this[PS_CONST_U32] = new Uint32Array(this.psConst.buffer, this.psConst.byteOffset, this.psConst.length);
+        const u32 = mem.u32, q = p >>> 2;
+        for (let i = 0; i < cnt; i++) { const w = u32[q + i]; if (cu[o + i] !== w) { cu[o + i] = w; changed = true; } }
+      } else {
+        for (let i = 0; i < cnt; i++) { const v = mem.readF32(p + 4 * i); if (this.psConst[o + i] !== v || v !== v) { this.psConst[o + i] = v; changed = true; } }
+      }
+      if (changed) { this.constVersion++; this.psConstVersion++; this.gfx?.constTouched?.(1, o, o + cnt); }
+      this.gfx?.setPixelShaderConstant?.(reg, n, this.psConst); return D3D_OK;
+    }
     GetPixelShaderConstantF(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); if (reg + n > 32) return D3DERR_INVALIDCALL; for (let i = 0; i < n * 4; i++) mem.writeF32(p + 4 * i, this.psConst[reg * 4 + i]); return D3D_OK; }
     SetPixelShaderConstantI(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); if (reg + n > 16) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.consts(this, this.recording, 'psI', reg, n, (i) => mem.readS32(p + 4 * i)); return D3D_OK; } this.constVersion++; this.psConstVersion++; for (let i = 0; i < n * 4; i++) this.psConstI[reg * 4 + i] = mem.readS32(p + 4 * i); this.gfx?.constTouched?.(3, reg * 4, (reg + n) * 4); return D3D_OK; }
     GetPixelShaderConstantI(c) { const reg = c.arg(1), p = c.arg(2), n = c.arg(3); for (let i = 0; i < n * 4; i++) mem.write32(p + 4 * i, this.psConstI[reg * 4 + i]); return D3D_OK; }

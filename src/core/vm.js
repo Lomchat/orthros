@@ -610,28 +610,29 @@ export class Vm {
    * order, before an API call handled in JavaScript observes the device state.
    */
   drainDeferred(thread) {
-    const m = this.mem;
-    const n = m.read32(DEFER_QUEUE);
+    const m = this.mem, u32 = m.u32, dq = DEFER_QUEUE >>> 2;
+    const n = u32[dq];
     if (!n) return;
-    m.write32(DEFER_QUEUE, 0); m.write32(DEFER_QUEUE + 4, 0); m.write32(DEFER_QUEUE + 8, 0); m.write32(DEFER_QUEUE + 12, 0);
-    const ctx = this.ctx, u32 = m.u32, hist = this.apiHistCounts, thunks = this.api.thunks, cpu = thread.cpu, proc = this.proc, com = this.com;
+    u32[dq] = 0; u32[dq + 1] = 0; u32[dq + 2] = 0; u32[dq + 3] = 0;
+    const ctx = this.ctx, hist = this.apiHistCounts, thunks = this.api.thunks, cpu = thread.cpu, proc = this.proc, com = this.com;
     const objs = com?.objects, fastCom = !!objs && !this.traceCom && !apiOpt.off, specBase = DEFER_SPEC >>> 2;
     ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc;
-    let calls = 0, lastSelf = -1, lastObj = undefined, lastFns = undefined;
+    let calls = 0, lastSelf = -1, lastObj = undefined, lastFns = undefined, lastImpl = undefined;
     for (let p = DEFER_QUEUE + 16, end = p + n; p < end; calls++) {
-      const q = p >>> 2, idx = u32[q], argc = u32[q + 1], spec = u32[specBase + idx], words = spec & DEFER_RAW ? u32[q + 6] >>> 2 : (spec >>> 8) & DEFER_WORDS; // (DEFER_RAW: the byte count argument)
+      const q = p >>> 2, idx = u32[q], argc = u32[q + 1], spec = u32[specBase + idx];
+      const words = (spec & 0x803f00) ? (spec & DEFER_RAW ? u32[q + 6] >>> 2 : (spec >>> 8) & DEFER_WORDS) : 0; // (DEFER_RAW: the byte count argument)
       const def = thunks[idx].def;
       ctx.def = def; ctx.sp = p + 4; // (Ctx.bind; arg(i) reads the recorded arguments)
       if (hist && idx < hist.length) hist[idx]++;
       const cm = def.com; // (a COM method: called straight on its object, 1-entry cache for repeated device/effect calls)
       if (cm !== null && cm !== undefined && fastCom) {
         const self = u32[q + 2];
-        if (self !== lastSelf || lastObj?.disposed) { lastSelf = self; lastObj = objs.get(self); lastFns = lastObj?.fns; }
+        if (self !== lastSelf || lastObj?.disposed) { lastSelf = self; lastObj = objs.get(self); lastFns = lastObj?.fns; lastImpl = lastObj?.impl; }
         const fn = lastFns?.[cm.index];
         if (typeof fn === 'function') {
-          const r = fn.call(lastObj.impl, ctx, lastObj);
-          if (typeof r === 'number' && (r >>> 0) >= 0x80000000) com.failed(ctx, cm.iface, cm.iface.methods[cm.index], r);
-        } else { ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc; com.dispatch(ctx, cm.iface, cm.index); lastFns = lastObj?.fns; }
+          const r = fn.call(lastImpl, ctx, lastObj);
+          if (r !== 0 && r !== undefined && typeof r === 'number' && (r >>> 0) >= 0x80000000) com.failed(ctx, cm.iface, cm.iface.methods[cm.index], r);
+        } else { ctx.thread = thread; ctx.cpu = cpu; ctx.proc = proc; com.dispatch(ctx, cm.iface, cm.index); lastFns = lastObj?.fns; lastImpl = lastObj?.impl; }
       } else if (cm !== null && cm !== undefined && !apiOpt.off) com.callQueued(ctx, u32[q + 2], cm.iface, cm.index);
       else def.fn(ctx);
       p += 4 * (2 + argc + words);
@@ -639,7 +640,7 @@ export class Vm {
     this.apiCalls += calls;
     this.deferredCalls = (this.deferredCalls ?? 0) + 1;
     if (this.shadowResync) { this.shadowResync = false; for (const d of this.d3dDevices ?? []) d.shadowOn?.(); }
-    if (this.jit?.optOnPending) { this.jit.optOnPending = false; m.write32(PROC_CONSTS + 4, 0); }
+    if (this.jit?.optOnPending) { this.jit.optOnPending = false; u32[(PROC_CONSTS + 4) >>> 2] = 0; }
     if (this.jit?.drawOptPending) { this.jit.drawOptPending = false; this.jit.setFxSpecs(); }
     if (this.jit?.xformPending) { this.jit.xformPending = false; this.jit.setFxSpecs(); }
   }

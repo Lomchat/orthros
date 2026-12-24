@@ -4,7 +4,7 @@
 // index buffers) stored in guest memory with Lock/Unlock, and a pluggable backend
 // (`vm.host.gfx`) that receives state changes and draw calls. Without a backend (headless Node)
 // everything is tracked and counted so traces and tests can observe the game's rendering.
-import { snapKnown, snapClass } from '../core/snapshot.js';
+import { snapKnown, snapClass, cacheKey } from '../core/snapshot.js';
 import { readGuid, writeGuid, S_OK, S_FALSE, E_NOINTERFACE, E_POINTER, E_INVALIDARG, E_OUTOFMEMORY } from './com.js';
 import { Surface as GdiSurface } from '../gfx/gdi/surface.js';
 import { makeDC } from './gdi32.js';
@@ -104,15 +104,36 @@ export const texChannels = (fmt) => FLOAT_FORMATS.get(fmt)?.ch ?? 4;
  * fewer than 4 (texChannels: the program reads such a texture through a swizzle)
  */
 export const texKindOf = (t) => { if (!t) return 0; const ch = texChannels(t.fmt); return (t.faces ? 2 : t.depth ? 3 : 1) | (ch < 4 ? ch << 2 : 0); };
-export function noteState(dev, group, s, v) {
-  // (numeric keys: this runs for every state change — group name and state number joined only for the report)
-  const gid = STATE_GROUPS.get(group) ?? STATE_GROUPS.set(group, STATE_GROUP_NAMES.push(group) - 1).get(group);
-  const m = dev.stateUse ??= new Map(); const k = gid * 0x10000 + (s & 0xffff);
-  let set = m.get(k); if (!set) m.set(k, (set = new Set()));
-  if (set.size < 12) set.add(v >>> 0);
-}
-const STATE_GROUPS = new Map(), STATE_GROUP_NAMES = [];
+const NOTE_CACHE = cacheKey('d3d.noteCache'), XFORM_CACHE = cacheKey('d3d.xformCache');
+const PROGRAM_RS_LUT = new Uint8Array(256);
+for (const s of PROGRAM_RS) if (s >= 0 && s < 256) PROGRAM_RS_LUT[s] = 1;
+const PROGRAM_TSS_LUT = new Uint8Array(64);
+for (const s of PROGRAM_TSS) if (s >= 0 && s < 64) PROGRAM_TSS_LUT[s] = 1;
+const STATE_GROUP_NAMES = ['rs', ...Array.from({ length: 8 }, (_, i) => 'tss' + i), ...Array.from({ length: 21 }, (_, i) => 'samp' + i)];
+const STATE_GROUPS = new Map(STATE_GROUP_NAMES.map((n, i) => [n, i]));
 export const TSS_NOTE_GROUPS = Array.from({ length: 8 }, (_, i) => 'tss' + i), SAMP_NOTE_GROUPS = Array.from({ length: 21 }, (_, i) => 'samp' + i);
+export function noteStateId(dev, gid, s, v) {
+  const uv = v >>> 0;
+  if ((s >>> 0) < 256 && gid < 30) {
+    const c = dev[NOTE_CACHE] ??= { mask: new Uint32Array(30 * 256), last: new Uint32Array(30 * 256), hasLast: new Uint8Array(30 * 256) };
+    const idx = (gid << 8) | s;
+    if (uv < 32) {
+      const bit = 1 << uv;
+      if (c.mask[idx] & bit) return;
+      c.mask[idx] |= bit;
+    } else {
+      if (c.hasLast[idx] && c.last[idx] === uv) return;
+      c.hasLast[idx] = 1; c.last[idx] = uv;
+    }
+  }
+  const m = dev.stateUse ??= new Map(), k = gid * 0x10000 + (s & 0xffff);
+  let set = m.get(k); if (!set) m.set(k, (set = new Set()));
+  if (set.size < 12) set.add(uv);
+}
+export function noteState(dev, group, s, v) {
+  const gid = STATE_GROUPS.get(group) ?? STATE_GROUPS.set(group, STATE_GROUP_NAMES.push(group) - 1).get(group);
+  noteStateId(dev, gid, s, v);
+}
 /** Readable summary of noteState: "rs:<state>=v1,v2 ..." sorted by state. */
 /**
  * The tokens of a shader in guest memory, up to its end token: comment blocks (constant tables, preshaders — whose
@@ -693,6 +714,7 @@ export function d3dCore(vm) {
       this.tss = Array.from({ length: MAX_STAGES }, (_, i) => new StateTable(40, Object.entries(TSS_DEFAULTS(i)).map(([k, v]) => [+k, v])));
       this.textures = new Array(MAX_STAGES).fill(0);
       this.transforms = new Map(); // state -> Float32Array(16)
+      this[XFORM_CACHE] = null;
       this.lights = new Map(); this.lightEnabled = new Set();
       this.material = new Float32Array(17); this.clipPlanes = new Map();
       this.streams = Array.from({ length: MAX_STREAMS }, () => ({ vb: 0, stride: 0 }));
@@ -767,9 +789,14 @@ export function d3dCore(vm) {
      * compares; a state with no matrix yet, a state without a slot, a NaN: unknown.
      */
     shadowTransform(st) {
-      if (!this.shadow) return;
-      const slot = xformSlot(st); if (slot < 0) return;
-      const m = this.transforms.get(st), u32 = mem.u32, base = (this.shadow + 16 + 8 * (SHADOW_XFORM + XFORM_WORDS * slot)) >>> 2;
+      const slot = xformSlot(st);
+      const m = this.transforms.get(st);
+      if (slot >= 0 && this[XFORM_CACHE]) {
+        const e = this[XFORM_CACHE][slot];
+        if (e && e.m !== m) this[XFORM_CACHE][slot] = null;
+      }
+      if (!this.shadow || slot < 0) return;
+      const u32 = mem.u32, base = (this.shadow + 16 + 8 * (SHADOW_XFORM + XFORM_WORDS * slot)) >>> 2;
       if (!m) { for (let i = 0; i < XFORM_WORDS; i++) u32[base + 2 * i] = 0; return; }
       let mw = this.transformU32?.get(st);
       if (!mw || mw.buffer !== m.buffer) { mw = new Uint32Array(m.buffer, m.byteOffset, XFORM_WORDS); (this.transformU32 ??= new Map()).set(st, mw); }
@@ -912,24 +939,45 @@ export function d3dCore(vm) {
       const st = c.arg(1), p = c.arg(2);
       if (!p) return D3DERR_INVALIDCALL;
       if (this.recording) { const m = new Float32Array(16); for (let i = 0; i < 16; i++) m[i] = mem.readF32(p + 4 * i); SB.rec.transform(this.recording, st, m); return D3D_OK; }
-      // games re-send the same view/projection before every object: an identical matrix changes nothing
-      const cur = this.transforms.get(st);
+      const slot = xformSlot(st);
+      const xc = slot >= 0 ? (this[XFORM_CACHE] ??= new Array(14).fill(null)) : null;
+      let ce = xc ? xc[slot] : null;
+      let cur, mw;
+      if (ce) { cur = ce.m; mw = ce.mw; }
+      else {
+        cur = this.transforms.get(st);
+        mw = cur ? this.transformU32?.get(st) : undefined;
+        if (cur && (!mw || mw.buffer !== cur.buffer)) { mw = new Uint32Array(cur.buffer, cur.byteOffset, 16); (this.transformU32 ??= new Map()).set(st, mw); }
+        if (cur && xc) xc[slot] = { m: cur, mw };
+      }
       const aligned = (p & 3) === 0 && (p >>> 0) + 64 <= mem.u8.length, u32 = mem.u32, q = p >>> 2;
-      let mw = cur ? this.transformU32?.get(st) : undefined;
-      if (cur && (!mw || mw.buffer !== cur.buffer)) { mw = new Uint32Array(cur.buffer, cur.byteOffset, 16); (this.transformU32 ??= new Map()).set(st, mw); }
+      let diffAt = 0;
       if (cur) {
         let same = true;
-        if (aligned) { for (let i = 0; i < 16; i++) if (u32[q + i] !== mw[i]) { same = false; break; } }
-        else { for (let i = 0; i < 16; i++) if ((mem.read32(p + 4 * i) >>> 0) !== mw[i]) { same = false; break; } }
-        if (same) { this.shadowTransform(st); return D3D_OK; }
+        if (aligned) { for (let i = 0; i < 16; i++) if (u32[q + i] !== mw[i]) { same = false; diffAt = i; break; } }
+        else { for (let i = 0; i < 16; i++) if ((mem.read32(p + 4 * i) >>> 0) !== mw[i]) { same = false; diffAt = i; break; } }
+        if (same) {
+          if (this.shadow && slot >= 0) {
+            const base = (this.shadow + 16 + 8 * (SHADOW_XFORM + XFORM_WORDS * slot)) >>> 2;
+            for (let i = 0; i < 16; i++) { const v = mw[i]; if (((v & 0x7fffffff) >>> 0) <= 0x7f800000) { u32[base + 2 * i] = 1; u32[base + 2 * i + 1] = v; } else u32[base + 2 * i] = 0; }
+          }
+          return D3D_OK;
+        }
       }
       this.touchTransform(st);
-      // (updated in place: the device owns its matrices — state blocks keep copies — so no array per call)
       let m = cur;
-      if (!m) { m = new Float32Array(16); mw = new Uint32Array(m.buffer, m.byteOffset, 16); this.transforms.set(st, m); (this.transformU32 ??= new Map()).set(st, mw); }
-      if (aligned) { for (let i = 0; i < 16; i++) mw[i] = u32[q + i]; }
-      else { for (let i = 0; i < 16; i++) mw[i] = mem.read32(p + 4 * i); }
-      this.shadowTransform(st);
+      if (!m) {
+        m = new Float32Array(16); mw = new Uint32Array(m.buffer, m.byteOffset, 16);
+        this.transforms.set(st, m); (this.transformU32 ??= new Map()).set(st, mw);
+        if (xc) xc[slot] = { m, mw };
+        diffAt = 0;
+      }
+      if (aligned) { for (let i = diffAt; i < 16; i++) mw[i] = u32[q + i]; }
+      else { for (let i = diffAt; i < 16; i++) mw[i] = mem.read32(p + 4 * i); }
+      if (this.shadow && slot >= 0) {
+        const base = (this.shadow + 16 + 8 * (SHADOW_XFORM + XFORM_WORDS * slot)) >>> 2;
+        for (let i = 0; i < 16; i++) { const v = mw[i]; if (((v & 0x7fffffff) >>> 0) <= 0x7f800000) { u32[base + 2 * i] = 1; u32[base + 2 * i + 1] = v; } else u32[base + 2 * i] = 0; }
+      }
       this.gfx?.setTransform?.(st, m); return D3D_OK;
     }
     GetTransform(c) { const m = this.transforms.get(c.arg(1)), p = c.arg(2); if (!p) return D3DERR_INVALIDCALL; for (let i = 0; i < 16; i++) mem.writeF32(p + 4 * i, m ? m[i] : (i % 5 === 0 ? 1 : 0)); return D3D_OK; }
@@ -958,7 +1006,7 @@ export function d3dCore(vm) {
     GetClipPlane(c) { const v = this.clipPlanes.get(c.arg(1)), p = c.arg(2); for (let i = 0; i < 4; i++) mem.writeF32(p + 4 * i, v ? v[i] : 0); return D3D_OK; }
     // redundant state sets (same value) are the common case in engines: they must not invalidate the program memo
     // nor re-upload the state uniforms
-    SetRenderState(c) { const s = c.arg(1), v = c.arg(2); if (this.recording) { this.recording.rs.set(s, v); return D3D_OK; } if (this.rs.get(s) === v) return D3D_OK; this.stateVersion++; if (PROGRAM_RS.has(s)) this.programVersion++; this.rs.set(s, v); noteState(this, 'rs', s, v); this.gfx?.setRenderState?.(s, v); return D3D_OK; }
+    SetRenderState(c) { const s = c.arg(1), v = c.arg(2); if (this.recording) { this.recording.rs.set(s, v); return D3D_OK; } if (this.rs.get(s) === v) return D3D_OK; this.stateVersion++; if ((s >>> 0) < 256 ? PROGRAM_RS_LUT[s] : PROGRAM_RS.has(s)) this.programVersion++; this.rs.set(s, v); noteStateId(this, 0, s, v); this.gfx?.setRenderState?.(s, v); return D3D_OK; }
     GetRenderState(c) { c.out32(2, this.rs.get(c.arg(1)) ?? 0); return D3D_OK; }
     // ---- state blocks (d3d-stateblock.js: the predefined sets, recording, Capture, Apply). A block is kept by its
     // token (Direct3D 8) or its IDirect3DStateBlock9 object's id; while one records, the setters write into it and the
@@ -982,21 +1030,23 @@ export function d3dCore(vm) {
     SetTexture(c) { const st = c.arg(1), t = c.arg(2); if (st >= MAX_STAGES) return D3DERR_INVALIDCALL; return this.bindTexture(st, t); }
     /** SetTexture of stage `st` (validated): each object looked up once (a texture is bound several times per draw) */
     bindTexture(st, t) {
+      if (!this.recording && this.textures[st] === t) {
+        this.sameSets++;
+        if (this.shadow && st < 16) this.shadowSet(SHADOW_TEX + st, t);
+        return D3D_OK;
+      }
       const o = t ? com.objectAt(t) : null;
       if (t && !o?.impl) return D3DERR_INVALIDCALL;
       if (this.recording) { SB.rec.texture(this.recording, st, t); return D3D_OK; }
       const old = this.textures[st];
-      if (old === t) this.sameSets++; // (measurement: sets that change nothing and still reach JavaScript, see the harness's mark report)
-      if (old !== t) {
-        const oo = old ? com.objectAt(old) : null;
-        this.stateVersion++; if (texKindOf(oo?.impl) !== texKindOf(o?.impl)) this.programVersion++;
-        if (o) com.addRef(o); if (old) com.release(oo); this.textures[st] = t;
-      }
+      const oo = old ? com.objectAt(old) : null;
+      this.stateVersion++; if (texKindOf(oo?.impl) !== texKindOf(o?.impl)) this.programVersion++;
+      if (o) com.addRef(o); if (old) com.release(oo); this.textures[st] = t;
       if (this.shadow && st < 16) this.shadowSet(SHADOW_TEX + st, t);
       this.gfx?.setTexture?.(st, o ? o.impl : null); return D3D_OK;
     }
     GetTextureStageState(c) { const st = c.arg(1); if (st >= MAX_STAGES) return D3DERR_INVALIDCALL; c.out32(3, this.tss[st].get(c.arg(2)) ?? 0); return D3D_OK; }
-    SetTextureStageState(c) { const st = c.arg(1), ty = c.arg(2), v = c.arg(3); if (st >= MAX_STAGES) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.tss(this.recording, st, ty, v); return D3D_OK; } if (this.tss[st].get(ty) === v) return D3D_OK; this.stateVersion++; if (PROGRAM_TSS.has(ty)) this.programVersion++; noteState(this, TSS_NOTE_GROUPS[st] ?? 'tss' + st, ty, v); this.tss[st].set(ty, v); this.gfx?.setTextureStageState?.(st, ty, v); return D3D_OK; }
+    SetTextureStageState(c) { const st = c.arg(1), ty = c.arg(2), v = c.arg(3); if (st >= MAX_STAGES) return D3DERR_INVALIDCALL; if (this.recording) { SB.rec.tss(this.recording, st, ty, v); return D3D_OK; } if (this.tss[st].get(ty) === v) return D3D_OK; this.stateVersion++; if ((ty >>> 0) < 64 ? PROGRAM_TSS_LUT[ty] : PROGRAM_TSS.has(ty)) this.programVersion++; noteStateId(this, 1 + st, ty, v); this.tss[st].set(ty, v); this.gfx?.setTextureStageState?.(st, ty, v); return D3D_OK; }
     ValidateDevice(c) { c.out32(1, 1); return D3D_OK; }
     GetInfo() { return S_FALSE; }
     SetPaletteEntries(c) { const n = c.arg(1), p = c.arg(2); const pal = new Uint32Array(256); for (let i = 0; i < 256; i++) pal[i] = mem.read32(p + 4 * i); this.palettes.set(n, pal); return D3D_OK; }
