@@ -65,12 +65,17 @@ callback too, otherwise Google answers `redirect_uri_mismatch`. Write `{ "client
 `google.json` beside the accounts database (readable by the service only): the "Continue with Google" button appears
 without a restart, and disappears if the file is removed.
 
-### New accounts
+### Messages to the owner
 
-The owner is told on WhatsApp of every new account (`src/server/signup-notice.js`): name, how it was made, how many
-accounts there are. A guest account counts once it takes a name. One message at once, then at most one a minute with the
-names of the meantime. An account made from this machine without going through the site (`http://127.0.0.1:8095`: the test
-tools) is marked `internal` in the database: no message, not in the total. Settings, in `/etc/orthros.env` (root, 0600,
+The owner is told on WhatsApp (`src/server/owner-notice.js`) of:
+
+- every new account: name, how it was made, how many accounts there are; a guest account counts once it takes a name;
+- every access code used (typed, or by an invitation link): the code, its note (its games when it has none), by whom — a
+  visitor without an account included —, its uses so far. A player's first use only; a refused code is not told.
+
+One message at once, then at most one a minute with what happened in the meantime. An account made from this machine
+without going through the site (`http://127.0.0.1:8095`: the test tools) is marked `internal` in the database: no message
+about it nor the codes it uses, not in the total. Settings, for both, in `/etc/orthros.env` (root, 0600,
 read by `orthros.service`): `ORTHROS_SIGNUP_NOTICE_URL` (a bot answering `POST /api/send` `{ chatId, text }`),
 `ORTHROS_SIGNUP_NOTICE_KEY`, `ORTHROS_SIGNUP_NOTICE_CHAT`; without them nothing is sent.
 

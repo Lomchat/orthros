@@ -11623,7 +11623,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups (`tools/backup.sh`). An account
     keeps `maxWorlds` worlds in `quotaMB`: no world created nor played (409 `quota`) once its worlds fill it, and a
     world played on past 1.5 × the quota (flights over new land) stopped, saved. The unit's `MemoryMax` must hold
-    `maxRunning` × `heapMB` × 1.5 + 512 MB (8G for 4 × 1280 MB): the manager reads its cgroup's limit and starts no more
+    `maxRunning` × `heapMB` × 1.5 + 512 MB (12G for 6 × 1280 MB): the manager reads its cgroup's limit and starts no more
     JVMs than it holds (`runningFit`; it says so at its start) — over it, the kernel would kill a JVM and its player's
     last minutes. Its control port has no authentication (the unit runs under DynamicUser, its state private; any local
     process could reach it). Measured 2026-12-10 (this machine under a load of 20-30, Java 25; a starting world probed
@@ -11639,6 +11639,27 @@ no account of the game's publisher — single player (an Orthros account's priva
     (1.34-1.58), the unit at 6.2 GB at most for four (6.0): 4 × 1280 MB still hold in 8G. In a browser, a new world joined
     in 16.8 s (17.6), played again in 14.3 s (14.3); a first visit at 85 KB/s, its world drawn 24.2 s after Create (24.0),
     3,926 KB over HTTP (3,905). A chunk takes 4-5 % more disk (a biome for each block).
+  - **What a player feels of the server** (2026-12-24, after the owner's first long game: lag, broken blocks that came back).
+    The unit held every world together to 400 % of CPU: when that was used up, each JVM stopped until the next tenth of a
+    second, its game's own thread with it. Measured with explorers flying over new land at 11 blocks a second (three passes,
+    alternated, the machine's load 50 to 105; `data/proof/minecraft-2026-12-24/perf/servers/bench.mjs`, medians; one world's
+    "now" at 800 %, never reached):
+
+    | | tenths of a second stopped | slowest ticks, p95 / p99 | an action's answer, p95 / worst | chunks a second each | from Play to ready |
+    | --- | --- | --- | --- | --- | --- |
+    | one world, two players: before | 56 % | 24 / 52 ms | 63 / 87 ms | 16 | 15.6 s |
+    | — now | 0 | 17 / 29 ms | 59 / 69 ms | 18 | 15.1 s |
+    | four worlds, a player each: before | 100 % | 94 / 138 ms | 182 / 972 ms | 11 | 51 s |
+    | — now | 34 % | 22 / 40 ms | 68 / 126 ms | 20 | 23 s |
+
+    Over 50 ms the game runs slow, and a server under 14 ticks a second refuses blocks dug in time. Now: `CPUQuota=1200%`
+    (raising the quota alone brought more land and slower ticks: 27 ms), two threads at most for new land
+    (`-Dmax.bg.threads=2`), ZGC in a heap whole from the start (G1 stopped the game for up to 0.22 s, ZGC 0.13 ms; 1.8 GB a world
+    instead of 1.1), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=12G`). Left as they are, measured: the synchronous
+    chunk writes (off, they gain nothing: 64 against 58 ms), the view distance (8). Pinned to four cores of its own the server was slower.
+    FC2M2 (Paper 26.3, its own repository) got the same the same day: ZGC, 3 GB, 800 %, three threads for new land — two
+    players over new land received 2 to 25 chunks a second each, by the machine's load, and now 26 to 34; the collector's
+    pauses, 0.1 to 0.6 s, are gone.
   - **A world of an older release** (its level.dat's `DataVersion` under the server's: every world made before the
     server's version changed, 26.3 → 26.4) is upgraded at its next start, never while it runs: the manager first keeps
     a copy of its world folder beside it, the game's backup (`backups/<yyyy-MM-dd_HH-mm-ss>_world.zip`, as

@@ -10,7 +10,7 @@ import { googleClient, suggestUsername, resultPage, choosePage, pageText } from 
 import { forwardedOrigin, fromThisMachine, sameOrigin } from './request-origin.js';
 import { mergeProfiles, sameData } from '../vfs/profile-merge.js';
 import { createLibrary } from './library.js';
-import { createSignupNotice } from './signup-notice.js';
+import { createOwnerNotice } from './owner-notice.js';
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = 'orthros_session';
@@ -97,8 +97,8 @@ const validBackup = (bytes, game) => readBackup(bytes)?.game === game;
  * `profileKeyOf(name)`: the profile key of version `name` (null: none), for the copies kept per version before
  * (migrateProfiles below, docs/profiles.md); `knownGame(id)`: a game of the catalog, one a player can star; `catalog()`:
  * the catalog's games for the players' libraries (library.js), `admins`: the usernames of the administration;
- * `notice`: the owner told of new accounts (signup-notice.js) — a guest account counts once it takes a name, one made from
- * this machine (the test tools) never does.
+ * `notice`: the owner told of new accounts and codes used (owner-notice.js) — a guest account counts once it takes a name,
+ * one made from this machine (the test tools) never does.
  */
 export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGame = () => true, profileKeyOf = () => null, knownGame = () => true, maxUserBytes = MAX_USER_BYTES, google: googleSettings = null, catalog = () => [], admins = [], shareOrigin = null, notice = null } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -234,11 +234,16 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
     return newSession(user, secure);
   }
   let onGone = () => {};
-  const tellOwner = createSignupNotice({ ...notice, site: publicOrigin }, { count: () => db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest=0 AND internal=0').get().n });
+  const tellOwner = createOwnerNotice({ ...notice, site: publicOrigin }, { count: () => db.prepare('SELECT COUNT(*) AS n FROM users WHERE guest=0 AND internal=0').get().n });
   /** Account `user` has just been made, or a guest's named: the owner told, unless the request came from this machine (a test's). */
   function signedUp(req, user, how) {
     if (fromThisMachine(req)) db.prepare('UPDATE users SET internal=1 WHERE id=?').run(user.id);
-    else tellOwner(user.username, how);
+    else tellOwner.account(user.username, how);
+  }
+  /** Player `user` has just used an access code for the first time (`use`: library.js redeem): the owner told, unless it is a test's. */
+  function codeUsed(req, user, use) {
+    if (fromThisMachine(req) || db.prepare('SELECT internal FROM users WHERE id=?').get(user.id)?.internal) return;
+    tellOwner.code({ ...use, username: user.guest ? null : user.username });
   }
   /** Account `fromId` deleted, its things now account `intoId`'s or nobody's (null): inside the caller's transaction. */
   function removeAccount(fromId, intoId = null) {
@@ -494,7 +499,7 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
       return reply(res, 200, { ok: true }, { 'Set-Cookie': [cookie('', secure, 0), `${COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secure ? '; Secure' : ''}`] });
     }
     // (hidden games, a code entered, the administration: library.js)
-    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes, secure, createGuest: () => createGuest(secure), publicUser })) return;
+    if (await library.route(req, res, p, { session, reply, limited, limitedKey, readJson: jsonBody, sendBackup: sendBytes, secure, createGuest: () => createGuest(secure), publicUser, codeUsed })) return;
     if (!p.startsWith('/api/cloud')) return reply(res, 404, { error: 'Introuvable.' });
     const user = session(req); if (!user) return reply(res, 401, { error: 'Connexion requise.' });
     const scope = req.headers['x-orthros-player-scope'];
