@@ -4,8 +4,8 @@
 // and broken the same way on both servers, each one's place, motion, rotation, ground and riders read after every tick and
 // compared with what a vanilla 1.21.4 server did (tools/minecraft/squid-boat-traces.json, recorded with --vanilla). Then what a
 // trace does not show: (extras) the packets' other side, a world left aboard and opened again, what a chest boat holds never
-// lost nor doubled, a second player aboard; (client) a boat driven by the client's own physics into what floats in its way, and
-// teleported under its driver; (versions) the older ones.
+// lost nor doubled, a second player aboard; (client) a boat driven by the client's own physics into what floats in its way,
+// teleported under its driver, turned with a pig in it; (versions) the older ones.
 //   node tools/minecraft/squid-boat-check.mjs <client tree> [--squid <copy>] [--only <scenario>,…] [--print]
 //   node tools/minecraft/squid-boat-check.mjs <client tree> --vanilla [--port 27101]   records the traces: a scratch vanilla
 //     1.21.4 server (vanilla-server.mjs) on 127.0.0.1:<port>, RCON on <port>+1; its game frozen and stepped a tick at a time —
@@ -158,6 +158,51 @@ const SCENARIOS = {
       await d.mob(`n${i}`, 'pig', x + 0.9, Y, z + 0.2, ',Health:3.0f');
     }
     await d.ticks(12);
+    await d.cmd('time set 6000');
+    await d.cmd('difficulty peaceful');
+  },
+  /** which way its riders look as it turns — a /tp turns them with it, its driver's moves do not —: within 105 degrees of its bow,
+   * a breeze as it likes; an animal's head to one side in a full one; a foal, one alone, one that is left alone */
+  async turned(d) {
+    const all = [['oak_boat', ['pig']], ['oak_boat', ['cow', 'zombie']], ['bamboo_raft', ['villager', 'chicken']], ['oak_chest_boat', ['sheep']], ['oak_boat', ['breeze']], ['spruce_boat', ['horse', 'husk']]];
+    await d.cmd('difficulty easy');
+    await d.cmd('time set 18000');
+    const rider = (type, tag) => `{id:"minecraft:${type}",NoAI:1b,Health:3.0f,Rotation:[20.0f,0.0f],Tags:["${tag}"]${type === 'horse' ? ',Age:-20000' : ''}}`;
+    for (const [i, [kind, types]] of all.entries()) await boat(d, `b${i}`, 3.5 + i * 4, Y, 4.5, `{Passengers:[${types.map((type, j) => rider(type, `r${i}${j}`))}]}`, kind);
+    const mobs = all.flatMap(([, types], i) => types.map((_, j) => `r${i}${j}`));
+    for (const tag of mobs) await d.track(tag);
+    await d.ticks(4);
+    await d.looks('as they were', ...mobs);
+    for (const yaw of [60, 130, 200.5, -100, 0]) {
+      for (const [i] of all.entries()) await d.cmd(`tp @e[tag=b${i}] ${3.5 + i * 4} ${Y} 4.5 ${yaw} 0`);
+      await d.ticks(4);
+      await d.looks(`turned to ${yaw}`, ...mobs);
+    }
+    await d.cmd(`tp @e[tag=r11] 7.5 ${Y} 9.5`);
+    await d.ticks(4);
+    await d.looks('one got off', ...mobs.filter((tag) => tag !== 'r11'));
+    await tank(d, 0, 16, 24, 28, 2);
+    await d.stand([3.5, Y + 2, 22.5]);
+    await d.live(4);
+    const riders = [['pig', 'p'], ['breeze', 'w']];
+    for (const [i, [type, tag]] of riders.entries()) {
+      const y = Y + 1.6, z = 20.5 + i * 3;
+      await boat(d, `d${i}`, 3.5, y, z, `{Rotation:[-90.0f,0.0f],Passengers:[${rider(type, tag)}]}`);
+      await d.ticks(2);
+      await d.mount(`d${i}`, { stay: true });
+      await d.ticks(4);
+      await d.looks('driven', tag);
+      for (const yaw of [-60, -20, 40, 100, 140, -170, -120]) {
+        await d.drive(3.5, y, z, yaw);
+        await d.ticks(1);
+      }
+      await d.ticks(4);
+      await d.looks('turned by its driver', tag);
+      await d.sneak();
+      await d.ticks(5);
+      await d.looks('without it', tag);
+    }
+    await d.frozen();
     await d.cmd('time set 6000');
     await d.cmd('difficulty peaceful');
   },
@@ -734,6 +779,22 @@ async function client() {
       await bot.waitForTicks(6);
       assert.ok(mine.position.distanceTo(at(x, POOL - 0.4, 5.5)) < 0.3 && bot.vehicle.position.distanceTo(mine.position) < 0.3 && player.vehicle === mine, `${version}: teleported to ${x}, there on both sides (${mine.position}, ${bot.vehicle.position})`);
     }
+    // (AbstractBoat.positionRider: who sits behind turns with the boat on the client of the one who drives it, not on the server)
+    const pig = serv.spawnMob(mcData.entitiesByName.pig.id, player.world, mine.position.clone());
+    pig.yaw = pig.yawDeg = mine.yRot + 30;
+    serv.vehicles.startRiding(pig, mine);
+    await until(`${version}: a pig aboard`, () => bot.vehicle.passengers.length === 2);
+    await bot.waitForTicks(4);
+    const told = pig.yawDeg, heading = bot.vehicle.yaw, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    const turned = () => wrap(bot.entities[pig.id].yaw - bot.vehicle.yaw), before = turned();
+    // (less than what makes the server turn it: 105 degrees from its bow)
+    bot.setControlState('right', true);
+    await bot.waitForTicks(5);
+    bot.setControlState('right', false);
+    await bot.waitForTicks(30);
+    assert.ok(Math.abs(wrap(bot.vehicle.yaw - heading)) > 0.4, `${version}: the boat turned (${heading}, ${bot.vehicle.yaw})`);
+    assert.ok(Math.abs(wrap(turned() - before)) < 0.02 && Math.abs(before) < 0.6, `${version}: the pig turned with the boat (${before}, ${turned()})`);
+    assert.equal(pig.yawDeg, told, `${version}: the server's pig left as it was`);
     assert.deepEqual(w.warned.filter((m) => /xception|rror/.test(m)), [], `${version}: no exception`);
     await w.stop();
     process.stderr.write(`client: ${version}: a boat and a cow pushed, ${refused} moves refused; teleported ten times\n`);

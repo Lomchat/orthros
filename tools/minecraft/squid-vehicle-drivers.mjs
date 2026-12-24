@@ -62,6 +62,18 @@ export const held = (nbt) => {
   if (nbt.Items) fields.push(`[${(nbt.Items.value.value ?? []).map(({ Slot, id, count }) => `${Slot.value} ${id.value.replace('minecraft:', '')} ${count.value}`).join(', ')}]`);
   return fields.length ? fields.join(', ') : undefined;
 };
+/** the entity a player has with an entity's UUID */
+const entityWith = (bot, { UUID }) => {
+  const uuid = UUID.value.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
+  return Object.values(bot.entities).find((e) => String(e.uuid).replaceAll('-', '') === uuid);
+};
+/** where a mob looks, as text: its yaw as the server has it, its head's from there as a player was told it, in the packet's
+ * steps — an animal turned to one side of a full boat or the other by its id: as if its id were even */
+const lookOf = (tag, entity, nbt) => {
+  const yaw = Number(nbt.Rotation.value.value[0]);
+  const told = Math.round((180 - entity.headYaw * 180 / Math.PI) * 256 / 360), head = ((told - Math.floor(yaw * 256 / 360) + 128) % 256 + 256) % 256 - 128;
+  return `${tag}: yaw ${Number(yaw.toFixed(3)) + 0}, head ${Math.abs(head) === 64 && entity.id % 2 ? -head : head}`;
+};
 /** the stacks on the ground, as text: how many of each item, its name */
 const lying = (items) => {
   const all = new Map();
@@ -119,6 +131,8 @@ export function vehicleDrivers(h, { scratch }) {
       async slots(list) { slots = list.map((p) => new Vec3(...p)); },
       async count(...names) { counted = names; },
       items: (label) => d.sample(label, lying(Object.values(serv.entities).filter((e) => e.name === 'item').map(nbtOf))),
+      /** where some mobs look, once the players around have been told (every third tick) */
+      looks: (label, ...tags) => d.sample(label, tags.map((tag) => { const e = tagged(tag); return lookOf(tag, bot.entities[e.id], nbtOf(e)); }).join('; ')),
       async cart(tag, x, y, z, nbt = '{}', kind = 'minecart') { await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag, kind); },
       async mob(tag, type, x, y, z, more = '') { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]${more}}`); await d.track(tag); },
       async trackNew(tag, type, at) {
@@ -312,6 +326,12 @@ export function vehicleDrivers(h, { scratch }) {
       },
       async cart(tag, x, y, z, nbt = '{}', kind = 'minecart') { await d.cmd(`summon ${kind} ${x.toFixed(4)} ${y} ${z.toFixed(4)} {Tags:["${tag}"]${nbt.length > 2 ? `,${nbt.slice(1)}` : '}'}`); await d.track(tag, kind); },
       async mob(tag, type, x, y, z, more = '') { await d.cmd(`summon ${type} ${x} ${y.toFixed(1)} ${z} {NoAI:1b,Tags:["${tag}"]${more}}`); await d.track(tag); },
+      async looks(label, ...tags) {
+        await sleep(50);
+        const all = [];
+        for (const tag of tags) { const nbt = await nbtOf(`@e[tag=${tag},limit=1]`); all.push(lookOf(tag, entityWith(bot, nbt), nbt)); }
+        await d.sample(label, all.join('; '));
+      },
       async trackNew(tag, type, at) { await d.cmd(`tag @e[type=${type},x=${at[0]},y=${at[1]},z=${at[2]},limit=1,sort=nearest] add ${tag}`); await d.track(tag, type); },
       async trackPlayer() { tracked.push({ player: true }); await d.sample('player'); },
       async use(p, options = {}) {

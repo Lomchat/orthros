@@ -4783,7 +4783,7 @@ Not changed, and why:
 
 ### Minecraft client r24: boats, horses and the animals of the land
 
-Source patches `0201` to `0205` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), all of them on Space Squid, this browser's own worlds:
+Source patches `0201` to `0206` (2026-12-24, wave 9; the owner: "les barques et les chevaux"), nearly all of them on Space Squid, this browser's own worlds:
 
 | patch | what it does | where |
 | --- | --- | --- |
@@ -4792,6 +4792,7 @@ Source patches `0201` to `0205` (2026-12-24, wave 9; the owner: "les barques et 
 | `0203-single-player-creatures` | the animals born with new land, the same ones at the same places as the game's; ten kinds that were missing, their days, voices and coats; no animal lost nor doubled by a page that closes, nor a region file made unreadable | "Single player: the animals born with the land" |
 | `0204-single-player-r24-assembly` | what the reviews had left and what joins the three (below) | this section |
 | `0205-single-player-r24-fixes` | what the review of the four together found (below) | this section |
+| `0206-r24-evening` | what playing it found: the death screen's buttons, a mount's preview, who rides a boat turned as the game's (below) | this section |
 
 The three were made and reviewed apart, each on r23; their Space Squids were merged as sources, one after the other, so
 `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that point. **One code for what they share**: whoever is ridden is a
@@ -4821,8 +4822,18 @@ those of 1.20.5 to 1.21.1 were not the game's).
 - **The animals born with the land say so themselves** (`flyingsquidBorn`: their chunk, how many were born there), so that a copy to an account knows them after r23 has saved the world, and **leave a large
   copy with their land** when nothing has happened to them ("Single player: the animals born with the land").
 
+**What playing it found** (`0206`; the first two are on every server, and in r23):
+- **The death screen's two buttons could stay disabled for good.** Its second of waiting was one timer, and a browser's may fire a little before `performance.now()` has come that far: the screen found it was not time yet and
+  nothing asked again. `src/react/afterElapsed.ts` (a unit test) waits for what is left. With every such timer 2 ms early, 2 deaths in the void out of 3 stuck before, none of 4 after.
+- **A mount's preview drew a donkey without a chest with its bags**: the world's mesh was copied without its skeleton, so in the pose it was made in, with all its parts. `MountModelViewer.tsx` gives the copy bones of its own
+  and follows the entity's each frame: its pose, and the saddle or the armour put on with the window open.
+- **Who sits in a boat somebody drives** (`AbstractBoat.positionRider`, `clampRotation`). A vanilla server does not turn them with the boat — how far it turned is known to its driver's client alone —, it only keeps them within
+  105 degrees of its bow, as Space Squid did, but only once they were 8 degrees past it: exactly now. Missing were: on the server, the head of an animal in a full boat, 90 or 270 degrees to the side by its id, a breeze left
+  as it looks, and a `/tp` that turns a vehicle turning its riders by as much (from 1.21.2); on the client, the riders turned with the boat it drives (mineflayer's `turnOtherBoatRiders`) and a mob's head drawn from its yaw and the
+  boat's (minecraft-renderer's `boatRiderTurn`): a pig's was held 75 degrees aside.
+
 **Checked** on them together, without a browser: `squid-check`, `squid-redstone-check`, `squid-minecart-check`, `squid-commands-check`, `squid-light-check`, `squid-boat-check`, `squid-horse-check`
-and `squid-creatures-check` (`tools/minecraft/*.mjs`, the eight side by side in two minutes and a half: the longest have their parts in three or four processes), `tsc`, the client's 428 unit tests and `make test`. New against the vanilla 1.21.4 server: six boats tied to
+and `squid-creatures-check` (`tools/minecraft/*.mjs`, the eight side by side in two minutes and a half: the longest have their parts in three or four processes), `tsc`, the client's 429 unit tests and `make test`. New against the vanilla 1.21.4 server: six boats tied to
 fences and one held by a player, tick by tick; a horse tied to a fence sent to the Nether. What failed on the packages as they came and holds now: the lead across worlds, the watered
 pen, a horse in neither file (looked for after each write of both, the player's file as slow as a browser's). Once: a world with a ridden horse, a donkey's chest, a mule, a cow and a chest boat on leads and a pig in a
 boat, copied to an account (`world-import-materialize.mjs`: all there, each once) and opened by r23's Space Squid, then by this one: nothing lost (r23 shows no boat and keeps them).
@@ -4831,8 +4842,10 @@ for 21, one run in four).
 In a browser (2026-12-24, SwiftShader at 7 to 10 frames a second, fr-FR): the whole ride of "Single player horses and leads" and its review's; the lake of "Single player boats" crossed, a pig aboard, a chest boat, left and opened again
 aboard; a boat put on a lead, pulled, tied, a cow led and tied, both there and tied once the world is opened again; a savanna's eighteen animals, the same ones after the world was left. No page error, no request outside the site. Not
 seen again on the four together: older versions, a second player over LAN (Node alone). While the machine was busy (a load of 15), a first run of the ride missed its dismount and stopped there; alone, it went through.
+The evening's three, the same way (2026-12-24): a donkey's window bare, then saddled in it, a mule's with its chest, a horse's with its armour; a boat turned five times with a pig behind, across it, its head 90 degrees from its body,
+then 105 at most; four deaths in the void. No page error.
 
-**Cost** (KB of 1,024 bytes, here and in the three sections): 40.0 KB more in brotli in single player's chunk (261.4 KB in r23, 301.4: 6.8 for the boats, 22.7 for the horses, 9.8 for the animals, the rest for what joins them), 40 being what the three might take together; the title screen
+**Cost** (KB of 1,024 bytes, here and in the three sections): 40.2 KB more in brotli in single player's chunk (261.4 KB in r23, 301.6: 6.8 for the boats, 22.7 for the horses, 9.8 for the animals, the rest for what joins them), 40 being what the three might take together; the title screen
 648.8 KB as r23 (648.6), a join 1,782.0 KB after it, 2 more (mineflayer and its physics, which drive a boat and a mount from 1.9 on), under the ceilings of 667 and 1,825. A tick: 0.04 ms for two boats in the page; in Node 0.4 ms for 200 cows (0.3 far from every player), the horses' in their section.
 
 ### Minecraft client r23: light in single player
@@ -7459,7 +7472,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   renderer's mesh sharing its geometries and textures, with materials of its own at their colour before the world's
   light — the game draws it at full brightness, the world's are dark at night or under a roof —, lit by the game's
   fixed lights for an entity in a screen (`Lighting` `ENTITY_IN_UI`), 17 GUI pixels a block,
-  turned towards the mouse as `renderEntityInInventoryFollowsMouse`, drawn by one renderer for the session: three.js
+  turned towards the mouse as `renderEntityInInventoryFollowsMouse`, in the pose it has in the world (r24), drawn by one renderer for the session: three.js
   hangs a dispose listener of each renderer on the world's shared geometries and textures, so a renderer per opening
   stayed reachable; the library's picture when it has none). The inventory key while riding a horse, donkey, mule,
   llama, camel, nautilus or a chest boat or raft asks the server (`entity_action` `open_inventory`, as the game's
@@ -11341,15 +11354,15 @@ no account of the game's publisher — single player (an Orthros account's priva
   chunk (261.4 KB in r23, 268.3). What stops the boat driven: under 0.1 ms of the page a tick with 200 entities around, nothing on foot nor
   for the items, orbs and lit TNT the client moves by itself (asked by `BoatPhysics` and `HorsePhysics` alone: were `EntityPhysics` to
   ask, 400 items would take 22 ms a tick for 11, 1000 of them 78 for 15).
-  Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min, three processes): 22 scenarios whose every tick —
+  Checked without a browser by `node tools/minecraft/squid-boat-check.mjs <client tree>` (~1 min, three processes): 23 scenarios whose every tick —
   each boat's place, motion, rotation, ground and riders, each rider's place, the packets of a player nearby — is what a
   vanilla 1.21.4 server did with the same commands, clicks and packets (`squid-boat-traces.json`, recorded by `--vanilla`), to
   1e-6 of a block: still water, on a lead, currents and a waterfall, nine grounds, falls, boats against each other and against carts, who gets in and where they sit,
   bubbles both ways, a boat kept under water, lily pads, what hurts it, plates, a tripwire, pistons — into the open, against a boat, a cow and a slab, a fence with a knot — and a blast, put down by hand (13 looks) and by
-  dispensers, broken, over and under hoppers, driven by its rider's packets — into a wall, too fast, twice a tick, into another boat —, `/tp`ed under its rider, eight places to get off at. Then a boat driven by the client's own
+  dispensers, broken, over and under hoppers, driven by its rider's packets — into a wall, too fast, twice a tick, into another boat —, `/tp`ed under its rider, eight places to get off at, which way who rides it looks as it is turned by `/tp` and by its driver. Then a boat driven by the client's own
   physics (mineflayer's plugin with `@nxg-org/mineflayer-physics-util` and `entityCollisions.ts`, compiled from the client's sources: `squid-harness.mjs`
   `physics: true`), in 1.21.4 and 1.16.5: through a stack afloat, past a moored boat and a cow it pushes away, its moves taken (130 refused with
-  the blocks alone in its way), no such boxes asked for what the client moves by itself, then `/tp`ed ten times under its driver; a world left
+  the blocks alone in its way), no such boxes asked for what the client moves by itself, then `/tp`ed ten times under its driver, turned with a pig behind; a world left
   aboard and opened again, a chest boat's window and what it holds after a page closed, two players aboard, the driver leaving, the
   world closed on both, `/tp` and `/kill`; and 1.21.6, 1.21.1, 1.20.4, 1.19.3, 1.16.5, 1.12.2, 1.9.4 and 1.8.8 — put down, afloat,
   driven, saved aboard and in the world, hit, fallen, their packets written and read by each protocol. The two checks of vehicles
