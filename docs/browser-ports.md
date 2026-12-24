@@ -5458,16 +5458,21 @@ learns of a session").
 `src-patches/0216-evening-world-and-mobs.patch` (r25). Grass, flowers and bamboo stood in line, each in the middle of its block:
 the game moves each by its place, up to a quarter of a block (`BlockState.getOffset`; the seed `Mth.getSeed(x, 0, z)`). Both meshers
 add it to the vertices they make (the renderer's `mesher-shared/blockOffset.ts`; the WebAssembly mesher only says which faces show
-and their light, `render-from-wasm.ts` makes the vertices: no Rust changed), so do the breaking crack, the outline, the fragments and
-a stalactite's drop; bamboo, dripstone and sulfur spikes collide there too (physics-util's `info/blockOffset.ts`). Nothing at each
+and their light, `render-from-wasm.ts` makes the vertices: no Rust changed), so do the breaking crack, the outline, the fragments,
+a stalactite's drop and a wither rose's smoke; bamboo, dripstone and sulfur spikes collide there too (physics-util's `info/blockOffset.ts`). Nothing at each
 frame; meshing a section of 256 grasses takes as long as before, within the noise. Which blocks: the same in the 1.12.2, 1.16.5,
 1.18.2, 1.20.4, 1.21.4, 26.1 and 26.4 jars. Not moved: a falling stalactite.
 
 What is aimed at is a block's outline (`src/outlineShapes.ts`), no more the union of its collision boxes and a hand-made list: soul
 sand, mud and honey could not be aimed at by their top, fences and walls were half a block too high, most plants and new blocks a
 whole cube. `src/outlineShapes.json` (58 KB, loaded once the world shows) is written from the 26.4 server by
-`tools/minecraft/outline-shapes.mjs`, its states known by their properties, so for 1.13 on; before, the union. Checked in Node: the outline of
-the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision.
+`tools/minecraft/outline-shapes.mjs`, its states known by their properties, so for 1.13 on; before, the union, a flower's moved with
+it (tall grass and double plants are drawn moved but aimed at in the middle: `getBoundingBox` in the 1.12.2 jar). Light blocks and
+scaffolding are whole to who holds one in the main hand only (`EntityCollisionContext`). A hopper's, cauldron's, composter's or
+scaffolding's hollow gives the side clicked when the ray meets it first (`BlockGetter.clipWithInteractionOverride`: a block placed
+sneaking, aimed inside a hopper, goes on top, not beside). Checked in Node: the outline of
+the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision; the side
+of 10,320 random rays on those hollow blocks is the server's but for 4 that graze an edge (1,250 were not before).
 
 ### An evening in a private world: boats, beds, chests, thrown items
 
@@ -7159,7 +7164,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     the top of an upward bubble column got event 72 after the server's 60 ticks and rose 2.8 blocks, no correction;
     two rockets on a glide counted 2, 1.7 block/tick. `check.mjs` on FC2M2 (Paper 26.3): joined, spawned, shown.
   - Since r25 the hands go down while paddling (the renderer's `three/busyHands.ts`) and a boat sways over a column, and rolls
-    when hit (`three/entity/boatRocking.ts`). Not done: its splash there. Only the 26.1 and 26.3 jars were read: the fall's
+    when hit (`three/entity/boatRocking.ts`; still under water only: `boatRenderHints.ts` `boatUnderWater`, where a bubble
+    column, kelp and seagrass are water). Not done: its splash there. Only the 26.1 and 26.3 jars were read: the fall's
     rules for 1.20.5 to 1.21.11 (Slow Falling, the clip) follow those versions' code as known, not checked in their
     jars; the glide's are left as they were before 26.1.
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
