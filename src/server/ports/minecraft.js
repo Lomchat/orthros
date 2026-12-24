@@ -232,7 +232,9 @@ export function ownersOf(req, user) {
 /**
  * The names players chose, per version: { <manifest>: { <name without case>: { name, owner, at } } }, kept in `file`
  * (none: in memory only). A player — an Orthros account, else a browser — has one name, the last they chose: theirs
- * while they keep it, nobody else may take it; choosing another frees it. A reserved one (minecraft.reserved: the
+ * while they keep it, nobody else may take it; choosing another frees it. The names follow the accounts: one a browser
+ * chose before its player had an account becomes the account's (`settle`), one of an account merged into another the
+ * other's, unless it has one, and a deleted account's is free (`follow`; `purge`: those of accounts gone before). A reserved one (minecraft.reserved: the
  * servers' operators, say) only the Orthros account of the same name may take (the owner's rule, 2026-12-10).
  */
 export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
@@ -270,7 +272,28 @@ export function nameRegistry(file = null, { now = () => Date.now() } = {}) {
     save();
     return { name };
   };
-  return { claim, owns, mine, get };
+  const hasOne = (table, owner) => Object.values(table).some((r) => r.owner === owner);
+  /** A signed-in player's name of before they were: this browser's becomes their account's, when it has none — on every computer. */
+  const settle = (version, who) => {
+    const table = names[version]; if (!table || !who.account || !who.guest || hasOne(table, who.account)) return;
+    const [last, ...older] = Object.entries(table).filter(([, r]) => r.owner === who.guest).sort(([, a], [, b]) => b.at - a.at);
+    if (!last) return;
+    last[1].owner = who.account; for (const [k] of older) delete table[k];
+    save();
+  };
+  /** Account `from` merged into `into`, or deleted (null). */
+  const follow = (from, into) => {
+    let changed = false;
+    for (const table of Object.values(names)) for (const [k, r] of Object.entries(table)) {
+      if (r.owner !== from) continue;
+      if (into && !hasOne(table, into)) r.owner = into; else delete table[k];
+      changed = true;
+    }
+    if (changed) save();
+  };
+  /** The names of accounts that are no more (`exists(owner)`), free. */
+  const purge = (exists) => { for (const from of new Set(Object.values(names).flatMap((table) => Object.values(table).map((r) => r.owner)))) if (from?.startsWith('u:') && !exists(from)) follow(from, null); };
+  return { claim, owns, mine, get, settle, follow, purge };
 }
 
 // ---------------------------------------------------------------- the game's protocol, as far as the gateway reads it
@@ -372,9 +395,10 @@ export function serverStatus(port, { host = '127.0.0.1', timeout = 2000 } = {}) 
  * motd, description, favicon }] }, at most 5 s old — 1 s with `?fresh`, the server list's Refresh —; its Server-Timing
  * `status;dur=` this server's own time, which the page takes off the round trip it measures: client-patch.js), `name`
  * (GET: { name — this player's, or null —, account, guests }; POST { name }: taken, the player's previous one freed — the
- * page's origin only; a guest gets this browser's key as a cookie). A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
+ * page's origin only; a guest gets this browser's key as a cookie). `player(req)`: who asks, a guest account too — a name
+ * is that account's, and stays its own once it is named. A version with `guests: false` is for signed-in players only. `handle(req, res, url)` answers or returns false.
  */
-export function minecraftApi({ getManifest, registry, identify = () => undefined, status = serverStatus, now = () => Date.now() }) {
+export function minecraftApi({ getManifest, registry, identify = () => undefined, player = identify, status = serverStatus, now = () => Date.now() }) {
   const cache = new Map(), recent = new Map();
   const handle = (req, res, url) => {
     const m = /^\/api\/minecraft\/([^/]+)\/(status|name)$/.exec(url.pathname);
@@ -391,7 +415,8 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
       answer.then(reply);
       return true;
     }
-    const user = identify(req), who = ownersOf(req, user);
+    const user = identify(req), who = { ...ownersOf(req, player(req)), username: user?.username ?? null };
+    registry.settle(version, who);
     if (req.method === 'GET') { send(200, { name: registry.mine(version, who)[0] ?? null, account: user ? user.username : null, guests: mc.guests !== false }); return true; }
     if (req.method !== 'POST') { send(405, { error: 'method' }); return true; }
     if (!sameOrigin(req)) { send(403, { error: 'forbidden' }); return true; }
@@ -407,7 +432,7 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
       // (a guest without this browser's key yet: one given, kept a year — sent to /api/minecraft and to the gateway's
       // /api/vm/net alike)
       const extra = {};
-      if (!user && !who.guest) {
+      if (!who.account && !who.guest) {
         const token = crypto.randomBytes(32).toString('hex'), secure = req.headers.origin?.startsWith('https:') || req.headers['x-forwarded-proto'] === 'https';
         who.guest = ownersOf({ headers: { cookie: `${GUEST_COOKIE}=${token}` } }, null).guest;
         extra['Set-Cookie'] = `${GUEST_COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000${secure ? '; Secure' : ''}`;
@@ -449,10 +474,10 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
   const SAY = {
     en: { taken: 'This name is not yours: choose your name on the Orthros page.', offline: 'The server is not running right now: try again in a moment.', closed: 'Server closed', full: 'The server is full!',
       host: 'This name is the host\'s in this world: choose another one on the Orthros page.',
-      busy: 'Too many connections right now: try again in a moment.', elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', signin: 'Sign in to Orthros to join this server.' },
+      busy: 'Too many connections right now: try again in a moment.', elsewhere: 'This server cannot be reached from Orthros: only the servers of this version and its worlds open to LAN can.', asleep: 'This world is not open: play it from Singleplayer.', signin: 'Sign in to Orthros to join this server.' },
     fr: { taken: 'Ce pseudo n’est pas le tien : choisis ton pseudo sur la page d’Orthros.', offline: 'Le serveur ne tourne pas en ce moment : réessaie dans un instant.', closed: 'Serveur fermé', full: 'Le serveur est complet !',
       host: 'Ce pseudo est celui de l’hôte dans ce monde : choisis-en un autre sur la page d’Orthros.',
-      busy: 'Trop de connexions en ce moment : réessaie dans un instant.', elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
+      busy: 'Trop de connexions en ce moment : réessaie dans un instant.', elsewhere: 'Ce serveur n’est pas accessible depuis Orthros : seuls les serveurs de cette version et ses mondes ouverts au réseau local le sont.', asleep: 'Ce monde n’est pas ouvert : jouez-le depuis Solo.', signin: 'Connecte-toi à Orthros pour rejoindre ce serveur.' },
   };
   /** The texts in the language of the page that asks (its Accept-Language: French, else English). */
   const sayTo = (req) => ({ ...SAY[/^fr\b/i.test(String(req.headers['accept-language'] ?? '')) ? 'fr' : 'en'], ...messages });
@@ -467,19 +492,20 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     req.on('data', (d) => { body += d; if (body.length > 2048) req.destroy(); });
     req.on('end', async () => {
       let host; try { host = JSON.parse(body)?.host; } catch { send(400, { code: 400, error: 'No host and port specified' }); return; }
-      let at = serverAt(getManifest, host), owner = null;
+      let at = serverAt(getManifest, host), owner = null, no = 'elsewhere';
       if (!at) {
         // (a private world: its owner's, running)
         const world = worlds && worldAt(getManifest, host), user = world ? player(req) : null;
         owner = user ? ownersOf(req, user).account : null;
         const runs = owner ? await worlds.lookup(world.version, world.id, owner) : null;
+        if (owner) no = 'asleep';
         if (runs) at = { version: world.version, mc: world.mc, server: { id: `w-${world.id}`, port: runs.port }, player: runs.player };
       }
       // (a world opened to LAN: for the players of its version)
       const room = !at && lan ? lan.at(host) : null;
       if (room && lan.mayJoin(req, room)) at = { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}`, port: 25565 } };
       // (another host: refused, in words the client shows as the reason the connection failed)
-      if (!at) { send(403, { code: 403, error: sayTo(req).elsewhere }); return; }
+      if (!at) { send(403, { code: 403, error: sayTo(req)[no] }); return; }
       if (at.mc.guests === false && !identify(req)) { send(403, { code: 403, error: sayTo(req).signin }); return; }
       const t = now(); for (const [k, v] of tokens) if (t - v.at > 30000) tokens.delete(k);
       if (tokens.size >= 256) { send(503, { code: 503, error: sayTo(req).busy }); return; }
@@ -506,9 +532,9 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       : granted.lan ? (room && lan.mayJoin(req, room) ? { version: room.version, mc: lan.mcOf(room.version), server: { id: `lan-${room.code}` } } : null) : serverAt(getManifest, granted.host);
     if (!at || !sameOrigin(req) || clients.size >= maxClients || (at.mc.guests === false && !user)) return forbidden(socket);
     const { version, server } = at;
-    const who = ownersOf(req, user), say = sayTo(req);
+    const who = ownersOf(req, player(req)), say = sayTo(req);
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
-    let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false;
+    let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false, beat = null;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };
     const open = (first, link = net.connect({ host: '127.0.0.1', port: server.port, localAddress: address })) => {
       tcp = link;
@@ -523,6 +549,10 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       tcp.on('error', (e) => { if (e.code === 'ECONNREFUSED') refuse(say.offline); else log(`minecraft ${version}: ${e.message}`); });
       tcp.on('close', () => { if (!closed && !refused) setTimeout(() => peer?.close(), 200); });
       tcp.setTimeout(120000, () => tcp.destroy());
+      // (a private world: paused, its server says nothing and its page neither — a front closes a WebSocket silent for
+      // 100 s, the page a connection silent for 30 s, the game's server one it reads nothing from for 30 s —: a word to the
+      // page every 10 s, which answers it with a packet of the game that says nothing)
+      if (granted.world) beat = setInterval(() => peer?.send('pong:orthros-beat'), 10000);
     };
     peer = accept(req, socket, (msg, text) => {
       if (text) { if (String(msg).startsWith('ping:')) peer.send(`pong:${String(msg).slice(5)}`); return; }
@@ -550,7 +580,7 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
         if (o.state !== 1) log(`minecraft ${version}: ${o.name} joins the LAN world ${room.code} of ${room.host}`);
         open(first, link);
       }, (e) => { queued = null; tcp = {}; refuse(say[e.message] ?? say.offline); });
-    }, () => { closed = true; clients.delete(peer); tcp?.destroy?.(); }, log, { maxMessage: 1024 * 1024 });
+    }, () => { closed = true; clearInterval(beat); clients.delete(peer); tcp?.destroy?.(); }, log, { maxMessage: 1024 * 1024 });
     if (!peer) return true;
     clients.add(peer);
     return true;
