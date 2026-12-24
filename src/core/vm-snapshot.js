@@ -283,7 +283,7 @@ export function restoreVm(vm, snap) {
     if (w) { w.deadline = t.wakeAt; t.wait = w; t.blockReason = w.reason; continue; }
     v.sched.markReady(t); t.wakeAt = Infinity; t.blockReason = null; // (the call would not block now: it runs again when scheduled)
   }
-  for (const v of vms) if (v.jit && v.proc) v.jit.setProcessConsts(v.proc.processHeap.handle);
+  for (const v of vms) if (v.jit && v.proc) { v.jit.setProcessConsts(v.proc.processHeap.handle); v.jit.syncAllFastThunks(); }
   const hostWaits = graph.resume();
   vm.restoring = hostWaits.length ? Promise.all(hostWaits) : null; // (the host's side catching up: awaited before the machine runs)
   return vm;

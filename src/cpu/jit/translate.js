@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, x87Bounds: true, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -1673,10 +1673,10 @@ class Emitter {
       // raises the access violation)
       c.get(L_TV).eqz(); { const t = c.hint(false).if_(); why(3); c.br(noChain); c.end(); void t; }
     } else {
-      // the same two tests in one compare: address 0 (wrapping to 0xffffffff) and every address from the thunks up (the
-      // thunks — the dispatcher runs them —, the emulator's private area and past the 2 GiB guest space: no translated
-      // code there, the hash probes would miss) leave through the dispatcher
-      c.get(L_TV).i32(1).sub().i32(THUNK_BASE - 1).ge_u(); { const t = c.if_(); c.br(noChain); c.end(); void t; }
+      // the same two tests in one compare: address 0 (wrapping to 0xffffffff) and every address past the chained
+      // range (THUNK_END when fastChain lets fast-API thunks chain directly via JIT_HASH_BASE, else THUNK_BASE)
+      const chainHi = (this.opts.fastChain ?? JIT_DEFAULTS.fastChain) && globalThis.ORTHROS_FAST_CHAIN !== 0 && globalThis.process?.env?.ORTHROS_FAST_CHAIN !== '0' ? THUNK_END : THUNK_BASE;
+      c.get(L_TV).i32(1).sub().i32(chainHi - 1).ge_u(); { const t = c.if_(); c.br(noChain); c.end(); void t; }
     }
     c.get(L_TV).get(L_STATE).i32load(ST.STOP_AT).eq(); { const t = c.hint(false).if_(); why(1); c.br(noChain); c.end(); void t; }
     // hash lookup: home slot in L_T2 (L_T3 in the shared exit tail, where L_T2 holds the exit kind and the x87 stack

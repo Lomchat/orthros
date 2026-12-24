@@ -127,6 +127,12 @@ export class Jit {
     /** region entries translated at a miss, [eip, x87 mode assumed (null: none / generic), ms since start] (learnRegions) */
     this.learned = null;
     this.nextFn = 0;
+    // Direct-chained fast-API thunks (runtime.js ftDefer/ftAddRef/ftRelease/ftOther): fixed table slots kept across clearTables
+    this.ftSlots = null;
+    if (this.chaining && !opts.profile && this.runtime.ftDefer) {
+      const allocFt = (fn) => { const s = this.nextFn++; this.table.set(s, fn); return s; };
+      this.ftSlots = { defer: allocFt(this.runtime.ftDefer), addRef: allocFt(this.runtime.ftAddRef), release: allocFt(this.runtime.ftRelease), other: allocFt(this.runtime.ftOther) };
+    }
     this.stats = { regions: 0, blocks: 0, native: 0, fallback: 0, translateMs: 0, tEmit: 0, tBuild: 0, tModule: 0, tInstance: 0, tTableSet: 0, tConsolidate: 0, bytes: 0, misses: 0, invalidations: 0, dropped: 0, live: 0, fallbackSteps: 0, libKernels: 0, libFallbacks: 0, libInline: 0, loopBulk: 0, chained: 0, inlineApi: 0, consolidations: 0, bgInstallMs: 0, ifcvt: 0, fpuModeMisses: 0, fpuVersions: 0, genericTop: 0, dispatchBlocks: 0, reinserts: 0, steps: 0, prewarmMs: 0, prewarmed: 0, abSwitches: 0, interpRangeSteps: 0, smcKept: 0, smcChecks: 0, smcGroups: 0, smcGrouped: 0, nestSites: 0, linkedSites: 0, prof: null }; // (every field declared: one hidden class, see Vm's constructor)
     this.fallbackHist = opts.fallbackHist ? new Map() : null; // mnemonic -> interpreter fallback executions (diagnostic)
     this.lastFault = null;
@@ -169,6 +175,28 @@ export class Jit {
     // (the queued draws and the lights / material / FVF filter, switchable for measurement: setDrawOpt)
     if (defer !== undefined && DEFER_DRAWS.has(name)) { (this.drawFast ??= []).push(idx); if (this.drawOptOff) this.mem.u8[FAST_TABLE + idx] = 0; }
     if (defer !== undefined && (defer & DEFER_FX_MASK)) { (this.fxSpecs ??= []).push([idx, defer]); this.mem.write32(DEFER_SPEC + 4 * idx, this.fxSpecOf(defer)); }
+    this.syncFastThunk(idx);
+  }
+  fastChainOn() {
+    if (!this.ftSlots) return false;
+    if (globalThis.ORTHROS_FAST_CHAIN === 0 || globalThis.ORTHROS_FAST_CHAIN === '0' || globalThis.process?.env?.ORTHROS_FAST_CHAIN === '0') return false;
+    return (this.abOpts?.fastChain ?? this.opts.fastChain ?? JIT_DEFAULTS.fastChain) !== false;
+  }
+  syncFastThunk(idx) {
+    if (!this.ftSlots) return;
+    const eip = THUNK_BASE + idx * THUNK_SIZE;
+    const fid = this.fastChainOn() ? this.mem.u8[FAST_TABLE + idx] : 0;
+    if (!fid) { this.hashRemove(eip); return; }
+    const fnIdx = fid === FID_DEFER ? this.ftSlots.defer
+      : fid === FID_ADDREF ? this.ftSlots.addRef
+      : fid === FID_RELEASE ? this.ftSlots.release
+      : this.ftSlots.other;
+    this.hashInsert(eip, fnIdx, idx);
+  }
+  syncAllFastThunks() {
+    if (!this.ftSlots || !this.fastChainOn()) return;
+    const u8 = this.mem.u8;
+    for (let idx = 0; idx < 0x10000; idx++) if (u8[FAST_TABLE + idx]) this.syncFastThunk(idx);
   }
   /**
    * (measurement, dbg:ORTHROS_DRAW_OPT_OFF) the draws queued or handled at the call, and the lights / material / FVF
@@ -177,7 +205,7 @@ export class Jit {
    */
   setDrawOpt(on) {
     this.drawOptOff = !on;
-    for (const idx of this.drawFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? FID_DEFER : 0;
+    for (const idx of this.drawFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? FID_DEFER : 0; this.syncFastThunk(idx); }
     this.drawOptPending = on && this.mem.read32(DEFER_QUEUE) !== 0;
     if (!this.drawOptPending) this.setFxSpecs();
   }
@@ -189,7 +217,7 @@ export class Jit {
   setFxSpecs() {
     for (const [idx, spec] of this.fxSpecs ?? []) this.mem.write32(DEFER_SPEC + 4 * idx, this.fxSpecOf(spec));
     const gxOn = !this.d3dxFastOff && !this.drawOptOff && !this.drawOptPending && !this.xformOff && !this.xformPending;
-    for (const idx of this.getXformFast ?? []) this.mem.u8[FAST_TABLE + idx] = gxOn ? FID_GET_XFORM : 0;
+    for (const idx of this.getXformFast ?? []) { this.mem.u8[FAST_TABLE + idx] = gxOn ? FID_GET_XFORM : 0; this.syncFastThunk(idx); }
   }
   /**
    * (measurement, dbg:ORTHROS_XFORM_FILTER=1, off by default) SetTransform of the matrix the device holds already dropped before it is
@@ -204,18 +232,18 @@ export class Jit {
   /** (measurement, Vm.setApiFastPaths) AddRef/Release of Orthros COM objects on the fast path or in JavaScript */
   setRefFast(on) {
     this.refFastOff = !on;
-    for (const [idx, fid] of this.refFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? fid : 0;
+    for (const [idx, fid] of this.refFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; this.syncFastThunk(idx); }
   }
   /**
    * (measurement, dbg:ORTHROS_LOCK_FAST) IDirect3DSurface8/9::LockRect / UnlockRect on the WASM fast path or in
    * JavaScript: either way the lock state is the surfaces' lock entries (runtime.js FID_SURF_LOCK), so the switch may move
    * at any time; JavaScript arms no surface while it is off (d3d8.js Surface.arm); off by default (ORTHROS_LOCK_FAST=1: on)
    */
-  setLockFast(on) { for (const [idx, fid] of this.lockFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; }
+  setLockFast(on) { for (const [idx, fid] of this.lockFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; this.syncFastThunk(idx); } }
   /** (measurement, dbg:ORTHROS_D3DX_FAST_OFF / ORTHROS_API_OPT_OFF) D3DX math (fast-d3dx.js), effect parameter descriptions and raw values on the WASM fast path or in JavaScript */
   setD3dxFast(on) {
     this.d3dxFastOff = !on;
-    for (const [idx, fid] of this.optFast ?? []) this.mem.u8[FAST_TABLE + idx] = on ? fid : 0;
+    for (const [idx, fid] of this.optFast ?? []) { this.mem.u8[FAST_TABLE + idx] = on ? fid : 0; this.syncFastThunk(idx); }
     this.setFxSpecs();
     this.setFxDefer(!this.fxDeferOff);
     // (the bindings' issued-state filter: runtime.js DEFER_F_TEX / STREAM / IB — back on only once the queue has run: sets
@@ -230,7 +258,7 @@ export class Jit {
    */
   setFxDefer(on) {
     this.fxDeferOff = !on;
-    for (const idx of this.fxDefer ?? []) this.mem.u8[FAST_TABLE + idx] = on && !this.d3dxFastOff ? FID_DEFER : 0;
+    for (const idx of this.fxDefer ?? []) { this.mem.u8[FAST_TABLE + idx] = on && !this.d3dxFastOff ? FID_DEFER : 0; this.syncFastThunk(idx); }
   }
   /** Per-process constants used by fast paths. */
   setProcessConsts(processHeapHandle) { this.mem.write32(PROC_CONSTS, processHeapHandle); }
@@ -257,6 +285,7 @@ export class Jit {
     if (this.t2) { this.t2.discard(); this.t2 = null; }
     this.libLive?.clear();
     this.mem.fill(LIB_LIVE, 4 * LIB_KERNELS.length, 0);
+    this.syncAllFastThunks();
   }
 
   /** Drop every translation (e.g. between conformance cases). */
@@ -266,13 +295,15 @@ export class Jit {
   hashInsert(eip, fnIdx, block) {
     const m = this.mem;
     let idx = Math.imul(eip, 0x9e3779b1) >>> (32 - JIT_HASH_BITS);
+    let evict = 0;
     for (let p = 0; p < HASH_PROBES; p++) {
       const e = JIT_HASH_BASE + ((idx + p) & ((1 << JIT_HASH_BITS) - 1)) * HASH_ENTRY;
       const cur = m.read32(e);
       if (cur === 0 || cur === eip) { m.write32(e, eip); m.write32(e + 4, fnIdx); m.write32(e + 8, block); return; }
+      if (evict === p && cur >= THUNK_BASE && cur < THUNK_END) evict = p + 1;
     }
-    // evict the first slot
-    const e = JIT_HASH_BASE + (idx & ((1 << JIT_HASH_BITS) - 1)) * HASH_ENTRY;
+    // evict the first non-thunk slot (keeps direct-chained fast thunks pinned)
+    const e = JIT_HASH_BASE + ((idx + (evict < HASH_PROBES ? evict : 0)) & ((1 << JIT_HASH_BITS) - 1)) * HASH_ENTRY;
     m.write32(e, eip); m.write32(e + 4, fnIdx); m.write32(e + 8, block);
   }
   hashRemove(eip) {

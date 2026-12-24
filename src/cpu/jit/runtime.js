@@ -10,7 +10,7 @@ import { addAtanKernels } from './fpmath-atan.js';
 import { addNanKernels } from './fpmath-nan.js';
 import { addRoundKernels } from './fpmath-round.js';
 import { addX87ColdKernels } from './fpmath-x87cold.js';
-import { emitD3dxFast, D3DX_FAST_LAST, D3DX_FAST_IDS, D3DX_F64_LOCALS } from './fast-d3dx.js';
+import { emitD3dxFast, D3DX_FAST_FIRST, D3DX_FAST_LAST, D3DX_FAST_IDS, D3DX_F64_LOCALS } from './fast-d3dx.js';
 
 /**
  * Transcendental kernels of the runtime module, in the order the region modules import them
@@ -513,7 +513,522 @@ export function buildRuntime(opts = {}) {
     m.exportFunc('round24', idx);
   }
 
-  // ---- fastApi(fid, state) -> 1 if handled (registers/stack updated as a stdcall return), else 0
+  // ---- fastD3dx(fid, state, sp) -> 1 if handled, else 0 (kept separate from fastApi so fastApi has zero f64 locals)
+  let fastD3dxIdx;
+  {
+    const c = new Code();
+    const [FID, STATE, SP, A0, A1, A2, T0, T1, T2, T3, T4] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    c.get(SP).i32load(4).set(A0); c.get(SP).i32load(8).set(A1); c.get(SP).i32load(12).set(A2);
+    const ret = (argc) => { c.i32store(ST.GPR); c.get(STATE).get(SP).i32load(0).i32store(ST.EIP); c.get(STATE).get(SP).i32(4 + 4 * argc).add().i32store(ST.GPR + 16); c.i32(1).return_(); };
+    const notHandled = c.block();
+    const nD3dx = D3DX_FAST_LAST - D3DX_FAST_FIRST + 1;
+    const labels = new Array(nD3dx);
+    for (let i = nD3dx - 1; i >= 0; i--) labels[i] = D3DX_FAST_IDS.has(D3DX_FAST_FIRST + i) ? c.block() : notHandled;
+    c.get(FID).i32(D3DX_FAST_FIRST).sub().br_table(labels, notHandled);
+    for (let i = 0; i < nD3dx; i++) {
+      const k = D3DX_FAST_FIRST + i;
+      if (!D3DX_FAST_IDS.has(k)) continue;
+      c.end();
+      emitD3dxFast(c, k, { STATE, SP, A0, A1, A2, T: [T0, T1, T2, T3, T4], F: 11, notHandled, ret });
+    }
+    c.end(); // notHandled
+    c.i32(0);
+    fastD3dxIdx = m.func([T.i32, T.i32, T.i32], [T.i32], [...Array(8).fill(T.i32), ...Array(D3DX_F64_LOCALS).fill(T.f64)], c, 'fastD3dx');
+  }
+
+  // Shared body emitters for FID_DEFER and FID_ADDREF/FID_RELEASE (used by both fastApi and direct-chained ft* thunks)
+  const emitDeferBody = (c, R) => {
+    const { IDX, SP, TEB, A0, A1, A2, TM, N, P, FB, FE, FV, WD, KC, VP, FX_SH, FX_OLD, FX_W1, notHandled, retOk, retOkN } = R;
+    c.get(IDX).i32(2).shl().i32load(DEFER_SPEC).set(TM);
+    // Ultra-fast path for SetRenderState / SetTextureStageState / SetSamplerState (no handle/struct/refs/states flags)
+    {
+      const slow = c.block();
+      const isRs = 3 | DEFER_F_RS, isTss = 4 | DEFER_F_TSS, isSamp = 4 | DEFER_F_SAMP;
+      c.get(TM).i32(isRs).eq().get(TM).i32(isTss).eq().or().get(TM).i32(isSamp).eq().or().eqz().br_if(slow);
+      c.get(A0).i32(0x7fff0000).ge_u().br_if(slow);
+      c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(slow);
+      c.get(A0).i32load(12).tee(FB).eqz().br_if(slow);
+      c.get(FB).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(slow);
+      c.get(FB).i32load(SHADOW_OWNER).get(A0).ne().br_if(slow);
+      c.get(FB).i32load(0).eqz().br_if(slow);
+      c.i32(DEFER_QUEUE).i32load(8).br_if(slow);
+      c.get(TM).i32(isRs).eq();
+      const rs = c.if_();
+      { // SetRenderState(this=A0, state=A1, val=A2): 3 args, 20-byte record
+        c.get(A1).i32(256).ge_u().br_if(slow);
+        c.get(FB).get(A1).i32(SHADOW_RS).add().i32(3).shl().add().i32(16).add().tee(FE);
+        c.i32load(0).i32(0).ne().get(FE).i32load(4).get(A2).eq().and();
+        const hit = c.hint(true).if_();
+        c.i32(FAST_STATS).i32(FAST_STATS).i32load(0).i32(1).add().i32store(0);
+        retOk(3);
+        c.end(); void hit;
+        c.i32(DEFER_QUEUE).i32load(0).tee(P).i32(20).add().i32(DEFER_CAP).gt_u().br_if(notHandled);
+        c.i32(DEFER_QUEUE).get(P).i32(20).add().i32store(0);
+        c.get(P).i32(DEFER_QUEUE + 16).add().tee(P);
+        c.get(IDX).i32store(0); c.get(P).i32(3).i32store(4);
+        c.get(P).get(A0).i32store(8); c.get(P).get(A1).i32store(12); c.get(P).get(A2).i32store(16);
+        c.get(FE).i32(1).i32store(0); c.get(FE).get(A2).i32store(4);
+        retOk(3);
+      }
+      c.else_();
+      { // SetTextureStageState / SetSamplerState(this=A0, stage=A1, type=A2, val=[SP+16]): 4 args, 24-byte record
+        c.get(TM).i32(isTss).eq();
+        const tss = c.if_(T.i32);
+        c.get(A1).i32(8).ge_u().get(A2).i32(40).ge_u().or().br_if(slow);
+        c.get(A1).i32(40).mul().get(A2).add().i32(SHADOW_TSS).add();
+        c.else_();
+        c.get(A1).i32(16).ge_u().get(A2).i32(16).ge_u().or().br_if(slow);
+        c.get(A1).i32(4).shl().get(A2).add().i32(SHADOW_SAMP).add();
+        c.end(); void tss;
+        c.i32(3).shl().get(FB).add().i32(16).add().set(FE);
+        c.get(SP).i32load(16).set(FV);
+        c.get(FE).i32load(0).i32(0).ne().get(FE).i32load(4).get(FV).eq().and();
+        const hit = c.hint(true).if_();
+        c.i32(FAST_STATS).i32(FAST_STATS).i32load(0).i32(1).add().i32store(0);
+        retOk(4);
+        c.end(); void hit;
+        c.i32(DEFER_QUEUE).i32load(0).tee(P).i32(24).add().i32(DEFER_CAP).gt_u().br_if(notHandled);
+        c.i32(DEFER_QUEUE).get(P).i32(24).add().i32store(0);
+        c.get(P).i32(DEFER_QUEUE + 16).add().tee(P);
+        c.get(IDX).i32store(0); c.get(P).i32(4).i32store(4);
+        c.get(P).get(A0).i32store(8); c.get(P).get(A1).i32store(12); c.get(P).get(A2).i32store(16); c.get(P).get(FV).i32store(20);
+        c.get(FE).i32(1).i32store(0); c.get(FE).get(FV).i32store(4);
+        retOk(4);
+      }
+      c.end(); void rs;
+      c.end(); void slow;
+    }
+    c.get(TM).i32(DEFER_HANDLE | DEFER_OBJ).and();
+    const guarded = c.if_(); // (A0 = this, A1 = the handle)
+    c.get(A0).i32(0x7fff0000).ge_u().br_if(notHandled);
+    c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(notHandled); // (a live Orthros object)
+    c.get(A0).i32load(12).tee(FB).eqz().get(FB).i32(0x7fff0000 - FX_OWNER - 4).ge_u().or().br_if(notHandled);
+    c.get(FB).i32load(FX_OWNER).get(A0).ne().br_if(notHandled); // (its own block, not a freed one)
+    c.get(TM).i32(DEFER_HANDLE).and();
+    const handle = c.if_();
+    c.get(A1).get(A0).i32load(12).sub().i32(DEFER_HANDLE_BYTES).ge_u().br_if(notHandled);
+    c.end(); void handle;
+    c.get(TM).i32(DEFER_TECH).and();
+    const tech = c.if_(); // (a technique's handle: its word, the pass count, non-zero)
+    c.get(A1).i32(3).and().br_if(notHandled);
+    c.get(A1).i32load(0).eqz().br_if(notHandled);
+    c.end(); void tech;
+    c.get(TM).i32(DEFER_BEGIN).and();
+    const begin = c.if_(); // (a technique set, a pass-count pointer null or writable)
+    c.get(A0).i32load(12).i32load(FX_SLOTS).eqz().br_if(notHandled);
+    c.get(A1).i32(0x7fff0000 - 4).ge_u().br_if(notHandled);
+    c.end(); void begin;
+    c.end(); void guarded;
+    c.get(TM).i32(15).and().set(N);
+    c.get(TM).i32(8).shr_u().i32(DEFER_WORDS).and().set(WD); // (the structure's words)
+    c.get(TM).i32(DEFER_RAW).and();
+    const raw = c.if_(); // (WD from the byte count: whole words, a bounded size, a pointer the memory holds)
+    c.get(SP).i32load(20).tee(WD).i32(3).and().get(WD).i32(DEFER_RAW_MAX).gt_u().or().br_if(notHandled);
+    c.get(SP).i32load(12).tee(FB).eqz().get(FB).i32(0x7fff0000 - DEFER_RAW_MAX).ge_u().or().br_if(notHandled);
+    c.get(WD).i32(2).shr_u().set(WD);
+    c.end(); void raw;
+    c.i32(0).set(FX_SH); c.i32(0).set(FX_OLD); c.i32(0).set(FX_W1); c.i32(0).set(FE);
+    { // Effect shadow filter (DEFER_HANDLE with FX_SHADOW_PTR): drops redundant numeric & texture sets in WASM,
+      // tracks texture refcount deltas in REFS_SET instead of spilling to REFS_ANY.
+      const noFxFilter = c.block();
+      c.get(TM).i32(DEFER_HANDLE).and().eqz().br_if(noFxFilter);
+      c.i32(PROC_CONSTS).i32load(4).br_if(noFxFilter); // (ORTHROS_D3DX_FAST_OFF / ORTHROS_API_OPT_OFF)
+      c.get(A0).i32load(12).set(FB); // (reload handleBlock: DEFER_RAW above reuses FB)
+      c.get(FB).i32load(FX_SHADOW_PTR).tee(P).eqz().br_if(noFxFilter);
+      c.get(P).i32(0x7fff0000 - FX_SHADOW_BYTES).ge_u().br_if(noFxFilter);
+      c.get(P).i32load(0).get(A0).ne().br_if(noFxFilter);
+      const dropFx = () => {
+        c.i32(FAST_STATS).i32(FAST_STATS).i32load(0).i32(1).add().i32store(0);
+        retOkN();
+      };
+      // Disable effect shadow until JS drains and re-arms (keeps cross-type/unshadowed setters queued without draining)
+      const staleFx = () => { c.get(FB).i32load(FX_SHADOW_PTR).i32(0).i32store(0); c.br(noFxFilter); };
+      // Check handle alignment and range < FX_SHADOW_HANDLES
+      c.get(A1).get(FB).sub().tee(TEB).i32(3).and().get(TEB).i32(FX_SHADOW_HANDLES * 4).ge_u().or();
+      const oob = c.if_(); staleFx(); c.end(); void oob;
+      c.get(P).i32(16).add().get(TEB).i32(1).shl().add().set(P); // E = P + 16 + 8 * k
+      c.get(P).i32load(0).set(FV); // word0
+      c.get(P).i32load(4).set(FX_W1); // word1
+      // Subcase A: ID3DXEffect::SetTexture (DEFER_HANDLE | DEFER_REFS)
+      c.get(TM).i32(DEFER_REFS).and();
+      const isTex = c.if_();
+      c.get(FV).i32(1).and().eqz(); const nt = c.if_(); staleFx(); c.end(); void nt;
+      c.get(A2).i32(0).ne();
+      const chkTex = c.if_();
+      c.get(A2).i32(0x7fff0000).ge_u().get(A2).i32(3).and().or(); const bt1 = c.if_(); staleFx(); c.end(); void bt1;
+      c.get(A2).i32load(4).i32(COM_MARKER).ne(); const bt2 = c.if_(); staleFx(); c.end(); void bt2;
+      c.end(); void chkTex;
+      c.get(FV).i32(~1).and().get(A2).eq();
+      const sameTex = c.if_(); dropFx(); c.end(); void sameTex;
+      c.get(P).set(FX_SH); c.get(FV).set(FX_OLD); // bit 0 = 1 signals tracked texture replacement
+      c.br(noFxFilter);
+      c.end(); void isTex;
+      // Subcase B: numeric effect setters (FX_SET_BOOL..FX_SET_RAW)
+      c.get(TM).i32(FX_SET_MASK).and().i32(FX_SET_SHIFT).shr_u().tee(KC).eqz().br_if(noFxFilter);
+      c.get(FV).eqz().get(FV).i32(1).and().or(); const nn = c.if_(); staleFx(); c.end(); void nn;
+      c.get(FX_W1).i32(0xfff).and().set(TEB); // wordLen
+      c.get(FX_W1).i32(12).shr_u().i32(0xf).and().set(VP); // leafType (1=BOOL, 2=INT, 3=FLOAT)
+      c.get(KC).i32(3).le_u();
+      const isScalar = c.if_(); // BOOL(1), INT(2), FLOAT(3)
+      c.get(VP).get(KC).ne().get(TEB).eqz().or(); const bs = c.if_(); staleFx(); c.end(); void bs;
+      c.get(KC).i32(1).eq();
+      const bval = c.if_(T.i32); c.get(A2).i32(0).ne(); c.else_(); c.get(A2); c.end(); void bval;
+      c.get(FV).i32load(0).eq();
+      const sameSc = c.if_(); dropFx(); c.end(); void sameSc;
+      c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD);
+      c.br(noFxFilter);
+      c.end(); void isScalar;
+      c.get(KC).i32(4).eq();
+      const isVec = c.if_();
+      c.get(A2).i32(0x7fff0000 - 16).ge_u().br_if(notHandled);
+      c.get(VP).i32(3).ne().get(TEB).eqz().or().get(A2).eqz().or(); const bv = c.if_(); staleFx(); c.end(); void bv;
+      c.get(TEB).i32(4).lt_u(); const m4 = c.if_(T.i32); c.get(TEB); c.else_(); c.i32(4); c.end(); void m4; c.set(TEB);
+      const vdiff = c.block();
+      c.i32(0).set(P);
+      const vlp = c.loop();
+      c.get(FV).get(P).i32(2).shl().add().i32load(0).get(A2).get(P).i32(2).shl().add().i32load(0).ne().br_if(vdiff);
+      c.get(P).i32(1).add().tee(P).get(TEB).lt_u().br_if(vlp);
+      c.end(); void vlp;
+      dropFx();
+      c.end(); void vdiff;
+      c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD);
+      c.br(noFxFilter);
+      c.end(); void isVec;
+      c.get(KC).i32(7).eq();
+      const isRaw = c.if_();
+      c.get(SP).i32load(16).tee(VP).i32(3).and(); const brw = c.if_(); staleFx(); c.end(); void brw; // (unaligned offset)
+      c.get(VP).i32(2).shr_u().set(VP); // offW
+      c.get(VP).get(TEB).ge_u();
+      const oobOff = c.if_(); dropFx(); c.end(); void oobOff;
+      c.get(TEB).get(VP).sub().set(TEB); // avail = wordLen - offW
+      c.get(WD).get(TEB).lt_u(); const mr = c.if_(T.i32); c.get(WD); c.else_(); c.get(TEB); c.end(); void mr; c.set(TEB); // cnt
+      c.get(TEB).eqz(); const zRaw = c.if_(); dropFx(); c.end(); void zRaw;
+      c.get(FV).get(VP).i32(2).shl().add().set(FV); // dst = W0 + 4*offW
+      const rdiff = c.block();
+      c.i32(0).set(P);
+      const rlp = c.loop();
+      c.get(FV).get(P).i32(2).shl().add().i32load(0).get(A2).get(P).i32(2).shl().add().i32load(0).ne().br_if(rdiff);
+      c.get(P).i32(1).add().tee(P).get(TEB).lt_u().br_if(rlp);
+      c.end(); void rlp;
+      dropFx();
+      c.end(); void rdiff;
+      c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD); c.get(TEB).set(FX_W1); // store cnt in FX_W1 for post-queue copy
+      c.br(noFxFilter);
+      c.end(); void isRaw;
+      // Matrix (5) / MatrixTranspose (6)
+      c.get(A2).i32(0x7fff0000 - 64).ge_u().br_if(notHandled);
+      c.get(VP).i32(3).ne().get(A2).eqz().or(); const bm1 = c.if_(); staleFx(); c.end(); void bm1;
+      c.get(FX_W1).i32(16).shr_u().i32(0xf).and().tee(TEB).eqz(); const bm2 = c.if_(); staleFx(); c.end(); void bm2; // rows
+      c.get(FX_W1).i32(20).shr_u().i32(0xf).and().tee(VP).eqz(); const bm3 = c.if_(); staleFx(); c.end(); void bm3; // cols
+      const mdiff = c.block();
+      c.i32(0).set(P); // r
+      const rml = c.loop();
+      c.i32(0).set(FE); // c
+      const cml = c.loop();
+      // dst = FV + 4*(r*cols + c); src = A2 + 4*(trans ? c*4 + r : r*4 + c)
+      c.get(FV).get(P).get(VP).mul().get(FE).add().i32(2).shl().add().i32load(0);
+      c.get(KC).i32(6).eq();
+      const trIdx = c.if_(T.i32); c.get(FE).i32(2).shl().get(P).add(); c.else_(); c.get(P).i32(2).shl().get(FE).add(); c.end(); void trIdx;
+      c.i32(2).shl().get(A2).add().i32load(0).ne().br_if(mdiff);
+      c.get(FE).i32(1).add().tee(FE).get(VP).lt_u().br_if(cml);
+      c.end(); void cml;
+      c.get(P).i32(1).add().tee(P).get(TEB).lt_u().br_if(rml);
+      c.end(); void rml;
+      dropFx();
+      c.end(); void mdiff;
+      c.i32(0).set(FE); // (keep FE=0 so device shadow update below does not run)
+      c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD);
+      c.end(); void noFxFilter;
+    }
+    { // issued-state filter (DEFER_F_*): FE = the first shadow entry of the state set (0: none), KC entries whose
+      // values are the stack words from VP on (a stream source: buffer, offset, stride)
+      const nofilter = c.block();
+      c.get(TM).i32(DEFER_HANDLE).and().br_if(nofilter);
+      c.get(TM).i32(DEFER_F_ANY).and().eqz().br_if(nofilter);
+      c.get(A0).i32(0x7fff0000).ge_u().br_if(nofilter);
+      c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(nofilter);
+      c.get(A0).i32load(12).tee(FB).eqz().br_if(nofilter);
+      c.get(FB).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(nofilter);
+      c.get(FB).i32load(SHADOW_OWNER).get(A0).ne().br_if(nofilter); // (the shadow names its device)
+      c.get(FB).i32load(0).eqz().br_if(nofilter); // (a state block records)
+      c.i32(DEFER_QUEUE).i32load(8).br_if(nofilter); // (a queued call changes states the shadow does not follow)
+      c.i32(1).set(KC);
+      const picked = c.block(); // TEB = the first entry's index
+      const kind = (flag, emit) => { c.get(TM).i32(flag).and(); const i = c.if_(); emit(); c.br(picked); c.end(); void i; };
+      kind(DEFER_F_RS, () => { c.get(A1).i32(256).ge_u().br_if(nofilter); c.get(A1).i32(SHADOW_RS).add().set(TEB); c.get(SP).i32(12).add().set(VP); });
+      kind(DEFER_F_TSS, () => { c.get(A1).i32(8).ge_u().get(A2).i32(40).ge_u().or().br_if(nofilter); c.get(A1).i32(40).mul().get(A2).add().i32(SHADOW_TSS).add().set(TEB); c.get(SP).i32(16).add().set(VP); });
+      kind(DEFER_F_SAMP, () => { c.get(A1).i32(16).ge_u().get(A2).i32(16).ge_u().or().br_if(nofilter); c.get(A1).i32(16).mul().get(A2).add().i32(SHADOW_SAMP).add().set(TEB); c.get(SP).i32(16).add().set(VP); });
+      kind(DEFER_F_TEX, () => { c.i32(PROC_CONSTS).i32load(4).br_if(nofilter); c.get(A1).i32(16).ge_u().br_if(nofilter); c.get(A1).i32(SHADOW_TEX).add().set(TEB); c.get(SP).i32(12).add().set(VP); });
+      kind(DEFER_F_STREAM, () => { c.i32(PROC_CONSTS).i32load(4).br_if(nofilter); c.get(A1).i32(16).ge_u().br_if(nofilter); c.get(A1).i32(3).mul().i32(SHADOW_STREAM).add().set(TEB); c.get(SP).i32(12).add().set(VP); c.i32(3).set(KC); });
+      // (lights, material, FVF: DEFER_FX_*; a structure's words from VP = its pointer)
+      const xkind = (k, emit) => { c.get(TM).i32(DEFER_FX_MASK).and().i32(k).eq(); const i = c.if_(); emit(); c.br(picked); c.end(); void i; };
+      const ptrOk = (p, words) => { c.get(p).eqz().get(p).i32(0x7fff0000 - 4 * words).ge_u().or().br_if(nofilter); };
+      xkind(DEFER_FX_LIGHTON, () => { c.get(A1).i32(SHADOW_LIGHTS).ge_u().br_if(nofilter); c.get(A1).i32(SHADOW_LIGHTON).add().set(TEB); c.get(SP).i32(12).add().set(VP); });
+      xkind(DEFER_FX_LIGHT, () => { c.get(A1).i32(SHADOW_LIGHTS).ge_u().br_if(nofilter); ptrOk(A2, LIGHT_WORDS); c.get(A1).i32(LIGHT_WORDS).mul().i32(SHADOW_LIGHT).add().set(TEB); c.get(A2).set(VP); c.i32(LIGHT_WORDS).set(KC); });
+      xkind(DEFER_FX_MATERIAL, () => { ptrOk(A1, MATERIAL_WORDS); c.i32(SHADOW_MATERIAL).set(TEB); c.get(A1).set(VP); c.i32(MATERIAL_WORDS).set(KC); });
+      xkind(DEFER_FX_XFORM, () => { // (the slot of the state: view, projection, texture 0..7, world 0..3)
+        ptrOk(A2, XFORM_WORDS);
+        c.get(A1).i32(2).sub().i32(2).lt_u();
+        const v = c.if_(); c.get(A1).i32(2).sub().set(TEB); c.else_();
+        c.get(A1).i32(16).sub().i32(8).lt_u();
+        const t = c.if_(); c.get(A1).i32(14).sub().set(TEB); c.else_();
+        c.get(A1).i32(256).sub().i32(4).lt_u().eqz().br_if(nofilter);
+        c.get(A1).i32(246).sub().set(TEB);
+        c.end(); c.end(); void v; void t;
+        c.get(TEB).i32(XFORM_WORDS).mul().i32(SHADOW_XFORM).add().set(TEB); c.get(A2).set(VP); c.i32(XFORM_WORDS).set(KC);
+      });
+      xkind(DEFER_FX_FVF, () => { c.i32(SHADOW_FVF).set(TEB); c.get(SP).i32(8).add().set(VP); });
+      xkind(DEFER_FX_DECL, () => { c.i32(SHADOW_FVF).set(TEB); c.get(SP).i32(8).add().set(VP); }); // (never dropped: forgets the FVF)
+      c.i32(PROC_CONSTS).i32load(4).br_if(nofilter); c.i32(SHADOW_IB).set(TEB); c.get(SP).i32(8).add().set(VP); // (DEFER_F_IB)
+      c.end(); void picked;
+      c.get(FB).get(TEB).i32(3).shl().add().i32(16).add().set(FE); // (TEB reused: the entry index)
+      const differs = c.block();
+      c.get(TM).i32(DEFER_FX_MASK).and().i32(DEFER_FX_DECL).eq().br_if(differs);
+      c.i32(0).set(A2);
+      const cmp = c.loop(); // every entry known and holding its value
+      c.get(FE).get(A2).i32(3).shl().add().tee(FV).i32load(0).eqz().br_if(differs);
+      c.get(FV).i32load(4).get(VP).get(A2).i32(2).shl().add().i32load(0).ne().br_if(differs);
+      c.get(A2).i32(1).add().tee(A2).get(KC).lt_u().br_if(cmp);
+      c.end(); void cmp;
+      // the state already has these values once the queue has run: nothing to do, D3D_OK
+      c.i32(FAST_STATS).i32(FAST_STATS).i32load(0).i32(1).add().i32store(0);
+      retOkN();
+      c.end(); void differs;
+      c.end(); void nofilter;
+    }
+    c.get(N).get(WD).add().i32(2).add().i32(2).shl().set(A0);
+    c.i32(DEFER_QUEUE).i32load(0).tee(A1).get(A0).add().i32(DEFER_CAP).gt_u().br_if(notHandled); // full: JavaScript drains, then handles it
+    c.get(A1).i32(DEFER_QUEUE + 16).add().set(P);
+    c.get(P).get(IDX).i32store(0); c.get(P).get(N).i32store(4);
+    c.i32(0).set(A2);
+    const copy = c.block(); const lp = c.loop();
+    c.get(A2).get(N).ge_u().br_if(copy);
+    c.get(P).get(A2).i32(2).shl().add().get(SP).get(A2).i32(2).shl().add().i32load(4).i32store(8);
+    c.get(A2).i32(1).add().set(A2); c.br(lp);
+    c.end(); c.end(); void copy;
+    // the structure behind the pointer argument, copied after the arguments (FV = the copy: TM keeps the spec,
+    // whose flags are read below; FB stays free for an effect's slots)
+    c.get(WD);
+    const struct = c.if_();
+    c.get(P).get(TM).i32(4).shr_u().i32(15).and().i32(2).shl().add().tee(A2).i32load(8).set(TEB); // TEB reused: source pointer
+    c.get(TEB);
+    const nonNull = c.if_();
+    c.get(P).get(N).i32(2).shl().add().i32(8).add().tee(FV).get(TEB).get(A0).get(N).i32(2).shl().sub().i32(8).sub().memcopy();
+    c.get(A2).get(FV).i32store(8);
+    c.end(); void nonNull;
+    c.end(); void struct;
+    c.i32(DEFER_QUEUE).get(A1).get(A0).add().i32store(0);
+    // Post-queue effect shadow updates (only reached once DEFER_CAP check succeeded and record is queued at P)
+    c.get(FX_OLD);
+    const fxUp = c.if_();
+    c.get(FX_OLD).i32(1).and();
+    const texUp = c.if_();
+    c.get(FX_SH).get(P).i32load(16).i32(1).or().i32store(0); // mem[E] = newPtr | 1
+    c.else_();
+    { // Numeric effect shadow update from the queued record P (P+16 holds scalar arg or copied struct ptr)
+      c.get(TM).i32(FX_SET_MASK).and().i32(FX_SET_SHIFT).shr_u().set(KC);
+      c.get(KC).i32(3).le_u();
+      const uSc = c.if_();
+      c.get(FX_SH);
+      c.get(KC).i32(1).eq();
+      const ub = c.if_(T.i32); c.get(P).i32load(16).i32(0).ne(); c.else_(); c.get(P).i32load(16); c.end(); void ub;
+      c.i32store(0);
+      c.else_();
+      c.get(P).i32load(16).set(VP); // ptr to copied struct/raw words
+      c.get(KC).i32(4).eq();
+      const uVec = c.if_();
+      c.get(FX_W1).i32(0xfff).and().tee(TEB).i32(4).lt_u(); const u4 = c.if_(T.i32); c.get(TEB); c.else_(); c.i32(4); c.end(); void u4; c.set(TEB);
+      c.get(FX_SH).get(VP).get(TEB).i32(2).shl().memcopy();
+      c.else_();
+      c.get(KC).i32(7).eq();
+      const uRaw = c.if_();
+      c.get(FX_SH).get(VP).get(FX_W1).i32(2).shl().memcopy();
+      c.else_();
+      // Matrix (5) / MatrixTranspose (6)
+      c.get(FX_W1).i32(16).shr_u().i32(0xf).and().set(TEB); // rows
+      c.get(FX_W1).i32(20).shr_u().i32(0xf).and().set(WD); // cols
+      c.i32(0).set(A2); // r
+      const url = c.loop();
+      c.i32(0).set(FV); // c
+      const ucl = c.loop();
+      c.get(FX_SH).get(A2).get(WD).mul().get(FV).add().i32(2).shl().add();
+      c.get(KC).i32(6).eq();
+      const ut = c.if_(T.i32); c.get(FV).i32(2).shl().get(A2).add(); c.else_(); c.get(A2).i32(2).shl().get(FV).add(); c.end(); void ut;
+      c.i32(2).shl().get(VP).add().i32load(0).i32store(0);
+      c.get(FV).i32(1).add().tee(FV).get(WD).lt_u().br_if(ucl);
+      c.end(); void ucl;
+      c.get(A2).i32(1).add().tee(A2).get(TEB).lt_u().br_if(url);
+      c.end(); void url;
+      c.end(); void uRaw;
+      c.end(); void uVec;
+      c.end(); void uSc;
+    }
+    c.end(); void texUp;
+    c.end(); void fxUp;
+    c.get(TM).i32(DEFER_REFS).and();
+    const refs = c.if_();
+    { // whose reference counts change (DEFER_REFS): the new binding +1, the one it replaces — the shadow entry's value,
+      // not yet overwritten below (or FX_OLD for tracked ID3DXEffect::SetTexture) — -1; else anyone (FV = entries,
+      // WD = object, A2 = entry index, TEB = entry address)
+      const done = c.block(); const any = c.block();
+      const add = (load, delta) => {
+        load(); c.tee(WD);
+        const nz = c.if_();
+        const have = c.block();
+        c.i32(0).set(A2);
+        const scan = c.loop(); // (its entry; a new one at the end)
+        c.get(A2).i32(REFS_ENTRY).mul().i32(REFS_SET).add().set(TEB);
+        c.get(A2).get(FV).eq();
+        const fresh = c.if_();
+        c.get(FV).i32(REFS_SLOTS).ge_u().br_if(any); // (no room: anyone)
+        c.get(TEB).get(WD).i32store(0); c.get(TEB).i32(0).i32store(4); c.get(TEB).i32(0).i32store(8);
+        c.get(FV).i32(1).add().set(FV); c.br(have);
+        c.end(); void fresh;
+        c.get(TEB).i32load(0).get(WD).eq().br_if(have);
+        c.get(A2).i32(1).add().set(A2); c.br(scan);
+        c.end(); void scan;
+        c.end(); void have;
+        c.get(TEB).get(TEB).i32load(4).i32(delta).add().i32store(4); // (the count's change once the queue has run)
+        if (delta < 0) c.get(TEB).get(TEB).i32load(8).i32(1).add().i32store(8); // (its releases: the queue's lowest point)
+        c.end(); void nz;
+      };
+      c.get(FX_OLD).i32(1).and();
+      const fxRef = c.if_();
+      c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).gt_u().br_if(any);
+      add(() => c.get(FX_OLD).i32(~1).and(), -1);
+      add(() => c.get(P).i32load(16), 1);
+      c.i32(DEFER_QUEUE).get(FV).i32store(4);
+      c.br(done);
+      c.end(); void fxRef;
+      c.get(FE).eqz().br_if(any);
+      c.get(FE).i32load(0).eqz().br_if(any);
+      c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).gt_u().br_if(any); // (anyone already)
+      c.get(FE).i32load(4).get(VP).i32load(0).eq().br_if(done); // (the same buffer, another offset or stride: no count changes)
+      add(() => c.get(FE).i32load(4), -1);
+      add(() => c.get(VP).i32load(0), 1);
+      c.i32(DEFER_QUEUE).get(FV).i32store(4);
+      c.br(done);
+      c.end(); void any;
+      c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
+      c.end(); void done;
+    }
+    c.end(); void refs;
+    c.get(TM).i32(DEFER_TECH | DEFER_BEGIN).and();
+    const fx = c.if_(); // (an effect's technique: FB = its slots)
+    c.get(SP).i32load(4).i32load(12).i32(FX_SLOTS).add().set(FB);
+    c.get(TM).i32(DEFER_TECH).and();
+    const tq = c.if_(); c.get(FB).get(SP).i32load(8).i32load(0).i32store(0); c.end(); void tq; // (SetTechnique: pass count)
+    c.get(TM).i32(DEFER_BEGIN).and();
+    const bg = c.if_(); // (Begin: the pass count answered; the record's pointer cleared)
+    c.get(SP).i32load(8).tee(FV); const out = c.if_(); c.get(FV).get(FB).i32load(0).i32store(0); c.end(); void out;
+    c.get(P).i32(0).i32store(12);
+    c.get(FB).i32(0).i32store(4); // (the restore list of an earlier Begin: not this one's)
+    c.end(); void bg;
+    c.end(); void fx;
+    c.get(FE);
+    const known = c.if_(); // the shadow entries hold the values set from now on (A2 = j, WD = the word, TEB = the kind)
+    c.get(TM).i32(DEFER_FX_MASK).and().set(TEB);
+    c.i32(0).set(A2);
+    const wr = c.loop();
+    c.get(VP).get(A2).i32(2).shl().add().i32load(0).set(WD);
+    c.get(FE).get(A2).i32(3).shl().add().tee(FV);
+    { // known: not DEFER_F_FORGET; a light's type below 2^24 (stored as a float: exact); a member the handler
+      // compares as a float not a NaN (never equal to itself)
+      c.get(TM).i32(DEFER_F_FORGET).and(); const fg = c.if_(T.i32); c.i32(0); c.else_();
+      c.get(TEB).i32(DEFER_FX_LIGHT).eq().get(A2).eqz().and(); const ty = c.if_(T.i32); c.get(WD).i32(0x1000000).lt_u(); c.else_();
+      c.get(TEB).i32(DEFER_FX_LIGHT).eq().get(TEB).i32(DEFER_FX_MATERIAL).eq().or().get(TEB).i32(DEFER_FX_XFORM).eq().or(); const fl = c.if_(T.i32); c.get(WD).i32(0x7fffffff).and().i32(0x7f800000).le_u(); c.else_(); c.i32(1); c.end(); void fl;
+      c.end(); void ty;
+      c.end(); void fg;
+    }
+    c.i32store(0);
+    c.get(FV).get(WD).i32store(4);
+    c.get(A2).i32(1).add().tee(A2).get(KC).lt_u().br_if(wr);
+    c.end(); void wr;
+    c.end(); void known;
+    c.get(TM).i32(DEFER_STATES).and();
+    const states = c.if_();
+    { // forget the shadow entries of the object's commit list (FB = the list, FE = the shadow block, FV = count, A2 = i)
+      const done = c.block(); const stale = c.block();
+      c.get(TM).i32(DEFER_END).and();
+      const end = c.if_();
+      { // End: its Begin's restore list, taken — the entries get the values the restore leaves, or are forgotten (an
+        // entry with bit 31 set: a binding the restore may fail to make); TEB = the pair, KC = its entry
+        c.get(SP).i32load(4).i32load(12).i32(FX_SLOTS).add().tee(FE).i32load(4).set(FB);
+        c.get(FE).i32(0).i32store(4);
+        c.get(FB).eqz().br_if(stale);
+        c.get(FB).i32(0x7fff0000 - 8 - 8 * SHADOW_ENTRIES).ge_u().br_if(stale);
+        c.get(FB).i32load(0).tee(FE).eqz().br_if(stale);
+        c.get(FE).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(stale);
+        c.get(FE).i32load(0).eqz().br_if(stale); // (a state block records: the restore will not change the device)
+        c.get(FB).i32load(4).tee(FV).i32(SHADOW_ENTRIES).gt_u().br_if(stale);
+        c.i32(0).set(A2);
+        const pEnd = c.block(); const pl = c.loop();
+        c.get(A2).get(FV).ge_u().br_if(pEnd);
+        c.get(FB).get(A2).i32(3).shl().add().tee(TEB).i32load(8).tee(KC).i32(0x7fffffff).and().i32(SHADOW_ENTRIES).lt_u();
+        const ok = c.if_();
+        c.get(FE).get(KC).i32(0x7fffffff).and().i32(3).shl().add().tee(VP).get(KC).i32(31).shr_u().i32(1).xor().i32store(16);
+        c.get(VP).get(TEB).i32load(12).i32store(20);
+        c.end(); void ok;
+        c.get(A2).i32(1).add().set(A2); c.br(pl);
+        c.end(); c.end(); void pEnd;
+        c.br(done);
+      }
+      c.end(); void end;
+      c.get(SP).i32load(4).i32load(COMMIT_LIST).tee(FB).eqz().br_if(stale);
+      c.get(FB).i32(0x7fff0000 - 4 * COMMIT_LIST_WORDS).ge_u().br_if(stale);
+      c.get(FB).i32load(0).tee(FE).eqz().br_if(stale);
+      c.get(FE).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(stale);
+      c.get(FB).i32load(4).tee(FV).i32(SHADOW_ENTRIES).gt_u().br_if(stale); // (0xffffffff: any state)
+      c.i32(0).set(A2);
+      const lpEnd = c.block(); const lp = c.loop();
+      c.get(A2).get(FV).ge_u().br_if(lpEnd);
+      c.get(FB).get(A2).i32(2).shl().add().i32load(8).tee(TEB).i32(SHADOW_ENTRIES).lt_u();
+      const inRange = c.if_(); c.get(FE).get(TEB).i32(3).shl().add().i32(0).i32store(16); c.end(); void inRange;
+      c.get(A2).i32(1).add().set(A2); c.br(lp);
+      c.end(); c.end(); void lpEnd;
+      // (the transforms: a pass may set them, no list names them)
+      c.i32(SHADOW_XFORM).set(A2);
+      const xl = c.loop();
+      c.get(FE).get(A2).i32(3).shl().add().i32(0).i32store(16);
+      c.get(A2).i32(1).add().tee(A2).i32(SHADOW_ENTRIES).lt_u().br_if(xl);
+      c.end(); void xl;
+      // (and the FVF and the lights' switches, which commit lists do not name: a pass may set them)
+      for (let i = SHADOW_FVF; i < SHADOW_LIGHTON + SHADOW_LIGHTS; i++) c.get(FE).i32(0).i32store(16 + 8 * i);
+      c.br(done);
+      c.end(); void stale;
+      c.i32(DEFER_QUEUE).i32(1).i32store(8);
+      c.end(); void done;
+    }
+    c.end(); void states;
+    retOkN();
+  };
+
+  const emitRefBody = (c, isAddRef, R) => {
+    const { A0, TM, N, P, FB, VP, notHandled, retRef } = R;
+    c.get(A0).i32(0x7fff0000).ge_u().br_if(notHandled);
+    c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(notHandled);
+    c.i32(0).set(P); c.i32(0).set(FB);
+    c.i32(DEFER_QUEUE).i32load(4).tee(TM);
+    const pend = c.if_();
+    c.get(TM).i32(REFS_SLOTS).gt_u().br_if(notHandled);
+    c.i32(0).set(N);
+    const found = c.block();
+    const scan = c.loop();
+    c.get(N).get(TM).ge_u().br_if(found);
+    c.get(N).i32(REFS_ENTRY).mul().i32(REFS_SET).add().tee(VP).i32load(0).get(A0).eq();
+    const hit = c.if_(); c.get(VP).i32load(4).set(P); c.get(VP).i32load(8).set(FB); c.br(found); c.end(); void hit;
+    c.get(N).i32(1).add().set(N); c.br(scan);
+    c.end(); void scan;
+    c.end(); void found;
+    c.end(); void pend;
+    if (isAddRef) c.get(A0).i32load(COM_REFS).i32(1).add().set(TM);
+    else c.get(A0).i32load(COM_REFS).i32(1).sub().tee(TM).get(FB).sub().i32(1).lt_s().br_if(notHandled);
+    c.get(A0).get(TM).i32store(COM_REFS);
+    c.i32(FAST_STATS).i32(FAST_STATS).i32load(4).i32(1).add().i32store(4);
+    retRef();
+  };
+
+  // ---- fastApi(fid, state, idx) -> 1 if handled (registers/stack updated as a stdcall return), else 0
   let fastApiIdx;
   {
     const c = new Code();
@@ -523,14 +1038,18 @@ export function buildRuntime(opts = {}) {
     c.get(SP).i32load(4).set(A0); c.get(SP).i32load(8).set(A1); c.get(SP).i32load(12).set(A2);
     // stdcall return helper: eax = value on stack, pop return address + argc*4
     const ret = (argc) => { c.i32store(ST.GPR); c.get(STATE).get(SP).i32load(0).i32store(ST.EIP); c.get(STATE).get(SP).i32(4 + 4 * argc).add().i32store(ST.GPR + 16); c.i32(1).return_(); };
+    const retOk = (argc) => { c.get(STATE).i32(0); ret(argc); };
+    const retOkN = () => { c.get(STATE).i32(0).i32store(ST.GPR); c.get(STATE).get(SP).i32load(0).i32store(ST.EIP); c.get(STATE).get(SP).i32(4).add().get(N).i32(2).shl().add().i32store(ST.GPR + 16); c.i32(1).return_(); };
     const notHandled = c.block();
     // a call re-executed after a parked wait carries a recorded result for its JavaScript handler
     c.get(STATE).i32load(ST.RESUMING).br_if(notHandled);
+    const d3dx = c.block();
     const NF = Math.max(D3DX_FAST_LAST, FID_PARAM_DESC, FID_TICKCOUNT, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, FID_GET_XFORM) + 1;
     const labels = new Array(NF);
-    for (let i = NF - 1; i >= 0; i--) labels[i] = c.block();
+    for (let i = NF - 1; i >= 0; i--) labels[i] = D3DX_FAST_IDS.has(i) ? d3dx : c.block();
     c.get(FID).br_table(labels, notHandled);
     for (let k = 0; k < NF; k++) {
+      if (D3DX_FAST_IDS.has(k)) continue;
       c.end();
       switch (k) {
         case 0: c.br(notHandled); break;
@@ -572,417 +1091,9 @@ export function buildRuntime(opts = {}) {
         case 13: c.get(STATE).get(TEB).i32load(0x24); ret(0); break;
         case 14: c.get(STATE).get(TEB).i32load(0x20); ret(0); break;
         case 15: c.get(STATE).i32(PROC_CONSTS).i32load(0); ret(0); break;
-        case FID_DEFER: { // record the call (see DEFER_SPEC): TM = spec, N = argc, P = record address, A0 = size
-          c.get(IDX).i32(2).shl().i32load(DEFER_SPEC).set(TM);
-          c.get(TM).i32(DEFER_HANDLE | DEFER_OBJ).and();
-          const guarded = c.if_(); // (A0 = this, A1 = the handle)
-          c.get(A0).i32(0x7fff0000).ge_u().br_if(notHandled);
-          c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(notHandled); // (a live Orthros object)
-          c.get(A0).i32load(12).tee(FB).eqz().get(FB).i32(0x7fff0000 - FX_OWNER - 4).ge_u().or().br_if(notHandled);
-          c.get(FB).i32load(FX_OWNER).get(A0).ne().br_if(notHandled); // (its own block, not a freed one)
-          c.get(TM).i32(DEFER_HANDLE).and();
-          const handle = c.if_();
-          c.get(A1).get(A0).i32load(12).sub().i32(DEFER_HANDLE_BYTES).ge_u().br_if(notHandled);
-          c.end(); void handle;
-          c.get(TM).i32(DEFER_TECH).and();
-          const tech = c.if_(); // (a technique's handle: its word, the pass count, non-zero)
-          c.get(A1).i32(3).and().br_if(notHandled);
-          c.get(A1).i32load(0).eqz().br_if(notHandled);
-          c.end(); void tech;
-          c.get(TM).i32(DEFER_BEGIN).and();
-          const begin = c.if_(); // (a technique set, a pass-count pointer null or writable)
-          c.get(A0).i32load(12).i32load(FX_SLOTS).eqz().br_if(notHandled);
-          c.get(A1).i32(0x7fff0000 - 4).ge_u().br_if(notHandled);
-          c.end(); void begin;
-          c.end(); void guarded;
-          c.get(TM).i32(15).and().set(N);
-          c.get(TM).i32(8).shr_u().i32(DEFER_WORDS).and().set(WD); // (the structure's words)
-          c.get(TM).i32(DEFER_RAW).and();
-          const raw = c.if_(); // (WD from the byte count: whole words, a bounded size, a pointer the memory holds)
-          c.get(SP).i32load(20).tee(WD).i32(3).and().get(WD).i32(DEFER_RAW_MAX).gt_u().or().br_if(notHandled);
-          c.get(SP).i32load(12).tee(FB).eqz().get(FB).i32(0x7fff0000 - DEFER_RAW_MAX).ge_u().or().br_if(notHandled);
-          c.get(WD).i32(2).shr_u().set(WD);
-          c.end(); void raw;
-          c.i32(0).set(FX_SH); c.i32(0).set(FX_OLD); c.i32(0).set(FX_W1);
-          { // Effect shadow filter (DEFER_HANDLE with FX_SHADOW_PTR): drops redundant numeric & texture sets in WASM,
-            // tracks texture refcount deltas in REFS_SET instead of spilling to REFS_ANY.
-            const noFxFilter = c.block();
-            c.get(TM).i32(DEFER_HANDLE).and().eqz().br_if(noFxFilter);
-            c.i32(PROC_CONSTS).i32load(4).br_if(noFxFilter); // (ORTHROS_D3DX_FAST_OFF / ORTHROS_API_OPT_OFF)
-            c.get(A0).i32load(12).set(FB); // (reload handleBlock: DEFER_RAW above reuses FB)
-            c.get(FB).i32load(FX_SHADOW_PTR).tee(P).eqz().br_if(noFxFilter);
-            c.get(P).i32(0x7fff0000 - FX_SHADOW_BYTES).ge_u().br_if(noFxFilter);
-            c.get(P).i32load(0).get(A0).ne().br_if(noFxFilter);
-            const dropFx = () => {
-              c.i32(FAST_STATS).i32(FAST_STATS).i32load(0).i32(1).add().i32store(0);
-              c.get(STATE).i32(0).i32store(ST.GPR); c.get(STATE).get(SP).i32load(0).i32store(ST.EIP);
-              c.get(STATE).get(SP).i32(4).add().get(N).i32(2).shl().add().i32store(ST.GPR + 16); c.i32(1).return_();
-            };
-            // Disable effect shadow until JS drains and re-arms (keeps cross-type/unshadowed setters queued without draining)
-            const staleFx = () => { c.get(FB).i32load(FX_SHADOW_PTR).i32(0).i32store(0); c.br(noFxFilter); };
-            // Check handle alignment and range < FX_SHADOW_HANDLES
-            c.get(A1).get(FB).sub().tee(TEB).i32(3).and().get(TEB).i32(FX_SHADOW_HANDLES * 4).ge_u().or();
-            const oob = c.if_(); staleFx(); c.end(); void oob;
-            c.get(P).i32(16).add().get(TEB).i32(1).shl().add().set(P); // E = P + 16 + 8 * k
-            c.get(P).i32load(0).set(FV); // word0
-            c.get(P).i32load(4).set(FX_W1); // word1
-            // Subcase A: ID3DXEffect::SetTexture (DEFER_HANDLE | DEFER_REFS)
-            c.get(TM).i32(DEFER_REFS).and();
-            const isTex = c.if_();
-            c.get(FV).i32(1).and().eqz(); const nt = c.if_(); staleFx(); c.end(); void nt;
-            c.get(A2).i32(0).ne();
-            const chkTex = c.if_();
-            c.get(A2).i32(0x7fff0000).ge_u().get(A2).i32(3).and().or(); const bt1 = c.if_(); staleFx(); c.end(); void bt1;
-            c.get(A2).i32load(4).i32(COM_MARKER).ne(); const bt2 = c.if_(); staleFx(); c.end(); void bt2;
-            c.end(); void chkTex;
-            c.get(FV).i32(~1).and().get(A2).eq();
-            const sameTex = c.if_(); dropFx(); c.end(); void sameTex;
-            c.get(P).set(FX_SH); c.get(FV).set(FX_OLD); // bit 0 = 1 signals tracked texture replacement
-            c.br(noFxFilter);
-            c.end(); void isTex;
-            // Subcase B: numeric effect setters (FX_SET_BOOL..FX_SET_RAW)
-            c.get(TM).i32(FX_SET_MASK).and().i32(FX_SET_SHIFT).shr_u().tee(KC).eqz().br_if(noFxFilter);
-            c.get(FV).eqz().get(FV).i32(1).and().or(); const nn = c.if_(); staleFx(); c.end(); void nn;
-            c.get(FX_W1).i32(0xfff).and().set(TEB); // wordLen
-            c.get(FX_W1).i32(12).shr_u().i32(0xf).and().set(VP); // leafType (1=BOOL, 2=INT, 3=FLOAT)
-            c.get(KC).i32(3).le_u();
-            const isScalar = c.if_(); // BOOL(1), INT(2), FLOAT(3)
-            c.get(VP).get(KC).ne().get(TEB).eqz().or(); const bs = c.if_(); staleFx(); c.end(); void bs;
-            c.get(KC).i32(1).eq();
-            const bval = c.if_(T.i32); c.get(A2).i32(0).ne(); c.else_(); c.get(A2); c.end(); void bval;
-            c.get(FV).i32load(0).eq();
-            const sameSc = c.if_(); dropFx(); c.end(); void sameSc;
-            c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD);
-            c.br(noFxFilter);
-            c.end(); void isScalar;
-            c.get(KC).i32(4).eq();
-            const isVec = c.if_();
-            c.get(A2).i32(0x7fff0000 - 16).ge_u().br_if(notHandled);
-            c.get(VP).i32(3).ne().get(TEB).eqz().or().get(A2).eqz().or(); const bv = c.if_(); staleFx(); c.end(); void bv;
-            c.get(TEB).i32(4).lt_u(); const m4 = c.if_(T.i32); c.get(TEB); c.else_(); c.i32(4); c.end(); void m4; c.set(TEB);
-            const vdiff = c.block();
-            c.i32(0).set(P);
-            const vlp = c.loop();
-            c.get(FV).get(P).i32(2).shl().add().i32load(0).get(A2).get(P).i32(2).shl().add().i32load(0).ne().br_if(vdiff);
-            c.get(P).i32(1).add().tee(P).get(TEB).lt_u().br_if(vlp);
-            c.end(); void vlp;
-            dropFx();
-            c.end(); void vdiff;
-            c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD);
-            c.br(noFxFilter);
-            c.end(); void isVec;
-            c.get(KC).i32(7).eq();
-            const isRaw = c.if_();
-            c.get(SP).i32load(16).tee(VP).i32(3).and(); const brw = c.if_(); staleFx(); c.end(); void brw; // (unaligned offset)
-            c.get(VP).i32(2).shr_u().set(VP); // offW
-            c.get(VP).get(TEB).ge_u();
-            const oobOff = c.if_(); dropFx(); c.end(); void oobOff;
-            c.get(TEB).get(VP).sub().set(TEB); // avail = wordLen - offW
-            c.get(WD).get(TEB).lt_u(); const mr = c.if_(T.i32); c.get(WD); c.else_(); c.get(TEB); c.end(); void mr; c.set(TEB); // cnt
-            c.get(TEB).eqz(); const zRaw = c.if_(); dropFx(); c.end(); void zRaw;
-            c.get(FV).get(VP).i32(2).shl().add().set(FV); // dst = W0 + 4*offW
-            const rdiff = c.block();
-            c.i32(0).set(P);
-            const rlp = c.loop();
-            c.get(FV).get(P).i32(2).shl().add().i32load(0).get(A2).get(P).i32(2).shl().add().i32load(0).ne().br_if(rdiff);
-            c.get(P).i32(1).add().tee(P).get(TEB).lt_u().br_if(rlp);
-            c.end(); void rlp;
-            dropFx();
-            c.end(); void rdiff;
-            c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD); c.get(TEB).set(FX_W1); // store cnt in FX_W1 for post-queue copy
-            c.br(noFxFilter);
-            c.end(); void isRaw;
-            // Matrix (5) / MatrixTranspose (6)
-            c.get(A2).i32(0x7fff0000 - 64).ge_u().br_if(notHandled);
-            c.get(VP).i32(3).ne().get(A2).eqz().or(); const bm1 = c.if_(); staleFx(); c.end(); void bm1;
-            c.get(FX_W1).i32(16).shr_u().i32(0xf).and().tee(TEB).eqz(); const bm2 = c.if_(); staleFx(); c.end(); void bm2; // rows
-            c.get(FX_W1).i32(20).shr_u().i32(0xf).and().tee(VP).eqz(); const bm3 = c.if_(); staleFx(); c.end(); void bm3; // cols
-            const mdiff = c.block();
-            c.i32(0).set(P); // r
-            const rml = c.loop();
-            c.i32(0).set(FE); // c
-            const cml = c.loop();
-            // dst = FV + 4*(r*cols + c); src = A2 + 4*(trans ? c*4 + r : r*4 + c)
-            c.get(FV).get(P).get(VP).mul().get(FE).add().i32(2).shl().add().i32load(0);
-            c.get(KC).i32(6).eq();
-            const trIdx = c.if_(T.i32); c.get(FE).i32(2).shl().get(P).add(); c.else_(); c.get(P).i32(2).shl().get(FE).add(); c.end(); void trIdx;
-            c.i32(2).shl().get(A2).add().i32load(0).ne().br_if(mdiff);
-            c.get(FE).i32(1).add().tee(FE).get(VP).lt_u().br_if(cml);
-            c.end(); void cml;
-            c.get(P).i32(1).add().tee(P).get(TEB).lt_u().br_if(rml);
-            c.end(); void rml;
-            dropFx();
-            c.end(); void mdiff;
-            c.i32(0).set(FE); // (keep FE=0 so device shadow update below does not run)
-            c.get(FV).set(FX_SH); c.i32(2).set(FX_OLD);
-            c.end(); void noFxFilter;
-          }
-          { // issued-state filter (DEFER_F_*): FE = the first shadow entry of the state set (0: none), KC entries whose
-            // values are the stack words from VP on (a stream source: buffer, offset, stride)
-            const nofilter = c.block();
-            c.get(TM).i32(DEFER_HANDLE).and().br_if(nofilter);
-            c.get(TM).i32(DEFER_F_ANY).and().eqz().br_if(nofilter);
-            c.get(A0).i32(0x7fff0000).ge_u().br_if(nofilter);
-            c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(nofilter);
-            c.get(A0).i32load(12).tee(FB).eqz().br_if(nofilter);
-            c.get(FB).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(nofilter);
-            c.get(FB).i32load(SHADOW_OWNER).get(A0).ne().br_if(nofilter); // (the shadow names its device)
-            c.get(FB).i32load(0).eqz().br_if(nofilter); // (a state block records)
-            c.i32(DEFER_QUEUE).i32load(8).br_if(nofilter); // (a queued call changes states the shadow does not follow)
-            c.i32(1).set(KC);
-            const picked = c.block(); // TEB = the first entry's index
-            const kind = (flag, emit) => { c.get(TM).i32(flag).and(); const i = c.if_(); emit(); c.br(picked); c.end(); void i; };
-            kind(DEFER_F_RS, () => { c.get(A1).i32(256).ge_u().br_if(nofilter); c.get(A1).i32(SHADOW_RS).add().set(TEB); c.get(SP).i32(12).add().set(VP); });
-            kind(DEFER_F_TSS, () => { c.get(A1).i32(8).ge_u().get(A2).i32(40).ge_u().or().br_if(nofilter); c.get(A1).i32(40).mul().get(A2).add().i32(SHADOW_TSS).add().set(TEB); c.get(SP).i32(16).add().set(VP); });
-            kind(DEFER_F_SAMP, () => { c.get(A1).i32(16).ge_u().get(A2).i32(16).ge_u().or().br_if(nofilter); c.get(A1).i32(16).mul().get(A2).add().i32(SHADOW_SAMP).add().set(TEB); c.get(SP).i32(16).add().set(VP); });
-            kind(DEFER_F_TEX, () => { c.i32(PROC_CONSTS).i32load(4).br_if(nofilter); c.get(A1).i32(16).ge_u().br_if(nofilter); c.get(A1).i32(SHADOW_TEX).add().set(TEB); c.get(SP).i32(12).add().set(VP); });
-            kind(DEFER_F_STREAM, () => { c.i32(PROC_CONSTS).i32load(4).br_if(nofilter); c.get(A1).i32(16).ge_u().br_if(nofilter); c.get(A1).i32(3).mul().i32(SHADOW_STREAM).add().set(TEB); c.get(SP).i32(12).add().set(VP); c.i32(3).set(KC); });
-            // (lights, material, FVF: DEFER_FX_*; a structure's words from VP = its pointer)
-            const xkind = (k, emit) => { c.get(TM).i32(DEFER_FX_MASK).and().i32(k).eq(); const i = c.if_(); emit(); c.br(picked); c.end(); void i; };
-            const ptrOk = (p, words) => { c.get(p).eqz().get(p).i32(0x7fff0000 - 4 * words).ge_u().or().br_if(nofilter); };
-            xkind(DEFER_FX_LIGHTON, () => { c.get(A1).i32(SHADOW_LIGHTS).ge_u().br_if(nofilter); c.get(A1).i32(SHADOW_LIGHTON).add().set(TEB); c.get(SP).i32(12).add().set(VP); });
-            xkind(DEFER_FX_LIGHT, () => { c.get(A1).i32(SHADOW_LIGHTS).ge_u().br_if(nofilter); ptrOk(A2, LIGHT_WORDS); c.get(A1).i32(LIGHT_WORDS).mul().i32(SHADOW_LIGHT).add().set(TEB); c.get(A2).set(VP); c.i32(LIGHT_WORDS).set(KC); });
-            xkind(DEFER_FX_MATERIAL, () => { ptrOk(A1, MATERIAL_WORDS); c.i32(SHADOW_MATERIAL).set(TEB); c.get(A1).set(VP); c.i32(MATERIAL_WORDS).set(KC); });
-            xkind(DEFER_FX_XFORM, () => { // (the slot of the state: view, projection, texture 0..7, world 0..3)
-              ptrOk(A2, XFORM_WORDS);
-              c.get(A1).i32(2).sub().i32(2).lt_u();
-              const v = c.if_(); c.get(A1).i32(2).sub().set(TEB); c.else_();
-              c.get(A1).i32(16).sub().i32(8).lt_u();
-              const t = c.if_(); c.get(A1).i32(14).sub().set(TEB); c.else_();
-              c.get(A1).i32(256).sub().i32(4).lt_u().eqz().br_if(nofilter);
-              c.get(A1).i32(246).sub().set(TEB);
-              c.end(); c.end(); void v; void t;
-              c.get(TEB).i32(XFORM_WORDS).mul().i32(SHADOW_XFORM).add().set(TEB); c.get(A2).set(VP); c.i32(XFORM_WORDS).set(KC);
-            });
-            xkind(DEFER_FX_FVF, () => { c.i32(SHADOW_FVF).set(TEB); c.get(SP).i32(8).add().set(VP); });
-            xkind(DEFER_FX_DECL, () => { c.i32(SHADOW_FVF).set(TEB); c.get(SP).i32(8).add().set(VP); }); // (never dropped: forgets the FVF)
-            c.i32(PROC_CONSTS).i32load(4).br_if(nofilter); c.i32(SHADOW_IB).set(TEB); c.get(SP).i32(8).add().set(VP); // (DEFER_F_IB)
-            c.end(); void picked;
-            c.get(FB).get(TEB).i32(3).shl().add().i32(16).add().set(FE); // (TEB reused: the entry index)
-            const differs = c.block();
-            c.get(TM).i32(DEFER_FX_MASK).and().i32(DEFER_FX_DECL).eq().br_if(differs);
-            c.i32(0).set(A2);
-            const cmp = c.loop(); // every entry known and holding its value
-            c.get(FE).get(A2).i32(3).shl().add().tee(FV).i32load(0).eqz().br_if(differs);
-            c.get(FV).i32load(4).get(VP).get(A2).i32(2).shl().add().i32load(0).ne().br_if(differs);
-            c.get(A2).i32(1).add().tee(A2).get(KC).lt_u().br_if(cmp);
-            c.end(); void cmp;
-            // the state already has these values once the queue has run: nothing to do, D3D_OK
-            c.i32(FAST_STATS).i32(FAST_STATS).i32load(0).i32(1).add().i32store(0);
-            c.get(STATE).i32(0).i32store(ST.GPR); c.get(STATE).get(SP).i32load(0).i32store(ST.EIP);
-            c.get(STATE).get(SP).i32(4).add().get(N).i32(2).shl().add().i32store(ST.GPR + 16); c.i32(1).return_();
-            c.end(); void differs;
-            c.end(); void nofilter;
-          }
-          c.get(N).get(WD).add().i32(2).add().i32(2).shl().set(A0);
-          c.i32(DEFER_QUEUE).i32load(0).tee(A1).get(A0).add().i32(DEFER_CAP).gt_u().br_if(notHandled); // full: JavaScript drains, then handles it
-          c.get(A1).i32(DEFER_QUEUE + 16).add().set(P);
-          c.get(P).get(IDX).i32store(0); c.get(P).get(N).i32store(4);
-          c.i32(0).set(A2);
-          const copy = c.block(); const lp = c.loop();
-          c.get(A2).get(N).ge_u().br_if(copy);
-          c.get(P).get(A2).i32(2).shl().add().get(SP).get(A2).i32(2).shl().add().i32load(4).i32store(8);
-          c.get(A2).i32(1).add().set(A2); c.br(lp);
-          c.end(); c.end(); void copy;
-          // the structure behind the pointer argument, copied after the arguments (FV = the copy: TM keeps the spec,
-          // whose flags are read below; FB stays free for an effect's slots)
-          c.get(WD);
-          const struct = c.if_();
-          c.get(P).get(TM).i32(4).shr_u().i32(15).and().i32(2).shl().add().tee(A2).i32load(8).set(TEB); // TEB reused: source pointer
-          c.get(TEB);
-          const nonNull = c.if_();
-          c.get(P).get(N).i32(2).shl().add().i32(8).add().tee(FV).get(TEB).get(A0).get(N).i32(2).shl().sub().i32(8).sub().memcopy();
-          c.get(A2).get(FV).i32store(8);
-          c.end(); void nonNull;
-          c.end(); void struct;
-          c.i32(DEFER_QUEUE).get(A1).get(A0).add().i32store(0);
-          // Post-queue effect shadow updates (only reached once DEFER_CAP check succeeded and record is queued at P)
-          c.get(FX_OLD);
-          const fxUp = c.if_();
-          c.get(FX_OLD).i32(1).and();
-          const texUp = c.if_();
-          c.get(FX_SH).get(P).i32load(16).i32(1).or().i32store(0); // mem[E] = newPtr | 1
-          c.else_();
-          { // Numeric effect shadow update from the queued record P (P+16 holds scalar arg or copied struct ptr)
-            c.get(TM).i32(FX_SET_MASK).and().i32(FX_SET_SHIFT).shr_u().set(KC);
-            c.get(KC).i32(3).le_u();
-            const uSc = c.if_();
-            c.get(FX_SH);
-            c.get(KC).i32(1).eq();
-            const ub = c.if_(T.i32); c.get(P).i32load(16).i32(0).ne(); c.else_(); c.get(P).i32load(16); c.end(); void ub;
-            c.i32store(0);
-            c.else_();
-            c.get(P).i32load(16).set(VP); // ptr to copied struct/raw words
-            c.get(KC).i32(4).eq();
-            const uVec = c.if_();
-            c.get(FX_W1).i32(0xfff).and().tee(TEB).i32(4).lt_u(); const u4 = c.if_(T.i32); c.get(TEB); c.else_(); c.i32(4); c.end(); void u4; c.set(TEB);
-            c.get(FX_SH).get(VP).get(TEB).i32(2).shl().memcopy();
-            c.else_();
-            c.get(KC).i32(7).eq();
-            const uRaw = c.if_();
-            c.get(FX_SH).get(VP).get(FX_W1).i32(2).shl().memcopy();
-            c.else_();
-            // Matrix (5) / MatrixTranspose (6)
-            c.get(FX_W1).i32(16).shr_u().i32(0xf).and().set(TEB); // rows
-            c.get(FX_W1).i32(20).shr_u().i32(0xf).and().set(WD); // cols
-            c.i32(0).set(A2); // r
-            const url = c.loop();
-            c.i32(0).set(FV); // c
-            const ucl = c.loop();
-            c.get(FX_SH).get(A2).get(WD).mul().get(FV).add().i32(2).shl().add();
-            c.get(KC).i32(6).eq();
-            const ut = c.if_(T.i32); c.get(FV).i32(2).shl().get(A2).add(); c.else_(); c.get(A2).i32(2).shl().get(FV).add(); c.end(); void ut;
-            c.i32(2).shl().get(VP).add().i32load(0).i32store(0);
-            c.get(FV).i32(1).add().tee(FV).get(WD).lt_u().br_if(ucl);
-            c.end(); void ucl;
-            c.get(A2).i32(1).add().tee(A2).get(TEB).lt_u().br_if(url);
-            c.end(); void url;
-            c.end(); void uRaw;
-            c.end(); void uVec;
-            c.end(); void uSc;
-          }
-          c.end(); void texUp;
-          c.end(); void fxUp;
-          c.get(TM).i32(DEFER_REFS).and();
-          const refs = c.if_();
-          { // whose reference counts change (DEFER_REFS): the new binding +1, the one it replaces — the shadow entry's value,
-            // not yet overwritten below (or FX_OLD for tracked ID3DXEffect::SetTexture) — -1; else anyone (FV = entries,
-            // WD = object, A2 = entry index, TEB = entry address)
-            const done = c.block(); const any = c.block();
-            const add = (load, delta) => {
-              load(); c.tee(WD);
-              const nz = c.if_();
-              const have = c.block();
-              c.i32(0).set(A2);
-              const scan = c.loop(); // (its entry; a new one at the end)
-              c.get(A2).i32(REFS_ENTRY).mul().i32(REFS_SET).add().set(TEB);
-              c.get(A2).get(FV).eq();
-              const fresh = c.if_();
-              c.get(FV).i32(REFS_SLOTS).ge_u().br_if(any); // (no room: anyone)
-              c.get(TEB).get(WD).i32store(0); c.get(TEB).i32(0).i32store(4); c.get(TEB).i32(0).i32store(8);
-              c.get(FV).i32(1).add().set(FV); c.br(have);
-              c.end(); void fresh;
-              c.get(TEB).i32load(0).get(WD).eq().br_if(have);
-              c.get(A2).i32(1).add().set(A2); c.br(scan);
-              c.end(); void scan;
-              c.end(); void have;
-              c.get(TEB).get(TEB).i32load(4).i32(delta).add().i32store(4); // (the count's change once the queue has run)
-              if (delta < 0) c.get(TEB).get(TEB).i32load(8).i32(1).add().i32store(8); // (its releases: the queue's lowest point)
-              c.end(); void nz;
-            };
-            c.get(FX_OLD).i32(1).and();
-            const fxRef = c.if_();
-            c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).gt_u().br_if(any);
-            add(() => c.get(FX_OLD).i32(~1).and(), -1);
-            add(() => c.get(P).i32load(16), 1);
-            c.i32(DEFER_QUEUE).get(FV).i32store(4);
-            c.br(done);
-            c.end(); void fxRef;
-            c.get(FE).eqz().br_if(any);
-            c.get(FE).i32load(0).eqz().br_if(any);
-            c.i32(DEFER_QUEUE).i32load(4).tee(FV).i32(REFS_SLOTS).gt_u().br_if(any); // (anyone already)
-            c.get(FE).i32load(4).get(VP).i32load(0).eq().br_if(done); // (the same buffer, another offset or stride: no count changes)
-            add(() => c.get(FE).i32load(4), -1);
-            add(() => c.get(VP).i32load(0), 1);
-            c.i32(DEFER_QUEUE).get(FV).i32store(4);
-            c.br(done);
-            c.end(); void any;
-            c.i32(DEFER_QUEUE).i32(REFS_ANY | 0).i32store(4);
-            c.end(); void done;
-          }
-          c.end(); void refs;
-          c.get(TM).i32(DEFER_TECH | DEFER_BEGIN).and();
-          const fx = c.if_(); // (an effect's technique: FB = its slots)
-          c.get(SP).i32load(4).i32load(12).i32(FX_SLOTS).add().set(FB);
-          c.get(TM).i32(DEFER_TECH).and();
-          const tq = c.if_(); c.get(FB).get(SP).i32load(8).i32load(0).i32store(0); c.end(); void tq; // (SetTechnique: pass count)
-          c.get(TM).i32(DEFER_BEGIN).and();
-          const bg = c.if_(); // (Begin: the pass count answered; the record's pointer cleared)
-          c.get(SP).i32load(8).tee(FV); const out = c.if_(); c.get(FV).get(FB).i32load(0).i32store(0); c.end(); void out;
-          c.get(P).i32(0).i32store(12);
-          c.get(FB).i32(0).i32store(4); // (the restore list of an earlier Begin: not this one's)
-          c.end(); void bg;
-          c.end(); void fx;
-          c.get(FE);
-          const known = c.if_(); // the shadow entries hold the values set from now on (A2 = j, WD = the word, TEB = the kind)
-          c.get(TM).i32(DEFER_FX_MASK).and().set(TEB);
-          c.i32(0).set(A2);
-          const wr = c.loop();
-          c.get(VP).get(A2).i32(2).shl().add().i32load(0).set(WD);
-          c.get(FE).get(A2).i32(3).shl().add().tee(FV);
-          { // known: not DEFER_F_FORGET; a light's type below 2^24 (stored as a float: exact); a member the handler
-            // compares as a float not a NaN (never equal to itself)
-            c.get(TM).i32(DEFER_F_FORGET).and(); const fg = c.if_(T.i32); c.i32(0); c.else_();
-            c.get(TEB).i32(DEFER_FX_LIGHT).eq().get(A2).eqz().and(); const ty = c.if_(T.i32); c.get(WD).i32(0x1000000).lt_u(); c.else_();
-            c.get(TEB).i32(DEFER_FX_LIGHT).eq().get(TEB).i32(DEFER_FX_MATERIAL).eq().or().get(TEB).i32(DEFER_FX_XFORM).eq().or(); const fl = c.if_(T.i32); c.get(WD).i32(0x7fffffff).and().i32(0x7f800000).le_u(); c.else_(); c.i32(1); c.end(); void fl;
-            c.end(); void ty;
-            c.end(); void fg;
-          }
-          c.i32store(0);
-          c.get(FV).get(WD).i32store(4);
-          c.get(A2).i32(1).add().tee(A2).get(KC).lt_u().br_if(wr);
-          c.end(); void wr;
-          c.end(); void known;
-          c.get(TM).i32(DEFER_STATES).and();
-          const states = c.if_();
-          { // forget the shadow entries of the object's commit list (FB = the list, FE = the shadow block, FV = count, A2 = i)
-            const done = c.block(); const stale = c.block();
-            c.get(TM).i32(DEFER_END).and();
-            const end = c.if_();
-            { // End: its Begin's restore list, taken — the entries get the values the restore leaves, or are forgotten (an
-              // entry with bit 31 set: a binding the restore may fail to make); TEB = the pair, KC = its entry
-              c.get(SP).i32load(4).i32load(12).i32(FX_SLOTS).add().tee(FE).i32load(4).set(FB);
-              c.get(FE).i32(0).i32store(4);
-              c.get(FB).eqz().br_if(stale);
-              c.get(FB).i32(0x7fff0000 - 8 - 8 * SHADOW_ENTRIES).ge_u().br_if(stale);
-              c.get(FB).i32load(0).tee(FE).eqz().br_if(stale);
-              c.get(FE).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(stale);
-              c.get(FE).i32load(0).eqz().br_if(stale); // (a state block records: the restore will not change the device)
-              c.get(FB).i32load(4).tee(FV).i32(SHADOW_ENTRIES).gt_u().br_if(stale);
-              c.i32(0).set(A2);
-              const pEnd = c.block(); const pl = c.loop();
-              c.get(A2).get(FV).ge_u().br_if(pEnd);
-              c.get(FB).get(A2).i32(3).shl().add().tee(TEB).i32load(8).tee(KC).i32(0x7fffffff).and().i32(SHADOW_ENTRIES).lt_u();
-              const ok = c.if_();
-              c.get(FE).get(KC).i32(0x7fffffff).and().i32(3).shl().add().tee(VP).get(KC).i32(31).shr_u().i32(1).xor().i32store(16);
-              c.get(VP).get(TEB).i32load(12).i32store(20);
-              c.end(); void ok;
-              c.get(A2).i32(1).add().set(A2); c.br(pl);
-              c.end(); c.end(); void pEnd;
-              c.br(done);
-            }
-            c.end(); void end;
-            c.get(SP).i32load(4).i32load(COMMIT_LIST).tee(FB).eqz().br_if(stale);
-            c.get(FB).i32(0x7fff0000 - 4 * COMMIT_LIST_WORDS).ge_u().br_if(stale);
-            c.get(FB).i32load(0).tee(FE).eqz().br_if(stale);
-            c.get(FE).i32(0x7fff0000 - SHADOW_BYTES).ge_u().br_if(stale);
-            c.get(FB).i32load(4).tee(FV).i32(SHADOW_ENTRIES).gt_u().br_if(stale); // (0xffffffff: any state)
-            c.i32(0).set(A2);
-            const lpEnd = c.block(); const lp = c.loop();
-            c.get(A2).get(FV).ge_u().br_if(lpEnd);
-            c.get(FB).get(A2).i32(2).shl().add().i32load(8).tee(TEB).i32(SHADOW_ENTRIES).lt_u();
-            const inRange = c.if_(); c.get(FE).get(TEB).i32(3).shl().add().i32(0).i32store(16); c.end(); void inRange;
-            c.get(A2).i32(1).add().set(A2); c.br(lp);
-            c.end(); c.end(); void lpEnd;
-            // (the transforms: a pass may set them, no list names them)
-            c.i32(SHADOW_XFORM).set(A2);
-            const xl = c.loop();
-            c.get(FE).get(A2).i32(3).shl().add().i32(0).i32store(16);
-            c.get(A2).i32(1).add().tee(A2).i32(SHADOW_ENTRIES).lt_u().br_if(xl);
-            c.end(); void xl;
-            // (and the FVF and the lights' switches, which commit lists do not name: a pass may set them)
-            for (let i = SHADOW_FVF; i < SHADOW_LIGHTON + SHADOW_LIGHTS; i++) c.get(FE).i32(0).i32store(16 + 8 * i);
-            c.br(done);
-            c.end(); void stale;
-            c.i32(DEFER_QUEUE).i32(1).i32store(8);
-            c.end(); void done;
-          }
-          c.end(); void states;
-          // stdcall return, D3D_OK
-          c.get(STATE).i32(0).i32store(ST.GPR); c.get(STATE).get(SP).i32load(0).i32store(ST.EIP);
-          c.get(STATE).get(SP).i32(4).add().get(N).i32(2).shl().add().i32store(ST.GPR + 16); c.i32(1).return_();
+        case FID_DEFER:
+          emitDeferBody(c, { STATE, IDX, SP, TEB, A0, A1, A2, TM, N, P, FB, FE, FV, WD, KC, VP, FX_SH, FX_OLD, FX_W1, notHandled, retOk, retOkN });
           break;
-        }
         case 17: case 18: { // a mutex (memory.js MUTEX_HANDLES, kernel32.js Mutex: P = its state: owner, count, flags)
           c.get(A0).i32(MUTEX_HANDLE_END).ge_u().get(A0).i32(3).and().or().br_if(notHandled);
           c.get(A0).i32load(MUTEX_HANDLES).tee(P).eqz().br_if(notHandled);
@@ -1001,36 +1112,9 @@ export function buildRuntime(opts = {}) {
           }
           break;
         }
-        case FID_ADDREF: case FID_RELEASE: { // IUnknown::AddRef/Release of an Orthros COM object (com.js), its count in guest memory
-          // (only while no queued call may change counts: the value returned counts every reference taken so far)
-          c.get(A0).i32(0x7fff0000).ge_u().br_if(notHandled);
-          c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(notHandled);
-          // (queued bindings: P = the change of this object's count once the queue has run, FB = the releases among it;
-          // anyone's count: JavaScript runs the queue first)
-          c.i32(0).set(P); c.i32(0).set(FB);
-          c.i32(DEFER_QUEUE).i32load(4).tee(TM);
-          const pend = c.if_();
-          c.get(TM).i32(REFS_SLOTS).gt_u().br_if(notHandled);
-          c.i32(0).set(N);
-          const found = c.block();
-          const scan = c.loop();
-          c.get(N).get(TM).ge_u().br_if(found);
-          c.get(N).i32(REFS_ENTRY).mul().i32(REFS_SET).add().tee(VP).i32load(0).get(A0).eq();
-          const hit = c.if_(); c.get(VP).i32load(4).set(P); c.get(VP).i32load(8).set(FB); c.br(found); c.end(); void hit;
-          c.get(N).i32(1).add().set(N); c.br(scan);
-          c.end(); void scan;
-          c.end(); void found;
-          c.end(); void pend;
-          // the count in memory moves now, the queued calls move it later; the value returned is the count once both have
-          if (k === FID_ADDREF) c.get(A0).i32load(COM_REFS).i32(1).add().set(TM);
-          else { // (the last reference — or one the queued releases could reach before their bindings: JavaScript; the count
-            // once the queue has run, at least this lowest point, is then at least 1 too)
-            c.get(A0).i32load(COM_REFS).i32(1).sub().tee(TM).get(FB).sub().i32(1).lt_s().br_if(notHandled);
-          }
-          c.get(A0).get(TM).i32store(COM_REFS);
-          c.i32(FAST_STATS).i32(FAST_STATS).i32load(4).i32(1).add().i32store(4);
-          c.get(STATE).get(TM).get(P).add(); ret(1); break;
-        }
+        case FID_ADDREF: case FID_RELEASE:
+          emitRefBody(c, k === FID_ADDREF, { A0, TM, N, P, FB, VP, notHandled, retRef: () => { c.get(STATE).get(TM).get(P).add(); ret(1); } });
+          break;
         case 19: case FID_TICKCOUNT: // timeGetTime, GetTickCount: their JavaScript handlers' value (timer-res.js) from TICK_BASE
           c.get(STATE).call(k === 19 ? mmTimeIdx : tickCountIdx).f64c(TICK_BASE).f64add().i64trunc_sat_f64_s().wrap(); ret(0); break;
         case 20: { // QueryPerformanceCounter(p): the VM clock in 100 ns units (QueryPerformanceFrequency: 10 MHz)
@@ -1152,16 +1236,119 @@ export function buildRuntime(opts = {}) {
           c.end(); void cp;
           c.get(STATE).i32(0); ret(3); break;
         }
-    default: // pure D3DX math (fast-d3dx.js)
-          if (D3DX_FAST_IDS.has(k)) emitD3dxFast(c, k, { STATE, SP, A0, A1, A2, T: [TM, N, P, FB, FE], F: FX_W1 + 1, notHandled, ret });
-          else c.br(notHandled);
-          break;
+        default: c.br(notHandled); break;
       }
     }
+    c.end(); // d3dx
+    c.get(FID).get(STATE).get(SP).call(fastD3dxIdx).return_();
     c.end(); // notHandled
     c.i32(0);
-    fastApiIdx = m.func([T.i32, T.i32, T.i32], [T.i32], [T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, ...Array(D3DX_F64_LOCALS).fill(T.f64)], c, 'fastApi');
+    fastApiIdx = m.func([T.i32, T.i32, T.i32], [T.i32], Array(17).fill(T.i32), c, 'fastApi');
     m.exportFunc('fastApi', fastApiIdx);
+  }
+
+  // ---- Direct-chained fast-API thunks (REGION_PARAMS -> REGION_RESULTS): keep guest registers in WASM locals
+  // across fast API calls (avoiding register spill/reload and trips through run()).
+  const countChains = opts.countChains !== false;
+  const tailCalls = opts.tailCalls ?? supportsReturnCall();
+  const P_IDX = 0, P_STATE = 1, P_EAX = 2, P_ESP = 6, P_ICOUNT = 15;
+  const emitSpillAll = (c) => {
+    for (let i = 0; i < REGION_ARG_OFFSETS.length; i++) c.get(P_STATE).get(2 + i).i32store(REGION_ARG_OFFSETS[i]);
+  };
+  const emitReturnChain = (c, TGT, HOME, ENTRY) => {
+    const noChain = c.block();
+    if (!tailCalls) {
+      c.br(noChain);
+    } else {
+      c.get(P_ICOUNT).i32(0).le_s().br_if(noChain);
+      c.get(TGT).i32(1).sub().i32(THUNK_END - 1).ge_u().br_if(noChain);
+      c.get(TGT).get(P_STATE).i32load(ST.STOP_AT).eq().br_if(noChain);
+      const found = c.block();
+      c.get(TGT).i32(0x9e3779b1 | 0).mul().i32(32 - JIT_HASH_BITS).shr_u().set(HOME);
+      for (let p = 0; p < HASH_PROBES; p++) {
+        c.get(HOME); if (p) c.i32(p).add().i32((1 << JIT_HASH_BITS) - 1).and();
+        c.i32(HASH_ENTRY).mul().tee(ENTRY);
+        c.i32load(JIT_HASH_BASE).get(TGT).eq();
+        if (p === 0) c.hint(true);
+        c.br_if(found);
+      }
+      c.br(noChain);
+      c.end(); // found
+      c.get(P_STATE).get(TGT).i32store(ST.EIP);
+      if (countChains) c.get(P_STATE).get(P_STATE).i32load(ST.TRANSITIONS).i32(1).add().i32store(ST.TRANSITIONS);
+      c.get(ENTRY).i32load(JIT_HASH_BASE + 8);
+      for (let i = 1; i < 16; i++) c.get(i);
+      c.get(ENTRY).i32load(JIT_HASH_BASE + 4).return_call_indirect(regionType, 0);
+    }
+    c.end(); // noChain
+    emitSpillAll(c);
+    c.get(TGT).eqz();
+    const zt = c.if_();
+    c.get(P_STATE).i32(0).i32store(ST.EIP);
+    c.get(P_STATE);
+    c.get(P_STATE).i32load(ST.STOP_AT).eqz();
+    const zh = c.if_(T.i32); c.i32(EXIT.HALT); c.else_(); c.i32(EXIT_TRANSLATE); c.end(); void zh;
+    c.i32store(ST.EXIT);
+    c.i32(0).return_();
+    c.end(); void zt;
+    c.get(TGT).return_();
+  };
+  const emitFtFallback = (c) => {
+    emitSpillAll(c);
+    c.get(P_STATE).get(P_IDX).i32(THUNK_SIZE).mul().i32(THUNK_BASE).add().i32store(ST.EIP);
+    c.get(P_STATE).i32(EXIT.THUNK).i32store(ST.EXIT);
+    c.get(P_STATE).get(P_IDX).i32store(ST.EXIT_ARG);
+    c.i32(0);
+  };
+  { // ftDefer
+    const c = new Code();
+    const [TEB, A0, A1, A2, TM, N, P, FB, FE, FV, WD, KC, VP, FX_SH, FX_OLD, FX_W1, TGT, HOME, ENTRY] = Array.from({ length: 19 }, (_, i) => 16 + i);
+    const notHandled = c.block();
+    const chainRet = c.block();
+    c.get(P_STATE).i32load(ST.RESUMING).br_if(notHandled);
+    c.get(P_ESP).i32load(4).set(A0); c.get(P_ESP).i32load(8).set(A1); c.get(P_ESP).i32load(12).set(A2);
+    emitDeferBody(c, {
+      STATE: P_STATE, IDX: P_IDX, SP: P_ESP, TEB, A0, A1, A2, TM, N, P, FB, FE, FV, WD, KC, VP, FX_SH, FX_OLD, FX_W1, notHandled,
+      retOk: (argc) => { c.get(P_ESP).i32load(0).set(TGT); c.i32(0).set(P_EAX); c.get(P_ESP).i32(4 + 4 * argc).add().set(P_ESP); c.br(chainRet); },
+      retOkN: () => { c.get(P_ESP).i32load(0).set(TGT); c.i32(0).set(P_EAX); c.get(P_ESP).i32(4).add().get(N).i32(2).shl().add().set(P_ESP); c.br(chainRet); },
+    });
+    c.end(); // chainRet
+    emitReturnChain(c, TGT, HOME, ENTRY);
+    c.end(); // notHandled
+    emitFtFallback(c);
+    m.exportFunc('ftDefer', m.func(REGION_PARAMS, REGION_RESULTS, Array(19).fill(T.i32), c, 'ftDefer'));
+  }
+  for (const [name, isAddRef] of [['ftAddRef', true], ['ftRelease', false]]) {
+    const c = new Code();
+    const [A0, TM, N, P, FB, VP, TGT] = [16, 17, 18, 19, 20, 21, 22];
+    const notHandled = c.block();
+    const chainRet = c.block();
+    c.get(P_STATE).i32load(ST.RESUMING).br_if(notHandled);
+    c.get(P_ESP).i32load(4).set(A0);
+    emitRefBody(c, isAddRef, {
+      A0, TM, N, P, FB, VP, notHandled,
+      retRef: () => { c.get(TM).get(P).add().set(P_EAX); c.get(P_ESP).i32load(0).set(TGT); c.get(P_ESP).i32(8).add().set(P_ESP); c.br(chainRet); },
+    });
+    c.end(); // chainRet
+    emitReturnChain(c, TGT, TM, N);
+    c.end(); // notHandled
+    emitFtFallback(c);
+    m.exportFunc(name, m.func(REGION_PARAMS, REGION_RESULTS, Array(7).fill(T.i32), c, name));
+  }
+  { // ftOther (D3DX*, GetParameterDesc, GetTransform, timers, sync, surface desc/lock)
+    const c = new Code();
+    const [FID, TGT, HOME, ENTRY] = [16, 17, 18, 19];
+    const notHandled = c.block();
+    c.get(P_IDX).i32load8u(FAST_TABLE).tee(FID).eqz().br_if(notHandled);
+    c.get(P_STATE).get(P_ESP).i32store(ST.GPR + 16);
+    c.get(FID).get(P_STATE).get(P_IDX).call(fastApiIdx).eqz().br_if(notHandled);
+    c.get(P_STATE).i32load(ST.GPR).set(P_EAX);
+    c.get(P_STATE).i32load(ST.GPR + 16).set(P_ESP);
+    c.get(P_STATE).i32load(ST.EIP).set(TGT);
+    emitReturnChain(c, TGT, HOME, ENTRY);
+    c.end(); // notHandled
+    emitFtFallback(c);
+    m.exportFunc('ftOther', m.func(REGION_PARAMS, REGION_RESULTS, Array(4).fill(T.i32), c, 'ftOther'));
   }
 
   // ---- run(eip, state / 4) -> exit code (the state block's word index: a small integer for the JS caller)
@@ -1194,17 +1381,18 @@ export function buildRuntime(opts = {}) {
     c.get(STATE).get(IDX).i32store(ST.EXIT_ARG); c.i32(EXIT.THUNK).return_(); c.end(); void i1;
     // budget
     c.get(STATE).i32load(ST.ICOUNT).i32(0).le_s(); const i2 = c.if_(); c.get(STATE).get(EIP).i32store(ST.EIP); c.get(STATE).i32(EXIT.TIMESLICE).i32store(ST.EXIT); c.i32(EXIT.TIMESLICE).return_(); c.end(); void i2;
-    // hash lookup with linear probing (EIP 0, the key of the empty entries, always misses: see Jit.run)
-    c.get(EIP).i32(0x9e3779b1 | 0).mul().i32(32 - JIT_HASH_BITS).shr_u().set(IDX);
-    c.i32(0).set(PROBE);
+    // hash lookup with unrolled linear probing (EIP 0, the key of the empty entries, always misses: see Jit.run)
     const found = c.block();
     const miss = c.block();
     c.get(EIP).eqz().br_if(miss);
-    const probeLoop = c.loop();
-    c.get(IDX).get(PROBE).add().i32((1 << JIT_HASH_BITS) - 1).and().i32(HASH_ENTRY).mul().i32(JIT_HASH_BASE).add().set(E);
-    c.get(E).i32load(0).get(EIP).eq().br_if(found);
-    c.get(PROBE).i32(1).add().tee(PROBE).i32(HASH_PROBES).lt_u().br_if(probeLoop);
-    c.end(); // probeLoop
+    c.get(EIP).i32(0x9e3779b1 | 0).mul().i32(32 - JIT_HASH_BITS).shr_u().set(IDX);
+    for (let p = 0; p < HASH_PROBES; p++) {
+      c.get(IDX); if (p) c.i32(p).add().i32((1 << JIT_HASH_BITS) - 1).and();
+      c.i32(HASH_ENTRY).mul().i32(JIT_HASH_BASE).add().tee(E);
+      c.i32load(0).get(EIP).eq();
+      if (p === 0) c.hint(true);
+      c.br_if(found);
+    }
     c.end(); // miss
     c.get(STATE).get(EIP).i32store(ST.EIP); c.get(STATE).i32(EXIT_TRANSLATE).i32store(ST.EXIT); c.i32(EXIT_TRANSLATE).return_();
     c.end(); // found
@@ -1224,7 +1412,7 @@ export function buildRuntime(opts = {}) {
 
   // ---- chain: see chainStubCode
   {
-    const idx = m.func(REGION_PARAMS, REGION_RESULTS, [T.i32, T.i32], chainStubCode(regionType, opts.countChains !== false, opts.tailCalls ?? supportsReturnCall()), 'chain');
+    const idx = m.func(REGION_PARAMS, REGION_RESULTS, [T.i32, T.i32], chainStubCode(regionType, countChains, tailCalls), 'chain');
     m.exportFunc('chain', idx);
   }
   return m.build();
