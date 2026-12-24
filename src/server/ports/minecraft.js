@@ -22,6 +22,7 @@ import { pipeline } from 'node:stream/promises';
 import { engineFile, clientAddress } from './goldsrc.js';
 import { sameOrigin } from '../request-origin.js';
 import { isGuestPlayer, worldAt, worldsProblem } from './minecraft-worlds.js';
+import { landValve } from './minecraft-land.js';
 import { proxyHeader } from './proxy-protocol.js';
 
 const ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -464,6 +465,8 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
  * begins is then known to the page as it comes, not with the chunk's end —, then these.
  */
 const FIRST_PIECE = 512, PIECE = 4096;
+/** What may wait for a page before its server is read no more (bytes): in its socket, and the chunks held (minecraft-land.js). */
+const MAX_WAITING = 4 * 1024 * 1024, MAX_LAND = 8 * 1024 * 1024;
 
 /** Where the client's network goes (its fixed proxy path: the client asks there for a connection, then streams it). */
 export const PROXY_PATH = '/api/vm/net';
@@ -556,23 +559,27 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
     const n = serial++ % 65000 + 1, address = `127.65.${n >> 8}.${n & 255}`;
     let opening = Buffer.alloc(0), tcp = null, queued = null, peer = null, closed = false, refused = false, beat = null;
     const refuse = (text) => { refused = true; peer?.send(loginRefusal(text)); setTimeout(() => peer?.close(), 200); };
+    // (in small messages, one system call: a browser hands over a message once whole, and an answer behind 60 KB of land in
+    // the same one waited for all of it)
+    const deliver = (d) => {
+      if (d.length <= FIRST_PIECE || !peer) { peer?.send(d); return; }
+      socket.cork(); peer.send(d.subarray(0, FIRST_PIECE));
+      for (let i = FIRST_PIECE; i < d.length; i += PIECE) peer.send(d.subarray(i, i + PIECE));
+      socket.uncork();
+    };
+    const land = landValve({ send: deliver }); // (the chunks of a server that sends no batches, after the answers)
+    // (a page that reads slower than the server sends: the server waits)
+    let braked = false;
+    const brake = (gone = false) => {
+      if (!braked) { if ((socket.writableLength > MAX_WAITING || land.bytes > MAX_LAND) && !tcp.isPaused()) { braked = true; tcp.pause(); } } else if (land.bytes <= MAX_LAND && (gone || socket.writableLength < MAX_WAITING / 2)) { braked = false; tcp.resume(); }
+    };
     const open = (first, link = net.connect({ host: '127.0.0.1', port: server.port, localAddress: address })) => {
       tcp = link;
       tcp.setNoDelay(true);
       tcp.write(first); // (queued until connected, before anything the client sends next)
       tcp.on('connect', () => { if (closed) tcp.destroy(); });
-      tcp.on('data', (d) => {
-        // (in small messages, one system call: a browser hands over a message once whole, and an answer behind 60 KB of
-        // land in the same one waited for all of it)
-        if (d.length <= FIRST_PIECE || !peer) peer?.send(d);
-        else {
-          socket.cork(); peer.send(d.subarray(0, FIRST_PIECE));
-          for (let i = FIRST_PIECE; i < d.length; i += PIECE) peer.send(d.subarray(i, i + PIECE));
-          socket.uncork();
-        }
-        // (a page that reads slower than the server sends: the server waits)
-        if (socket.writableLength > 4 * 1024 * 1024 && !tcp.isPaused()) { tcp.pause(); socket.once('drain', () => tcp.resume()); }
-      });
+      tcp.on('data', (d) => { land.read(d); brake(); });
+      socket.on('drain', () => brake(true));
       tcp.on('error', (e) => { if (e.code === 'ECONNREFUSED') refuse(say.offline); else log(`minecraft ${version}: ${e.message}`); });
       tcp.on('close', () => { if (!closed && !refused) setTimeout(() => peer?.close(), 200); });
       tcp.setTimeout(120000, () => tcp.destroy());
@@ -582,7 +589,12 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       if (granted.world) beat = setInterval(() => peer?.send('pong:orthros-beat'), 10000);
     };
     peer = accept(req, socket, (msg, text) => {
-      if (text) { if (String(msg).startsWith('ping:')) peer.send(`pong:${String(msg).slice(5)}`); return; }
+      if (text) {
+        const said = String(msg);
+        if (said.startsWith('ping:')) peer.send(`pong:${said.slice(5)}`);
+        else if (land.told(said) && braked) brake();
+        return;
+      }
       if (queued) { queued.push(msg); return; }
       if (tcp) { if (!refused) tcp.write(msg); return; }
       opening = Buffer.concat([opening, msg]);
