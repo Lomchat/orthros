@@ -11170,7 +11170,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   and `serv.vehicles.driven.move` takes its client's moves.
   Cost: nothing without a horse, 0.02 ms a tick each (10: 0.2; 30: 0.65; 60: 1.6 ms; the worst tick 2 to 6, a way looked for); 22.7 KB in brotli in single player's
   chunk.
-  Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~2 min), against what a vanilla 1.21.4 server did with the same
+  Checked without a browser by `node tools/minecraft/squid-horse-check.mjs <client tree>` (~3 min), against what a vanilla 1.21.4 server did with the same
   commands and packets (`squid-horse-traces.json`, recorded by `--vanilla`): nine scenarios tick by tick to 1e-6 of a block (falls, slides, fluids, pushes, blows; the ways
   walked after a carrot, on a lead, to a mate, after a mother, round walls, over steps and past water); 215 acts by what the player's client is told, the
   horse's NBT and the hand after each (feeding, gear, window, leaving, leads, dismounts, driving, dispensers, eggs); the saves both
