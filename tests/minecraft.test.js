@@ -188,6 +188,12 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
     const back = own.receive(); own.send(loginBytes('Steve'));
     assert.deepEqual(await back, loginBytes('Steve'));
     assert.equal(game.conns.length, 1); assert.match(game.conns[0].from, /127\.65\./);
+    // (the land in messages of 4 KB at most, whole and in order: a browser hands a message over once whole, and what
+    // came with 60 KB of land in one waited for all of it)
+    const land = Buffer.alloc(40000, 'land of the server '), pieces = [];
+    own.send(land);
+    for (let n = 0; n < land.length; n += pieces.at(-1).length) pieces.push(await own.receive());
+    assert.ok(Buffer.concat(pieces).equals(land)); assert.ok(pieces.every((x) => x.length <= 4096), pieces.map((x) => x.length).join());
   } finally { own.close(); }
   // (anyone else with that name: told why, nothing sent to the server)
   const other = await wsConnect(await ws(), base);

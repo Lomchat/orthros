@@ -420,6 +420,12 @@ export function minecraftApi({ getManifest, registry, identify = () => undefined
   return { handle };
 }
 
+/**
+ * The WebSocket messages a read of the game's server is cut into (bytes): a first one small — where a batch of chunks
+ * begins is then known to the page as it comes, not with the chunk's end —, then these.
+ */
+const FIRST_PIECE = 512, PIECE = 4096;
+
 /** Where the client's network goes (its fixed proxy path: the client asks there for a connection, then streams it). */
 export const PROXY_PATH = '/api/vm/net';
 
@@ -516,7 +522,14 @@ export function minecraftGateway({ getManifest, accept, registry, identify = () 
       tcp.write(first); // (queued until connected, before anything the client sends next)
       tcp.on('connect', () => { if (closed) tcp.destroy(); });
       tcp.on('data', (d) => {
-        peer?.send(d);
+        // (in small messages, one system call: a browser hands over a message once whole, and an answer behind 60 KB of
+        // land in the same one waited for all of it)
+        if (d.length <= FIRST_PIECE || !peer) peer?.send(d);
+        else {
+          socket.cork(); peer.send(d.subarray(0, FIRST_PIECE));
+          for (let i = FIRST_PIECE; i < d.length; i += PIECE) peer.send(d.subarray(i, i + PIECE));
+          socket.uncork();
+        }
         // (a page that reads slower than the server sends: the server waits)
         if (socket.writableLength > 4 * 1024 * 1024 && !tcp.isPaused()) { tcp.pause(); socket.once('drain', () => tcp.resume()); }
       });

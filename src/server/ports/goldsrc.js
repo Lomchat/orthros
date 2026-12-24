@@ -9,7 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gameLayers, resolveGameFile } from '../game-files.js';
+import { gameLayers, resolveGameFile, thisTurn } from '../game-files.js';
 import { sameOrigin } from '../request-origin.js';
 
 export const DEFAULT_ENGINES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../data/engines');
@@ -160,10 +160,14 @@ export const goldsrcModes = (g) => [...(g?.solo ? ['solo'] : []), ...(g?.multipl
 /** A file of an installed engine release (no traversal, no symlink leaving the release), or null. */
 export function engineFile(enginesDir, release, rel) {
   if (!ID.test(release ?? '') || !safePath(rel)) return null;
+  // (one answer asks for the same files several times — the home's, each version's engine)
+  const seen = thisTurn(engineFile), key = `${enginesDir}\n${release}/${rel}`; let at = seen.get(key);
+  if (at !== undefined) return at;
   try {
     const root = fs.realpathSync(path.join(enginesDir, release)), file = fs.realpathSync(path.join(root, rel));
-    return file.startsWith(root + path.sep) && fs.statSync(file).isFile() ? file : null;
-  } catch { return null; }
+    at = file.startsWith(root + path.sep) && fs.statSync(file).isFile() ? file : null;
+  } catch { at = null; }
+  seen.set(key, at); return at;
 }
 
 /** The engine release and every module the version names are installed. */
