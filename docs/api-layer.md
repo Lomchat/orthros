@@ -965,8 +965,11 @@ every `HeapFree` and `HeapSize`.
   browser with the background translator or the render worker, `startbench --bg`) a typed array's `fill` stores one
   element at a time: through the byte view 2.4 GB/s, through `Uint32Array` 5.3, `Float64Array` 6.6 (8.0-8.4 for all three
   on an unshared buffer); a 256-byte fill 0.197 against 0.056 µs. An 8-aligned range inside the memory is now filled as
-  doubles (+0: eight zero bytes), anything else as before — the same bytes. (`GuestMemory.fill` itself, used by many other
-  callers, still fills bytes: the same change there is left to a measurement of its own.)
+  doubles (+0: eight zero bytes), anything else as before — the same bytes.
+  Since 2026-12-25 `GuestMemory.fill` and `GuestMemory.copy` themselves are WebAssembly's `memory.fill` / `memory.copy`
+  (`openBulk`: a module of two functions on the guest memory), and `HEAP_ZERO_MEMORY` uses them. On a shared memory, Node
+  24, ns per call: 4 KB zeroed 1 570 as bytes, 316 as doubles, 70 now; 64 KB 20 458 / 3 829 / 1 357; 16 bytes 31 / 37 / 12;
+  4 KB copied 549 → 95, 64 bytes 36 → 15. (Age of the Ring's start spent 2.5 % of a 22 s window in those fills.)
 - **Looping free lists**: the randomized test below found programs whose writes into freed blocks turn a free list into
   a loop of valid free blocks too small for the request — the walk never ended (the emulator hung). Brent's cycle
   detection (one comparison per step: a mark moved to the current block after 1, 2, 4... steps) finds the loop, and
