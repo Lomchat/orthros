@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebGLDevice } from '../src/gfx/d3d8-webgl.js';
+import { buildTexArraySources, buildInstVcSources, buildInstFfSources } from '../src/gfx/gl-batch-pools.js';
 import { FMT } from '../src/win32/d3d8.js';
 import { StateTable } from '../src/win32/state-table.js';
 const PT = { POINTLIST: 1, LINELIST: 2, LINESTRIP: 3, TRIANGLELIST: 4, TRIANGLESTRIP: 5, TRIANGLEFAN: 6 };
@@ -211,4 +212,54 @@ test('software rasterizer throttles secondary float targets (shadow maps) only a
   // Frame 32 (delta 2 >= period 2): refreshed
   gfx.frame = 32;
   assert.equal(gfx.skipSecondaryFloat(), false);
+});
+
+test('StaticGeoPool merges distinct static VBs/IBs and invalidates cleanly on bufferUpdated', () => {
+  const u8 = new Uint8Array(0x10000), mem = { u8 };
+  const gl = mockGl();
+  const { dev } = fakeDevice(mem);
+  const vb1 = { id: 21, mem: 0x1000, length: 120, usage: 0, dirty: false, dirtyRange: false };
+  const ib1 = { id: 22, mem: 0x2000, length: 64, usage: 0, fmt: FMT.INDEX16, dirty: false, dirtyRange: false };
+  const vb2 = { id: 23, mem: 0x3000, length: 120, usage: 0, dirty: false, dirtyRange: false };
+  const ib2 = { id: 24, mem: 0x4000, length: 64, usage: 0, fmt: FMT.INDEX16, dirty: false, dirtyRange: false };
+  dev.com.implAt = (p) => ({ 101: vb1, 102: ib1, 103: vb2, 104: ib2 }[p] ?? null);
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  gl.calls.length = 0;
+
+  dev.streams[0] = { vb: 101, offset: 0, stride: 12, freq: 1 }; dev.indices = { ib: 102, base: 0 };
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 10, 0, 2, 0);
+  dev.streams[0] = { vb: 103, offset: 0, stride: 12, freq: 1 }; dev.indices = { ib: 104, base: 0 };
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 10, 0, 3, 0);
+  gfx.flushBatch();
+
+  const de = gl.calls.filter((c) => c[0] === 'drawElements');
+  assert.equal(de.length, 1, '2 static-VB draws merged into 1 drawElements');
+  assert.equal(de[0][2], 15, '6 + 9 indices');
+  assert.equal(gfx.stats.batchedDraws, 1);
+
+  // Mutating vb1 invalidates it and prevents future pooling of vb1
+  gfx.bufferUpdated(vb1, 0, 12);
+  assert.equal(gfx.staticPool.canPoolVb(vb1, 12), false);
+});
+
+test('TexArray and Auto-Instancing source rewriters preserve static and relative u_vc semantics', () => {
+  const ta = buildTexArraySources(
+    '#version 300 es\nin vec3 a_pos;\nvoid main() {\n  gl_Position = vec4(a_pos, 1.0);\n}',
+    '#version 300 es\nprecision highp float;\nuniform sampler2D u_tex0;\nuniform sampler2D u_tex1;\nout vec4 fragColor;\nvoid main() {\n  fragColor = texture(u_tex0, vec2(0.5)) * texture(u_tex1, vec2(0.5));\n}',
+    [0, 1],
+  );
+  assert.ok(ta && ta.vs.includes('flat out vec2 v_texArrL;') && ta.fs.includes('uniform sampler2DArray u_tex0;') && ta.fs.includes('vec3(vec2(0.5), v_texArrL.x)') && ta.fs.includes('vec3(vec2(0.5), v_texArrL.y)'));
+
+  const instRel = buildInstVcSources(
+    '#version 300 es\nlayout(std140) uniform UboVC { vec4 u_vc[256]; };\nvoid main() {\n  ivec4 a0 = ivec4(0);\n  vec4 a = u_vc[19] + u_vc[clamp(10 + a0.w, 0, 255)] + u_vc[0];\n}',
+    16, 8,
+  );
+  assert.ok(instRel && instRel.includes('u_inst[gl_InstanceID * 8 + 3]') && instRel.includes('_vc(clamp(10 + a0.w, 0, 255))') && instRel.includes('u_vc[0]'));
+
+  const instFf = buildInstFfSources(
+    '#version 300 es\nlayout(std140) uniform UboFF { mat4 f_mvp; mat4 f_wv; vec4 f_nmat[3]; };\nvoid main() {\n  vec3 n = mat3(f_nmat[0].xyz, f_nmat[1].xyz, f_nmat[2].xyz) * vec3(0,1,0);\n  gl_Position = f_mvp * vec4(n, 1.0);\n}',
+    false, true,
+  );
+  assert.ok(instFf && instFf.includes('UboInst') && instFf.includes('_imvp') && instFf.includes('_inmat'));
 });
