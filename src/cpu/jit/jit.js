@@ -24,6 +24,8 @@ const CONSOLIDATE_EVERY = 128;
  * (code that turns out hot); until then its translation is asked of the background worker.
  */
 const COLD_LIMIT = 1500;
+/** decodes the cold tier keeps (~0.4 KB each): code runs there until its translation comes, seldom again */
+const COLD_DECODES = 0x6000;
 const COLD_CONTINUE = -1, COLD_TRANSLATE = -2;
 /** instructions the cold tier never interprets (memory written outside their operands, or rare): translated */
 const COLD_NEVER = new Uint8Array(Object.keys(OP).length);
@@ -967,10 +969,13 @@ export class Jit {
       this.stats.coldEntries = (this.stats.coldEntries ?? 0) + 1;
     } else if (n >= this.coldLimit) { cold.delete(eip); this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
     const budget = m.i32[b4 + ST.ICOUNT / 4], stopAt = m.u32[b4 + ST.STOP_AT / 4];
-    let k = 0, s = EXIT.NONE;
+    let k = 0, s = EXIT.NONE, d = null; // (d: the decode of the instruction just run)
     for (;;) {
-      const insn = this.coldSafe(cpu.eip >>> 0);
-      if (insn === null) break;
+      const a = cpu.eip >>> 0;
+      // (straight on from the instruction before: its decode's link, no lookup)
+      if (d !== null && a === d.insn.next) { let x = d.next; if (x === null || !this.coldSame(x, a)) x = d.next = this.coldDecode(a); d = x; } else d = this.coldDecode(a);
+      if (d === null || !this.coldMay(d)) break;
+      const insn = d.insn;
       cpu.exit = EXIT.NONE;
       s = interp.stepDecoded(insn); k++;
       if (s !== EXIT.NONE) break;
@@ -988,35 +993,38 @@ export class Jit {
     if (k >= budget) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
     return COLD_CONTINUE;
   }
-  /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null; its decode checked or redone. */
-  coldSafe(a) {
-    const u8 = this.mem.u8, decodes = this.coldDecodes;
-    // the cold tier's own decodes (not the interpreter's cache), each with the bytes it was made from
-    let d = decodes.get(a), insn = null;
-    if (d !== undefined) {
-      const r = d.raw;
-      let same = true;
-      for (let i = 0; i < r.length; i++) if (u8[a + i] !== r[i]) { same = false; break; }
-      if (same) insn = d.insn;
+  /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null. */
+  coldSafe(a) { const d = this.coldDecode(a); return d !== null && this.coldMay(d) ? d.insn : null; }
+  /** is `d` (coldDecode's, for address `a`) still what the code there says? */
+  coldSame(d, a) { const u8 = this.mem.u8, r = d.raw; for (let i = 0; i < r.length; i++) if (u8[a + i] !== r[i]) return false; return true; }
+  /**
+   * The cold tier's own decode at `a` (not the interpreter's cache), checked against the bytes it was made from or redone:
+   * { insn, raw: those bytes, never: not for the cold tier, mem: its memory operands (null: none), push, next: the decode of
+   * the instruction after it, once met }; null when undecodable (the translation path reports it).
+   */
+  coldDecode(a) {
+    const decodes = this.coldDecodes;
+    let d = decodes.get(a);
+    if (d !== undefined && this.coldSame(d, a)) return d;
+    let insn;
+    try { insn = decode(this.mem, a); } catch { return null; }
+    if (insn.next <= a || insn.next - a > 15) return null;
+    if (decodes.size >= COLD_DECODES) decodes.clear(); // (bounded: decoded again)
+    const op = insn.op, mem = insn.ops.filter((o) => o.t === OT.MEM);
+    d = { insn, raw: this.mem.u8.slice(a, insn.next), never: !!COLD_NEVER[op] || (mem.length > 0 && COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM), mem: mem.length ? mem : null, push: !!COLD_PUSHES[op], next: null };
+    decodes.set(a, d);
+    return d;
+  }
+  /** may the instruction of decode `d` be interpreted now: no store into a page of translated code, nothing outside the map (a fault, reported by translated code) */
+  coldMay(d) {
+    if (d.never) return false;
+    const u8 = this.mem.u8, map = SMC_MAP_BASE, bits = SMC_CODE | SMC_WATCH;
+    if (d.mem !== null) for (const o of d.mem) {
+      const ea = this.interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
+      if (end >= SMC_MAP_LIMIT || end < ea || ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits)) return false;
     }
-    if (insn === null) {
-      try { insn = decode(this.mem, a); } catch { return null; } // (undecodable: the translation path reports it)
-      if (insn.next <= a || insn.next - a > 15) return null;
-      if (decodes.size >= 0x40000) decodes.clear(); // (bounded: decoded again)
-      decodes.set(a, { insn, raw: u8.slice(a, insn.next) });
-    }
-    const interp = this.interp;
-    const op = insn.op;
-    if (COLD_NEVER[op]) return null;
-    const map = SMC_MAP_BASE, bits = SMC_CODE | SMC_WATCH;
-    for (const o of insn.ops) {
-      if (o.t !== OT.MEM) continue;
-      if (COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM) return null;
-      const ea = interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
-      if (end >= SMC_MAP_LIMIT || end < ea || ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits)) return null; // (outside the map: a fault, reported by translated code)
-    }
-    if (COLD_PUSHES[op]) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return null; }
-    return insn;
+    if (d.push) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return false; }
+    return true;
   }
   /** The cold tier's entries since the last call to the background worker (the worker calls this between slices). */
   flushCold() {
