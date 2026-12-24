@@ -5262,6 +5262,62 @@ prediction no longer runs at all: it made a physics context at each move of each
 ticks on stone, ice, soul sand, against a wall and in water, an item is within 3 mm of the server's, a TNT and an orb within 1 mm, a
 falling block exact until it lands. On slime an item's later bounces are up to 8 cm lower (the server's word at each landing puts it right).
 
+### The land and the answers on a slow link
+
+The owner (2026-12-24, his first long game, r24): lag, actions answered late. On a link of 85 KB/s, everything the server answered
+came 1 to 2.5 s late while land was arriving. A server from 1.20.2 on sends as many chunks a tick as the client asks for
+(`chunk_batch_received`), and the client asks from the time a batch took to arrive (the game's `ChunkBatchSizeCalculator`). Here a
+batch arrives at once however slow the link: the gateway made one WebSocket message of each read of the server's socket, up to 64
+KB, which a browser hands over only once whole, and the TLS records under it do the same with 16 KB. Timed at next to nothing, the
+batches asked for more than the link carries (3 to 6 chunks a tick, where 85 KB/s bring 0.7); they piled up on the way (Caddy,
+Cloudflare, the router), and each answer behind them.
+
+`src-patches/0212-slow-link-pacing.patch` (r25), in the client:
+- **The pace is measured on the wait itself** (`landPace`, `patches/mineflayer@8.0.0.patch`, `lib/plugins/blocks.js`): while land
+  comes, one of the game's pings at a time (at most five a second), answered behind whatever is on the way. As fast as on an idle
+  link, the pace grows; late by more than 60 ms (or the time of 1.2 chunks), the link is full: the rate the chunks then come at is
+  what it carries, and the land gets at most 80 % of it. The first batch, the server's own 9 chunks, sets the first pace; the 49
+  chunks around the player on arrival get all of the link. A moment when nothing comes (the page, the server or the machine stood
+  still for 5 s, seen on a loaded machine) is not taken for a slow link: what it carries is halved at most at once. The server
+  sends whole chunks and forgets the rest of a tick's: the pace is told by turns (1, then ½…) so that its average is right. A
+  server that answers no ping is asked for what the game's own calculation says. (The game's calculation, rightly timed, gives the
+  land a seventh of the link: two chunks a second at 85 KB/s, where 14 come.)
+- **The messages' bytes with their event** (`patches/net-browserify@0.2.4.patch`): each was a blob read by a `FileReader` of its
+  own, a task or more later, and nothing keeps several readers in their order.
+
+And in the gateway (`src/server/ports/minecraft.js`): messages of 4 KB at most, the first of a read 512 bytes, one system call for
+all of a read's.
+
+| link | an answer in flight, median / 95 % | on arrival, median / 95 % | chunks a second in flight | 9 / 49 chunks after the login | all 329 |
+| --- | --- | --- | --- | --- | --- |
+| 85 KB/s | 917 / 2068 ms → 145 / 298 ms | 1957 / 2573 → 174 / 516 ms | 12.0 → 10.1 | 0.76 / 4.06 → 0.73 / 4.15 s | 22.0 → 27.2 s |
+| 200 KB/s | 125 / 464 → 117 / 184 ms | 741 / 1031 → 124 / 326 ms | 12.9 → 12.9 | 0.34 / 1.83 → 0.31 / 1.77 s | 9.4 → 12.3 s |
+| 500 KB/s | 111 / 150 → 112 / 136 ms | 121 / 151 → 130 / 635 ms | 12.9 → 12.9 | 0.10 / 1.04 → 0.11 / 0.78 s | 4.8 → 5.0 s |
+| 4 MB/s | 108 / 129 → 113 / 134 ms | 118 / 136 → 113 / 130 ms | 12.9 → 12.9 | 0.09 / 1.31 → 0.10 / 0.52 s | 6.0 → 1.7 s |
+
+On the way between the gateway and the player at 85 KB/s: 261 KB → 35 KB (95 %). The gateway alone, a server sending as fast as it
+can: 410 → 304 MB/s, 2.7 → 3.3 ms of CPU a MB (2.6 ms a second more at 4 MB/s).
+
+The bench: Mojang's 26.4 server, the client's own mineflayer in Node flying at 11 blocks a second over land already generated, a
+block struck four times a second, its acknowledgement timed (the server's tick is in it: 25 ms on average); real TCP through two
+network namespaces and `netem` (80 ms there and back, the rate, a router's buffer of about 100 ms), TLS, and between the gateway
+and the player a relay that reads 256 KB ahead, as Caddy and Cloudflare may; 3 passes alternated, medians, the machine loaded at
+64 to 101. Vanilla 1.20.4 and 1.21.4 servers, whose clients send the same answer: 444 / 923 → 144 / 324 ms at 1.21.4 (one pass).
+26.1, 1.21.4, 1.20.4, 1.16.5 and 1.12.2 clients join and play FC2M2's copy as before. The rule in small, without a server:
+`landPace.test.ts` (the client), `tests/minecraft.test.js` (the messages).
+
+Limits:
+- At 85 KB/s the land beyond the first 49 chunks comes later (all 329: 27 s, 22 before): that is the part of the link left to the
+  answers. At 500 KB/s, the first second of an arrival still has answers up to 0.6 s late: the pace is looked for.
+- **FC2M2 (Paper) sends no batches**, whatever the client's version, nor do servers before 1.20.2: 75 chunks a second whatever the
+  link. At 85 KB/s its answers wait 17 s on arrival (median, before and after alike) and 0.7 s in flight; at 500 KB/s, none. The
+  gateway cannot hold them back: reading the server less far ahead (24 KB instead of 4 MB) only moves the queue to the server's
+  side of the socket (one pass at 85 KB/s: 720 → 1068 ms with the old client, no gain with the new one), so its limit is left as
+  it was. Left to do: ask such a server for a shorter view first and widen it as the land comes, or pass answers before the land
+  in the gateway, which must then read each version's packets.
+- Not measured: the real Cloudflare, and a browser (`tools/minecraft/check-worlds.mjs --net 85 --terrain --distance 8` tells the
+  answers' time, `answers`, in its THIN line).
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in

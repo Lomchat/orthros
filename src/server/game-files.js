@@ -152,6 +152,18 @@ export function dirsStamp(dirs) {
 }
 
 /**
+ * What `owner` has looked at on the disk in this turn of the event loop (a Map, gone with the turn): one answer asks for
+ * the same folders dozens of times (the home's /api/manifests: 18 versions, their languages, those they require), and
+ * nothing it could see changes meanwhile.
+ */
+const turns = new Map();
+export function thisTurn(owner) {
+  if (!turns.size) setImmediate(() => turns.clear());
+  let seen = turns.get(owner); if (!seen) turns.set(owner, seen = new Map());
+  return seen;
+}
+
+/**
  * The folders' listings kept across requests (a `memo` of resolveGameFile), each checked at each use by one stat of its
  * folder — a file added, removed or renamed there changes the folder's mtime: listed again. Without it each /gamez
  * request listed every folder of its path in every layer (readdir of a texture folder of thousands of files: under 20
@@ -168,7 +180,8 @@ export class DirListings {
     } catch { return '-'; }
   }
   get(dir) {
-    const stamp = DirListings.stamp(dir), e = this.map.get(dir);
+    const seen = thisTurn(this); if (seen.has(dir) && this.map.has(dir)) return this.map.get(dir).l; // (looked at in this turn already)
+    const stamp = DirListings.stamp(dir), e = this.map.get(dir); if (stamp !== null) seen.set(dir, true);
     if (e && stamp !== null && e.stamp === stamp) { this.map.delete(dir); this.map.set(dir, e); return e.l; }
     if (e) { this.map.delete(dir); this.names -= e.n; }
     this.pending.set(dir, stamp); // (the folder's state before it is listed: changed while listed, listed again next time)
@@ -244,7 +257,7 @@ function resolveIn(layers, rel, memo = null) {
       const l = listing(dir, memo); if (!l) continue;
       const hit = l.kinds.has(parts[i]) ? parts[i] : l.lower.get(parts[i].toLowerCase());
       if (!hit) continue;
-      const p = path.join(dir, hit), kind = l.kinds.get(hit);
+      const p = dir + path.sep + hit, kind = l.kinds.get(hit);
       if (kind === 'file') { if (!nextDirs.length) { file = p; break; } continue; }
       if (kind === 'dir') nextDirs.push(p);
     }

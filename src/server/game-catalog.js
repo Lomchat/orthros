@@ -43,9 +43,10 @@ const safePath = (value) => typeof value === 'string' && value.length > 0 && !pa
 
 /**
  * A game folder's manifest and its versions. `enginesDir`: the browser ports' engine releases (an re3 or GoldSrc port's
- * release's game files lie over its version's: `overlays`).
+ * release's game files lie over its version's: `overlays`). `memo`: the folders' listings its files are looked for with
+ * (resolveGameFile's), kept by who reads the catalog again and again.
  */
-export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR } = {}) {
+export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR, memo = null } = {}) {
   const file = path.join(gameDir, 'manifest.json');
   if (!fs.existsSync(file)) fail(file, 'manifest.json obligatoire pour chaque jeu');
   let spec;
@@ -114,7 +115,7 @@ export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR } = {
     { const problem = keyRemapProblem(manifest.keys); if (problem) fail(file, `${id}: ${problem}`); }
     // (patches of the game's code in memory: process.js applyPatches)
     { const problem = patchesProblem(manifest.patches); if (problem) fail(file, `${id}: ${problem}`); }
-    if (runtime === 'win32' && !resolveGameFile(manifest, manifest.exe)) fail(file, `${id}: exécutable ${manifest.exe} absent de base/ et versions/${dir}/`);
+    if (runtime === 'win32' && !resolveGameFile(manifest, manifest.exe, memo)) fail(file, `${id}: exécutable ${manifest.exe} absent de base/ et versions/${dir}/`);
     if (runtime === 'goldsrc') {
       const problem = goldsrcProblem(manifest.goldsrc);
       if (problem) fail(file, `${id}: ${problem}`);
@@ -156,7 +157,7 @@ export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR } = {
         for (const [from, to] of Object.entries(paths)) {
           // (`from` a file of the game, or a new name: a file the game looks for in this language — a fallback its
           // archive pattern finds, a file of its language folder — read from `to`, which must exist)
-          if (!safePath(from) || !safePath(to) || seen.has(from.toLowerCase()) || !resolveGameFile(manifest, to))
+          if (!safePath(from) || !safePath(to) || seen.has(from.toLowerCase()) || !resolveGameFile(manifest, to, memo))
             fail(file, `${id}: alias de fichier invalide: ${from} -> ${to}`);
           seen.add(from.toLowerCase());
         }
@@ -167,7 +168,7 @@ export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR } = {
       const lf = manifest.languageFiles;
       if (!lf || Array.isArray(lf) || typeof lf !== 'object') fail(file, `${id}: languageFiles invalide`);
       for (const [language, paths] of Object.entries(lf)) {
-        if (!manifest.languages?.includes(language) || !Array.isArray(paths) || !paths.every((p) => safePath(p) && resolveGameFile(manifest, p))) fail(file, `${id}: languageFiles.${language} : fichiers du jeu pour une langue de la version`);
+        if (!manifest.languages?.includes(language) || !Array.isArray(paths) || !paths.every((p) => safePath(p) && resolveGameFile(manifest, p, memo))) fail(file, `${id}: languageFiles.${language} : fichiers du jeu pour une langue de la version`);
       }
     }
     versions.set(id, { manifest, requires: requires ?? [] });
@@ -180,12 +181,12 @@ export function loadGameFolder(gameDir, { enginesDir = DEFAULT_ENGINES_DIR } = {
   return { spec, versions };
 }
 
-export function loadGameCatalog(root = DEFAULT_GAMES_DIR, extra = null, { enginesDir = DEFAULT_ENGINES_DIR } = {}) {
+export function loadGameCatalog(root = DEFAULT_GAMES_DIR, extra = null, { enginesDir = DEFAULT_ENGINES_DIR, memo = null } = {}) {
   const catalog = new Map(), sources = new Map(), folders = [];
   if (!directory(root)) throw new Error(`Dossier des jeux introuvable: ${root}`);
   for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
     if (!ent.isDirectory()) continue;
-    const game = loadGameFolder(path.join(root, ent.name), { enginesDir });
+    const game = loadGameFolder(path.join(root, ent.name), { enginesDir, memo });
     folders.push(game.spec.id);
     for (const [id, item] of game.versions) {
       if (catalog.has(id)) throw new Error(`Identifiant de version dupliqué: ${id}`);
