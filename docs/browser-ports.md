@@ -11156,8 +11156,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   *Ridden*: its client moves it (`vehicle_move`), `vehicles/driven.js` replays the move with its collisions as `handleMoveVehicle` and
   sends it back where it stands when it cannot; its jump, its rearing, falls for it and its riders, water (off its back once under it),
   the place its rider gets off at, `horse_one_cm`; saved with its rider (`RootVehicle`) and found again under them. Before 1.9 the server moves
-  it by its rider's keys. The client drove no mount nor boat of a server before 1.17.1: it does from 1.9 (mineflayer and physics-util's
-  patches); and before 1.19.4 it drew every horse white, without saddle nor chest, before 1.11 as a grey box (`src/mineflayer/oldHorses.ts`).
+  it by its rider's keys, whose client counts the jump's charge alone. The client drove no mount nor boat of a server before 1.17.1: it does from
+  1.9 (mineflayer and physics-util's patches); before 1.19.4 it drew every horse white, without saddle nor chest, before 1.11 as a grey box
+  (`src/mineflayer/oldHorses.ts`), and before 1.14 its window without it (`src/windowTypes.ts`).
   *Its own life*: `living/living.js` (`LivingEntity` and `Mob`: the tick, travel, the controls, blows, armour, fire, drowning, freezing, death), `living/navigation.js`
   (`WalkNodeEvaluator`, `PathFinder`, `GroundPathNavigation`, `RandomPos`: what each of the 27,866 states is to a walker, as the game's
   classes answer) and `living/goals.js` (its goals: panic, running mad under a wild ride, breeding, tempted, following its mother, strolling, looking,
@@ -11179,9 +11180,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`world-import-materialize.mjs`: all there, each once), and opened by r23's Space Squid then by this one (nothing lost).
   In a browser (2026-12-24, SwiftShader, fr-FR, one page of 91 s): a wild horse got on, tamed, left with Shift, its window, saddled by a shift
   click, armoured, over a hill, through a pond, over a fence with a charged jump, its window with E from its back, Save and Quit and opened
-  again on its back, led, tied to a fence; a donkey with its chest, a mule, a foal, the two undead, seen; the same ride in 1.16.5, 1.12.2, 1.9.4 and 1.8.8.
+  again on its back, led, tied to a fence; a donkey with its chest, a mule, a foal, the two undead, seen; the same ride in 1.16.5, 1.12.2, 1.10.2, 1.9.4 and 1.8.8.
   Not done: the skeleton horse's trap (lightning brings none), mobs riding a horse of their own will (a jockey keeps its place, its mount does as it
-  likes), Protection and the other enchantments of an armour; a charged jump in a 1.8 world; pigs, striders, camels and llamas, which are not ridden (their saddles and
+  likes), Protection and the other enchantments of an armour; pigs, striders, camels and llamas, which are not ridden (their saddles and
   chests are kept).
 - **Single player commands** (r22, `src-patches/0194-single-player-commands.patch`: Space Squid's `dist/lib/commands/`): every command of the game that Space Squid has —
   `/clear`, `/damage`, `/difficulty`, `/effect`, `/me`, `/enchant`, `/experience` and `/xp`, `/fill`, `/gamemode`, `/gamerule`, `/give`,
