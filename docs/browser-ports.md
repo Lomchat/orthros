@@ -4946,7 +4946,7 @@ distances (simulation 12, render 10) an animal in seventy of a three-minute walk
 still fall when their chunk is read**: nothing tells them from one that a player put there. Now none: 272 cows over the borders in 1.21.4, 72 in 1.8.8, a walk away and back, the world closed and opened again; nor of 229 wild ones over two such walks.
 
 **Out of a pond** level with its bank they climb, the monsters too: one that swims against what stops it, free and out of the water 0.6 higher, rises by 0.3 a tick (`life.js` `climbOut`; `LivingEntity.travelInFluid`, `Entity.isFree`). None did: sixteen of sixteen
-do within three minutes. Out of one a block lower than its bank none does, as in the game: a ditch of water still holds them.
+do within three minutes, as on a vanilla 1.21.4 server with the same pond and animals. Out of one a block lower than its bank none does, there or here: a ditch of water still holds them.
 
 **What they cost.** Further than 32 blocks from every player an animal is asleep, as in the game (`Mob.checkDespawn`'s `noActionTime`); one that stands
 still is not moved, only the blocks that hold it are looked at: the floor dug under it, it falls at the next tick. A move no longer looks at every entity of the world to find
