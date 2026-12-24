@@ -118,26 +118,28 @@ index 99df76d..6420915 100644
  window.playSound = async (url, soundVolume = 1, loop = false, tag?: SoundTag) => playSound(url, soundVolume, loop, tag ?? { category: 'ui' })
  
 diff --git a/src/mineflayer/blockUsePrediction.ts b/src/mineflayer/blockUsePrediction.ts
-index 50543cf..e1688a3 100644
+index 50543cf..1df3054 100644
 --- a/src/mineflayer/blockUsePrediction.ts
 +++ b/src/mineflayer/blockUsePrediction.ts
-@@ -386,6 +386,10 @@ export function predictedBlockUseItemOn (bot: Bot, block: CursorBlock, item: Ite
+@@ -386,6 +386,12 @@ export function predictedBlockUseItemOn (bot: Bot, block: CursorBlock, item: Ite
    if (!loaded() || onSquid()) return undefined
    const props = block.getProperties() as Record<string, unknown>
    const pos = block.position
-+  // (BeehiveBlock.useItemOn: a full hive's honey bottled — the sound its player's own; the shears' is the server's, to all)
-+  if ((block.name === 'beehive' || block.name === 'bee_nest') && Number(props.honey_level) === 5 && item?.name === 'glass_bottle') {
-+    return { result: 'success', apply: () => playSound(bot, 'item.bottle.fill', bot.entity.position.clone(), 1, 1) }
++  // (BeehiveBlock's use on a full hive: honey bottled — the sound its player's own —, or sheared: its player's own
++  // before 26.1, the server's to all from it)
++  if ((block.name === 'beehive' || block.name === 'bee_nest') && Number(props.honey_level) === 5) {
++    const sound = item?.name === 'glass_bottle' ? 'item.bottle.fill' : item?.name === 'shears' && bot.registry.version['<']('26.1') ? 'block.beehive.shear' : undefined
++    if (sound) return { result: 'success', apply: () => playSound(bot, sound, bot.entity.position.clone(), 1, 1) }
 +  }
    if (inBlockTag(bot, 'campfires', block) && props.lit === true && inItemTag(bot, 'douses_campfires', item)) {
      return {
        result: 'success',
 diff --git a/src/mineflayer/ownUseSounds.ts b/src/mineflayer/ownUseSounds.ts
 new file mode 100644
-index 0000000..67a4620
+index 0000000..ade7d40
 --- /dev/null
 +++ b/src/mineflayer/ownUseSounds.ts
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,50 @@
 +import type { Bot } from 'mineflayer'
 +import type { Entity } from 'prismarine-entity'
 +import type { Item } from 'prismarine-item'
@@ -149,7 +151,8 @@ index 0000000..67a4620
 + * (26.3 and 26.4 alike: player.playSound and level.playSound(player, …) leave that player out of what the server sends):
 + * a cow's or a goat's milking (AbstractCow, Goat.mobInteract), a creeper lit (Creeper.mobInteract), an item given to an
 + * allay or taken back, an allay duplicated (Allay.mobInteract). A block's and a bucket's are blockUsePrediction.ts',
-+ * a bottle's and a bundle's beside their use. A mooshroom's bowl, a fish's bucket and the shears are the server's, to all.
++ * a bottle's and a bundle's beside their use. A mooshroom's bowl, a fish's bucket and the shears on a mob are the
++ * server's, to all.
 + */
 +
 +export interface OwnSound {
@@ -296,18 +299,24 @@ index d5f9979..354e7a7 100644
    position: sticky;
    bottom: 0;
 diff --git a/src/react/KeybindingsScreen.tsx b/src/react/KeybindingsScreen.tsx
-index a27c7f7..0d02d58 100644
+index a27c7f7..01ce535 100644
 --- a/src/react/KeybindingsScreen.tsx
 +++ b/src/react/KeybindingsScreen.tsx
-@@ -12,13 +12,18 @@ import KeybindingsCustom, { CustomCommandsMap } from './KeybindingsCustom'
+@@ -7,18 +7,24 @@ import { hideModal, miscUiState } from '../globalState'
+ import { gameLocale, gameText } from '../gameLanguage'
+ import { keyboardLayoutReady } from '../keybindNames'
+ import { CATEGORY_ENGLISH, KeyCategory, keyConflicts, mappingOfCommand, sameKeys, sortMappings, VanillaKeyMapping } from '../keyMappings'
++import { useUiLanguage } from '../uiLanguage'
++import { useAppScale } from '../scaleInterface'
+ import PixelartIcon, { pixelartIcons } from './PixelartIcon'
+ import KeybindingsCustom, { CustomCommandsMap } from './KeybindingsCustom'
  import { BindingActionsContext } from './KeybindingsScreenProvider'
  import Button from './Button'
  import FlatButton from './ui/FlatButton'
 -import Screen from './Screen'
-+import { useUiLanguage } from '../uiLanguage'
-+import { useAppScale } from '../scaleInterface'
 +import { CentredLine, FOOTER, GuiList, HEADER, WidgetText } from './guiList'
 +import { fill, GuiLine, useScreenSize } from './guiDraw'
++import { textWidth } from './guiText'
  import Keybinding from './Keybinding'
  import { bindingNameNow } from './parseKeybindingName'
  import { voiceChatStatus } from './VoiceMicrophone'
@@ -320,7 +329,7 @@ index a27c7f7..0d02d58 100644
  // the game's order, named in the player's language; one key each, the mouse's buttons too — a click on the key, then the
  // key or the mouse button to bind, Escape for none —; a key bound twice in red on both rows, the other actions in its
  // tooltip; Reset per row and Reset Keys. The client's own actions follow, in a section of their own; its gamepad column
-@@ -304,7 +309,6 @@ export default ({
+@@ -304,7 +310,6 @@ export default ({
      return words.every(word => text.includes(word))
    }
  
@@ -328,44 +337,19 @@ index a27c7f7..0d02d58 100644
    const shown = rows.filter(rowMatches)
    const sections: Array<[KeyCategory | 'client', Row[]]> = []
    for (const row of shown) {
-@@ -313,29 +317,6 @@ export default ({
+@@ -313,84 +318,166 @@ export default ({
      else sections.push([row.category, [row]])
    }
  
--  const groups = sections.map(([category, sectionRows]) => <div key={`group-${category}`} className={styles.group} data-category={category}>
--    <div className={styles['group-category']}>{categoryLabel(category)}</div>
--    {sectionRows.map(row => <div key={`action-${row.command}`} className={`${styles.actionBinds} ${gamepadShown ? styles.withGamepad : ''}`} data-command={row.command}>
--      <div className={styles.actionName} title={row.label}>{row.label}</div>
--      <KeyButton row={row} />
--      <ResetButton
--        className={styles.reset}
--        data-reset
--        disabled={row.isDefault}
--        onClick={() => resetBinding(row.group, row.action, 'keyboard')}
--      >{gameText('controls.reset', 'Reset')}
--      </ResetButton>
--      {gamepadShown && <ButtonWithMatchesAlert
--        group={row.group}
--        action={row.action}
--        index={0}
--        inputType="gamepad"
--        keys={row.defaultKeys}
--        gamepad={commands[row.group]?.[row.action]?.gamepad}
--      />}
--    </div>)}
--  </div>)
--
-   const context = {
-     isPS,
-     userConfig,
-@@ -345,52 +326,143 @@ export default ({
-     selected,
-     embedded
-   }
--
--  const resetAllButton = <ResetButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</ResetButton>
--
--  if (embedded) {
++  const context = {
++    isPS,
++    userConfig,
++    setUserConfig,
++    handleClick,
++    conflicts,
++    selected,
++    embedded
++  }
 +  const reset = (row: Row) => resetBinding(row.group, row.action, 'keyboard')
 +  const gamepadButton = (row: Row) => <ButtonWithMatchesAlert
 +    group={row.group}
@@ -382,19 +366,9 @@ index a27c7f7..0d02d58 100644
 +  />
 +
 +  if (!embedded) {
-     return <Context.Provider value={context}>
--      {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
--      <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
--        {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
--        {words.length === 0 && <KeybindingsCustom
--          customCommands={customCommands}
--          updateCurrBind={() => { }}
--          resetBinding={resetBinding}
--        />}
--        <div className={styles.footer}>{resetAllButton}</div>
--      </div>
-+      {selected?.type === 'gamepad' && <AwaitingInputOverlay isGamepad />}
++    return <Context.Provider value={context}>
 +      <GameScreen
++        overlay={selected?.type === 'gamepad' && <AwaitingInputOverlay isGamepad />}
 +        sections={sections}
 +        gamepadShown={gamepadShown}
 +        conflicts={conflicts}
@@ -405,26 +379,134 @@ index a27c7f7..0d02d58 100644
 +      >
 +        {custom}
 +      </GameScreen>
-     </Context.Provider>
-   }
- 
-+  const groups = sections.map(([category, sectionRows]) => <div key={`group-${category}`} className={styles.group} data-category={category}>
-+    <div className={styles['group-category']}>{categoryLabel(category)}</div>
-+    {sectionRows.map(row => <div key={`action-${row.command}`} className={`${styles.actionBinds} ${gamepadShown ? styles.withGamepad : ''}`} data-command={row.command}>
-+      <div className={styles.actionName} title={row.label}>{row.label}</div>
-+      <KeyButton row={row} />
++    </Context.Provider>
++  }
++
+   const groups = sections.map(([category, sectionRows]) => <div key={`group-${category}`} className={styles.group} data-category={category}>
+     <div className={styles['group-category']}>{categoryLabel(category)}</div>
+     {sectionRows.map(row => <div key={`action-${row.command}`} className={`${styles.actionBinds} ${gamepadShown ? styles.withGamepad : ''}`} data-command={row.command}>
+       <div className={styles.actionName} title={row.label}>{row.label}</div>
+       <KeyButton row={row} />
+-      <ResetButton
 +      <FlatButton
-+        className={styles.reset}
-+        data-reset
-+        disabled={row.isDefault}
+         className={styles.reset}
+         data-reset
+         disabled={row.isDefault}
+-        onClick={() => resetBinding(row.group, row.action, 'keyboard')}
 +        onClick={() => reset(row)}
-+      >{gameText('controls.reset', 'Reset')}
+       >{gameText('controls.reset', 'Reset')}
+-      </ResetButton>
+-      {gamepadShown && <ButtonWithMatchesAlert
+-        group={row.group}
+-        action={row.action}
+-        index={0}
+-        inputType="gamepad"
+-        keys={row.defaultKeys}
+-        gamepad={commands[row.group]?.[row.action]?.gamepad}
+-      />}
 +      </FlatButton>
 +      {gamepadShown && gamepadButton(row)}
-+    </div>)}
-+  </div>)
+     </div>)}
+   </div>)
+ 
+-  const context = {
+-    isPS,
+-    userConfig,
+-    setUserConfig,
+-    handleClick,
+-    conflicts,
+-    selected,
+-    embedded
+-  }
+-
+-  const resetAllButton = <ResetButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</ResetButton>
++  return <Context.Provider value={context}>
++    {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
++    <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
++      {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
++      {words.length === 0 && custom}
++      <div className={styles.footer}>
++        <FlatButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</FlatButton>
++      </div>
++    </div>
++  </Context.Provider>
++}
+ 
+-  if (embedded) {
+-    return <Context.Provider value={context}>
+-      {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
+-      <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
+-        {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
+-        {words.length === 0 && <KeybindingsCustom
+-          customCommands={customCommands}
+-          updateCurrBind={() => { }}
+-          resetBinding={resetBinding}
+-        />}
+-        <div className={styles.footer}>{resetAllButton}</div>
++/**
++ * The screen of its own, as the game's (KeyBindsScreen: OptionsSubScreen's header and footer; KeyBindsList: its entries
++ * 20 pixels high from 2 under the header, a row 340 wide; KeyEntry: Reset 50 wide ending 2 pixels inside the row, the key
++ * 75 wide 5 before it, a yellow mark 6 before a key another action has; CategoryEntry: its name centred, bold and
++ * underlined).
++ */
++const GameScreen = ({ sections, gamepadShown, conflicts, onReset, onResetAll, allDefault, gamepadButton, overlay, children }: {
++  sections: Array<[KeyCategory | 'client', Row[]]>
++  gamepadShown: boolean
++  conflicts: Map<string, string[]>
++  onReset: (row: Row) => void
++  onResetAll: () => void
++  allDefault: boolean
++  gamepadButton: (row: Row) => React.ReactNode
++  /** over the screen (inside it: the screen's own layer would cover it) */
++  overlay: React.ReactNode
++  children: React.ReactNode
++}) => {
++  useUiLanguage()
++  const scale = useAppScale()
++  const [width, height] = useScreenSize(scale)
++  const rowWidth = Math.min(340, width - 16)
++  const rowLeft = Math.trunc(width / 2) - Math.trunc(rowWidth / 2)
++  const gamepadX = rowLeft + rowWidth - 2 - 60
++  const resetX = (gamepadShown ? gamepadX - 5 : rowLeft + rowWidth - 2) - 50
++  const keyX = resetX - 5 - 75
++  const footerY = height - FOOTER + Math.trunc((FOOTER - 20) / 2)
++  const title = gameText('controls.keybinds.title', 'Key Binds')
 +
-   return <Context.Provider value={context}>
++  let top = 2
++  const list: React.ReactNode[] = []
++  for (const [category, rows] of sections) {
++    // (CategoryEntry: bold and underlined, its widget's 4 pixels of padding above the text)
++    const heading = [{ text: categoryLabel(category), bold: true, underlined: true }]
++    list.push(
++      <div key={`group-${category}`} data-category={category}>
++        <GuiLine parts={heading} x={Math.trunc(width / 2) - Math.trunc(textWidth(heading) / 2)} y={top + 5} />
+       </div>
+-    </Context.Provider>
++    )
++    top += 20
++    for (const row of rows) {
++      list.push(
++        <div key={`action-${row.command}`} data-command={row.command}>
++          <GuiLine parts={[{ text: row.label }]} x={rowLeft + 2} y={top + 6} style={{ maxWidth: keyX - rowLeft - 10, overflow: 'hidden' }} />
++          {conflicts.has(row.command) && fill(keyX - 6, top + 1, keyX - 3, top + 18, '#ffff00')}
++          <div className='mc-options-widget' style={{ left: keyX, top, width: 75 }}>
++            <KeyButton row={row} width={75} />
++          </div>
++          <div className='mc-options-widget' style={{ left: resetX, top, width: 50 }}>
++            <Button noTranslate style={{ width: 50 }} data-reset disabled={row.isDefault} onClick={() => onReset(row)}>
++              <WidgetText value={gameText('controls.reset', 'Reset')} width={50} />
++            </Button>
++          </div>
++          {gamepadShown && <div className='mc-options-widget' style={{ left: gamepadX, top, width: 60 }}>
++            {gamepadButton(row)}
++          </div>}
++        </div>
++      )
++      top += 20
++    }
+   }
+ 
+-  return <Context.Provider value={context}>
 -    <Screen title={gameText('controls.keybinds.title', 'Key Binds')} backdrop>
 -      {selected?.type === 'gamepad' && <AwaitingInputOverlay isGamepad />}
 -      <div
@@ -442,67 +524,6 @@ index a27c7f7..0d02d58 100644
 -          {resetAllButton}
 -          <Button onClick={() => { hideModal() }}>{gameText('gui.done', 'Done')}</Button>
 -        </div>
-+    {selected?.type === 'gamepad' && <AwaitingInputOverlay embedded isGamepad />}
-+    <div className={`${styles.container} ${styles.embedded}`} ref={containerRef}>
-+      {groups.length ? groups : <div className={styles.embeddedEmpty}>{say('No keybindings match', 'Aucune touche ne correspond')}</div>}
-+      {words.length === 0 && custom}
-+      <div className={styles.footer}>
-+        <FlatButton className={styles.resetAll} onClick={resetAll} data-reset-all>{gameText('controls.resetAll', 'Reset Keys')}</FlatButton>
-       </div>
--    </Screen>
-+    </div>
-   </Context.Provider>
- }
- 
-+/**
-+ * The screen of its own, as the game's (KeyBindsScreen: OptionsSubScreen's header and footer; KeyBindsList: its entries
-+ * 20 pixels high from 2 under the header, a row 340 wide; KeyEntry: Reset 50 wide ending 2 pixels inside the row, the key
-+ * 75 wide 5 before it, a yellow mark 6 before a key another action has; CategoryEntry: its name centred, at the bottom).
-+ */
-+const GameScreen = ({ sections, gamepadShown, conflicts, onReset, onResetAll, allDefault, gamepadButton, children }: {
-+  sections: Array<[KeyCategory | 'client', Row[]]>
-+  gamepadShown: boolean
-+  conflicts: Map<string, string[]>
-+  onReset: (row: Row) => void
-+  onResetAll: () => void
-+  allDefault: boolean
-+  gamepadButton: (row: Row) => React.ReactNode
-+  children: React.ReactNode
-+}) => {
-+  useUiLanguage()
-+  const scale = useAppScale()
-+  const [width, height] = useScreenSize(scale)
-+  const rowWidth = Math.min(340, width - 16)
-+  const rowLeft = Math.trunc(width / 2) - Math.trunc(rowWidth / 2)
-+  const gamepadX = rowLeft + rowWidth - 2 - 60
-+  const resetX = (gamepadShown ? gamepadX - 5 : rowLeft + rowWidth - 2) - 50
-+  const keyX = resetX - 5 - 75
-+  const footerY = height - FOOTER + Math.trunc((FOOTER - 20) / 2)
-+  const title = gameText('controls.keybinds.title', 'Key Binds')
-+
-+  let top = 2
-+  const list: React.ReactNode[] = []
-+  for (const [category, rows] of sections) {
-+    list.push(<div key={`group-${category}`} data-category={category}>
-+      <CentredLine value={categoryLabel(category)} width={width} y={top + 9} />
-+    </div>)
-+    top += 20
-+    for (const row of rows) {
-+      list.push(<div key={`action-${row.command}`} data-command={row.command}>
-+        <GuiLine parts={[{ text: row.label }]} x={rowLeft + 2} y={top + 6} style={{ maxWidth: keyX - rowLeft - 10, overflow: 'hidden' }} />
-+        {conflicts.has(row.command) && fill(keyX - 6, top + 1, keyX - 3, top + 18, '#ffff00')}
-+        <div className='mc-options-widget' style={{ left: keyX, top, width: 75 }}><KeyButton row={row} width={75} /></div>
-+        <div className='mc-options-widget' style={{ left: resetX, top, width: 50 }}>
-+          <Button noTranslate style={{ width: 50 }} data-reset disabled={row.isDefault} onClick={() => onReset(row)}>
-+            <WidgetText value={gameText('controls.reset', 'Reset')} width={50} />
-+          </Button>
-+        </div>
-+        {gamepadShown && <div className='mc-options-widget' style={{ left: gamepadX, top, width: 60 }}>{gamepadButton(row)}</div>}
-+      </div>)
-+      top += 20
-+    }
-+  }
-+
 +  return <>
 +    <div className='backdrop' />
 +    <div className='mc-options-screen' data-keybindings-screen data-narration-title={title}>
@@ -516,16 +537,19 @@ index a27c7f7..0d02d58 100644
 +        <Button noTranslate style={{ width: 150 }} disabled={allDefault} onClick={onResetAll} data-reset-all>
 +          <WidgetText value={gameText('controls.resetAll', 'Reset Keys')} width={150} />
 +        </Button>
-+      </div>
+       </div>
+-    </Screen>
+-  </Context.Provider>
 +      <div className='mc-options-widget' style={{ left: Math.trunc(width / 2) + 4, top: footerY, width: 150 }}>
 +        <Button noTranslate style={{ width: 150 }} onClick={() => { hideModal() }}>
 +          <WidgetText value={gameText('gui.done', 'Done')} width={150} />
 +        </Button>
 +      </div>
++      {overlay}
 +    </div>
 +  </>
-+}
-+
+ }
+ 
  /**
   * A row's key as the game shows it (KeyBindsList.KeyEntry): its name, `[ name ]` in red when another action has it too
   * (the tooltip names them), `> name <` in yellow while the key to bind is awaited.
@@ -535,7 +559,7 @@ index a27c7f7..0d02d58 100644
    const { handleClick, conflicts, selected, embedded } = useContext(Context)
    const Component = embedded ? FlatButton : Button
    const names = row.keys.map(key => bindingNameNow(key, gameText)).filter(Boolean)
-@@ -398,18 +470,18 @@ const KeyButton = ({ row }: { row: Row }) => {
+@@ -398,18 +485,18 @@ const KeyButton = ({ row }: { row: Row }) => {
    const others = conflicts.get(row.command)
    const isSelected = selected?.type === 'keyboard' && selected.group === row.group && selected.action === row.action
    const title = others?.length ? gameText('controls.keybinds.duplicateKeybinds', 'This key is also used for:\n%s').replace('%s', others.join(', ')) : undefined
@@ -920,10 +944,10 @@ index de2eaca..4a3ade8 100644
  
    // Destroy connector on unmount — handles E-key close (unmount without handleClose)
 diff --git a/src/react/inventory/bundleContents.test.ts b/src/react/inventory/bundleContents.test.ts
-index 001de65..03c5a93 100644
+index 001de65..9f9e06a 100644
 --- a/src/react/inventory/bundleContents.test.ts
 +++ b/src/react/inventory/bundleContents.test.ts
-@@ -39,3 +39,19 @@ test('bundle weight, bars and items shown', async () => {
+@@ -39,3 +39,31 @@ test('bundle weight, bars and items shown', async () => {
    // BundleContents.getNumberOfItemsToShow: all up to 12, then fewer so that the "+N" cell ends the bottom row
    expect([1, 5, 12, 13, 14, 16, 30].map(bundleItemsToShow)).toEqual([1, 5, 12, 8, 9, 11, 9])
  })
@@ -942,6 +966,18 @@ index 001de65..03c5a93 100644
 +  expect(click(bundled(8), undefined, false)).toBe('item.bundle.remove_one')
 +  expect(click(undefined, bundled(0), false)).toBeUndefined()
 +  expect(click(stack('stone', 8), stack('dirt', 1), true)).toBeUndefined()
++
++  // before 1.21.2 (BundleItem's overrides of 1.20.4): the right click alone, both ways; a refusal silent
++  const old: any = PrismarineRegistry('1.20.4')
++  const was = (name: string, count: number) => ({ type: old.itemsByName[name].id, count })
++  const stones = (count: number) => ({ type: 'compound', value: { id: { type: 'string', value: 'minecraft:stone' }, Count: { type: 'byte', value: count } } }).value
++  const held = (count: number) => ({ ...was('bundle', 1), nbt: { type: 'compound', name: '', value: { Items: { type: 'list', value: { type: 'compound', value: count ? [stones(count)] : [] } } } } })
++  const then = (carried: any, inSlot: any, primary = false) => bundleClickSound({ selectedItem: carried, slots: [inSlot] }, 0, primary, old)?.sound
++  expect([then(was('stone', 8), held(0), true), then(held(0), was('stone', 8), true)]).toEqual([undefined, undefined])
++  expect([then(was('stone', 8), held(0)), then(held(0), was('stone', 8))]).toEqual(['item.bundle.insert', 'item.bundle.insert'])
++  expect([then(was('stone', 8), held(64)), then(undefined, held(0))]).toEqual([undefined, undefined])
++  // (the carried bundle's click on an empty slot is heard even with nothing to put down)
++  expect([then(undefined, held(8)), then(held(0), undefined)]).toEqual(['item.bundle.remove_one', 'item.bundle.remove_one'])
 +})
 diff --git a/src/react/inventory/bundleContents.ts b/src/react/inventory/bundleContents.ts
 index 73b9b63..98c4d3a 100644
@@ -970,10 +1006,10 @@ index 73b9b63..98c4d3a 100644
    const hiddenIds: any[] = componentOf(raw.components, 'tooltip_display')?.data?.hiddenComponents ?? []
 diff --git a/src/react/inventory/bundleSounds.ts b/src/react/inventory/bundleSounds.ts
 new file mode 100644
-index 0000000..66a0c93
+index 0000000..f47ebe2
 --- /dev/null
 +++ b/src/react/inventory/bundleSounds.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,58 @@
 +import type { InventoryConnector } from 'minecraft-inventory/src/connector/types'
 +import type { InventoryAction } from 'minecraft-inventory/src/types'
 +import { bundleRoomFor, bundleStacks, isBundleItem } from './bundleContents'
@@ -981,7 +1017,9 @@ index 0000000..66a0c93
 +// (Orthros) The sounds of a bundle clicked in a screen, which the game's client plays itself (BundleItem's
 +// overrideStackedOnOther, with the bundle carried, and overrideOtherStackedOnMe, with it in the slot: player.playSound,
 +// which the server leaves its player out of): an item put in (or refused), one taken out. What goes in or comes out is
-+// the server's answer; the sound is worked out from the window as it is at the click.
++// the server's answer; the sound is worked out from the window as it is at the click. From 1.21.2 a left click puts in
++// and a right click takes out; before (1.17 to 1.21.1), only the right click acts on a bundle, both ways, a refusal is
++// silent, and the carried bundle's click on an empty slot is heard even with the bundle empty.
 +
 +export interface BundleSound { sound: string, volume: number, pitch: number }
 +
@@ -996,6 +1034,15 @@ index 0000000..66a0c93
 +  const refused = { sound: 'item.bundle.insert_fail', volume: 1, pitch: 1 }
 +  const mayPickup = win.mayPickup?.(slot) !== false
 +  const mayPlace = (stack: any) => !stack || win.mayPlace?.(slot, stack) !== false
++  if (!registry?.version?.['>=']?.('1.21.2')) {
++    if (primary) return undefined
++    const putIn = (bundle: any, stack: any) => (bundleRoomFor(bundle, stack, registry) > 0 ? played('item.bundle.insert') : undefined)
++    // (BundleItem.overrideStackedOnOther takes the click: the slot's own override is not asked)
++    if (isBundle(carried)) return item ? (mayPickup ? putIn(carried, item) : undefined) : played('item.bundle.remove_one')
++    if (!isBundle(item) || !mayPickup || !mayPlace(item)) return undefined
++    if (carried) return putIn(item, carried)
++    return bundleStacks(item, registry).length ? played('item.bundle.remove_one') : undefined
++  }
 +  if (isBundle(carried) && (primary ? !!item : !item)) {
 +    if (primary) return mayPickup && bundleRoomFor(carried, item, registry) > 0 ? played('item.bundle.insert') : refused
 +    const [out] = bundleStacks(carried, registry)
@@ -1079,32 +1126,36 @@ index 40cdaa9..559e20c 100644
        await soundFileUrl(url, 'low')
      }
 diff --git a/src/sounds/entityEventSounds.ts b/src/sounds/entityEventSounds.ts
-index 4d7b18c..807c514 100644
+index 4d7b18c..ec66871 100644
 --- a/src/sounds/entityEventSounds.ts
 +++ b/src/sounds/entityEventSounds.ts
-@@ -3,6 +3,7 @@ import { instrumentOf } from '../mineflayer/instruments'
+@@ -1,5 +1,6 @@
+ import type { Vec3 } from 'vec3'
+ import { instrumentOf } from '../mineflayer/instruments'
++import { bundleStacks, isBundleItem } from '../react/inventory/bundleContents'
  import { entitySoundCategory, type SoundCategory } from './soundMixer'
  import { entityIsSilent } from './entityBoundSounds'
  import { soundKeyOf, type SoundMap } from './soundsMap'
-+import { bundleStacks, isBundleItem } from '../react/inventory/bundleContents'
- 
- /**
-  * (Orthros) Sounds the game's client plays itself for an entity's event or its own player's item, with no sound packet
-@@ -99,6 +100,30 @@ export const registerEntityEventSounds = (play: Play, soundMap: SoundMap) => {
+@@ -99,6 +100,35 @@ export const registerEntityEventSounds = (play: Play, soundMap: SoundMap) => {
      }
    })
  
-+  // (the player's own bundle emptied by its use: the game's client takes its stacks out itself and plays each one's
-+  // sound — BundleItem.onUseTick: at once, then every other tick after the tenth (1.21.2+); before, all at once —, the
-+  // server leaving its player out)
++  // (the player's own bundle emptied by its use — the stacks are the server's to take out, the sounds these:
++  // from 1.21.2, BundleItem.onUseTick takes one stack at once then every other tick after the tenth, and its client plays
++  // each one's item.bundle.remove_one (Player.playSound, which the server leaves its player out of); the
++  // item.bundle.drop_contents is the server's, to all (level.playSound(null, …)). Before, BundleItem.use drops them all
++  // and item.bundle.drop_contents is Player.playSound: the player's own, once)
 +  let emptying: { ticks: number, left: number } | undefined
-+  const dropSound = () => void play('item.bundle.drop_contents', bot.entity.position.floored().offset(0.5, 0.5, 0.5), 0.8, 0.8 + Math.random() * 0.4, 'player')
++  const bundleSound = (key: string) => {
++    void play(key, bot.entity.position.clone(), 0.8, 0.8 + Math.random() * 0.4, 'player')
++  }
 +  bot.on('startUsingItem' as any, (item: any) => {
 +    emptying = undefined
 +    const stacks = item?.name && isBundleItem(item.name) && bot.entity?.position ? bundleStacks(item, bot.registry).length : 0
 +    if (!stacks) return
-+    dropSound()
-+    if (bot.registry.version['>=']('1.21.2')) emptying = { ticks: 0, left: stacks - 1 }
++    if (!bot.registry.version['>=']('1.21.2')) return bundleSound('item.bundle.drop_contents')
++    bundleSound('item.bundle.remove_one')
++    emptying = { ticks: 0, left: stacks - 1 }
 +  })
 +  bot.on('stopUsingItem' as any, () => {
 +    emptying = undefined
@@ -1114,7 +1165,7 @@ index 4d7b18c..807c514 100644
 +    emptying.ticks++
 +    if (emptying.ticks > 10 && emptying.ticks % 2 === 0) {
 +      emptying.left--
-+      dropSound()
++      bundleSound('item.bundle.remove_one')
 +    }
 +  })
 +
@@ -1199,12 +1250,73 @@ index 16211de..4e31d4d 100644
      lastDimension = dimension
    }
    // (a track still downloading for long when a join starts gives way to it — slowLinkStartup.ts —: its download held
+diff --git a/src/sounds/ownSounds.test.ts b/src/sounds/ownSounds.test.ts
+new file mode 100644
+index 0000000..c260311
+--- /dev/null
++++ b/src/sounds/ownSounds.test.ts
+@@ -0,0 +1,55 @@
++// (Orthros) Sounds the player's client plays itself, and what a pause holds: a bundle emptied by its use is heard stack by
++// stack from 1.21.2 (the drop_contents is the server's then: played here it was heard twice), once before; a disc still
++// loading as the game pauses is held as it starts (paused before, its play() is cut short and the renderer drops it).
++import { EventEmitter } from 'events'
++import PrismarineRegistry from 'prismarine-registry'
++import { Vec3 } from 'vec3'
++import { afterEach, expect, test, vi } from 'vitest'
++import { registerEntityEventSounds } from './entityEventSounds'
++import { pauseWorldSounds } from './soundPause'
++
++vi.mock('../optionsStorage', () => ({ options: { mouseWheelSensitivity: 1, discreteMouseScroll: false } }))
++vi.mock('../basicSounds', () => ({ pauseSoundsExceptMusicAndUi () {} }))
++// (the sound map's module reads the page's state at import: only its key's form is wanted here)
++vi.mock('./soundsMap', () => ({ soundKeyOf: (name: string) => name.replace(/^minecraft:/, '') }))
++vi.mock('../gameClock', async () => ({ gameTicks: (await import('valtio/vanilla')).proxy({ paused: false }) }))
++afterEach(() => { vi.unstubAllGlobals() })
++
++const bundleUse = (version: string) => {
++  const registry: any = PrismarineRegistry(version)
++  const bot: any = Object.assign(new EventEmitter(), { registry, _client: new EventEmitter(), entity: { position: new Vec3(0, 64, 0) } })
++  vi.stubGlobal('bot', bot)
++  const heard: string[] = []
++  registerEntityEventSounds(key => heard.push(key), {} as any)
++  const { id } = registry.itemsByName.stone
++  const stacks = [1, 2, 3].map(count => ({ itemId: id, itemCount: count, components: [] }))
++  const nbt = { type: 'compound', value: { Items: { type: 'list', value: { type: 'compound', value: stacks.map(() => ({ id: { type: 'string', value: 'minecraft:stone' }, Count: { type: 'byte', value: 1 } })) } } } }
++  bot.emit('startUsingItem', { name: 'bundle', type: registry.itemsByName.bundle.id, count: 1, components: [{ type: 'bundle_contents', data: { contents: stacks } }], nbt }, 0, false, -1)
++  for (let tick = 0; tick < 40; tick++) bot.emit('physicsTick')
++  return heard
++}
++
++test('a bundle emptied by its use: each stack taken out from 1.21.2, the drop once before', () => {
++  vi.stubGlobal('navigator', { userAgent: 'Linux' })
++  expect(bundleUse('1.21.4')).toEqual(['item.bundle.remove_one', 'item.bundle.remove_one', 'item.bundle.remove_one'])
++  expect(bundleUse('1.20.4')).toEqual(['item.bundle.drop_contents'])
++})
++
++test('a disc still loading as the game pauses is not cut short: held once it starts', () => {
++  const element: any = Object.assign(new EventTarget(), {
++    paused: false,
++    readyState: 0,
++    pauses: 0,
++    pause () { this.pauses++; this.paused = true },
++    async play () { this.paused = false },
++    getAttribute: () => 'blob:disc',
++  })
++  vi.stubGlobal('appViewer', { backend: { soundSystem: { activeSounds: [{ source: { mediaElement: element } }] } } })
++  pauseWorldSounds(true)
++  expect(element.pauses).toBe(0)
++  element.readyState = 4
++  element.dispatchEvent(new Event('playing'))
++  expect(element.paused).toBe(true)
++  pauseWorldSounds(false)
++  expect(element.paused).toBe(false)
++})
 diff --git a/src/sounds/soundPause.ts b/src/sounds/soundPause.ts
 new file mode 100644
-index 0000000..241d249
+index 0000000..38b5529
 --- /dev/null
 +++ b/src/sounds/soundPause.ts
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,54 @@
 +import { subscribeKey } from 'valtio/utils'
 +import { pauseSoundsExceptMusicAndUi } from '../basicSounds'
 +import { gameTicks } from '../gameClock'
@@ -1214,11 +1326,26 @@ index 0000000..241d249
 + * pause menu up — gameClock.ts gameTicks.paused): SoundManager.pauseAllExcept(MUSIC, UI), resumed when the screens close
 + * (Gui.setScreen(null): SoundManager.resume). The positional sounds — the world's, the jukebox's discs — play in the
 + * renderer's audio context, which holds neither music nor interface sounds: suspended, its <audio> elements (streamed
-+ * discs, which would run on unheard) paused too. A server — and a world open to others — does not pause.
++ * discs, which would run on unheard) paused too — one still loading only as it starts: paused before, its play() is cut
++ * short (AbortError), which the renderer takes for a failure and lets the disc go. A server — and a world open to others —
++ * does not pause.
 + */
 +
 +/** what a pause holds, to take up again (the renderer may be gone by then: a world quit from its pause menu) */
 +let held: { context?: AudioContext, elements: HTMLMediaElement[] } | undefined
++
++/** HTMLMediaElement.HAVE_FUTURE_DATA: below it, an element asked to play has not started */
++const HAVE_FUTURE_DATA = 3
++
++const hold = (element: HTMLMediaElement, elements: HTMLMediaElement[]) => {
++  element.pause()
++  elements.push(element)
++}
++
++/** an element that was still loading starts: held if the game is still paused (or paused again) */
++const holdStarted = (element: HTMLMediaElement) => {
++  if (held && !element.paused && !held.elements.includes(element)) hold(element, held.elements)
++}
 +
 +export const pauseWorldSounds = (paused: boolean) => {
 +  pauseSoundsExceptMusicAndUi(paused)
@@ -1229,8 +1356,8 @@ index 0000000..241d249
 +    for (const sound of soundSystem?.activeSounds ?? []) {
 +      const element = sound?.source?.mediaElement as HTMLMediaElement | undefined
 +      if (!element || element.paused) continue
-+      element.pause()
-+      elements.push(element)
++      if (element.readyState >= HAVE_FUTURE_DATA) hold(element, elements)
++      else element.addEventListener('playing', () => holdStarted(element), { once: true })
 +    }
 +    void context?.suspend?.()
 +    held = { context, elements }

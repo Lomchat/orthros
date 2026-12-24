@@ -7024,7 +7024,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   Not checked there: the outline and name tags under F1 (no block aimed at, no other player), the Escape that the
   browser itself keeps out of full screen (it needs real key presses: `tools/check/escape-check.mjs`).
 - **The Key Binds screen** (laid out as the game's since r25: a header and a footer of 33 interface pixels around
-  `KeyBindsList`'s rows — 340 wide, 20 high, the key on a button 75 wide, Reset 50 —, Reset Keys and Done 150 wide; its
+  `KeyBindsList`'s rows — 340 wide, 20 high, the key on a button 75 wide, Reset 50, the categories' names bold and
+  underlined —, Reset Keys and Done 150 wide; its
   frame is the Options pages', `react/guiList.tsx`; before, a Reset button half the screen wide and the two buttons over
   the list. The client settings' Controls tab keeps its own rows.) (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
   `src/vanillaKeys.ts`, `src/react/KeybindingsScreen.tsx`, `src/react/parseKeybindingName.ts`; `src/cinematicCamera.ts`,
@@ -10504,11 +10505,14 @@ no account of the game's publisher — single player (an Orthros account's priva
   ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own steps, music;
   every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in 374 ms
   (median), 631 ms at most: none played late.
-- **The player's own sounds of a use** (r25; 26.3 and 26.4 classes): milking a cow or a goat, a bottle filled from
-  water or from a full hive, a creeper lit, an item given to an allay or taken back (`mineflayer/ownUseSounds.ts`), a
-  bundle filled, emptied by a click (`react/inventory/bundleSounds.ts`) or by its use, and the player's death (entity
-  event 3, besides the hurt sound). Not predicted, the server sends them to all: a hive's shears, a mooshroom's bowl, a
-  fish's bucket. Not done: a bundle's clicks in the creative inventory.
+- **The player's own sounds of a use** (r25; the classes of 1.20.4, 1.21.4 and 26.x): milking a cow or a goat, a
+  bottle filled from water or from a full hive, a creeper lit, an item given to an allay or taken back
+  (`mineflayer/ownUseSounds.ts`), a bundle clicked in a screen (`react/inventory/bundleSounds.ts`: from 1.21.2 a left
+  click puts in and a right click takes out; before, the right click alone, a refusal silent), a bundle emptied by its
+  use (from 1.21.2 `item.bundle.remove_one` at each stack, the `drop_contents` being the server's, to all; before, the
+  `drop_contents` alone, once), a full hive sheared before 26.1, and the player's death (entity event 3, besides the hurt
+  sound). Not predicted, the server sends them to all: a hive's shears from 26.1, a mooshroom's bowl, a fish's bucket.
+  Not done: a bundle's clicks in the creative inventory.
 - **The player's own sounds** (`src-patches/0028-gameplay-sounds.patch`, 2026-12-11) are the ones the game's client
   plays itself — a server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked
   (`Entity.moveDist`, 0.6 per block, 3D on a ladder or vine; none sneaking on the ground, flying or riding: ~2.6 a
@@ -10692,7 +10696,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **Paused** (`soundPause.ts`, r25): where the game pauses (a private world not open to LAN, this browser's world;
     `gameTicks.paused`) every sound but the music and the interface's is held where it is, taken up as the screens close
     (`SoundManager.pauseAllExcept(MUSIC, UI)`, `resume`): the renderer's audio context suspended, the jukebox's `<audio>`
-    elements paused, the client's own sounds not started. A server does not pause.
+    elements paused (a disc still loading only as it starts: paused before, its `play()` is cut short and the renderer
+    lets it go), the client's own sounds not started. A server does not pause.
   - Checked 2026-12-11 (a dev build; a scratch vanilla 26.1.2 server, flat, commands by RCON; headless Chromium): the
     title screen's music from this site and the same track into the world; `/stopsound … music` stopped it; Hostile
     Mobs at 30 %: a zombie's sound at 0.3 of its gain, a cow's at 1, both panned `equalpower`, HRTF with Directional
