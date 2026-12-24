@@ -1,8 +1,20 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index cd4d0d9..1636fc0 100644
+index cd4d0d9..fb2c93e 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
-@@ -555,6 +555,34 @@ index 3adb6ba6627b7da8e28722eeefeb43eb6337b5ed..d1807f78757792dc3163106b7319da60
+@@ -1,11 +1,3 @@
+-diff --git a/node_modules/.vitest/results.json b/node_modules/.vitest/results.json
+-new file mode 100644
+-index 0000000000000000000000000000000000000000..387d6662f3cb9372024bcce85326e652b7bb10c1
+---- /dev/null
+-+++ b/node_modules/.vitest/results.json
+-@@ -0,0 +1 @@
+-+{"version":"0.34.6","results":[[":src/lighting/debug/clientLightTrace.test.ts",{"duration":58,"failed":false}],[":src/lighting/versioning/pendingSectionFlush.test.ts",{"duration":70,"failed":false}],[":src/lighting/debug/clientLightProbe.test.ts",{"duration":12,"failed":false}],[":src/lighting/versioning/clientLightVersions.test.ts",{"duration":50,"failed":false}],[":src/lighting/lightingDebugInfo.test.ts",{"duration":899,"failed":false}],[":src/lighting/owner/lightOwnerHost.test.ts",{"duration":1139,"failed":false}],[":src/lighting/cache/rendererLightCache.test.ts",{"duration":1471,"failed":false}],[":src/lighting/owner/updateLight1171OwnerPath.test.ts",{"duration":496,"failed":true}],[":src/lighting/entity/entityLightController.test.ts",{"duration":35,"failed":false}],[":src/lighting/tables/lightTablesRuntime.test.ts",{"duration":957,"failed":false}],[":src/lighting/owner/clientLightOwner.test.ts",{"duration":1336,"failed":false}],[":src/lighting/coordinator/clientLightCoordinator.test.ts",{"duration":58,"failed":false}]]}
+-\ No newline at end of file
+ diff --git a/src/graphicsBackend/appViewer.ts b/src/graphicsBackend/appViewer.ts
+ index 7fde4f728a5cfa3974ce34b83aeb966d00a59707..8616794895ce92e9442bc722e638eae2504f671b 100644
+ --- a/src/graphicsBackend/appViewer.ts
+@@ -555,6 +547,34 @@ index 3adb6ba6627b7da8e28722eeefeb43eb6337b5ed..d1807f78757792dc3163106b7319da60
             }
           },
           'resetAll'
@@ -37,7 +49,7 @@ index cd4d0d9..1636fc0 100644
  diff --git a/src/lib/biomeClimate.ts b/src/lib/biomeClimate.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..9937501b8f03ec73791f99bc32526c4699d3c33b
-@@ -4485,6 +4513,19 @@ index 0000000000000000000000000000000000000000..95dc967e14462aadce57b7697f5e6b6d
+@@ -4485,6 +4505,19 @@ index 0000000000000000000000000000000000000000..95dc967e14462aadce57b7697f5e6b6d
  +  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)))
  +  return (c((color >> 16) & 0xff) << 16) | (c((color >> 8) & 0xff) << 8) | c(color & 0xff)
  +}
@@ -57,7 +69,7 @@ index cd4d0d9..1636fc0 100644
  diff --git a/src/lib/specialItemSpec.ts b/src/lib/specialItemSpec.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..3a11079e58e21e818e094da1b1569910c642c00e
-@@ -16382,18 +16423,20 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+@@ -16382,18 +16415,20 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
       releaseWebGLRenderer(this.renderer)
     }
  diff --git a/src/three/entities.ts b/src/three/entities.ts
@@ -82,7 +94,7 @@ index cd4d0d9..1636fc0 100644
   import { isEntityAttackable } from 'mineflayer-mouse/dist/attackableEntity'
   import { Team } from 'mineflayer'
   import PrismarineChatLoader from 'prismarine-chat'
-@@ -16426,7 +16469,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16426,7 +16461,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   import { setupBoatMesh, disposeBoatWaterPatch } from './entity/boatRenderSetup'
   import { getBoatMeshYawOffset, isBoatEntityName } from './entity/boatModelRotation'
   import { resolveBoatPassengerThirdPersonRotation, shouldApplyBoatPassengerThirdPersonRotation } from './entity/boatPassengerRotation'
@@ -91,7 +103,7 @@ index cd4d0d9..1636fc0 100644
     type BoatPaddleAnimationState
   } from './entity/boatPaddleAnimation'
   import { releaseVehiclePassengerPosition } from './entity/vehiclePassengerRendering'
-@@ -16436,7 +16479,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16436,7 +16471,15 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   import { applyNetworkHeadPitch, storeNetworkHeadPitch, storeNetworkHeadYaw } from './entity/networkHeadPitchRendering'
   import { processRemoteBoatPassengerRotations, type RemoteBoatPassengerEntity } from './entity/remoteBoatPassengerRotation'
   import { isClientLightTraceEnabled, recordClientLightTrace } from '../lighting/debug/clientLightTrace'
@@ -108,7 +120,7 @@ index cd4d0d9..1636fc0 100644
     type HorseHeadRig
   } from './entity/horseHeadAnimation'
   import { WalkingGeneralSwing } from './entity/animations'
-@@ -16509,11 +16560,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16509,11 +16552,13 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +import type { GlowingEntity } from './entityOutline'
  +import { lightBrightness, rawLightAtEyes } from './vignetteMath'
  +import { createEntityHitbox, entityHitboxDimensions, updateEntityHitbox } from './entityHitbox'
@@ -123,7 +135,7 @@ index cd4d0d9..1636fc0 100644
   
   export const TWEEN_DURATION = ENTITY_TWEEN_DURATION_MS
   
-@@ -16523,7 +16576,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16523,7 +16568,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   const degreesToRadians = (degrees: number) => degrees * (Math.PI / 180)
   
   function convert2sComplementToHex(complement: number) {
@@ -132,7 +144,7 @@ index cd4d0d9..1636fc0 100644
     return defaultValue ?? new THREE.Euler()
   }
   
-@@ -16620,7 +16673,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16620,7 +16665,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   const TAU_YAW = Math.PI * 2
   
   /** Prismarine yaw in radians → shortest delta from→to in (-π, π]. */
@@ -141,7 +153,7 @@ index cd4d0d9..1636fc0 100644
   /** Voice chat presence for a player, drawn as a small speaker glyph before their nametag. */
   export type PlayerVoiceState = 'speaking' | 'muted' | 'idle'
   
-@@ -16634,7 +16687,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16634,7 +16679,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   /**
    * Draws a small speaker glyph centered at the origin of the current transform.
    * `size` is the glyph's bounding box (both width and height).
@@ -150,7 +162,7 @@ index cd4d0d9..1636fc0 100644
     ctx.restore()
   }
   
-@@ -16645,7 +16698,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16645,7 +16690,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   function getUsernameTexture(
     { username, nameTagBackgroundColor = 'rgba(0, 0, 0, 0.3)', nameTagTextOpacity = 255, voiceState }: any,
     { fontFamily = 'mojangles' }: any,
@@ -159,7 +171,7 @@ index cd4d0d9..1636fc0 100644
   ) {
     const measureCanvas = createCanvas(64, 64)
     const PrismarineChat = PrismarineChatLoader(version)
-@@ -16653,7 +16706,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16653,7 +16698,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
     const measureCtx = measureCanvas.getContext('2d')
     if (!measureCtx) throw new Error('Could not get 2d context')
@@ -168,7 +180,7 @@ index cd4d0d9..1636fc0 100644
     const padding = 5
     measureCtx.font = `${fontSize}px ${fontFamily}`
   
-@@ -16669,7 +16722,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16669,7 +16714,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       if (width > textWidth) textWidth = width
     }
   
@@ -177,7 +189,7 @@ index cd4d0d9..1636fc0 100644
     if (!textCtx) throw new Error('Could not get 2d context')
   
     textCtx.globalAlpha = nameTagTextOpacity / 255
-@@ -16678,7 +16731,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16678,7 +16723,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     if (!textRendered) return undefined
     textCtx.globalAlpha = 1
   
@@ -186,7 +198,7 @@ index cd4d0d9..1636fc0 100644
   
   globalThis.getUsernameTexture = getUsernameTexture
   
-@@ -16729,7 +16782,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16729,7 +16774,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     const canvas = getUsernameTexture(entity, options, version)
     if (!canvas) return
     const tex = new THREE.Texture(canvas)
@@ -195,7 +207,7 @@ index cd4d0d9..1636fc0 100644
     nametag.scale.multiplyScalar(12)
   }
   
-@@ -16786,7 +16839,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16786,7 +16831,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
   const isFirstUpperCase = str => str.charAt(0) === str.charAt(0).toUpperCase()
   
@@ -204,7 +216,7 @@ index cd4d0d9..1636fc0 100644
     return undefined
   }
   
-@@ -16796,7 +16849,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16796,7 +16841,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     mcData: IndexedData | undefined,
     entity: import('prismarine-entity').Entity & { delete?: any; pos?: any; name?: any },
     world: WorldRendererThree,
@@ -213,7 +225,7 @@ index cd4d0d9..1636fc0 100644
       }
     }
   
-@@ -16828,7 +16881,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16828,7 +16873,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   }
   
   type EquipmentItem = import('prismarine-entity').Entity['equipment'][number]
@@ -222,7 +234,7 @@ index cd4d0d9..1636fc0 100644
     username?: string
     uuid?: string
     additionalCleanup?: () => void
-@@ -16864,7 +16917,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16864,7 +16909,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   export class Entities {
     entities = {} as Record<string, SceneEntity>
     playerEntity: SceneEntity | null = null // Special entity for the player in third person
@@ -231,7 +243,7 @@ index cd4d0d9..1636fc0 100644
     onSkinUpdate: () => void
     clock = new THREE.Timer()
     currentlyRendering = true
-@@ -16934,7 +16987,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16934,7 +16979,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +
  +  /** A frozen entity's move and turn stay where they are (no interpolation step), and go on once it ticks again. */
  +  private holdTweens(entity: SceneEntity, hold: boolean) {
@@ -240,7 +252,7 @@ index cd4d0d9..1636fc0 100644
  +      if (!t) continue
  +      if (hold && t.isPlaying() && !t.isPaused()) t.pause()
  +      else if (!hold && t.isPaused()) t.resume()
-@@ -16943,7 +16996,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16943,7 +16988,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
     get entitiesByName(): Record<string, SceneEntity[]> {
       const byName: Record<string, SceneEntity[]> = {}
@@ -249,7 +261,7 @@ index cd4d0d9..1636fc0 100644
         const wrapper = new THREE.Group()
         const playerObject = this.setupPlayerObject(playerData, wrapper, {})
         group.playerObject = playerObject
-@@ -16978,7 +17031,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -16978,7 +17023,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
       // Update position and rotation
       if (playerData.position) {
@@ -258,7 +270,7 @@ index cd4d0d9..1636fc0 100644
       }
   
       this.updateEntityEquipment(this.playerEntity, playerData)
-@@ -17043,7 +17096,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17043,7 +17088,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
       // Clean up player entity
       if (this.playerEntity) {
@@ -267,7 +279,7 @@ index cd4d0d9..1636fc0 100644
     }
   
     watchResourcesUpdates() {
-@@ -17114,7 +17167,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17114,7 +17159,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     setRendering(rendering: boolean, entity: THREE.Object3D | null = null) {
       this.currentlyRendering = rendering && this.isRenderingAllowed()
       this.setSceneAttached(this.currentlyRendering, entity)
@@ -276,7 +288,7 @@ index cd4d0d9..1636fc0 100644
   
     render() {
       this.syncSceneAttachment()
-@@ -17149,7 +17202,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17149,7 +17194,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
         if (isPlayerEntity) {
           const thirdPerson = this.worldRenderer.playerStateUtils.isThirdPerson()
@@ -285,7 +297,7 @@ index cd4d0d9..1636fc0 100644
         }
   
         const { playerObject } = entity
-@@ -17168,7 +17221,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17168,7 +17213,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         }
   
         if (!isPlayerEntity) {
@@ -294,7 +306,7 @@ index cd4d0d9..1636fc0 100644
   
         const horseHeadRig = entity.userData[HORSE_HEAD_RIG_USER_DATA_KEY] as HorseHeadRig | undefined
         const horseAnimation = entity.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] as HorseHeadAnimationState | undefined
-@@ -17176,7 +17229,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17176,7 +17221,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         if (horseHeadRig && horseAnimation) {
           limbAnimation = updateHorseHeadAnimationFrame(horseAnimation, dt)
           const pose = calculateHorseHeadPose({
@@ -303,7 +315,7 @@ index cd4d0d9..1636fc0 100644
           applyLegRig(legRig, limbAnimation.limbSwing, limbAnimation.limbSwingAmount)
         }
   
-@@ -17192,7 +17245,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17192,7 +17237,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
           applyNetworkHeadPitch(playerObject, entity.userData)
         }
   
@@ -312,7 +324,7 @@ index cd4d0d9..1636fc0 100644
   
           const occlusionVisible = this.worldRenderer.isPositionOcclusionVisible(world.x, world.y, world.z)
   
-@@ -17205,15 +17258,18 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17205,15 +17250,18 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
           this.maybeRenderPlayerSkin(entityIdRaw)
         }
@@ -333,7 +345,7 @@ index cd4d0d9..1636fc0 100644
       this.updateVehiclePassengerPositions()
       this.applyRemoteBoatPassengerRotations()
       this.applyLocalThirdPersonPlayerRotation()
-@@ -17630,7 +17686,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17630,7 +17678,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     }
   
     private applyRemoteBoatPassengerRotations() {
@@ -342,7 +354,7 @@ index cd4d0d9..1636fc0 100644
       if (!entity?.visible || !entity.playerObject) return
   
       const rotation = this.worldRenderer.cameraShake.getBaseRotation()
-@@ -17700,7 +17756,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17700,7 +17748,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     private resolvePassengerEntity(passengerId: number): SceneEntity | undefined {
       if (this.playerEntity?.originalEntity.id === passengerId) {
         return this.playerEntity
@@ -351,7 +363,7 @@ index cd4d0d9..1636fc0 100644
       const originalEntity = sceneEntity.originalEntity
       const renderHints = sceneEntity.userData.renderHints as EntityRenderHints | undefined
       const rawVehicleY = sceneEntity.userData._localVehicleY ?? originalEntity.position?.y ?? sceneEntity.position.y
-@@ -17783,7 +17839,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17783,7 +17831,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       })
     }
   
@@ -360,7 +372,7 @@ index cd4d0d9..1636fc0 100644
       this.updateVehiclePassengerPositions()
     }
   
-@@ -17861,7 +17917,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17861,7 +17909,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     }
   
     getPlayerObject(entityId: string | number) {
@@ -369,7 +381,7 @@ index cd4d0d9..1636fc0 100644
       }
   
       const e = this.entities[entityId]
-@@ -17877,7 +17933,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17877,7 +17925,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     }
   
     uuidPerSkinUrlsCache = {} as Record<string, { skinUrl?: string; capeUrl?: string }>
@@ -378,7 +390,7 @@ index cd4d0d9..1636fc0 100644
       skinUrl: string | true,
       capeUrl: string | true | undefined = undefined
     ) {
-@@ -17887,7 +17943,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17887,7 +17935,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       if (isCustomSkin) {
         this.loadedSkinEntityIds.add(String(entityId))
       }
@@ -387,7 +399,7 @@ index cd4d0d9..1636fc0 100644
         return
       }
   
-@@ -17898,7 +17954,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17898,7 +17946,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       const renderEars = this.worldRenderer.worldRendererConfig.renderEars || username === 'deadmau5'
       void this.loadAndApplySkin(entityId, skinUrl, renderEars).then(async () => {
         if (capeUrl) {
@@ -396,7 +408,7 @@ index cd4d0d9..1636fc0 100644
   
       playerObject.cape.visible = false
       if (!capeUrl) {
-@@ -17913,7 +17969,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17913,7 +17961,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         if (playerObject.cape.map) {
           playerObject.cape.map.dispose()
         }
@@ -405,7 +417,7 @@ index cd4d0d9..1636fc0 100644
           skinTexture = new THREE.CanvasTexture(canvas)
           skinCanvas = canvas
         }
-@@ -17939,7 +17995,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17939,7 +17987,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         configurePlayerSkinMaterials(playerObject)
   
         let earsCanvas: OffscreenCanvas | undefined
@@ -414,7 +426,7 @@ index cd4d0d9..1636fc0 100644
         capeTexture.magFilter = THREE.NearestFilter
         capeTexture.minFilter = THREE.NearestFilter
         capeTexture.needsUpdate = true
-@@ -17966,7 +18022,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17966,7 +18014,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       } catch (error) {
         console.error('Error loading cape:', error)
       }
@@ -423,7 +435,7 @@ index cd4d0d9..1636fc0 100644
   
     private applyMovementAnimation(
       playerObject: PlayerObjectType,
-@@ -17985,7 +18041,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -17985,7 +18033,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         return
       }
   
@@ -432,7 +444,7 @@ index cd4d0d9..1636fc0 100644
       anim.isCrouched = animation === 'crouch' || animation === 'crouchWalking'
     }
   
-@@ -18031,7 +18087,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18031,7 +18079,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     }
   
     parseEntityLabel(jsonLike) {
@@ -441,7 +453,7 @@ index cd4d0d9..1636fc0 100644
       return typeof component === 'string' ? component : (component.text ?? '')
     }
   
-@@ -18095,7 +18151,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18095,7 +18143,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
       if (textureUv && 'resolvedModel' in textureUv) {
         const mesh = getBlockMeshFromModel(
@@ -450,7 +462,7 @@ index cd4d0d9..1636fc0 100644
           textureUv.resolvedModel,
           textureUv.modelName,
           this.worldRenderer.resourcesManager.currentResources.worldBlockProvider!,
-@@ -18108,7 +18164,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18108,7 +18156,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         )
         let SCALE = 1
         if (specificProps['minecraft:display_context'] === 'ground') {
@@ -459,7 +471,7 @@ index cd4d0d9..1636fc0 100644
         } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
           SCALE = 6
         }
-@@ -18134,7 +18190,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18134,7 +18182,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       }
   
       // Render proper 3D model for items
@@ -468,7 +480,7 @@ index cd4d0d9..1636fc0 100644
         const { u, v, su, sv } = textureUv
         const sizeX = su ?? 1 // su is actually width
         const sizeY = sv ?? 1 // sv is actually height
-@@ -18146,7 +18202,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18146,7 +18194,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
         const result = createItemMesh(
           textureThree,
@@ -477,7 +489,7 @@ index cd4d0d9..1636fc0 100644
           },
           {
             faceCamera,
-@@ -18162,7 +18218,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18162,7 +18210,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
         let SCALE = 1
         if (specificProps['minecraft:display_context'] === 'ground') {
@@ -486,7 +498,7 @@ index cd4d0d9..1636fc0 100644
         } else if (specificProps['minecraft:display_context'] === 'thirdperson') {
           SCALE = 6
         }
-@@ -18188,7 +18244,6 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18188,7 +18236,6 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
  -  setVisible(mesh: THREE.Object3D, visible: boolean) {
  -    //mesh.visible = visible
@@ -494,7 +506,7 @@ index cd4d0d9..1636fc0 100644
  +  /**
  +   * (Orthros) An item mesh (centred as the game's model) placed by its model's display transform for a context
  +   * (ItemTransform.apply: lib/itemDisplay.ts), in a group; `mirror`: the hand scene drawn mirrored (the first person's
-@@ -18218,11 +18273,10 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18218,11 +18265,10 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +
  +  setVisible(mesh: THREE.Object3D, visible: boolean) {
  +    //mesh.visible = visible
@@ -508,7 +520,7 @@ index cd4d0d9..1636fc0 100644
     }
   
     update(entity: SceneEntity['originalEntity'], overrides) {
-@@ -18232,7 +18286,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18232,7 +18278,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       if (entity.name === 'zombie_villager' || entity.name === 'husk') {
         overrides.texture = `textures/1.16.4/entity/${entity.name === 'zombie_villager' ? 'zombie_villager/zombie_villager.png' : `zombie/${entity.name}.png`}`
       }
@@ -517,7 +529,7 @@ index cd4d0d9..1636fc0 100644
         if (!overrides.textures) overrides.textures = []
         overrides.textures['background'] = 'block:glow_item_frame'
       }
-@@ -18245,7 +18299,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18245,7 +18291,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       // this can be undefined in case where packet entity_destroy was sent twice (so it was already deleted)
       let e = this.entities[entity.id]
       const justAdded = !e
@@ -526,7 +538,7 @@ index cd4d0d9..1636fc0 100644
   
         const group = new THREE.Group() as unknown as SceneEntity
         group.originalEntity = entity
-@@ -18265,7 +18319,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18265,7 +18311,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
           entity.name === 'tnt' ||
           entity.name === 'falling_block' ||
           entity.name === 'snowball' ||
@@ -535,7 +547,7 @@ index cd4d0d9..1636fc0 100644
             entity.name === 'tnt' || entity.type === 'projectile'
               ? { name: entity.name }
               : entity.name === 'falling_block'
-@@ -18283,7 +18337,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18283,7 +18329,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
               },
               entity.type === 'projectile'
             )
@@ -544,7 +556,7 @@ index cd4d0d9..1636fc0 100644
               } else {
                 mesh.scale.set(2, 2, 2)
                 mesh.position.set(0, 0.5, 0)
-@@ -18293,7 +18347,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18293,7 +18339,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
               }
               // set faces
               // mesh.position.set(targetPos.x + 0.5 + 2, targetPos.y + 0.5, targetPos.z + 0.5)
@@ -553,7 +565,7 @@ index cd4d0d9..1636fc0 100644
                 mesh.onBeforeRender = () => {
                   itemTimer.update(performance.now())
                   const delta = itemTimer.getDelta()
-@@ -18302,7 +18356,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18302,7 +18348,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
                 }
               }
   
@@ -562,7 +574,7 @@ index cd4d0d9..1636fc0 100644
               }
             }
           }
-@@ -18379,7 +18433,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18379,7 +18425,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         }
         this.setDebugMode(this.debugMode, group)
         this.syncSceneAttachment(group)
@@ -571,7 +583,7 @@ index cd4d0d9..1636fc0 100644
           e.userData[HORSE_HEAD_RIG_USER_DATA_KEY] = horseHeadRig
           e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] = createHorseHeadAnimationState()
         }
-@@ -18418,7 +18472,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18418,7 +18464,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       }
   
       this.applyEntityRenderHints(e, entity)
@@ -580,7 +592,7 @@ index cd4d0d9..1636fc0 100644
       const meta = getGeneralEntitiesMetadata(entity, this.mcData)
   
       const meta0 = metadataAsArray(entity.metadata)?.[0] ?? (entity.metadata as { 0?: unknown } | undefined)?.[0]
-@@ -18462,7 +18516,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18462,7 +18508,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
         let nameTagTextOpacity: any
         if (textDisplayMeta?.text_opacity) {
           const rawOpacity = parseInt(textDisplayMeta?.text_opacity, 10)
@@ -589,7 +601,7 @@ index cd4d0d9..1636fc0 100644
             nameTagBackgroundColor,
             nameTagTextOpacity,
             nameTagFixed,
-@@ -18470,7 +18524,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18470,7 +18516,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
             nameTagScale: textDisplayMeta?.scale,
             nameTagTranslation: textDisplayMeta && (textDisplayMeta.translation || new THREE.Vector3(0, 0, 0)),
             nameTagRotationLeft: toQuaternion(textDisplayMeta?.left_rotation),
@@ -598,7 +610,7 @@ index cd4d0d9..1636fc0 100644
   
       const armorStandMeta = getSpecificEntityMetadata('armor_stand', entity, this.mcData)
       if (armorStandMeta) {
-@@ -18541,7 +18595,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18541,7 +18587,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       }
   
       // todo handle map, map_chunks events
@@ -607,7 +619,7 @@ index cd4d0d9..1636fc0 100644
         // todo! fix errors in mc-data (no entities data prior 1.18.2)
         const item = (itemFrameMeta?.item ?? entity.metadata?.[8]) as any as { itemId; blockId; components; nbtData: { value: { map: { value: number } } } }
         mesh!.scale.set(1, 1, 1)
-@@ -18552,7 +18606,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18552,7 +18598,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
         e.rotation.x = -entity.pitch
         e.children
@@ -616,7 +628,7 @@ index cd4d0d9..1636fc0 100644
               disposeObject(c)
               const existingMapNumber = parseInt(c.name.split('_')[1], 10)
               this.itemFrameMaps[existingMapNumber] = this.itemFrameMaps[existingMapNumber]?.filter(mesh => mesh !== c)
-@@ -18563,7 +18617,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18563,7 +18609,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
               return true
             } else if (c.name === 'item') {
               disposeObject(c)
@@ -625,7 +637,7 @@ index cd4d0d9..1636fc0 100644
           // Get rotation from metadata, default to 0 if not present
           // Rotation is stored in 45° increments (0-7) for items, 90° increments (0-3) for maps
           const rotation = (itemFrameMeta.rotation as any as number) ?? 0
-@@ -18625,7 +18679,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18625,7 +18671,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       if (entity.username !== undefined) {
         e.username = entity.username
       }
@@ -634,7 +646,7 @@ index cd4d0d9..1636fc0 100644
         this.worldRenderer.entityLightController?.setMeta(e, this.entityLightMeta(entity))
         this.invalidateEntityLight(e)
       }
-@@ -18794,7 +18848,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18794,7 +18840,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     }
   
     applyEntityRenderHints(e: SceneEntity, entity: SceneEntity['originalEntity']) {
@@ -643,7 +655,7 @@ index cd4d0d9..1636fc0 100644
           }
         }
         e.userData.renderHints = entity.renderHints
-@@ -18806,7 +18860,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18806,7 +18852,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       }
       if (!isBoatEntityName(entity.name)) return
       const mesh = e.children.find(c => c.name === 'mesh')
@@ -652,7 +664,7 @@ index cd4d0d9..1636fc0 100644
       syncBoatPaddleAnimationTargets(animState, leftActive, rightActive)
     }
   
-@@ -18825,18 +18879,25 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18825,18 +18871,25 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     updateEntityPosition(
       entity: SceneEntity['originalEntity'],
       justAdded: boolean,
@@ -681,7 +693,7 @@ index cd4d0d9..1636fc0 100644
  +    // (where its hitbox's view line points, F3 + B: its head's yaw and pitch)
  +    const look = overrides?.rotation?.head
  +    e.userData._lookYaw = typeof look?.y === 'number' && Number.isFinite(look.y) ? look.y : entity.yaw
-@@ -18873,7 +18934,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18873,7 +18926,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       const cameraSynced = usesCameraSyncedVehiclePosition(entity)
       if (entity.position) {
         if (cameraSynced) {
@@ -690,7 +702,7 @@ index cd4d0d9..1636fc0 100644
           const worldPos = this.resolveLocalVehicleRenderWorldPos(e)
           e.position.set(worldPos.x, worldPos.y, worldPos.z)
         } else {
-@@ -18883,11 +18944,33 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18883,11 +18936,33 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
           // Initialize tween target from current world position
           const currentWorld = this.worldRenderer.sceneOrigin.getWorldPosition(e) ?? { x: entity.position.x, y: entity.position.y, z: entity.position.z }
           if (!e.userData._tweenTarget) {
@@ -728,7 +740,7 @@ index cd4d0d9..1636fc0 100644
         }
         const horseAnimation = (e.userData[HORSE_HEAD_ANIMATION_USER_DATA_KEY] ?? e.userData[LEG_ANIMATION_USER_DATA_KEY]) as HorseHeadAnimationState | undefined
  -      if (!headRotationOnly && horseAnimation && Number.isFinite(entity.position.x) && Number.isFinite(entity.position.z)) {
-@@ -18900,21 +18983,24 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18900,21 +18975,24 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       /** World yaw for the whole model: for PlayerObject skins, rotate body to head look dir; head mesh stays yaw-fixed (pitch only). */
       let targetYaw: number | undefined
       if (e.playerObject && overrides?.rotation?.head) {
@@ -755,7 +767,7 @@ index cd4d0d9..1636fc0 100644
         e.userData._rotTween?.stop()
         e.userData._rotTween = undefined
  -      const currentYaw = Number.isFinite(e.rotation.y) ? e.rotation.y : 0
-@@ -18926,12 +19012,14 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -18926,12 +19004,14 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +        yawTarget.y = currentYaw + dy
         } else {
  -        e.userData._rotTween = new TWEEN.Tween(e.rotation).to({ y: currentYaw + dy }, rotationTweenDuration).start()
@@ -772,7 +784,7 @@ index cd4d0d9..1636fc0 100644
       delete this.currentSkinUrls[entity.id.toString()]
     }
   
-@@ -19010,7 +19098,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19010,7 +19090,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       entity.traverse(c => {
         if (c.name === 'nametag') {
           c.visible = showNameTag
@@ -781,7 +793,7 @@ index cd4d0d9..1636fc0 100644
       })
     }
   
-@@ -19280,7 +19368,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19280,7 +19360,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +      localTeam: state.team,
  +      spectatedId: localSpectator ? state.cameraSpectatingEntity : undefined,
  +      nameTagOpacity: wr.worldRendererConfig.nameTagBackgroundOpacity ?? 0.25
@@ -790,7 +802,7 @@ index cd4d0d9..1636fc0 100644
  +    const atlas = wr.resourcesManager.currentResources?.blocksAtlasJson
  +    const atlasTexture = wr.material.map
  +    this.applyLocalPlayerFlags(frame)
-@@ -19397,7 +19485,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19397,7 +19477,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +        continue
  +      }
  +      involved.push(e)
@@ -799,7 +811,7 @@ index cd4d0d9..1636fc0 100644
  +    if (involved.length === 0) {
  +      if (this.tethers) this.tethers.update(this.emptyTetherFrame(now))
  +      return
-@@ -19489,7 +19577,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19489,7 +19569,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       const parameters = {
         transparent: true,
         alphaTest: 0.1
@@ -808,7 +820,7 @@ index cd4d0d9..1636fc0 100644
       }
       const material = new THREE.MeshLambertMaterial(parameters)
   
-@@ -19499,7 +19587,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19499,7 +19579,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   
       mapMesh.rotation.set(0, Math.PI, 0)
       entityMesh.add(mapMesh)
@@ -817,7 +829,7 @@ index cd4d0d9..1636fc0 100644
           isInvisible = false
         }
       })
-@@ -19513,7 +19601,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19513,7 +19593,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       }
       // Apply 90° increment rotation for maps (0-3)
       mapMesh.rotateZ(Math.PI * 2 - (rotation * Math.PI) / 2)
@@ -826,7 +838,7 @@ index cd4d0d9..1636fc0 100644
         this.itemFrameMaps[mapNumber] = []
       }
       this.itemFrameMaps[mapNumber].push(mapMesh)
-@@ -19546,7 +19634,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19546,7 +19626,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       const keyStore = entityMesh.userData as Record<string, unknown>
       const keyName = `${itemName}_key`
       if (keyStore[keyName] === itemKey) return
@@ -835,7 +847,7 @@ index cd4d0d9..1636fc0 100644
         c.removeFromParent()
         if (c['additionalCleanup']) c['additionalCleanup']()
       }
-@@ -19607,7 +19695,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19607,7 +19687,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
       if (itemObject?.mesh) {
         let added = false
         entityMesh.traverse(c => {
@@ -844,7 +856,7 @@ index cd4d0d9..1636fc0 100644
       apply(this.playerEntity)
     }
   
-@@ -19650,7 +19738,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19650,7 +19730,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
     }
   
     raycastSceneDebug() {
@@ -853,7 +865,7 @@ index cd4d0d9..1636fc0 100644
     }
   
     private updateEntityEquipment(entityMesh: SceneEntity, entity: SceneEntity['originalEntity']) {
-@@ -19981,7 +20069,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -19981,7 +20061,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
   const resourceIds = new WeakMap<object, number>()
   let nextResourceId = 1
   /** What decides the look of a held item: the item itself (with its components / NBT) and the loaded resources. */
@@ -862,7 +874,7 @@ index cd4d0d9..1636fc0 100644
     return getGeneralEntitiesMetadata(entity, mcData) as any
   }
   
-@@ -20230,7 +20318,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
+@@ -20230,7 +20310,7 @@ index b821d1897a4c4709676891643f85684014e4ff02..dfc693bec96f4a3e1c4e310b9245957d
  +const lookItem = (item: any) =>
  +  !item || item.name || typeof item.itemId !== 'number' ? item : { ...item, name: (globalThis as any).loadedData?.items?.[item.itemId]?.name }
  diff --git a/src/three/entity/EntityMesh.ts b/src/three/entity/EntityMesh.ts
@@ -871,7 +883,7 @@ index cd4d0d9..1636fc0 100644
  --- a/src/three/entity/EntityMesh.ts
  +++ b/src/three/entity/EntityMesh.ts
  @@ -1,23 +1,20 @@
-@@ -20304,7 +20392,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20304,7 +20384,16 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
     const skeleton = new THREE.Skeleton(Object.values(bones))
   
     const geometry = new THREE.BufferGeometry()
@@ -889,7 +901,7 @@ index cd4d0d9..1636fc0 100644
     { pattern: 'skeleton_horse', target: 'horse' },
     { pattern: 'mule', target: 'horse' },
     { pattern: 'ocelot', target: 'cat' },
-@@ -20316,7 +20413,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20316,7 +20405,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
     // Regex patterns
     { pattern: /_minecraft$/, target: 'minecraft' },
     { pattern: /_boat$/, target: 'boat' },
@@ -898,7 +910,7 @@ index cd4d0d9..1636fc0 100644
   }
   
   const getEntity = (name: string) => {
-@@ -20325,7 +20422,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20325,7 +20414,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
   }
   
   const scaleEntity: Record<string, number> = {
@@ -907,7 +919,7 @@ index cd4d0d9..1636fc0 100644
     arrow: 0.0025
   }
   
-@@ -20362,7 +20459,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20362,7 +20451,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
   const offsetEntity: Record<string, Vec3> = {
     zombie: new Vec3(0, 1, 0),
     husk: new Vec3(0, 1, 0),
@@ -916,7 +928,7 @@ index cd4d0d9..1636fc0 100644
   export class EntityMesh {
     mesh!: THREE.Object3D
     animations?: THREE.AnimationClip[]
-@@ -20371,7 +20468,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20371,7 +20460,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
   
     constructor(version: string, type: string, worldRenderer?: WorldRendererThree, overrides: EntityOverrides = {}, debugFlags: EntityDebugFlags = {}) {
       const originalType = type
@@ -925,7 +937,7 @@ index cd4d0d9..1636fc0 100644
   
           switch (modelType) {
             case 'gltf': {
-@@ -20383,7 +20480,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20383,7 +20472,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
                 .then(gltf => {
                   partRoot.add(gltf.scene)
                   if (metadata?.scale) {
@@ -934,7 +946,7 @@ index cd4d0d9..1636fc0 100644
                   }
                   if (gltf.animations?.length) {
                     this.animations = [...(this.animations ?? []), ...gltf.animations]
-@@ -20410,7 +20507,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20410,7 +20499,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
                   }
                   worldRenderer?.entities.onEntityMeshReady(this.mesh)
                 })
@@ -943,7 +955,7 @@ index cd4d0d9..1636fc0 100644
               break
             }
             case 'obj': {
-@@ -20470,7 +20567,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20470,7 +20559,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
               break
             }
             case 'bedrock': {
@@ -952,7 +964,7 @@ index cd4d0d9..1636fc0 100644
         return
       }
   
-@@ -20507,7 +20604,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20507,7 +20596,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
           zombie_horse: `textures/${version}/entity/horse/horse_zombie.png`,
           husk: huskPng,
           skeleton_horse: `textures/${version}/entity/horse/horse_skeleton.png`,
@@ -961,7 +973,7 @@ index cd4d0d9..1636fc0 100644
           debugFlags.isHardcodedTexture = true
         }
         if (!texturePath) throw new Error(`No texture for ${type}`)
-@@ -20516,7 +20613,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20516,7 +20605,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
         const material = new THREE.MeshBasicMaterial({
           map: texture,
           transparent: true,
@@ -970,7 +982,7 @@ index cd4d0d9..1636fc0 100644
           }
         })
         if (type === 'horse') createHorseHeadRig(obj)
-@@ -20527,7 +20624,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20527,7 +20616,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
         this.mesh = obj
         debugFlags.type = 'obj'
         return
@@ -979,7 +991,7 @@ index cd4d0d9..1636fc0 100644
       }
   
       this.mesh = new THREE.Object3D()
-@@ -20544,7 +20641,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20544,7 +20633,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
         if (!texture) continue
         // console.log(JSON.stringify(jsonModel, null, 2))
         const mesh = getMesh(
@@ -988,7 +1000,7 @@ index cd4d0d9..1636fc0 100644
           debugFlags
         )
         mesh.name = `geometry_${name}`
-@@ -20553,7 +20650,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
+@@ -20553,7 +20642,7 @@ index dcca6cc64e8c95d6734003570ae685234e103a86..ca2fa9008c36bc6f2d44ec37f4268c51
       }
       debugFlags.type = 'bedrock'
     }
@@ -997,7 +1009,7 @@ index cd4d0d9..1636fc0 100644
   
     static getStaticData(name: string): { boneNames: string[] } {
       name = getEntityMapping(name) || name
-@@ -22621,7 +22718,7 @@ index d7a77d4c192ccd5a48d3a77f8150fe37b122e8f8..3e371851e80eff419eaac4447e62d08b
+@@ -22621,7 +22710,7 @@ index d7a77d4c192ccd5a48d3a77f8150fe37b122e8f8..3e371851e80eff419eaac4447e62d08b
           "mirror": true
  diff --git a/src/three/entity/bodyRotation.test.ts b/src/three/entity/bodyRotation.test.ts
  new file mode 100644
@@ -1006,7 +1018,7 @@ index cd4d0d9..1636fc0 100644
  --- /dev/null
  +++ b/src/three/entity/bodyRotation.test.ts
  @@ -0,0 +1,42 @@
-@@ -22635,7 +22732,7 @@ index 0000000000000000000000000000000000000000..bb89039248b5a995b546c20067188027
+@@ -22635,7 +22724,7 @@ index 0000000000000000000000000000000000000000..bb89039248b5a995b546c20067188027
  +    const t = createBodyTurn('mob', rendererYaw(0))
  +    const still = { yaw: rendererYaw(0), x: 0, z: 0, maxHead: 75 }
  +    tickBodyTurn(t, still)
@@ -1015,7 +1027,7 @@ index cd4d0d9..1636fc0 100644
  +    setHeadTarget(t, rendererYaw(120))
  +    for (let i = 0; i < 3; i++) tickBodyTurn(t, still)
  +    expect(t.head).toBeCloseTo(120)
-@@ -22669,7 +22766,7 @@ index 0000000000000000000000000000000000000000..bb89039248b5a995b546c20067188027
+@@ -22669,7 +22758,7 @@ index 0000000000000000000000000000000000000000..bb89039248b5a995b546c20067188027
  +})
  diff --git a/src/three/entity/bodyRotation.ts b/src/three/entity/bodyRotation.ts
  new file mode 100644
@@ -1024,7 +1036,7 @@ index cd4d0d9..1636fc0 100644
  --- /dev/null
  +++ b/src/three/entity/bodyRotation.ts
  @@ -0,0 +1,192 @@
-@@ -22682,7 +22779,7 @@ index 0000000000000000000000000000000000000000..cb4e5dad584f0d9ca6f394a8e6a16bc2
+@@ -22682,7 +22771,7 @@ index 0000000000000000000000000000000000000000..cb4e5dad584f0d9ca6f394a8e6a16bc2
  +//   than 15° — up to that limit —, and after 10 ticks with its head still it turns toward it over 10 more;
  +// - a player or a mannequin (LivingEntity.tickHeadTurn): its body eases 30 % a tick toward where it walks (backward when
  +//   it walks backward), or its yRot while it swings, and keeps within 50° of its yRot (15° while it blocks);
@@ -1033,7 +1045,7 @@ index cd4d0d9..1636fc0 100644
  +// Angles here are the game's: degrees, yRot 0 facing south (+z), turning to the west as it grows; the renderer's yaw is
  +// π − yRot in radians (mineflayer's).
  +const DEG = Math.PI / 180
-@@ -22747,12 +22844,12 @@ index 0000000000000000000000000000000000000000..cb4e5dad584f0d9ca6f394a8e6a16bc2
+@@ -22747,12 +22836,12 @@ index 0000000000000000000000000000000000000000..cb4e5dad584f0d9ca6f394a8e6a16bc2
  +  return { kind, yaw: { y: yaw }, head, headO: head, headTarget: head, headSteps: 0, body: head, bodyO: head, lastStableHead: head, stableTime: 0, acc: 0 }
  +}
  +
@@ -1048,7 +1060,7 @@ index cd4d0d9..1636fc0 100644
  +}
  +
  +export type BodyTurnInput = {
-@@ -23126,7 +23223,7 @@ index 0000000000000000000000000000000000000000..1ba14dbbde946d18aaafd00e7f84d859
+@@ -23126,7 +23215,7 @@ index 0000000000000000000000000000000000000000..1ba14dbbde946d18aaafd00e7f84d859
  +/** Whether it sits in that phase (DragonPhaseInstance.isSitting): perched — flaming 5, scanning 6, attacking 7 — and hovering. */
  +export const dragonSits = (phase: number): boolean => (phase >= 5 && phase <= 7) || phase === DRAGON_PHASE.HOVERING
  diff --git a/src/three/entity/entities.json b/src/three/entity/entities.json
@@ -1057,7 +1069,7 @@ index cd4d0d9..1636fc0 100644
  --- a/src/three/entity/entities.json
  +++ b/src/three/entity/entities.json
  @@ -18,7 +18,7 @@
-@@ -23216,7 +23313,7 @@ index d517ceae2cdf83957acb1d84780f69403db09bde..e5037f92ac7c6fa668394f58a78e8f66
+@@ -23216,7 +23305,7 @@ index d517ceae2cdf83957acb1d84780f69403db09bde..e5037f92ac7c6fa668394f58a78e8f66
     "ender_pearl": {
       "identifier": "minecraft:ender_pearl",
       "materials": {"default": "ender_pearl"},
@@ -1066,7 +1078,7 @@ index cd4d0d9..1636fc0 100644
       },
       "render_controllers": ["controller.render.experience_orb"]
     },
-@@ -23280,7 +23377,55 @@ index d517ceae2cdf83957acb1d84780f69403db09bde..e5037f92ac7c6fa668394f58a78e8f66
+@@ -23280,7 +23369,55 @@ index d517ceae2cdf83957acb1d84780f69403db09bde..e5037f92ac7c6fa668394f58a78e8f66
     "fishing_bobber": {
       "identifier": "minecraft:fishing_hook",
       "materials": {"default": "fishing_hook"},
@@ -1123,7 +1135,7 @@ index cd4d0d9..1636fc0 100644
       ],
       "spawn_egg": {"texture": "spawn_egg", "texture_index": 10}
     },
-@@ -23584,10 +23729,10 @@ index 0000000000000000000000000000000000000000..bb733142a3a2b49db2392c500bd3f15e
+@@ -23584,10 +23721,10 @@ index 0000000000000000000000000000000000000000..bb733142a3a2b49db2392c500bd3f15e
  +}
  diff --git a/src/three/entity/entityPoses.ts b/src/three/entity/entityPoses.ts
  new file mode 100644
@@ -1136,7 +1148,7 @@ index cd4d0d9..1636fc0 100644
  +//@ts-nocheck
  +// The poses of living entities as the game draws them, kept here for entities.ts: what their metadata says (Pose,
  +// shared and living flags), their movement (speed for flight, swim strokes and capes), the ticked state the game's
-@@ -23672,6 +23817,8 @@ index 0000000000000000000000000000000000000000..684b25a40a016eaee292e2df9871140d
+@@ -23672,6 +23809,8 @@ index 0000000000000000000000000000000000000000..684b25a40a016eaee292e2df9871140d
  +export function trackVelocity(ud: PoseUserData, pos: { x: number; y: number; z: number }, now = performance.now()) {
  +  if (!pos || !Number.isFinite(pos.x)) return
  +  const prev = ud._velPos
@@ -1145,7 +1157,7 @@ index cd4d0d9..1636fc0 100644
  +  const at = ud._velAt
  +  const ticks = at === undefined ? 0 : (now - at) / 50
  +  // (too soon after the last one — a frame at a high refresh rate —: measured from that one later)
-@@ -24194,7 +24341,7 @@ index 0000000000000000000000000000000000000000..ddcb77babae77bc08664fe88036c9331
+@@ -24194,7 +24333,7 @@ index 0000000000000000000000000000000000000000..ddcb77babae77bc08664fe88036c9331
  +}
  diff --git a/src/three/entity/entityTethers.ts b/src/three/entity/entityTethers.ts
  new file mode 100644
@@ -1154,7 +1166,7 @@ index cd4d0d9..1636fc0 100644
  --- /dev/null
  +++ b/src/three/entity/entityTethers.ts
  @@ -0,0 +1,472 @@
-@@ -24360,7 +24507,7 @@ index 0000000000000000000000000000000000000000..17a1cf1f45ed70552aff54f8c050896b
+@@ -24360,7 +24499,7 @@ index 0000000000000000000000000000000000000000..17a1cf1f45ed70552aff54f8c050896b
  +  }
  +
  +  private updateFishingLines(frame: TetherFrame) {
@@ -1163,7 +1175,7 @@ index cd4d0d9..1636fc0 100644
  +    const segments = 16
  +    this.lines.reserve(bobbers.length * segments * 2)
  +    let n = 0
-@@ -24845,6 +24992,86 @@ index 0000000000000000000000000000000000000000..5a28c995b47d3d1a9602cc2986c267ec
+@@ -24845,6 +24984,86 @@ index 0000000000000000000000000000000000000000..5a28c995b47d3d1a9602cc2986c267ec
  +  frostbite: layer('frostbite#main', 'frostbite', 0),
  +  frostbite_outer: layer('frostbite#outer', 'frostbite_outer_layer', 0.25)
  +}
@@ -1250,7 +1262,7 @@ index cd4d0d9..1636fc0 100644
  diff --git a/src/three/entity/humanoidLayers.ts b/src/three/entity/humanoidLayers.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..f7c40ca0f8b099d0487c9a202260b2086649a35d
-@@ -25547,11 +25774,63 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
+@@ -25547,11 +25766,63 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
  +  if (!obj && name === 'zombified_piglin') return { parts: piglinBones(), animate: piglinAnimate(true), legs: true }
  +  return undefined
  +}
@@ -1316,7 +1328,7 @@ index cd4d0d9..1636fc0 100644
   
   export type EntityRenderHints = {
     localVehicle?: boolean
-@@ -25563,7 +25842,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
+@@ -25563,7 +25834,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
     localVehicleVerticalCameraLock?: 'horse'
     /** Render-only: lock locally controlled horse yaw to camera each frame. */
     localVehicleYawLock?: 'horse'
@@ -1325,7 +1337,7 @@ index cd4d0d9..1636fc0 100644
     boatPaddleRight?: boolean
     passengerIds?: number[]
     passengerLayout?: 'boat' | 'minecart' | 'horse'
-@@ -25581,31 +25860,6 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
+@@ -25581,31 +25852,6 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f1
     /** @deprecated Use passengerIds */
     boatPassengerIds?: number[]
   }
@@ -1357,7 +1369,7 @@ index cd4d0d9..1636fc0 100644
  @@ -107,15 +131,21 @@ export function resolveLocalVehicleWorldPosition(args: {
     vehicleName: string | undefined
     vehicleHeight: number
-@@ -31531,6 +31785,80 @@ index 0000000000000000000000000000000000000000..5ee8c1adae9131c242814677a2110d91
+@@ -31531,6 +31777,80 @@ index 0000000000000000000000000000000000000000..5ee8c1adae9131c242814677a2110d91
  +  }
  +  return false
  +}
@@ -1438,7 +1450,7 @@ index cd4d0d9..1636fc0 100644
  diff --git a/src/three/entity/sheepGrazing.test.ts b/src/three/entity/sheepGrazing.test.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..077dfd92992a2be4ad7dc5d0020af9de1750a6cf
-@@ -32687,10 +33015,10 @@ index 0000000000000000000000000000000000000000..831eb252c4131e43fb22eda8f86dd059
+@@ -32687,10 +33007,10 @@ index 0000000000000000000000000000000000000000..831eb252c4131e43fb22eda8f86dd059
  +}
  diff --git a/src/three/entity/vanillaEntities.ts b/src/three/entity/vanillaEntities.ts
  new file mode 100644
@@ -1451,7 +1463,7 @@ index cd4d0d9..1636fc0 100644
  +//@ts-nocheck
  +// The entities drawn with the game's own models (vanillaModel.ts): which layers, in which frame, with which textures
  +// from their metadata, and their animations as the game's models set them up each frame (setupAnim).
-@@ -32964,6 +33292,15 @@ index 0000000000000000000000000000000000000000..dcc7f4690d0a7da1fb6be07c29f91f21
+@@ -32964,6 +33284,15 @@ index 0000000000000000000000000000000000000000..dcc7f4690d0a7da1fb6be07c29f91f21
  +      applyVanillaWalk(model, 'NautilusAnimation.SWIMMING', s.walkPos + s.ageTicks / 5, s.walkSpeed + 0.2, 2, 3)
  +    }
  +  },
@@ -1467,7 +1479,7 @@ index cd4d0d9..1636fc0 100644
  +  wind_charge: windCharge,
  +  breeze_wind_charge: windCharge,
  +  end_crystal: {
-@@ -35815,7 +36152,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
+@@ -35815,7 +36144,7 @@ index 0000000000000000000000000000000000000000..ea2fcdc0935ebb73f8353c761b06c58a
  +  paper.matrixWorldNeedsUpdate = true
  +}
  diff --git a/src/three/holdingBlock.ts b/src/three/holdingBlock.ts
@@ -1476,7 +1488,7 @@ index cd4d0d9..1636fc0 100644
  --- a/src/three/holdingBlock.ts
  +++ b/src/three/holdingBlock.ts
  @@ -7,9 +7,12 @@ import { BlockModel } from 'mc-assets'
-@@ -36150,8 +36487,16 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
+@@ -36150,8 +36479,16 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
       this.holdingBlock = result.model
       this.currentDisplayType = result.type
       this.armTransformGroup.add(result.model)
@@ -1495,7 +1507,7 @@ index cd4d0d9..1636fc0 100644
         this.holdingBlock.removeFromParent()
         if (this.holdingBlock !== this.playerHand) {
  -        disposeObject(this.holdingBlock, false)
-@@ -36160,7 +36505,18 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
+@@ -36160,7 +36497,18 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
         }
         this.holdingBlock = undefined
       }
@@ -1515,7 +1527,7 @@ index cd4d0d9..1636fc0 100644
   }
   
   class HandSwingAnimator {
-@@ -36180,7 +36536,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
+@@ -36180,7 +36528,7 @@ index 320744b1f410a772063e7ae80188ce9caeef377c..0af3bb2d167b932a815a1be05d96a37b
       animationStage: 0
     }
   
@@ -1524,7 +1536,7 @@ index cd4d0d9..1636fc0 100644
     }
   
     update() {
-@@ -47345,7 +47701,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+@@ -47345,7 +47693,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
   }
   
  diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
@@ -1533,7 +1545,7 @@ index cd4d0d9..1636fc0 100644
  --- a/src/three/worldRendererThree.ts
  +++ b/src/three/worldRendererThree.ts
  @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
-@@ -48178,8 +48534,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48178,8 +48526,13 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         return
       }
   
@@ -1548,7 +1560,7 @@ index cd4d0d9..1636fc0 100644
           this.currentPosTween?.stop()
           if (instant || tweenDelay === 0) {
  -          this.cameraWorldPos.x = target.x
-@@ -48203,7 +48564,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48203,7 +48556,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
               .start()
           }
         }
@@ -1557,7 +1569,7 @@ index cd4d0d9..1636fc0 100644
       }
     }
   
-@@ -48301,7 +48662,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48301,7 +48654,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.updateSmoothFov()
       if (sizeChanged) {
@@ -1566,7 +1578,7 @@ index cd4d0d9..1636fc0 100644
       }
       this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
       this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
-@@ -48335,7 +48696,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48335,7 +48688,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
         globalLegacyBlendBuffer.uploadDirtyIndexRange()
       }
@@ -1575,7 +1587,7 @@ index cd4d0d9..1636fc0 100644
       const postEffects = this.syncPostEffectSettings()
       this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
       this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
-@@ -48380,7 +48741,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48380,7 +48733,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
         this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
         this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
       }
@@ -1584,7 +1596,7 @@ index cd4d0d9..1636fc0 100644
       }
   
       this.waypoints.render()
-@@ -48389,7 +48750,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48389,7 +48742,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.postProcessing.end(this.renderer)
   
       for (const onRender of this.onRender) {
@@ -1593,7 +1605,7 @@ index cd4d0d9..1636fc0 100644
       s.godRays = cfg.godRays
       s.vignette = cfg.vignette
       s.motionBlur = cfg.motionBlur
-@@ -48413,7 +48774,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48413,7 +48766,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
       const cfg = this.worldRendererConfig
       const info = (this.postFrameInfo ??= {
@@ -1602,7 +1614,7 @@ index cd4d0d9..1636fc0 100644
       info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
       info.inWater = this.playerStateReactive.inWater
       sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
-@@ -48432,7 +48793,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48432,7 +48785,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       }
       return info
     }
@@ -1611,7 +1623,7 @@ index cd4d0d9..1636fc0 100644
       this.blockEffects.updateSectionFade(nowMs)
     }
   
-@@ -48476,7 +48837,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48476,7 +48829,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     lightUpdate(chunkX: number, chunkZ: number) {
       const sectionHeight = this.getSectionHeight()
       for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
@@ -1620,7 +1632,7 @@ index cd4d0d9..1636fc0 100644
       this.chunkMeshManager.updateAllBoxHelpers(value)
     }
   
-@@ -48547,7 +48908,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48547,7 +48900,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
       this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
   
       // Clean up debug objects
@@ -1629,7 +1641,7 @@ index cd4d0d9..1636fc0 100644
   
     removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
       super.removeColumn(x, z, opts)
-@@ -48555,7 +48916,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48555,7 +48908,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
   
       this.clearPendingSectionUpdatesForChunk(x, z)
       this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
@@ -1638,7 +1650,7 @@ index cd4d0d9..1636fc0 100644
     }
   
     worldStop() {
-@@ -48596,7 +48957,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
+@@ -48596,7 +48949,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..2da6bb20e82de3dd17395acafbdd5c8c
     }
   
     shouldObjectVisible(object: THREE.Object3D) {
@@ -1648,10 +1660,10 @@ index cd4d0d9..1636fc0 100644
   
     handleUserClick(button: 'left' | 'right') {
 diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
-index eeedcf8..ca8f82d 100644
+index ceadfbc..e8b0ced 100644
 --- a/patches/mineflayer@8.0.0.patch
 +++ b/patches/mineflayer@8.0.0.patch
-@@ -358,7 +358,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
+@@ -539,7 +539,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
  +  }
  +}
  diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
@@ -1660,7 +1672,7 @@ index eeedcf8..ca8f82d 100644
  --- a/lib/plugins/entities.js
  +++ b/lib/plugins/entities.js
  @@ -28,6 +28,13 @@ const animationEvents = {
-@@ -456,7 +456,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -637,7 +637,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       entity.yaw = conv.fromNotchianYawByte(pos.yaw)
       entity.pitch = conv.fromNotchianPitchByte(pos.pitch)
       if (typeof pos.headPitch === 'number' && Number.isFinite(pos.headPitch)) {
@@ -1669,7 +1681,7 @@ index eeedcf8..ca8f82d 100644
       if (emitEvent) bot.emit('entityVelocity', entity)
     }
   
-@@ -464,42 +464,68 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -645,42 +645,68 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
  +  // it exactly, not a hair under: the prediction then let a dropped item fall through)
  +  const decodeDelta = (from, delta, steps) => delta === 0 ? from : (Math.round(from * steps) + Math.round(delta * steps)) / steps
  +
@@ -1761,7 +1773,7 @@ index eeedcf8..ca8f82d 100644
       }
       bot.emit('entitySpawn', entity)
     })
-@@ -523,7 +549,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -704,7 +730,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     // spawn_entity_experience_orb packet was removed in 1.21.5+
     // XP orbs are now handled through the general spawn_entity packet
     bot._client.on('spawn_entity_experience_orb', (packet) => {
@@ -1770,7 +1782,7 @@ index eeedcf8..ca8f82d 100644
       } else if (bot.supportFeature('doublePosition')) {
         entity.position.set(packet.x, packet.y, packet.z)
       }
-@@ -531,7 +557,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -712,7 +738,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
       entity.count = packet.count
       bot.emit('entitySpawn', entity)
@@ -1779,7 +1791,7 @@ index eeedcf8..ca8f82d 100644
       } else if (bot.supportFeature('doublePosition')) {
         entity.position.set(packet.x, packet.y, packet.z)
       }
-@@ -539,7 +565,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -720,7 +746,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
       entity.yaw = conv.fromNotchianYawByte(packet.yaw)
       entity.pitch = conv.fromNotchianPitchByte(packet.pitch)
@@ -1788,7 +1800,7 @@ index eeedcf8..ca8f82d 100644
       // protocol value is the living entity's horizontal head rotation.
       entity.headYaw = conv.fromNotchianYawByte(packet.headPitch)
   
-@@ -554,7 +580,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -735,7 +761,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       entity.metadata = parseMetadata(packet.metadata, entity.metadata)
   
       bot.emit('entitySpawn', entity)
@@ -1797,7 +1809,7 @@ index eeedcf8..ca8f82d 100644
     bot._client.on('entity_velocity', (packet) => {
       // entity velocity
       const entity = fetchEntity(packet.entityId)
-@@ -583,55 +609,69 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -764,55 +790,69 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         bot.emit('vehicleCorrection', entity, { kind: 'entity_velocity', replaceVelocity: true })
       }
     })
@@ -1893,7 +1905,7 @@ index eeedcf8..ca8f82d 100644
  +      entity.onGround = !!packet.onGround
  +      // (its motion too, relative or not: PositionMoveRotation.calculateAbsolute)
  +      entity.velocity.set(
-@@ -642,20 +682,19 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -823,20 +863,19 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
  +      if (driven) bot.emit('vehicleCorrection', entity, { kind: 'vehicle_move', replaceVelocity: true })
  +      bot.emit('entityMoved', entity)
  +      return
@@ -1924,7 +1936,7 @@ index eeedcf8..ca8f82d 100644
       const vehicle = bot.vehicle
       if (!vehicle) return
   
-@@ -705,27 +744,37 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -886,27 +925,37 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         })
         bot.emit('vehicleCorrection', vehicle, { kind: 'vehicle_move', replaceVelocity: false })
         bot.emit('entityMoved', vehicle)
@@ -1970,7 +1982,7 @@ index eeedcf8..ca8f82d 100644
         applyFishingBobberRetractImpulse(entity)
       }
   
-@@ -736,7 +785,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -917,7 +966,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
       if (eventName === 'entityHandSwap' && entity.equipment) {
         [entity.equipment[0], entity.equipment[1]] = [entity.equipment[1], entity.equipment[0]]
@@ -1979,7 +1991,7 @@ index eeedcf8..ca8f82d 100644
     bot._client.on('attach_entity', (packet) => {
       // attach entity
       const entity = fetchEntity(packet.entityId)
-@@ -751,7 +800,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -932,7 +981,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       if (packet.vehicleId === -1) {
         const vehicle = entity.vehicle
         delete entity.vehicle
@@ -1988,7 +2000,7 @@ index eeedcf8..ca8f82d 100644
     })
   
     bot.fireworkRocketDuration = 0
-@@ -759,7 +808,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -940,7 +989,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     function setElytraFlyingState (entity, elytraFlying) {
       let startedFlying = false
       if (elytraFlying) {
@@ -1997,7 +2009,7 @@ index eeedcf8..ca8f82d 100644
       if (bot.fireworkRocketDuration !== 0 && entity.id === bot.entity?.id && !elytraFlying) {
         bot.fireworkRocketDuration = 0
         knownFireworks.clear()
-@@ -768,7 +817,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -949,7 +998,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       }
   
       if (startedFlying) {
@@ -2006,7 +2018,7 @@ index eeedcf8..ca8f82d 100644
     }
   
     const knownFireworks = new Set()
-@@ -803,7 +852,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -984,7 +1033,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
   
     let fireworkEntityName
     if (bot.supportFeature('fireworkNamePlural')) {
@@ -2015,7 +2027,7 @@ index eeedcf8..ca8f82d 100644
   
     // attaching to a vehicle
     bot._client.on('attach_entity', (packet) => {
-@@ -812,7 +861,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -993,7 +1042,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       const passenger = fetchEntity(packet.entityId)
       const vehicle = packet.vehicleId === -1 ? null : fetchEntity(packet.vehicleId)
   
@@ -2024,7 +2036,7 @@ index eeedcf8..ca8f82d 100644
       bot.emit('mount')
     }
   
-@@ -841,7 +890,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1022,7 +1071,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     }
   
     function resolvePassengerEntity (passengerId) {
@@ -2033,7 +2045,7 @@ index eeedcf8..ca8f82d 100644
     })
   
     bot.swingArm = swingArm
-@@ -854,7 +903,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1035,7 +1084,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
     bot.attack = attack
     bot.mount = mount
     bot.dismount = dismount
@@ -2042,7 +2054,7 @@ index eeedcf8..ca8f82d 100644
     })
   
     function swingArm (arm = 'right', showHand = true) {
-@@ -863,7 +912,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1044,7 +1093,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
       const hand = arm === 'right' ? 0 : 1
       const packet = {}
       if (showHand) packet.hand = hand
@@ -2051,7 +2063,7 @@ index eeedcf8..ca8f82d 100644
       // arm animation comes before the use_entity packet on 1.8
       if (bot.supportFeature('armAnimationBeforeUse')) {
         if (swing) {
-@@ -879,7 +928,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1060,7 +1109,7 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         }
       }
     }
@@ -2060,7 +2072,7 @@ index eeedcf8..ca8f82d 100644
       }
     }
   
-@@ -919,43 +968,32 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
+@@ -1100,43 +1149,32 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d
         } else {
           bot._client.write('steer_vehicle', {
             sideways: 0.0,
@@ -2126,7 +2138,7 @@ index eeedcf8..ca8f82d 100644
  diff --git a/lib/plugins/entity_physics.js b/lib/plugins/entity_physics.js
  index 06f7785cbc4c3c91972af1409308f73784763a24..8582660df0b86e4fd23de881a71e2ee3d8f4adf8 100644
  --- a/lib/plugins/entity_physics.js
-@@ -1134,7 +1172,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
+@@ -1315,7 +1353,7 @@ index deecd08e8be85bd0de50ce0ec4da108cfacdedae..1b05c2cd72c0efce3fec9677414a7887
         if (slot <= 1 && !window.selectedTrade.tradeDisabled && expectTradeUpdate(window)) {
           toUpdate.push(once(bot.currentWindow, 'updateSlot:2'))
  diff --git a/lib/plugins/physics.js b/lib/plugins/physics.js
@@ -2135,7 +2147,7 @@ index eeedcf8..ca8f82d 100644
  --- a/lib/plugins/physics.js
  +++ b/lib/plugins/physics.js
  @@ -34,8 +34,12 @@ const DEFAULT_PHYSICS_TIMESTEP = DEFAULT_PHYSICS_INTERVAL_MS / 1000
-@@ -1858,10 +1896,11 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2039,10 +2077,11 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       destroyBoatContext()
       destroyHorseContext()
       rememberPendingPostDismount(previousVehicle)
@@ -2148,7 +2160,7 @@ index eeedcf8..ca8f82d 100644
  +  // The driven mount's synced data its simulation follows: a pig's or strider's boost (ItemBasedSteering.onSynced, on
  +  // its boost time's update), a camel's or nautilus' dash (its cooldown starts: onSyncedDataUpdated(DASH))
  +  bot._client.on('entity_metadata', (packet) => {
-@@ -1878,14 +1917,22 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2059,14 +2098,22 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
  +    }
  +  })
  +
@@ -2173,7 +2185,7 @@ index eeedcf8..ca8f82d 100644
   
     function tickPhysics (now) {
       if (bot._client.state !== 'play') return // do nothing outside of the play state (e.g. server transfer configuration phase)
-@@ -1895,7 +1942,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2076,7 +2123,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       const timestep = physicsTimestep
       const onVehicle = bot.vehicle && bot.entity.vehicle
       const boatController = onVehicle && isBoatController()
@@ -2182,7 +2194,7 @@ index eeedcf8..ca8f82d 100644
         destroyHorseContext()
       }
   
-@@ -1922,7 +1969,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2103,7 +2150,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
   
       if (bot.blockAt(bot.entity.position) == null) return
   
@@ -2191,7 +2203,7 @@ index eeedcf8..ca8f82d 100644
               if (boatCtx.state.worldReady) {
                 boatCtx.state.applyToEntity(bot.vehicle)
                 boatTickPacketsReady = true
-@@ -1936,7 +1983,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2117,7 +2164,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
               }
             }
   
@@ -2200,7 +2212,7 @@ index eeedcf8..ca8f82d 100644
   
             syncEntityWithVehicle()
             clampPassengerYawRelativeToBoat()
-@@ -1945,7 +1992,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2126,7 +2173,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
           }
         } else if (horseController) {
           if (ensureHorseContext()) {
@@ -2209,7 +2221,7 @@ index eeedcf8..ca8f82d 100644
               if (horseCtx.state.worldReady) {
                 horseCtx.state.applyToEntity(bot.vehicle)
                 horseTickPacketsReady = true
-@@ -1970,7 +2017,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2151,7 +2198,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
           ectx ??= EPhysicsCtx.FROM_BOT(physics, bot, settings)
           ectx.state.update(bot)
   
@@ -2218,7 +2230,7 @@ index eeedcf8..ca8f82d 100644
         bot.emit('entityPhysicsTick')
       }
   
-@@ -1992,7 +2039,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2173,7 +2220,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
   
       // move this afterward to sync inputs.
       if (bot.physicsEnabled && shouldUsePhysics) {
@@ -2227,7 +2239,7 @@ index eeedcf8..ca8f82d 100644
       bot._client.write('vehicle_move', { x, y, z, yaw, pitch })
     }
   
-@@ -2031,7 +2078,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2212,7 +2259,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
     function isEntityRemoved () {
       if (bot.isAlive === true) deadTicks = 0
       if (bot.isAlive === false && deadTicks <= 20) deadTicks++
@@ -2236,7 +2248,7 @@ index eeedcf8..ca8f82d 100644
       // elytra entity_action not to trail behind a movement packet.
       tryStartPendingElytraFly(isJumpRisingEdge)
   
-@@ -2089,7 +2136,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2270,7 +2317,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
   
       const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
       const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
@@ -2245,7 +2257,7 @@ index eeedcf8..ca8f82d 100644
   
       const lookUpdated = lastUpdated.yaw !== yaw || lastUpdated.pitch !== pitch
   
-@@ -2097,7 +2144,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2278,7 +2325,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       const onBoat = bot.vehicle?.name === 'boat'
       const boatController = onVehicle && isBoatController()
       const horseController = onVehicle && isHorseController()
@@ -2254,7 +2266,7 @@ index eeedcf8..ca8f82d 100644
           if (horseTickPacketsReady) {
             sendControlledHorsePackets()
           }
-@@ -2115,7 +2162,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2296,7 +2343,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       }
   
       if (lookUpdated) {
@@ -2263,7 +2275,7 @@ index eeedcf8..ca8f82d 100644
     }
   
     bot.setControlState = (control, state) => {
-@@ -2136,7 +2183,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2317,7 +2364,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       if (control === 'jump' && isElytraTakeoffControlActive()) return
       if (controlState[control] === state) return
   
@@ -2272,7 +2284,7 @@ index eeedcf8..ca8f82d 100644
     function flushReplies () {
       clearTimeout(replyTimer)
       replyTimer = null
-@@ -2153,7 +2200,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2334,7 +2381,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
     }
   
     bot._replyOnNextTick = (reply) => {
@@ -2281,7 +2293,7 @@ index eeedcf8..ca8f82d 100644
       const teleportLook = { entityYaw: bot.entity.yaw, entityPitch: bot.entity.pitch, reapplyPostDismountOffset: shouldReapplyPostDismountOffset }
       const reply = () => answerTeleport(packet.teleportId, teleportPos, newYaw, newPitch, teleportLook)
       reply.teleport = true
-@@ -2181,7 +2228,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2362,7 +2409,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       if (bot.supportFeature('teleportUsesOwnPacket')) {
         bot._client.write('teleport_confirm', { teleportId })
       }
@@ -2290,7 +2302,7 @@ index eeedcf8..ca8f82d 100644
       respawnReply = null
     }
     bot.on('mount', () => {
-@@ -2197,7 +2244,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2378,7 +2425,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       ) {
         shouldUsePhysics = true
       } else {
@@ -2299,7 +2311,7 @@ index eeedcf8..ca8f82d 100644
     bot.on('respawn', () => {
       bot.entity.yawDegrees = new JavaFloat(0)
       bot.entity.pitchDegrees = new JavaFloat(0)
-@@ -2206,7 +2253,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
+@@ -2387,7 +2434,7 @@ index 8ac775c3581b91e9bbffa04d85e0d3922c1d960a..db07b82ad78a0fed484beadac57387af
       shouldUsePhysics = false
       forceResetControls()
       clearPendingElytraFly(new Error('Elytra flight cancelled due to respawn'))

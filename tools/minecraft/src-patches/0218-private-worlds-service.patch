@@ -1,5 +1,5 @@
 diff --git a/src/gameClock.ts b/src/gameClock.ts
-index 05c79b5..7fab1b6 100644
+index d007258..a0eff28 100644
 --- a/src/gameClock.ts
 +++ b/src/gameClock.ts
 @@ -4,20 +4,19 @@
@@ -207,6 +207,45 @@ index 18afe16..afccd43 100644
      handleSessionEnd(true)
    })
  
+diff --git a/src/mineflayer/playerEffects.test.ts b/src/mineflayer/playerEffects.test.ts
+index 2dd3fae..8ea6c10 100644
+--- a/src/mineflayer/playerEffects.test.ts
++++ b/src/mineflayer/playerEffects.test.ts
+@@ -15,7 +15,7 @@ vi.mock('../globalState', async () => {
+   const { proxy } = await import('valtio')
+   return { activeModalStack: proxy([]), miscUiState: proxy({ singleplayer: false, gameLoaded: false, wanOpened: false, wanOpening: false }) }
+ })
+-vi.mock('../orthrosWorlds', () => ({ currentServerWorld: () => undefined }))
++vi.mock('../orthrosWorlds', async () => ({ currentServerWorld: () => undefined, serverWorldPause: (await import('valtio')).proxy({ paused: false }) }))
+ 
+ // What a regression would break: the one store of the player's effects (the HUD's icons, the fog, the warp, the lightmap
+ // all read it) — Nausea's and Darkness's blend (the warp and the dark pulses fading in and out on the player's ticks),
+diff --git a/src/mineflayer/useItemSession.integration.test.ts b/src/mineflayer/useItemSession.integration.test.ts
+index db8bd62..0b978a7 100644
+--- a/src/mineflayer/useItemSession.integration.test.ts
++++ b/src/mineflayer/useItemSession.integration.test.ts
+@@ -20,7 +20,7 @@ vi.mock('../globalState', async () => {
+     activeModalStack: proxy([]),
+   }
+ })
+-vi.mock('../orthrosWorlds', () => ({ currentServerWorld: () => undefined }))
++vi.mock('../orthrosWorlds', async () => ({ currentServerWorld: () => undefined, serverWorldPause: (await import('valtio')).proxy({ paused: false }) }))
+ vi.mock('../optionsStorage', () => ({
+   options: { fov: 70 },
+ }))
+diff --git a/src/mineflayer/weather.test.ts b/src/mineflayer/weather.test.ts
+index c0d1d77..4e4489a 100644
+--- a/src/mineflayer/weather.test.ts
++++ b/src/mineflayer/weather.test.ts
+@@ -12,7 +12,7 @@ vi.mock('../globalState', async () => {
+   const { proxy } = await import('valtio')
+   return { miscUiState: proxy({ flyingSquid: false }), activeModalStack: proxy([]) }
+ })
+-vi.mock('../orthrosWorlds', () => ({ currentServerWorld: () => undefined }))
++vi.mock('../orthrosWorlds', async () => ({ currentServerWorld: () => undefined, serverWorldPause: (await import('valtio')).proxy({ paused: false }) }))
+ vi.mock('../optionsStorage', () => ({ options: { weatherRadius: 10 } }))
+ 
+ // What a regression would break: the rain falling through roofs (the server's MOTION_BLOCKING heightmap read wrong), and
 diff --git a/src/orthrosWorlds.test.ts b/src/orthrosWorlds.test.ts
 index b00019d..b4a494c 100644
 --- a/src/orthrosWorlds.test.ts

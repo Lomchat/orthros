@@ -191,7 +191,7 @@ index 0000000..ade7d40
 +  return undefined
 +}
 diff --git a/src/mineflayer/useItemHands.ts b/src/mineflayer/useItemHands.ts
-index 24b5a91..c2b0d86 100644
+index bb7f0cf..2e26e64 100644
 --- a/src/mineflayer/useItemHands.ts
 +++ b/src/mineflayer/useItemHands.ts
 @@ -11,6 +11,7 @@ import type {} from 'mineflayer-mouse'
@@ -202,7 +202,7 @@ index 24b5a91..c2b0d86 100644
  import { entityBoundingBox } from './entityBoxes'
  import { blockHasTag, itemAllowsBlock, itemHasTag } from './blockPredicate'
  import { axisOf, FACES, isReplaceable, placementEffects, type Dir } from './placementPrediction'
-@@ -571,6 +572,8 @@ function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: Curs
+@@ -577,6 +578,8 @@ function useItem (bot: Bot, mouse: MouseInternals, hand: Hand, cursorBlock: Curs
    } else {
      bot.activateItem(offhand)
      bucket?.apply?.()
@@ -211,7 +211,7 @@ index 24b5a91..c2b0d86 100644
      if (use.result === 'consume' || use.result === 'success') {
        // (an instant use: started and ended for the screens — a book's editor — and the hand's pose, nothing held)
        bot.emit('startUsingItem', item, handSlot(bot, hand), offhand, 0)
-@@ -599,6 +602,9 @@ export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
+@@ -605,6 +608,9 @@ export function startUseItem (bot: Bot, mouse: MouseInternals, target: Target) {
        const cooling = !!item && since26_4(bot) && onCooldown(bot, item, mouse.tick)
        const result = spectator || cooling ? 'pass' : predictEntityUse(bot, target.entity, item)
        if (result === 'success' || result === 'consume') {
@@ -222,7 +222,7 @@ index 24b5a91..c2b0d86 100644
            // (26.4's Sheep and Wolf.mobInteract: level.playSound(player, …), which the server sends to the others only; what
            // a version before plays is left as it was)
 diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
-index 4a43143..9a4a88a 100644
+index 557ac54..7b4f6f4 100644
 --- a/src/optionsGuiScheme.tsx
 +++ b/src/optionsGuiScheme.tsx
 @@ -18,6 +18,8 @@ import { getVersionAutoSelect } from './versionAutoSelect'
@@ -591,7 +591,7 @@ index a27c7f7..01ce535 100644
  
  /** a custom command's key at its index, or a row's gamepad button: the client's own columns */
 diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
-index e39a55a..7030289 100644
+index dd4c23b..8ca9107 100644
 --- a/src/react/OptionsScreens.tsx
 +++ b/src/react/OptionsScreens.tsx
 @@ -8,14 +8,8 @@
@@ -622,7 +622,7 @@ index e39a55a..7030289 100644
  import { appViewer } from '../appViewer'
  import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
  import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
-@@ -37,9 +31,9 @@ import Button from './Button'
+@@ -38,9 +32,9 @@ import Button from './Button'
  import Slider from './Slider'
  import MessageFormatted from './MessageFormatted'
  import { TextHoverTooltip } from './TextHoverTooltipBox'
@@ -635,7 +635,7 @@ index e39a55a..7030289 100644
  import { openResourcePacksScreen } from './resourcePacksShared'
  import { builtInPackMissing, HIGH_CONTRAST } from '../resourcePack'
  import './optionsScreens.css'
-@@ -354,7 +348,17 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
+@@ -355,7 +349,17 @@ const PAGES: Record<Exclude<OptionsPage, 'main'>, PageDefinition> = {
          // (its value v: (2v+1)² columns, options.biomeBlendRadius.<2v+1>)
          slider('biomeBlendRadius', 0, 7, (v) => valueLabel(text(['options.biomeBlendRadius', 'Biome Blend']), text([`options.biomeBlendRadius.${v * 2 + 1}`, BIOME_BLEND_NAMES[v] ?? String(v)]))),
          // (vanilla's 2 to 32; the in-browser single player — and the title screen's — up to the 16 it generates)
@@ -654,7 +654,7 @@ index e39a55a..7030289 100644
          // (the browser world's Space Squid simulation; a private world's server takes it too, as far as the view it sends)
          slider('simulationDistance', 5, 32, (v) => valueLabel(text(['options.simulationDistance', 'Simulation Distance']), text(['options.chunks', '%s Chunks'], v)), { inactive: () => miscUiState.gameLoaded && !(globalThis as any).localServer && !currentServerWorld() ? text(['options.simulationDistance', 'Simulation Distance']) : undefined }),
          // (the game meshes every chunk again: LevelRenderer.allChanged)
-@@ -615,8 +619,6 @@ const soundDevice: Cycle<string> = {
+@@ -616,8 +620,6 @@ const soundDevice: Cycle<string> = {
  const deviceNames = new Map<string, string>()
  
  // ---------------------------------------------------------------- drawing
@@ -663,7 +663,7 @@ index e39a55a..7030289 100644
  const ROW_WIDTH = 310
  const ROW_HEIGHT = 25
  const LINE_HEIGHT = 9
-@@ -624,18 +626,6 @@ const LINE_HEIGHT = 9
+@@ -625,18 +627,6 @@ const LINE_HEIGHT = 9
  type TooltipState = { lines: MessageFormatPart[][], x: number, y: number } | null
  type ShowTooltip = (tooltip: string | undefined, e: React.PointerEvent) => void
  
@@ -682,7 +682,7 @@ index e39a55a..7030289 100644
  const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: number, y: number, width: number, showTooltip: ShowTooltip }) => {
    const locked = widget.option && disabledSettings.value.has(widget.option as string) ? 'Locked by the server or the page link' : undefined
    const inactive = locked ?? widget.inactive?.()
-@@ -691,12 +681,6 @@ const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: n
+@@ -692,12 +682,6 @@ const WidgetView = ({ widget, x, y, width, showTooltip }: { widget: Widget, x: n
    return <div className='mc-options-widget' style={{ left: x, top: y, width }} {...hover}>{control}</div>
  }
  
@@ -695,7 +695,7 @@ index e39a55a..7030289 100644
  /** the screen's frame: its background, the tooltip of the widget under the pointer */
  const useTooltip = () => {
    const [tooltip, setTooltip] = useState<TooltipState>(null)
-@@ -735,79 +719,25 @@ const layoutRows = (rows: Row[]) => {
+@@ -736,79 +720,25 @@ const layoutRows = (rows: Row[]) => {
    return { placed, contentHeight: top - 2 + 4 }
  }
  
@@ -1069,7 +1069,7 @@ index 0000000..f47ebe2
 +  },
 +})
 diff --git a/src/sounds/botSoundSystem.ts b/src/sounds/botSoundSystem.ts
-index 40cdaa9..559e20c 100644
+index a36d485..6282c4c 100644
 --- a/src/sounds/botSoundSystem.ts
 +++ b/src/sounds/botSoundSystem.ts
 @@ -14,6 +14,8 @@ import { createSoundMap, SoundMap, soundKeyOf } from './soundsMap'
@@ -1126,7 +1126,7 @@ index 40cdaa9..559e20c 100644
        await soundFileUrl(url, 'low')
      }
 diff --git a/src/sounds/entityEventSounds.ts b/src/sounds/entityEventSounds.ts
-index 4d7b18c..ec66871 100644
+index 7c3bdce..c78847b 100644
 --- a/src/sounds/entityEventSounds.ts
 +++ b/src/sounds/entityEventSounds.ts
 @@ -1,5 +1,6 @@
@@ -1136,7 +1136,7 @@ index 4d7b18c..ec66871 100644
  import { entitySoundCategory, type SoundCategory } from './soundMixer'
  import { entityIsSilent } from './entityBoundSounds'
  import { soundKeyOf, type SoundMap } from './soundsMap'
-@@ -99,6 +100,35 @@ export const registerEntityEventSounds = (play: Play, soundMap: SoundMap) => {
+@@ -129,6 +130,35 @@ export const registerEntityEventSounds = (play: Play, soundMap: SoundMap) => {
      }
    })
  
@@ -1392,7 +1392,7 @@ index 6af6b8a..6f1a121 100644
      guarded('ambient', () => ambient.tick())
      guarded('blocks', () => blocks.tick())
 diff --git a/src/uiLanguageTexts.ts b/src/uiLanguageTexts.ts
-index 2544349..8dc266b 100644
+index c5a3334..0335bde 100644
 --- a/src/uiLanguageTexts.ts
 +++ b/src/uiLanguageTexts.ts
 @@ -417,6 +417,8 @@ export const ORTHROS_TEXTS: Record<string, Record<string, string>> = {

@@ -4794,6 +4794,7 @@ Source patches `0201` to `0207` (2026-12-24, wave 9; the owner: "les barques et 
 | `0205-single-player-r24-fixes` | what the review of the four together found (below) | this section |
 | `0206-r24-evening` | what playing it found: the death screen's buttons, a mount's preview, who rides a boat turned as the game's (below) | this section |
 | `0207-r24-rearing-mount` | the eyes and the body of who rides a rearing horse moved with it, on every server (below) | this section |
+| `0216-evening-world-and-mobs` (r25) | an evening's findings: plants off the middle of their block and block outlines (below), the arrival portal's veil, head items on illagers, a boat's rocking and border, the End's flashes, the warden's heart, Riptide's spirals | each subject's section |
 
 The three were made and reviewed apart, each on r23; their Space Squids were merged as sources, one after the other, so
 `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that point. **One code for what they share**: whoever is ridden is a
@@ -5452,6 +5453,22 @@ each: a frame of 50 ms goes from 23 to 48 images a second (720 lines, 4 chunks),
 to 143, nothing lowered. Models, not machines: what an Iris Xe gains is to be read in the sessions' records (`gpu`, below, "What the server
 learns of a session").
 
+### Plants off the middle of their block, and what is aimed at
+
+`src-patches/0216-evening-world-and-mobs.patch` (r25). Grass, flowers and bamboo stood in line, each in the middle of its block:
+the game moves each by its place, up to a quarter of a block (`BlockState.getOffset`; the seed `Mth.getSeed(x, 0, z)`). Both meshers
+add it to the vertices they make (the renderer's `mesher-shared/blockOffset.ts`; the WebAssembly mesher only says which faces show
+and their light, `render-from-wasm.ts` makes the vertices: no Rust changed), so do the breaking crack, the outline, the fragments and
+a stalactite's drop; bamboo, dripstone and sulfur spikes collide there too (physics-util's `info/blockOffset.ts`). Nothing at each
+frame; meshing a section of 256 grasses takes as long as before, within the noise. Which blocks: the same in the 1.12.2, 1.16.5,
+1.18.2, 1.20.4, 1.21.4, 26.1 and 26.4 jars. Not moved: a falling stalactite.
+
+What is aimed at is a block's outline (`src/outlineShapes.ts`), no more the union of its collision boxes and a hand-made list: soul
+sand, mud and honey could not be aimed at by their top, fences and walls were half a block too high, most plants and new blocks a
+whole cube. `src/outlineShapes.json` (58 KB, loaded once the world shows) is written from the 26.4 server by
+`tools/minecraft/outline-shapes.mjs`, its states known by their properties, so for 1.13 on; before, the union. Checked in Node: the outline of
+the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision.
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
@@ -5529,7 +5546,8 @@ the renderer cull again: 3 times out of 5 on r19 and 5 out of 5 on r20 at one sp
   camera ends a hair inside a wall, without fog, as in the 26.3 game. The blocks' visual shapes from 1.21.4 on
   (`getVisualShape`, the same in 1.21.4, 26.3 and 26.4: none for glass, copper grates, panes, bars and powder snow, a fence 1
   high, mud and soul sand full, snow its layers' height), collision shapes before; the distance `camera_distance` × `scale`,
-  a living vehicle's when larger (the renderer had 4 always). The module is out of the page's first download (`water.ts`
+  a living vehicle's when larger (the renderer had 4 always) — by default its type's own (a happy ghast's 8, a dragon's 16:
+  `src/entityDefaultAttributes.ts`; the server only sends an attribute something changed). The module is out of the page's first download (`water.ts`
   loads it through `laterCode.ts`: ahead once a world has shown, or at the first third-person view; until then the eyes for
   the fog, the renderer's own test for the view). 0.02 to 0.08 ms a frame.
 - **`tools/minecraft/dev.sh`**: a scratch server (`ORTHROS_MC_SERVER_PORT`) is sent no PROXY header — FC2M2's entry has
@@ -7140,8 +7158,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     position correction; in a boat on land, a snowball's use while turning sent no `use_item` and one after; a boat at
     the top of an upward bubble column got event 72 after the server's 60 ticks and rose 2.8 blocks, no correction;
     two rockets on a glide counted 2, 1.7 block/tick. `check.mjs` on FC2M2 (Paper 26.3): joined, spawned, shown.
-  - Not done: the hands lowered while paddling (`FirstPersonHandsAndItems`, the renderer's); a boat's wobble over a
-    column (`getBubbleAngle`, the renderer's) and its splash there. Only the 26.1 and 26.3 jars were read: the fall's
+  - Since r25 the hands go down while paddling (the renderer's `three/busyHands.ts`) and a boat sways over a column, and rolls
+    when hit (`three/entity/boatRocking.ts`). Not done: its splash there. Only the 26.1 and 26.3 jars were read: the fall's
     rules for 1.20.5 to 1.21.11 (Slow Falling, the clip) follow those versions' code as known, not checked in their
     jars; the glide's are left as they were before 26.1.
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
@@ -7155,7 +7173,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   version 4657: not in a frozen world, `/tick step` excepted, at most 20 a second) or in real milliseconds before. It is
   solid: while the player is inside and close to it (`isInsideCloseToBorder`), its shape — everything outside its bounds
   rounded out to whole blocks — is a collider of the move, its step-ups and the free-space tests (sneaking at an edge,
-  poses). It is drawn as the game's wall (`forcefield.png` from mc-assets, half of it a block, scrolling every 3 s,
+  poses) — and, since r25, of the vehicle he drives, which a block on its way by a piston stops too (`getVehicleCollisions`).
+  It is drawn as the game's wall (`forcefield.png` from mc-assets, half of it a block, scrolling every 3 s,
   added in blue when still, green growing, red shrinking, (1 − distance / render distance)⁴ opaque, 0.01 inside the
   border, only within the render distance of a side). Near it the vignette turns red (`Hud.extractVignette`: within the
   warning distance of the border or of where a moving one will be within the warning time) through the player state's
@@ -9390,7 +9409,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   colours come from `bot.registry.biomes` (26.x attributes over the dimension's, `effects`, else vanilla's values by
   name and the sky from the biome's temperature — never minecraft-data's `color`, a map colour up to 1.21.1: servers
   before 1.16.2, the 1.12.2 client), sky and fog blended around the camera on the biome grid like the game's
-  GaussianSampler (26.x; CubicSampler before), the water fog changing over 5 s before 26.x. Not done: the End's flashes.
+  GaussianSampler (26.x; CubicSampler before), the water fog changing over 5 s before 26.x. The End's
+  flashes (1.21.9 on; r25): `end_flash.png` where `EndFlashState` puts it, its rumble 30 ticks after.
   Lava, powder snow and blindness fogs and the water vision are "Camera overlays and effect fog"', rain and thunder
   "Weather"'. Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
   dimension types arrive with their 26.x attributes (the Nether `skybox: none`, fog 10-96; the End `#181318`), the
@@ -9505,8 +9525,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   overworld (its state saved in level.dat and read back, and lightning in a storm: "Single player survival", whose
   `weather.js` builds on this one). The splashes (rain, and smoke on lava, magma and lit campfires) are drawn by the
   particles (`weatherOutputs.splash`), under the Particles option as 26.3's `tickWeatherEffects` (Decreased halves the
-  tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories), the
-  End's flashes in the sky. The rain follows the biome of each block (from r18: "Biome borders"). Checked
+  tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories).
+  The rain follows the biome of each block (from r18: "Biome borders"). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (its own world, commands by RCON; no live server), one browser: clear,
   no columns; `/weather rain` over plains, the server's level to 1, 429-440 rain columns, the fog colour from (0.68,
   0.80, 1.0) to (0.33, 0.37, 0.53), the sun gone, `weather.rain` played; `/weather thunder`, fog (0.15, 0.17, 0.24); a
@@ -9527,7 +9547,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   Nausea's blend (150 ticks in, 20 out from 60 ticks before its end; blended in only when the server's packet asks) and
   the Nether portal's effect intensity (+0.0125 a tick inside one, −0.05 out of it; `block.portal.trigger` when it
   starts; kept across a respawn, as `ClientPacketListener.handleRespawn` hands it to the new player: a trip through a
-  portal keeps its overlay and warp, with no second sound). The player's effects are kept once for the whole client
+  portal keeps its overlay and warp, with no second sound; neither it nor the screens put away while the portal cooldown
+  given with the arrival lasts, 1.20 on: the veil stayed in the arrival portal, and no inventory opened there). The player's effects are kept once for the whole client
   (`playerEffects.ts`: the server's effect packets, cleared at a respawn, their remaining ticks and `BlendState` factors
   — Nausea, Darkness 22 ticks —, on a clock of their own), read by this module and by the lightmap's inputs (Darkness's
   blend, Night Vision). The renderer's fog follows the game's environments in their order: lava (#991A00; 0.25-1 block,
@@ -9736,7 +9757,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     crystal's spin and bob, the wind charge's turn, the raft's paddles. Drawn so: the armadillo (in its shell while
     scared), the breeze (its wind, its eyes at full brightness), the creaking (its eyes while active), the copper golem
     (texture and eyes by oxidation), the happy ghast (its harness by colour, its ropes while it holds a lead), the
-    nautilus and the zombie nautilus (the warm variant's corals), the camel and the camel husk (their saddle; the
+    nautilus and the zombie nautilus (the warm variant's corals; the shell in front, as the game draws them: they swim
+    backwards, their bubbles leaving the mouth behind them, `AbstractNautilus.tick`), the camel and the camel husk (their saddle; the
     renderer's own camel model was turned a quarter), the end crystal (its base, its beam to its target), the wind
     charges, the bamboo raft and chest raft, the chest of chest boats.
   - **Older models with the right texture**: the bogged (the stray's model, its overlay), the parched (the skeleton's),
@@ -10109,8 +10131,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     browser: a camel sitting down and standing up (the run came before the VarLong fix; checked in Node), the warden's
     emerge, roar, attack and sonic boom (its roar comes with an anger the check did not build; its pose and events
     checked in Node), the sniffer's states, the creaking's, a resting bat, the copper golem's chest interactions, the
-    baby axolotl (built after the run; checked in Node), Space Squid and 26.1. Not done: the warden's heartbeat sound
-    (the game's client plays it itself), its digging and emerging particles and the breeze's ground and jump-trail
+    baby axolotl (built after the run; checked in Node), Space Squid and 26.1. Its heartbeat is heard since r25
+    (`sounds/entityEventSounds.ts`). Not done: its digging and emerging particles and the breeze's ground and jump-trail
     particles, items held by the copper golem and the block on its antenna, a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
     as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
 - **Every animal's and monster's own poses** (`src-patches/0169-animal-poses-complete.patch`, 2026-12-15: the renderer's `modelPoses.ts`,
@@ -10547,7 +10569,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     sample). One unit test (`src/mobEquipmentLayers.test.ts`: assets, dyes, cracks, older versions' slots).
   - **Not done**: pigs' and camels' saddles keep their own layers (an invisible saddled pig's saddle is hidden, a 1.21.4
     pig's metadata saddle not drawn); the piglins wear the humanoid armour model (the game's piglin set is wider);
-    head items on the OBJ models' heads (villagers, illagers — a raid captain's banner —, witches); the vex's, allay's,
+    (head items on the OBJ models' heads — a pillager captain's banner, villagers, piglins —: r25, `headAnchor`); the vex's, allay's,
     fox's, witch's, panda's, dolphin's and villager's held items keep the renderer's own placement or are not drawn, an
     evoker's and illusioner's while casting too; the bogged and the parched lose the attack swing (entity animation 0
     moves the renderer's own rigs); a wolf shaking off water, a horse's legs slowed in water; the copper golem's
@@ -10707,8 +10729,7 @@ no account of the game's publisher — single player (an Orthros account's priva
       two runs).
     - Not done: the potent sulfur's geysers and noxious gas clouds (its block entity's client tickers, 26.3: the
       particles `geyser_*` — their limiter overridden as the game's — and `noxious_gas` have no provider yet), the trial
-      spawners' and vaults' client particles, the blocks' random offset (flowers, dripstone: the renderer draws them
-      centred, so do the particles), the client information's `particleStatus` (still `all`: connection-and-settings).
+      spawners' and vaults' client particles, the client information's `particleStatus` (still `all`: connection-and-settings).
 - **The game's sounds** (2026-12-10) are Mojang's own files, served by Orthros — the self-host release fetched mp3
   copies from a GitHub repository (dimaka-love/temp-mc-sounds), which stops at 1.21.4: 26.1, the default client version,
   played no sound at all. The sound pack `data/engines/minecraft-sounds-26.1/` (`node tools/minecraft/sounds.mjs install
@@ -12307,7 +12328,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     - The 26.3 client has no "Export World Generation Settings" any more (its texts are left in the language files, no
       class uses them): Edit World has no such button either. Not done: Data Packs for a private world.
   - **A private world's icon** (r18): the client takes it at the first play as it does a browser world's
-    (`takeWorldIcon`) and gives it to Orthros (`PUT worlds/<id>/icon`, a PNG of 64 × 64), kept as the world folder's
+    (`takeWorldIcon`; since r25 once its land is drawn, `createLandWatch`) and gives it to Orthros (`PUT worlds/<id>/icon`, a PNG of 64 × 64), kept as the world folder's
     icon.png — exported and copied with it —, shown in the list, removed by Edit World's Reset Icon.
   - **Simulation Distance in a private world** (r18): the player's option, within the view distance the world's server
     sends (the manifest's `viewDistance`), from its start (`play { simulationDistance }`) and at once when the slider
@@ -12654,7 +12675,7 @@ no account of the game's publisher — single player (an Orthros account's priva
       Riptide's launch (+10 blocks, its `riptide3` sound, the trident pointing ahead while spinning); the brush on the
       ground, a bundle holding items, a goat horn at the mouth, an iron spear raised (a plain one, given without
       components), the trident and the spear held up in third person. Riptide's third-person spin was not
-      caught: over before a frame of SwiftShader's 6 fps showed it.
+      caught: over before a frame of SwiftShader's 6 fps showed it (its spirals of water: r25, `three/entity/spinAttack.ts`).
     - The glint, counted in the renderer's scene (its glint overlays per entity) beside a plain twin of each: a framed
       sword 1 overlay against 0, a dropped sword 1 against 0, a dropped enchanted golden apple 1 (its default glint),
       an armour stand's four enchanted pieces 4 against 0, the held sword 1; on screen the framed enchanted sword's
