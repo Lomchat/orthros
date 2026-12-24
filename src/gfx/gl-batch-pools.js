@@ -1,35 +1,36 @@
 // Generic WebGL2 batching pools: static geometry mega-VB/IB pooling (ORTHROS_GL_STATIC_POOL),
 // TEXTURE_2D_ARRAY batching for identical-format immutable 2D textures (ORTHROS_GL_TEX_ARRAY),
-// and UBO-backed auto-instancing for vsConst-only and FF world[0]-only runs (ORTHROS_GL_INST).
-// All transforms are lossless and pixel-exact; mutated or destroyed resources invalidate cleanly.
-import { FMT, FLOAT_FORMATS, surfaceBytes } from '../win32/d3d8.js';
+// and auto-instancing for vsConst-only and FF world[0]-only runs (ORTHROS_GL_INST).
+// All transforms are lossless and pixel-exact, never re-read guest memory after resource ack,
+// and reclaim slabs, spans, merged IBs and array layers cleanly on resource destruction.
+import { FMT, FLOAT_FORMATS } from '../win32/d3d8.js';
 
 const DYNAMIC = 0x200;
-const STATIC_SLAB_BYTES = 4 << 20; // 4 MiB per static VB slab
-const MAX_SLABS_PER_STRIDE = 8;
-const MAX_POOLED_VB = 524288; // 512 KiB max single VB copied into static pool
+const STATIC_SLAB_BYTES = 2 << 20; // 2 MiB per static VB slab (reclaimed when empty)
+const MAX_SLABS_PER_STRIDE = 16;
+export const MAX_POOLED_BUF = 524288; // 512 KiB max single static VB/IB pooled
 const MAX_MERGED_IBS = 256;
 const MAX_TEX_ARR_LAYERS = 256;
-const MAX_TEX_ARR_DIM = 512;
+export const MAX_TEX_ARR_DIM = 512;
 export const UBO_INST_VEC4S = 1024; // 16 KiB (legacy UboInst size)
 export const INST_UNIFORM_VEC4S = 64; // compact default-block uniform vec4 u_inst[] (1 KiB, low ANGLE staging copy)
 export const UBO_INST_DECL = `layout(std140) uniform UboInst { vec4 u_inst[${UBO_INST_VEC4S}]; };`;
 
 const isDxt = (f) => f === FMT.DXT1 || f === FMT.DXT2 || f === FMT.DXT3 || f === FMT.DXT4 || f === FMT.DXT5;
 
-/** Replace `texture(u_tex<s>, <uv>)` and `textureGrad(u_tex<s>, <uv>, <dx>, <dy>)` with sampler2DArray `vec3(<uv>, v_texArrL.<comp>)`. */
+/** Replace `texture(u_tex<s>, <uv>[, bias])` and `textureGrad(u_tex<s>, <uv>, <dx>, <dy>)` with sampler2DArray `vec3(<uv>, v_texArrL.<comp>)`. */
 export function rewriteTex2DCallsToArray(src, stage, comp) {
   const re = new RegExp(`\\b(texture|textureGrad)\\(u_tex${stage},`, 'g');
   let out = '', pos = 0, m;
   while ((m = re.exec(src)) !== null) {
-    const idx = m.index, fn = m[1], argStart = idx + m[0].length;
+    const idx = m.index, argStart = idx + m[0].length;
     out += src.slice(pos, argStart) + ' vec3(';
     let i = argStart, depth = 1, uvEnd = -1;
     while (i < src.length && depth > 0) {
       const ch = src.charCodeAt(i);
       if (ch === 40) depth++; // '('
       else if (ch === 41) { depth--; if (depth === 0) { if (uvEnd < 0) uvEnd = i; break; } } // ')'
-      else if (ch === 44 && depth === 1 && fn === 'textureGrad' && uvEnd < 0) { uvEnd = i; break; } // ','
+      else if (ch === 44 && depth === 1 && uvEnd < 0) { uvEnd = i; break; } // ',' (handles both textureGrad and 3-arg texture bias / texldb)
       i++;
     }
     if (uvEnd < 0) return null;
@@ -45,17 +46,16 @@ export function rewriteTex2DCallsToArray(src, stage, comp) {
 export function buildTexArraySources(vsSrc, fsSrc, varStages) {
   const vm = vsSrc.indexOf('void main'), fm = fsSrc.indexOf('void main');
   if (vm < 0 || fm < 0) return null;
-  let fs = fsSrc;
-  const fBody = fs.slice(fm);
+  const fBody = fsSrc.slice(fm);
   for (const s of varStages) {
-    if (!fs.includes(`uniform sampler2D u_tex${s};`)) return null;
+    if (!fsSrc.includes(`uniform sampler2D u_tex${s};`)) return null;
     if (new RegExp(`\\b(textureProj|textureLod|texelFetch)\\s*\\(\\s*u_tex${s}\\b`).test(fBody)) return null;
     if (!new RegExp(`\\b(texture|textureGrad)\\(u_tex${s},`).test(fBody)) return null;
   }
   const vEnd = vsSrc.lastIndexOf('}');
   if (vEnd < vm) return null;
   const vs = vsSrc.slice(0, vm) + 'in vec2 a_texArrL;\nflat out vec2 v_texArrL;\n' + vsSrc.slice(vm, vEnd) + '  v_texArrL = a_texArrL;\n' + vsSrc.slice(vEnd);
-  let fh = fs.slice(0, fm), fb = fs.slice(fm);
+  let fh = fsSrc.slice(0, fm), fb = fsSrc.slice(fm);
   for (let k = 0; k < varStages.length; k++) {
     const s = varStages[k], comp = k === 0 ? 'x' : 'y';
     fh = fh.replace(`uniform sampler2D u_tex${s};`, `uniform sampler2DArray u_tex${s};`);
@@ -65,7 +65,7 @@ export function buildTexArraySources(vsSrc, fsSrc, varStages) {
   const vline = fh.indexOf('\n');
   if (vline >= 0) fh = fh.slice(0, vline + 1) + 'precision highp sampler2DArray;\n' + fh.slice(vline + 1);
   else fh = 'precision highp sampler2DArray;\n' + fh;
-  fs = fh + 'flat in vec2 v_texArrL;\n' + fb;
+  const fs = fh + 'flat in vec2 v_texArrL;\n' + fb;
   return { vs, fs };
 }
 
@@ -114,8 +114,10 @@ export function buildInstFfSources(vsSrc, maxVec4s = INST_UNIFORM_VEC4S) {
 
 /**
  * Static geometry mega-VB/IB pool per WebGLDevice. Packs immutable static VBs of identical stride
- * into 4 MiB slabs, caches merged Uint32 index buffers per exact draw sequence, and optionally
- * maintains a parallel per-vertex (layer0, layer1) Uint16 buffer for TEXTURE_2D_ARRAY batches.
+ * into 2 MiB slabs via GPU-to-GPU copyBufferSubData (never re-reading guest memory after ack),
+ * caches merged Uint32 index buffers from render-side ibCopy bytes, and maintains a parallel
+ * per-vertex Float32 (layer0, layer1) buffer for TEXTURE_2D_ARRAY batches.
+ * Freed vertex spans, empty slabs and evicted merged IBs are reclaimed immediately.
  */
 export class StaticGeoPool {
   constructor() {
@@ -131,14 +133,7 @@ export class StaticGeoPool {
   }
   reset(gl) {
     for (const list of this.slabsByStride.values()) {
-      for (const s of list) {
-        if (gl) {
-          gl.deleteBuffer(s.vb);
-          if (s.layerBuf) gl.deleteBuffer(s.layerBuf);
-          for (const v of s.vaos.values()) gl.deleteVertexArray(v.vao);
-          for (const rec of s.ibOrder) gl.deleteBuffer(rec.buf);
-        }
-      }
+      for (const s of list) this.deleteSlabGl(gl, s, null);
     }
     this.slabsByStride.clear();
     this.byBuf = new WeakMap();
@@ -146,26 +141,95 @@ export class StaticGeoPool {
     this.byIbId.clear();
     this.gen++;
   }
-  invalidateBuf(gl, id, markNoPool, res) {
+  deleteSlabGl(gl, slab, dev) {
+    if (!gl) return;
+    if (dev?.gs) {
+      for (const v of slab.vaos.values()) {
+        if (dev.gs.vao === v.vao) { gl.bindVertexArray(dev.vao); dev.gs.vao = dev.vao; }
+      }
+    }
+    gl.deleteBuffer(slab.vb);
+    if (slab.layerBuf) gl.deleteBuffer(slab.layerBuf);
+    for (const v of slab.vaos.values()) gl.deleteVertexArray(v.vao);
+    for (const rec of slab.ibOrder) gl.deleteBuffer(rec.buf);
+  }
+  invalidateBuf(gl, id, markNoPool, res, dev = null) {
     const e = this.byBufId.get(id);
     const ibSet = this.byIbId.get(id);
     if (markNoPool && res && (e || ibSet)) this.noPool.add(res);
     if (e) {
+      const slab = e.slab;
       e.dead = true;
-      e.slab.rev++;
+      slab.rev++;
       this.byBufId.delete(id);
       if (res) this.byBuf.delete(res);
-      this.evictSlabIbs(gl, e.slab);
+      this.evictSlabIbs(gl, slab);
+      slab.liveVerts -= e.numVerts;
+      if (slab.liveVerts <= 0) {
+        slab.liveVerts = 0;
+        slab.usedVerts = 0;
+        slab.freeSpans.length = 0;
+        const list = this.slabsByStride.get(slab.stride);
+        if (list) {
+          const idx = list.indexOf(slab);
+          if (idx >= 0) list.splice(idx, 1);
+          if (!list.length) this.slabsByStride.delete(slab.stride);
+        }
+        this.deleteSlabGl(gl, slab, dev);
+      } else {
+        this.freeSpan(slab, e.vertOff, e.numVerts);
+      }
     }
     if (ibSet) {
-      for (const ref of ibSet) this.deleteMergedIb(gl, ref.slab, ref.rec);
+      for (const ref of [...ibSet]) this.deleteMergedIb(gl, ref.slab, ref.rec);
       this.byIbId.delete(id);
     }
   }
+  /** Insert and coalesce a freed vertex span [off, off + len) inside `slab`. */
+  freeSpan(slab, off, len) {
+    const spans = slab.freeSpans;
+    let i = 0;
+    while (i < spans.length && spans[i].off < off) i++;
+    let start = off, end = off + len;
+    if (i > 0 && spans[i - 1].off + spans[i - 1].len === start) {
+      start = spans[i - 1].off;
+      spans.splice(i - 1, 1);
+      i--;
+    }
+    if (i < spans.length && end === spans[i].off) {
+      end = spans[i].off + spans[i].len;
+      spans.splice(i, 1);
+    }
+    if (end === slab.usedVerts) slab.usedVerts = start;
+    else spans.splice(i, 0, { off: start, len: end - start });
+  }
+  /** Allocate `numVerts` from `slab` free spans (first-fit) or tail; returns vertex offset or -1. */
+  allocSpan(slab, numVerts) {
+    const spans = slab.freeSpans;
+    for (let i = 0; i < spans.length; i++) {
+      const sp = spans[i];
+      if (sp.len >= numVerts) {
+        const off = sp.off;
+        if (sp.len === numVerts) spans.splice(i, 1);
+        else { sp.off += numVerts; sp.len -= numVerts; }
+        return off;
+      }
+    }
+    if (slab.usedVerts + numVerts <= slab.capVerts) {
+      const off = slab.usedVerts;
+      slab.usedVerts += numVerts;
+      return off;
+    }
+    return -1;
+  }
   evictSlabIbs(gl, slab) {
     for (const rec of slab.ibOrder) {
+      rec.dead = true;
       if (gl) gl.deleteBuffer(rec.buf);
-      for (const ibId of rec.ibIds) this.byIbId.get(ibId)?.delete(rec.ref);
+      for (const ibId of rec.ibIds) {
+        const set = this.byIbId.get(ibId);
+        if (set) { set.delete(rec.ref); if (!set.size) this.byIbId.delete(ibId); }
+      }
     }
     for (const v of slab.vaos.values()) v.ib = null;
     slab.ibs.clear();
@@ -176,6 +240,10 @@ export class StaticGeoPool {
     rec.dead = true;
     for (const v of slab.vaos.values()) if (v.ib === rec.buf) v.ib = null;
     if (gl) gl.deleteBuffer(rec.buf);
+    for (const ibId of rec.ibIds) {
+      const set = this.byIbId.get(ibId);
+      if (set) { set.delete(rec.ref); if (!set.size) this.byIbId.delete(ibId); }
+    }
     const bucket = slab.ibs.get(rec.h1);
     if (bucket) { const i = bucket.indexOf(rec); if (i >= 0) bucket.splice(i, 1); if (!bucket.length) slab.ibs.delete(rec.h1); }
     const oi = slab.ibOrder.indexOf(rec);
@@ -197,36 +265,43 @@ export class StaticGeoPool {
     }
   }
   canPoolVb(vb, stride) {
-    return !!vb && !this.noPool.has(vb) && !(vb.usage & DYNAMIC) && !!(vb.shadow || vb.mem) && vb.length > 0 && vb.length <= MAX_POOLED_VB && stride > 0 && (vb.length % stride) === 0;
+    return !!vb && !this.noPool.has(vb) && !(vb.usage & DYNAMIC) && vb.length > 0 && vb.length <= MAX_POOLED_BUF && stride > 0 && (vb.length % stride) === 0;
   }
   canPoolIb(ib) {
-    return !!ib && !this.noPool.has(ib) && !(ib.usage & DYNAMIC) && !!(ib.shadow || ib.mem) && ib.length > 0;
+    return !!ib && !this.noPool.has(ib) && !(ib.usage & DYNAMIC) && ib.length > 0 && ib.length <= MAX_POOLED_BUF;
   }
   ensureVb(dev, vb, stride) {
     const cur = this.byBuf.get(vb);
     if (cur && cur.gen === this.gen && !cur.dead && cur.stride === stride) return cur;
     if (!this.canPoolVb(vb, stride)) return null;
+    // Upload/ensure the VB's own GL buffer first (acknowledges guest memory once via glBuffer; we never re-read guest memory).
+    const g = dev.glBuffer(vb, 'vb');
+    if (!g || g.size !== vb.length) return null;
     const numVerts = (vb.length / stride) | 0;
     let list = this.slabsByStride.get(stride);
     if (!list) this.slabsByStride.set(stride, (list = []));
-    let slab = list.length ? list[list.length - 1] : null;
-    if (!slab || slab.usedVerts + numVerts > slab.capVerts) {
+    let slab = null, vertOff = -1;
+    for (let i = 0; i < list.length; i++) {
+      const off = this.allocSpan(list[i], numVerts);
+      if (off >= 0) { slab = list[i]; vertOff = off; break; }
+    }
+    const gl = dev.gl;
+    if (!slab) {
       if (list.length >= MAX_SLABS_PER_STRIDE) return null;
-      const gl = dev.gl;
       const capVerts = Math.max(numVerts, Math.floor(STATIC_SLAB_BYTES / stride));
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.bufferData(gl.ARRAY_BUFFER, capVerts * stride, gl.STATIC_DRAW);
-      slab = { id: this.nextSlabId++, stride, capVerts, usedVerts: 0, vb: buf, layerBuf: null, layerU16: null, rev: 1, vaos: new Map(), ibs: new Map(), ibOrder: [] };
+      slab = { id: this.nextSlabId++, stride, capVerts, usedVerts: numVerts, liveVerts: 0, freeSpans: [], vb: buf, layerBuf: null, layerF32: null, rev: 1, vaos: new Map(), ibs: new Map(), ibOrder: [] };
       list.push(slab);
+      vertOff = 0;
     }
-    const vertOff = slab.usedVerts;
-    slab.usedVerts += numVerts;
-    const gl = dev.gl;
-    const src = vb.shadow ?? dev.mem.u8, at = vb.shadow ? 0 : vb.mem >>> 0;
-    gl.bindBuffer(gl.ARRAY_BUFFER, slab.vb);
-    dev.uploadBufSubData(gl.ARRAY_BUFFER, vertOff * stride, src, at, vb.length);
-    dev.ackRes?.(vb);
+    slab.liveVerts += numVerts;
+    gl.bindBuffer(gl.COPY_READ_BUFFER, g.buf);
+    gl.bindBuffer(gl.COPY_WRITE_BUFFER, slab.vb);
+    gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, vertOff * stride, vb.length);
+    gl.bindBuffer(gl.COPY_READ_BUFFER, null);
+    gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
     const entry = { gen: this.gen, slab, stride, vertOff, numVerts, l0: -1, l1: -1, dead: false };
     this.byBuf.set(vb, entry);
     this.byBufId.set(vb.id, entry);
@@ -237,14 +312,14 @@ export class StaticGeoPool {
     const gl = dev.gl, slab = entry.slab;
     if (!slab.layerBuf) {
       slab.layerBuf = gl.createBuffer();
-      slab.layerU16 = new Uint16Array(slab.capVerts * 2);
+      slab.layerF32 = new Float32Array(slab.capVerts * 2);
       gl.bindBuffer(gl.ARRAY_BUFFER, slab.layerBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, slab.layerU16.byteLength, gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, slab.layerF32.byteLength, gl.STATIC_DRAW);
     }
-    const u16 = slab.layerU16, start = entry.vertOff * 2, end = start + entry.numVerts * 2;
-    for (let i = start; i < end; i += 2) { u16[i] = l0; u16[i + 1] = l1; }
+    const f32 = slab.layerF32, start = entry.vertOff * 2, end = start + entry.numVerts * 2;
+    for (let i = start; i < end; i += 2) { f32[i] = l0; f32[i + 1] = l1; }
     gl.bindBuffer(gl.ARRAY_BUFFER, slab.layerBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, entry.vertOff * 4, u16, start, entry.numVerts * 2);
+    gl.bufferSubData(gl.ARRAY_BUFFER, entry.vertOff * 8, f32, start, entry.numVerts * 2);
     entry.l0 = l0; entry.l1 = l1;
   }
   getVao(dev, slab, P, L, s0Attrs, withLayers) {
@@ -265,12 +340,12 @@ export class StaticGeoPool {
       if (loc >= 0) {
         if (!slab.layerBuf) {
           slab.layerBuf = gl.createBuffer();
-          slab.layerU16 = new Uint16Array(slab.capVerts * 2);
+          slab.layerF32 = new Float32Array(slab.capVerts * 2);
           gl.bindBuffer(gl.ARRAY_BUFFER, slab.layerBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, slab.layerU16.byteLength, gl.STATIC_DRAW);
+          gl.bufferData(gl.ARRAY_BUFFER, slab.layerF32.byteLength, gl.STATIC_DRAW);
         } else gl.bindBuffer(gl.ARRAY_BUFFER, slab.layerBuf);
         gl.enableVertexAttribArray(loc);
-        gl.vertexAttribPointer(loc, 2, gl.UNSIGNED_SHORT, false, 4, 0);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 8, 0);
       }
     }
     v = { vao, ib: null, P };
@@ -306,16 +381,16 @@ export class StaticGeoPool {
       }
     }
     if (this.tmpIdx.length < totalIndices) this.tmpIdx = new Uint32Array(Math.max(totalIndices, this.tmpIdx.length * 2));
-    const dst = this.tmpIdx, memU8 = dev.mem.u8;
+    const dst = this.tmpIdx;
     const ibIds = new Set();
     let p = 0;
     for (let i = 0; i < count; i++) {
       const it = items[i], ib = it.ib, bias = it.vertBias, vc = it.vc, start = it.start;
       ibIds.add(ib.id);
-      dev.ackRes?.(ib);
-      const srcU8 = ib.shadow ?? memU8, byteBase = ib.shadow ? 0 : ib.mem >>> 0;
+      const srcU8 = dev.buffers.get(ib.id)?.ibCopy;
+      if (!srcU8) return null;
       if (ib.fmt === FMT.INDEX16) {
-        const off = byteBase + start * 2;
+        const off = start * 2;
         if (((srcU8.byteOffset + off) & 1) === 0) {
           const u16 = new Uint16Array(srcU8.buffer, srcU8.byteOffset + off, vc);
           for (let j = 0; j < vc; j++) dst[p++] = u16[j] + bias;
@@ -323,7 +398,7 @@ export class StaticGeoPool {
           for (let j = 0, o = off; j < vc; j++, o += 2) dst[p++] = (srcU8[o] | (srcU8[o + 1] << 8)) + bias;
         }
       } else {
-        const off = byteBase + start * 4;
+        const off = start * 4;
         if (((srcU8.byteOffset + off) & 3) === 0) {
           const u32 = new Uint32Array(srcU8.buffer, srcU8.byteOffset + off, vc);
           for (let j = 0; j < vc; j++) dst[p++] = (u32[j] + bias) >>> 0;
@@ -350,7 +425,9 @@ export class StaticGeoPool {
 
 /**
  * TEXTURE_2D_ARRAY pool per WebGLDevice. Packs immutable 2D textures sharing (width, height,
- * mipLevels, glInternalFormat) into WebGL2 2D texture array slabs for zero-switch tile batching.
+ * mipLevels, glInternalFormat) into WebGL2 2D texture array slabs that grow in steps (4/8 -> 64),
+ * recycle layers and delete empty slabs on destroy, and never re-read guest memory after glTexture ack
+ * (RGBA8 copies GPU-to-GPU via copyTexSubImage3D; S3TC uploads from render-side g.dxtCopy).
  */
 export class TexArrayPool {
   constructor(gl) {
@@ -358,6 +435,7 @@ export class TexArrayPool {
     this.slabsBySpec = new Map();
     this.byTex = new WeakMap(); // tex object -> entry (never mutates guest resource objects)
     this.byTexId = new Map();
+    this.copyFbo = null;
     this.gen = 1;
     this.s3tcArrayBroken = false;
   }
@@ -365,17 +443,36 @@ export class TexArrayPool {
     for (const list of this.slabsBySpec.values()) {
       for (const s of list) if (gl) gl.deleteTexture(s.tex);
     }
+    if (gl && this.copyFbo) gl.deleteFramebuffer(this.copyFbo);
+    this.copyFbo = null;
     this.slabsBySpec.clear();
     this.byTex = new WeakMap();
     this.byTexId.clear();
     this.gen++;
   }
-  invalidateTex(id, tex) {
+  invalidateTex(gl, gs, id, tex) {
     const e = this.byTexId.get(id);
     if (!e) return;
     e.dead = true;
     this.byTexId.delete(id);
     if (tex) this.byTex.delete(tex);
+    const slab = e.slab;
+    slab.layerEntry[e.layer] = null;
+    slab.freeLayers.push(e.layer);
+    slab.liveCount--;
+    if (slab.liveCount <= 0) {
+      slab.liveCount = 0;
+      if (gl) {
+        if (gs?.tex) for (let i = 0; i < gs.tex.length; i++) if (gs.tex[i] === slab.tex) gs.tex[i] = null;
+        gl.deleteTexture(slab.tex);
+      }
+      const list = this.slabsBySpec.get(slab.specKey);
+      if (list) {
+        const idx = list.indexOf(slab);
+        if (idx >= 0) list.splice(idx, 1);
+        if (!list.length) this.slabsBySpec.delete(slab.specKey);
+      }
+    }
   }
   markDirty(tex) {
     if (!tex) return;
@@ -386,75 +483,142 @@ export class TexArrayPool {
     if (this.maxLayers < 16 || !tex || tex.faces || tex.depth || (tex.usage & 3) || FLOAT_FORMATS.has(tex.fmt)) return null;
     const lv = tex.levels;
     if (!lv || !lv.length || tex.width < 4 || tex.height < 4 || tex.width > MAX_TEX_ARR_DIM || tex.height > MAX_TEX_ARR_DIM) return null;
-    for (let i = 0; i < lv.length; i++) if (!lv[i].mem) return null;
-    const dxt = isDxt(tex.fmt) && dev.s3tc && !this.s3tcArrayBroken;
+    const wantsDxt = isDxt(tex.fmt) && !!dev.s3tc;
+    if (wantsDxt && this.s3tcArrayBroken) return null;
     const ext = dev.s3tc;
-    const glf = !dxt ? dev.gl.RGBA8 : tex.fmt === FMT.DXT1 ? ext.COMPRESSED_RGBA_S3TC_DXT1_EXT : (tex.fmt === FMT.DXT2 || tex.fmt === FMT.DXT3) ? ext.COMPRESSED_RGBA_S3TC_DXT3_EXT : ext.COMPRESSED_RGBA_S3TC_DXT5_EXT;
-    return { key: `${tex.width}x${tex.height}:${lv.length}:${dxt ? glf : 'rgba8'}`, w: tex.width, h: tex.height, levels: lv.length, glf, dxt };
+    const glf = !wantsDxt ? dev.gl.RGBA8 : tex.fmt === FMT.DXT1 ? ext.COMPRESSED_RGBA_S3TC_DXT1_EXT : (tex.fmt === FMT.DXT2 || tex.fmt === FMT.DXT3) ? ext.COMPRESSED_RGBA_S3TC_DXT3_EXT : ext.COMPRESSED_RGBA_S3TC_DXT5_EXT;
+    return { key: `${tex.width}x${tex.height}:${lv.length}:${wantsDxt ? glf : 'rgba8'}`, w: tex.width, h: tex.height, levels: lv.length, glf, dxt: wantsDxt };
   }
-  uploadLayer(dev, slab, layer, tex, surfaceToRgba) {
+  uploadLayer(dev, slab, layer, tex, g) {
     const gl = dev.gl, lv = tex.levels;
     dev.bindForUpload(gl.TEXTURE_2D_ARRAY, slab.tex);
-    if (!slab.dxt) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (slab.dxt) {
+      const copies = g.dxtCopy;
+      if (!copies || copies.length < lv.length) return false;
+      for (let i = 0; i < lv.length; i++) {
+        const s = lv[i], data = copies[i];
+        if (!data) return false;
+        gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, s.width, s.height, 1, slab.glf, data);
+      }
+      return true;
+    }
+    const fbo = this.copyFbo ?? (this.copyFbo = gl.createFramebuffer());
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
     for (let i = 0; i < lv.length; i++) {
       const s = lv[i];
-      if (slab.dxt) {
-        const data = dev.mem.bytes(s.mem, surfaceBytes(s.fmt, s.width, s.height));
-        const shared = typeof SharedArrayBuffer !== 'undefined' && data.buffer instanceof SharedArrayBuffer;
-        const send = (d) => gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, s.width, s.height, 1, slab.glf, d);
-        if (shared && dev.glCtx.texUploadCopy) send(dev.copyToScratch(data, 0, data.length));
-        else {
-          try { send(data); }
-          catch (err) { if (!shared || !(err instanceof TypeError || err instanceof RangeError)) throw err; dev.glCtx.texUploadCopy = true; send(dev.copyToScratch(data, 0, data.length)); }
-        }
-      } else {
-        const n = s.width * s.height * 4;
-        if (n <= (1 << 22) && !(dev.rgbaScratch?.length >= n)) dev.rgbaScratch = new Uint8Array(Math.min(1 << 22, Math.max(n, 2 * (dev.rgbaScratch?.length ?? 0))));
-        const rgba = surfaceToRgba(dev.mem, s.fmt, s.mem, s.width, s.height, s.pitch, n <= (1 << 22) ? dev.rgbaScratch : null);
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, s.width, s.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, g.tex, i);
+      gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, 0, 0, s.width, s.height);
+    }
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, dev.gs.fbo ?? null);
+    return true;
+  }
+  growSlab(dev, slab, newCap) {
+    const gl = dev.gl;
+    // Verify all live compressed layers still have their render-side dxtCopy before reallocating
+    if (slab.dxt) {
+      for (let l = 0; l < slab.used; l++) {
+        const e = slab.layerEntry[l];
+        if (e && (!e.g?.dxtCopy || e.g.dxtCopy.length < slab.levels)) return false;
       }
     }
-    dev.ackRes?.(tex);
+    const newTex = gl.createTexture();
+    dev.bindForUpload(gl.TEXTURE_2D_ARRAY, newTex);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, slab.levels - 1);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, slab.levels, slab.glf, slab.w, slab.h, newCap);
+    if (slab.dxt) {
+      for (let l = 0; l < slab.used; l++) {
+        const e = slab.layerEntry[l];
+        if (!e) continue;
+        for (let i = 0; i < slab.levels; i++) {
+          const s = e.tex.levels[i];
+          gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, l, s.width, s.height, 1, slab.glf, e.g.dxtCopy[i]);
+        }
+      }
+    } else {
+      const fbo = this.copyFbo ?? (this.copyFbo = gl.createFramebuffer());
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+      for (let i = 0; i < slab.levels; i++) {
+        const lw = Math.max(1, slab.w >> i), lh = Math.max(1, slab.h >> i);
+        for (let l = 0; l < slab.used; l++) {
+          if (!slab.layerEntry[l]) continue;
+          gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, slab.tex, i, l);
+          gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, l, 0, 0, lw, lh);
+        }
+      }
+      gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, null, 0, 0);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, dev.gs.fbo ?? null);
+    }
+    const oldTex = slab.tex;
+    slab.tex = newTex;
+    slab.cap = newCap;
+    if (dev.gs?.tex) for (let u = 0; u < dev.gs.tex.length; u++) if (dev.gs.tex[u] === oldTex) dev.gs.tex[u] = null;
+    gl.deleteTexture(oldTex);
+    return true;
   }
-  ensureLayer(dev, tex, surfaceToRgba) {
+  ensureLayer(dev, tex) {
+    // Ensure the 2D GL texture is uploaded and acked once through glTexture; TexArrayPool never reads guest memory.
+    const spec = this.specOf(dev, tex);
+    if (!spec) return null;
+    const g = dev.glTexture(tex);
+    if (!g || g.scale !== 1) return null;
+    if (spec.dxt && (!g.dxtCopy || g.dxtCopy.length < spec.levels)) return null;
     const cur = this.byTex.get(tex);
     if (cur && cur.gen === this.gen && !cur.dead) {
-      if (tex.texJob) { tex.settleJobs(); cur.dirty = true; }
       const mem0 = tex.levels?.[0]?.mem ?? 0;
-      if (cur.dirty || cur.texGen !== (tex.gen | 0) || cur.mem0 !== mem0) {
-        this.uploadLayer(dev, cur.slab, cur.layer, tex, surfaceToRgba);
+      if (cur.dirty || cur.texGen !== (tex.gen | 0) || cur.mem0 !== mem0 || cur.g !== g) {
+        cur.g = g;
+        if (!this.uploadLayer(dev, cur.slab, cur.layer, tex, g)) return null;
         cur.dirty = false; cur.texGen = tex.gen | 0; cur.mem0 = mem0;
       }
       return cur;
     }
-    if (tex.texJob) tex.settleJobs();
-    const spec = this.specOf(dev, tex);
-    if (!spec) return null;
     let list = this.slabsBySpec.get(spec.key);
     if (!list) this.slabsBySpec.set(spec.key, (list = []));
-    let slab = list.length ? list[list.length - 1] : null;
-    const slabCap = Math.min(64, this.maxLayers);
-    if (!slab || slab.used >= slab.cap) {
+    const maxSlabCap = Math.min(spec.dxt ? 64 : (spec.w * spec.h >= 262144 ? 32 : 64), this.maxLayers);
+    const initCap = Math.min(spec.dxt ? 8 : 4, maxSlabCap);
+    let slab = null, layer = -1;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (s.freeLayers.length) { slab = s; layer = s.freeLayers.pop(); break; }
+      if (s.used < s.cap) { slab = s; layer = s.used++; break; }
+    }
+    if (!slab) {
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (s.cap < maxSlabCap) {
+          const nextCap = Math.min(maxSlabCap, s.cap * 2);
+          if (this.growSlab(dev, s, nextCap)) { slab = s; layer = s.used++; break; }
+        }
+      }
+    }
+    if (!slab) {
       if (list.length >= 4) return null;
       const gl = dev.gl, arrTex = gl.createTexture();
       dev.bindForUpload(gl.TEXTURE_2D_ARRAY, arrTex);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, spec.levels - 1);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, spec.levels, spec.glf, spec.w, spec.h, slabCap);
-      // Verify S3TC 2D-array storage on first compressed slab (fallback to decoded RGBA8 if driver rejects it)
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, spec.levels, spec.glf, spec.w, spec.h, initCap);
+      // Verify S3TC 2D-array storage on first compressed slab (disable S3TC arrays cleanly if driver rejects it)
       if (spec.dxt && !this.s3tcChecked) {
         this.s3tcChecked = true;
         if (gl.getError()) {
           gl.deleteTexture(arrTex);
           this.s3tcArrayBroken = true;
-          return this.ensureLayer(dev, tex, surfaceToRgba);
+          return null;
         }
       }
-      slab = { tex: arrTex, specKey: spec.key, w: spec.w, h: spec.h, levels: spec.levels, glf: spec.glf, dxt: spec.dxt, cap: slabCap, used: 0 };
+      slab = { tex: arrTex, specKey: spec.key, w: spec.w, h: spec.h, levels: spec.levels, glf: spec.glf, dxt: spec.dxt, cap: initCap, used: 1, liveCount: 0, freeLayers: [], layerEntry: [] };
       list.push(slab);
+      layer = 0;
     }
-    const layer = slab.used++;
-    this.uploadLayer(dev, slab, layer, tex, surfaceToRgba);
-    const entry = { gen: this.gen, slab, layer, texGen: tex.gen | 0, mem0: tex.levels[0].mem, dirty: false, dead: false };
+    if (!this.uploadLayer(dev, slab, layer, tex, g)) {
+      if (layer === slab.used - 1) slab.used--;
+      else slab.freeLayers.push(layer);
+      return null;
+    }
+    const entry = { gen: this.gen, slab, layer, tex, g, texGen: tex.gen | 0, mem0: tex.levels[0].mem, dirty: false, dead: false };
+    slab.layerEntry[layer] = entry;
+    slab.liveCount++;
     this.byTex.set(tex, entry);
     this.byTexId.set(tex.id, entry);
     return entry;

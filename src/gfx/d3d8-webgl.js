@@ -13,7 +13,7 @@ import { apiOpt } from '../core/api-opt.js';
 import { GpuProbe } from './gpu-probe.js';
 import { FlickerProbe } from './flicker-probe.js';
 import { RenderScale, glRect, glEdgeX, glEdgeY, scaledSize, scaledLevel, resampleRgba } from './render-scale.js';
-import { StaticGeoPool, TexArrayPool, INST_UNIFORM_VEC4S, UBO_INST_VEC4S, buildTexArraySources, buildInstVcSources, buildInstFfSources } from './gl-batch-pools.js';
+import { StaticGeoPool, TexArrayPool, INST_UNIFORM_VEC4S, UBO_INST_VEC4S, MAX_POOLED_BUF, MAX_TEX_ARR_DIM, buildTexArraySources, buildInstVcSources, buildInstFfSources } from './gl-batch-pools.js';
 import { optimizeProgramSources, canUseZOnlyFs, ZONLY_FS } from './gl-shader-opt.js';
 import { gpuInfo, gpuClass } from '../web/gpu-class.js';
 
@@ -313,6 +313,7 @@ export class WebGLDevice {
     this.programs = new Map(); // program key -> record (several keys share a record when they build the same sources)
     this.programsBySrc = new Map(); // programSourceKey -> record: GL programs by what GL compiles (see program-id.js)
     this.textures = new Map(); // resource id -> { tex, target }
+    this.dxtCopyBytes = 0; // bounded budget for render-side S3TC copies used by TexArrayPool
     this.texGen = 0; // (moves when the GL textures are all dropped: records kept on resources, see glTexture)
     this.buffers = new Map(); // resource id -> { buf, size }
     this.fbos = new Map(); // surface id -> fbo
@@ -509,7 +510,7 @@ export class WebGLDevice {
     this.floatExts();
     this.firstVertexConvention();
     this.programs.clear(); this.programsBySrc.clear(); this.progBySig?.clear(); this.lastProgram = null; if (this.pc) { this.pc.ready.clear(); this.pc.pending = 0; }
-    this.textures.clear(); this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
+    this.textures.clear(); this.dxtCopyBytes = 0; this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.fbos.clear(); this.depths.clear(); this.depthTmp = null; this.depthFbos = null; this.samplerPool.clear(); this.smpCache = null; this.fullTmp = null; this.nullTex = null; this.rsc.reset();
     this.staticPool?.reset(null); this.texArrPool?.reset(null);
     this.vaos?.clear(); this.vaosByBuf?.clear(); this.vaoGen = (this.vaoGen ?? 0) + 1; this.curVao = null; this.gamma = null;
     this.glCtx.uboPool = null; this.glCtx.uboGlobal = null; this.glCtx.uboFF = null; this.glCtx.uboInst = null; this.glCtx.uboVC = null; this.glCtx.uboPC = null;
@@ -544,6 +545,7 @@ export class WebGLDevice {
     const gl = this.gl;
     this.staticPool?.reset(gl); this.texArrPool?.reset(gl);
     for (const t of this.textures.values()) gl.deleteTexture(t.tex);
+    this.dxtCopyBytes = 0;
     for (const n of this.nullTex ?? []) if (n) gl.deleteTexture(n.tex);
     if (this.onesFbo) gl.deleteFramebuffer(this.onesFbo);
     for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb);
@@ -558,15 +560,19 @@ export class WebGLDevice {
 
   // ---------------------------------------------------------------- resources
   createTexture() {} createBuffer() {} createSurface() {}
+  /** Flush any pending batch before the guest writes a buffer (in-thread Lock or mirror BUF_DATA/BUF_DIRTY). */
+  lockBuffer(b, flags) { if (!(flags & 0x10) && this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
+  /** Flush any pending batch before the guest writes a surface or texture. */
+  beforeWrite() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
   surfaceUpdated(s) { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); if (s?.owner) this.texArrPool?.markDirty(s.owner); }
   surfaceDirty(s) { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); if (s?.owner) this.texArrPool?.markDirty(s.owner); }
   volumeUpdated() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
   /** A locked range was written: remember the union of dirty bytes so the upload can be partial. */
   bufferUpdated(b, start = 0, size = b.length) {
     if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
-    this.staticPool?.invalidateBuf(this.gl, b.id, true, b);
+    this.staticPool?.invalidateBuf(this.gl, b.id, true, b, this);
     const g = this.buffers.get(b.id);
-    if (g) g.sliceValid = false;
+    if (g) { g.sliceValid = false; if (this.staticPool?.noPool.has(b)) g.ibCopy = null; }
     const end = Math.min(b.length, start + size);
     if (!b.dirtyRange) { b.dirtyLo = start; b.dirtyHi = end; b.dirtyRange = true; } else { if (start < b.dirtyLo) b.dirtyLo = start; if (end > b.dirtyHi) b.dirtyHi = end; }
     b.dirty = true;
@@ -574,12 +580,17 @@ export class WebGLDevice {
   destroyResource(r) {
     if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl;
-    this.texArrPool?.invalidateTex(r.id, r);
-    this.staticPool?.invalidateBuf(gl, r.id, false, r);
+    const gs = this.gs;
+    this.texArrPool?.invalidateTex(gl, gs, r.id, r);
+    this.staticPool?.invalidateBuf(gl, r.id, false, r, this);
     // (GL unbinds a deleted texture from every unit and a deleted framebuffer from its binding: the GL state cache too —
     // a clear no longer drops the whole cache, so such entries would otherwise stay until the next drop)
-    const gs = this.gs;
-    const t = this.textures.get(r.id); if (t) { gl.deleteTexture(t.tex); this.textures.delete(r.id); for (let i = 0; i < gs.tex.length; i++) if (gs.tex[i] === t.tex) gs.tex[i] = null; }
+    const t = this.textures.get(r.id);
+    if (t) {
+      if (t.dxtCopyBytes) { this.dxtCopyBytes = Math.max(0, this.dxtCopyBytes - t.dxtCopyBytes); t.dxtCopy = null; t.dxtCopyBytes = 0; }
+      gl.deleteTexture(t.tex); this.textures.delete(r.id);
+      for (let i = 0; i < gs.tex.length; i++) if (gs.tex[i] === t.tex) gs.tex[i] = null;
+    }
     if (r.glOwner === this) r.glOwner = null; // (glTexture's record on the resource)
     const b = this.buffers.get(r.id); if (b) { this.dropVaos(r.id); gl.deleteBuffer(b.buf); if (b.sliceBuf) { this.dropVaos(b.sliceId); gl.deleteBuffer(b.sliceBuf); } this.buffers.delete(r.id); }
     const levels = r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : []);
@@ -675,10 +686,19 @@ export class WebGLDevice {
     // a level already specified in the same format is updated in place (no reallocation of GPU storage)
     if (dxt) {
       const bs = s.fmt === FMT.DXT1 ? 8 : 16;
+      const keepDxt = target === gl.TEXTURE_2D && g.res && !g.res.faces && !g.res.depth && !(g.res.usage & 3)
+        && g.res.width >= 4 && g.res.height >= 4 && g.res.width <= MAX_TEX_ARR_DIM && g.res.height <= MAX_TEX_ARR_DIM && !this.texArrPool?.s3tcArrayBroken;
       if (whole) {
         const data = this.mem.bytes(s.mem, surfaceBytes(s.fmt, s.width, s.height));
         this.uploadCompressedTex(alloc[slot] === glf, target, level, 0, 0, s.width, s.height, glf, data);
         alloc[slot] = glf;
+        if (keepDxt && (g.dxtCopy?.[level] || this.dxtCopyBytes + data.length <= (24 << 20))) {
+          g.dxtCopy ??= [];
+          const prevLen = g.dxtCopy[level]?.length ?? 0;
+          g.dxtCopy[level] = data.slice();
+          g.dxtCopyBytes = (g.dxtCopyBytes ?? 0) + data.length - prevLen;
+          this.dxtCopyBytes = Math.max(0, this.dxtCopyBytes + data.length - prevLen);
+        }
         return;
       }
       // rows of blocks of the rectangle: one view when they span whole block rows, else packed
@@ -687,6 +707,10 @@ export class WebGLDevice {
       if (rowBytes === s.pitch) data = this.mem.bytes(src, rows * rowBytes);
       else { data = new Uint8Array(rows * rowBytes); const u8 = this.mem.u8; for (let y = 0; y < rows; y++) data.set(u8.subarray(src + y * s.pitch, src + y * s.pitch + rowBytes), y * rowBytes); }
       this.uploadCompressedTex(true, target, level, x0, y0, w, h, glf, data);
+      if (g.dxtCopy?.[level]) {
+        const dst = g.dxtCopy[level], fullRow = ((s.width + 3) >> 2) * bs, dstBase = (y0 >> 2) * fullRow + (x0 >> 2) * bs;
+        for (let y = 0; y < rows; y++) dst.set(data.subarray(y * rowBytes, (y + 1) * rowBytes), dstBase + y * fullRow);
+      }
       return;
     }
     const tc = performance.now();
@@ -805,19 +829,34 @@ export class WebGLDevice {
   glBuffer(b, kind) {
     const gl = this.gl;
     let g = this.buffers.get(b.id);
+    const fresh = !g;
     const target = kind === 'ib' ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
-    if (!g) { g = { buf: gl.createBuffer(), size: 0, pendLo: 0x7fffffff, pendHi: 0, sliceBuf: null, sliceId: 0, sliceLo: 0, sliceHi: 0, sliceValid: false }; this.buffers.set(b.id, g); b.dirty = true; }
+    if (fresh) { g = { buf: gl.createBuffer(), size: 0, pendLo: 0x7fffffff, pendHi: 0, sliceBuf: null, sliceId: 0, sliceLo: 0, sliceHi: 0, sliceValid: false, ibCopy: null }; this.buffers.set(b.id, g); b.dirty = true; }
     const hasPend = g.pendHi > g.pendLo;
     if (b.dirty || hasPend) {
-      if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
+      // If an existing buffer is updated (or another device holds a batch), flush first; a brand-new buffer cannot be in
+      // our open batch, and uploading a fresh IB switches to the scratch VAO so the open batch's VAO EBO stays intact.
+      const batchOpen = this.glCtx?.batchDev === this;
+      if (this.glCtx?.batchDev && (!fresh || !batchOpen)) this.glCtx.batchDev.flushBatch();
+      let savedVao = null, savedIb = null;
+      if (fresh && batchOpen && kind === 'ib') {
+        savedVao = this.gs.vao;
+        if (savedVao !== this.vao) gl.bindVertexArray(this.vao);
+        else savedIb = this.curVao?.ib ?? null;
+      }
       gl.bindBuffer(target, g.buf);
-      if (kind === 'ib' && this.curVao) this.curVao.ib = g.buf; // an element array binding is state of the bound VAO
+      if (kind === 'ib' && !savedVao && this.curVao) this.curVao.ib = g.buf; // an element array binding is state of the bound VAO
       // (uploads read the guest memory through offsets into its one view: no view object per upload; a length of 0
       // would mean "to the end of the source" to GL. A render worker's mirror buffer may hold its own copy instead.)
       const src = b.shadow ?? this.mem.u8, at = b.shadow ? 0 : b.mem >>> 0;
       const usage = b.usage & 0x200 ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
-      if (g.size !== b.length) { this.uploadBufData(target, src, usage, at, b.length); g.size = b.length; this.stats.bufBytes = (this.stats.bufBytes ?? 0) + b.length; }
-      else {
+      const keepIbCopy = kind === 'ib' && !(b.usage & 0x200) && b.length > 0 && b.length <= MAX_POOLED_BUF && !this.staticPool?.noPool.has(b);
+      if (g.size !== b.length) {
+        this.uploadBufData(target, src, usage, at, b.length);
+        g.size = b.length;
+        g.ibCopy = keepIbCopy ? src.slice(at, at + b.length) : null;
+        this.stats.bufBytes = (this.stats.bufBytes ?? 0) + b.length;
+      } else {
         let s = b.dirty ? (b.dirtyRange ? b.dirtyLo : 0) : g.pendLo;
         let e = b.dirty ? (b.dirtyRange ? b.dirtyHi : b.length) : g.pendHi;
         if (b.dirty && hasPend) { if (g.pendLo < s) s = g.pendLo; if (g.pendHi > e) e = g.pendHi; }
@@ -825,8 +864,14 @@ export class WebGLDevice {
           // (dynamic whole-buffer rewrite: orphan the GPU store so drivers on integrated GPUs do not stall on in-flight draws)
           if ((b.usage & 0x200) && s === 0 && e === b.length && this.glCtx.orphanDynamic !== false) this.uploadBufData(target, src, usage, at, b.length);
           else this.uploadBufSubData(target, s, src, at + s, e - s);
+          if (keepIbCopy && g.ibCopy && g.ibCopy.length === b.length) g.ibCopy.set(src.subarray(at + s, at + e), s);
+          else if (!keepIbCopy) g.ibCopy = null;
         }
         this.stats.bufBytes = (this.stats.bufBytes ?? 0) + Math.max(0, e - s);
+      }
+      if (savedVao) {
+        if (savedVao !== this.vao) gl.bindVertexArray(savedVao);
+        else if (savedIb) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, savedIb);
       }
       b.dirty = false; b.dirtyRange = false; g.pendLo = 0x7fffffff; g.pendHi = 0; this.stats.uploads++;
     }
@@ -839,6 +884,7 @@ export class WebGLDevice {
    */
   tryDynSlice(b, kind, minByte, maxByte, alignBase, alignMod) {
     if (globalThis.ORTHROS_GL_DYN_SLICE === 0 || !this.hasUbo || this.noStateCache || !(b.usage & 0x200)) return null;
+    if (this.ackRes && !b.shadow) return null; // never defer ranges from uncopied guest memory under render-worker ack
     const minSize = kind === 'ib' ? 16384 : 32768;
     if (b.length < minSize || maxByte <= minByte || minByte < 0 || maxByte > b.length) return null;
     const g = this.buffers.get(b.id);
@@ -3409,6 +3455,7 @@ export class WebGLDevice {
     const s0 = dev.streams[0], vb = s0?.vb ? this.comImpl(s0.vb) : null, ib = dev.indices.ib ? this.comImpl(dev.indices.ib) : null;
     const stride = (s0?.stride || B.stride) | 0, vbOff = s0?.offset ?? 0;
     if (!vb || !ib || stride !== B.stride || stride <= 0 || (vbOff % stride) !== 0) return false;
+    if ((vb.dirty && this.buffers.has(vb.id)) || (ib.dirty && this.buffers.has(ib.id))) return false;
     if (!sp.canPoolVb(vb, stride) || !sp.canPoolIb(ib)) return false;
     if (B.kind === 1) {
       if (!sp.canPoolVb(B.vb0, stride) || !sp.canPoolIb(B.ib) || (B.vb0Off % stride) !== 0) return false;
@@ -3457,6 +3504,10 @@ export class WebGLDevice {
     }
     // If stateVersion moved without any active texture changing, treat as a real state change and flush.
     if (svDiff && !anyTexDiff) return false;
+    // Ensure static IB render-side copy exists (uploads & acks fresh IB without flushing the open batch)
+    if (B.kind === 1 && !this.buffers.get(B.ib.id)?.ibCopy) return false;
+    const gIb = this.glBuffer(ib, 'ib');
+    if (!gIb?.ibCopy) return false;
     // Ensure static VBs in same slab
     let e0 = null, slab = B.kind === 3 ? B.spSlab : null, bias0 = 0;
     if (B.kind === 1) {
@@ -3470,29 +3521,29 @@ export class WebGLDevice {
     if (!e1 || e1.slab !== slab) return false;
     const bias1 = e1.vertOff + ((vbOff / stride) | 0) + baseVertex;
     if (bias1 < 0) return false;
-    // Resolve TexArray layers if any stage varies
+    // Resolve TexArray layers if any stage varies (glTexture uploads & acks; TexArrayPool never reads guest memory)
     const totalVar = varN + newN;
     let l0_1 = 0, l1_1 = 0, nl0_0 = 0, nl1_0 = 0;
     let slabNew0 = null, slabNew1 = null;
     if (totalVar > 0) {
       if (varN > 0) {
-        const le = ta.ensureLayer(this, vTex0, surfaceToRgba);
+        const le = ta.ensureLayer(this, vTex0);
         if (!le || le.slab !== B.varSlab[0]) return false;
         l0_1 = le.layer;
       }
       if (varN > 1) {
-        const le = ta.ensureLayer(this, vTex1, surfaceToRgba);
+        const le = ta.ensureLayer(this, vTex1);
         if (!le || le.slab !== B.varSlab[1]) return false;
         l1_1 = le.layer;
       }
       if (newN > 0) {
-        const le0 = ta.ensureLayer(this, newT0_0, surfaceToRgba), le1 = ta.ensureLayer(this, newT1_0, surfaceToRgba);
+        const le0 = ta.ensureLayer(this, newT0_0), le1 = ta.ensureLayer(this, newT1_0);
         if (!le0 || !le1 || le0.slab !== le1.slab) return false;
         slabNew0 = le0.slab;
         if (varN === 0) { nl0_0 = le0.layer; l0_1 = le1.layer; } else { nl1_0 = le0.layer; l1_1 = le1.layer; }
       }
       if (newN > 1) {
-        const le0 = ta.ensureLayer(this, newT0_1, surfaceToRgba), le1 = ta.ensureLayer(this, newT1_1, surfaceToRgba);
+        const le0 = ta.ensureLayer(this, newT0_1), le1 = ta.ensureLayer(this, newT1_1);
         if (!le0 || !le1 || le0.slab !== le1.slab) return false;
         slabNew1 = le0.slab; nl1_0 = le0.layer; l1_1 = le1.layer;
       }
@@ -3701,8 +3752,10 @@ export class WebGLDevice {
       if (gs.vao !== poolVao.vao) { gl.bindVertexArray(poolVao.vao); gs.vao = poolVao.vao; }
       this.curVao = poolVao;
       const rec = this.staticPool.getMergedIb(this, slab, poolVao, items, count);
-      if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
-      gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
+      if (rec) {
+        if (poolVao.ib !== rec.buf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.buf); poolVao.ib = rec.buf; }
+        gl.drawElements(B.mode, rec.totalIndices, gl.UNSIGNED_INT, 0);
+      }
     } else if ((kind === 4 || kind === 5) && B.instN > 0) {
       const instN = B.instN, floats = instN * B.instK * 4, P_inst = B.instProg;
       B.instN = 0;
@@ -3828,12 +3881,17 @@ export class WebGLDevice {
         const str = s0.stride || info.L.layout.stride || 0, off = s0.offset ?? 0, bv = baseVertex | 0;
         if (str > 0) {
           // Scan actual indices read from `ib`: D3D8/9 callers may understate minIdx/numV.
-          const ibSrc = ib.shadow ?? this.mem.u8, ibBase = (ib.shadow ? 0 : ib.mem >>> 0) + start * idxBytes;
+          // Read only from shadow/ibCopy (or un-acked in-thread mem) to uphold the render-worker ack contract.
+          const ibG = !(ib.usage & 0x200) ? this.glBuffer(ib, 'ib') : this.buffers.get(ib.id);
+          const ibSrc = ib.shadow ?? ibG?.ibCopy ?? (!this.ackRes ? this.mem.u8 : null);
+          const ibBase = (ib.shadow || ibG?.ibCopy ? 0 : ib.mem >>> 0) + start * idxBytes;
           let loI = 0x7fffffff, hiI = -1;
-          if (short) {
-            for (let k = 0, p = ibBase; k < vc; k++, p += 2) { const ix = ibSrc[p] | (ibSrc[p + 1] << 8); if (ix < loI) loI = ix; if (ix > hiI) hiI = ix; }
-          } else {
-            for (let k = 0, p = ibBase; k < vc; k++, p += 4) { const ix = (ibSrc[p] | (ibSrc[p + 1] << 8) | (ibSrc[p + 2] << 16) | (ibSrc[p + 3] << 24)) >>> 0; if (ix < loI) loI = ix; if (ix > hiI) hiI = ix; }
+          if (ibSrc && ibBase >= 0 && ibBase + vc * idxBytes <= ibSrc.length) {
+            if (short) {
+              for (let k = 0, p = ibBase; k < vc; k++, p += 2) { const ix = ibSrc[p] | (ibSrc[p + 1] << 8); if (ix < loI) loI = ix; if (ix > hiI) hiI = ix; }
+            } else {
+              for (let k = 0, p = ibBase; k < vc; k++, p += 4) { const ix = (ibSrc[p] | (ibSrc[p + 1] << 8) | (ibSrc[p + 2] << 16) | (ibSrc[p + 3] << 24)) >>> 0; if (ix < loI) loI = ix; if (ix > hiI) hiI = ix; }
+            }
           }
           if (loI <= hiI && bv + loI >= 0) {
             vbSlice = this.tryDynSlice(vb, 'vb', off + (bv + loI) * str, off + (bv + hiI + 1) * str, off + bv * str, str);
