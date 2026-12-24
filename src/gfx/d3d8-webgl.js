@@ -525,6 +525,19 @@ export class WebGLDevice {
     if (p.instProgs) for (const v of p.instProgs.values()) if (v) fn(v);
     if (p.instFfProg) fn(p.instFfProg);
   }
+  /** Release batching variants attached to base program `p`, deleting GL programs and varProgs cache entries once unreferenced. */
+  releaseProgramVariants(p) {
+    this.forEachVariant(p, (v) => {
+      this.staticPool?.dropProgramVaos(this, v);
+      v.refs = (v.refs ?? 1) - 1;
+      if (v.refs <= 0) {
+        if (v.varSrcKey && this.glCtx.varProgs?.get(v.varSrcKey)?.rec === v) this.glCtx.varProgs.delete(v.varSrcKey);
+        if (this.gs.prog === v.prog) this.gs.prog = null;
+        this.gl.deleteProgram(v.prog);
+      }
+    });
+    p.taProgs?.clear(); p.instProgs?.clear(); p.instFfProg = undefined;
+  }
   destroy() {
     if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     this.pc?.devices?.delete(this);
@@ -537,7 +550,8 @@ export class WebGLDevice {
     for (const b of this.buffers.values()) { gl.deleteBuffer(b.buf); if (b.sliceBuf) gl.deleteBuffer(b.sliceBuf); }
     this.dropTargets();
     for (const p of this.programsBySrc.values()) {
-      this.forEachVariant(p, (v) => { if (!v.ctxShared) gl.deleteProgram(v.prog); });
+      this.releaseProgramVariants(p);
+      if (this.gs.prog === p.prog) this.gs.prog = null;
       gl.deleteProgram(p.prog);
     }
   }
@@ -1663,7 +1677,8 @@ export class WebGLDevice {
       if (this.programsBySrc.get(p.srcKey) === p) {
         this.dropVaos(undefined, p);
         this.staticPool?.dropProgramVaos(this, p);
-        this.forEachVariant(p, (v) => { this.staticPool?.dropProgramVaos(this, v); this.gl.deleteProgram(v.prog); });
+        this.releaseProgramVariants(p);
+        if (this.gs.prog === p.prog) this.gs.prog = null;
         this.gl.deleteProgram(p.prog);
         this.programsBySrc.delete(p.srcKey);
       }
@@ -1843,7 +1858,7 @@ export class WebGLDevice {
         const r = resolveProgram(this.gl, entry.building, key, attrNames, vsSrc, fsSrc, this.log);
         entry.building = null;
         if (!r.ok) { this.stats.errors++; entry.rec = null; return null; }
-        r.rec.ctxShared = true; r.rec.ownerDev = this;
+        r.rec.ctxShared = true; r.rec.ownerDev = this; r.rec.varSrcKey = srcKey; r.rec.refs = 0;
         this.gs.prog = r.rec.prog;
         this.stats.programs++;
         entry.rec = r.rec;
@@ -1858,7 +1873,7 @@ export class WebGLDevice {
     }
     const r = resolveProgram(this.gl, h, key, attrNames, vsSrc, fsSrc, this.log);
     if (!r.ok) { this.stats.errors++; cache.set(srcKey, { building: null, polledFrame: -1, rec: null }); return null; }
-    r.rec.ctxShared = true; r.rec.ownerDev = this;
+    r.rec.ctxShared = true; r.rec.ownerDev = this; r.rec.varSrcKey = srcKey; r.rec.refs = 0;
     this.gs.prog = h.prog;
     this.stats.programs++;
     cache.set(srcKey, { building: null, polledFrame: -1, rec: r.rec });
@@ -1866,14 +1881,14 @@ export class WebGLDevice {
   }
   /** Get or build a TEXTURE_2D_ARRAY variant of `P` for `varStages[0..varN-1]`. */
   getTexArrayProg(P, varStages, varN) {
-    const k = varN === 1 ? varStages[0] : (varStages[0] << 5) | varStages[1];
+    const k = varN === 1 ? varStages[0] : (1 << 10) | (varStages[0] << 5) | varStages[1];
     const map = P.taProgs ?? (P.taProgs = new Map());
     if (map.has(k)) return map.get(k);
     const stages = varN === 1 ? [varStages[0]] : [varStages[0], varStages[1]];
     const built = P.vsSrc && P.fsSrc ? buildTexArraySources(P.vsSrc, P.fsSrc, stages) : null;
     if (!built) { map.set(k, null); return null; }
     const rec = this.compileVariant(built.vs, built.fs, `${P.key}|ta:${stages.join(',')}`, [...P.attrNames, 'a_texArrL']);
-    if (rec !== undefined) map.set(k, rec);
+    if (rec !== undefined) { map.set(k, rec); if (rec) rec.refs = (rec.refs ?? 0) + 1; }
     return rec ?? null;
   }
   /** Get or build an auto-instanced SM2 VS variant of `P` reading u_vc[r0..r0+K-1] from uniform vec4 u_inst[]. */
@@ -1884,7 +1899,7 @@ export class WebGLDevice {
     const vs = P.vsSrc && P.fsSrc ? buildInstVcSources(P.vsSrc, r0, K, this.instMaxVec4s) : null;
     if (!vs) { map.set(k, null); return null; }
     const rec = this.compileVariant(vs, P.fsSrc, `${P.key}|inst:${r0}+${K}`, P.attrNames);
-    if (rec !== undefined) map.set(k, rec);
+    if (rec !== undefined) { map.set(k, rec); if (rec) rec.refs = (rec.refs ?? 0) + 1; }
     return rec ?? null;
   }
   /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from uniform vec4 u_inst[]. */
@@ -1893,7 +1908,7 @@ export class WebGLDevice {
     const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc, this.instMaxVec4s) : null;
     if (!vs) { P.instFfProg = null; return null; }
     const rec = this.compileVariant(vs, P.fsSrc, `${P.key}|instff`, P.attrNames);
-    if (rec !== undefined) P.instFfProg = rec;
+    if (rec !== undefined) { P.instFfProg = rec; if (rec) rec.refs = (rec.refs ?? 0) + 1; }
     return rec ?? null;
   }
   /** Sync standalone u_vc/u_pc on a batching variant `P_alt` from `P_orig`'s Draw-0 constant snapshot, sharing P_alt.cs. */
@@ -2006,11 +2021,16 @@ export class WebGLDevice {
   /** Sync shared UboGlobal (binding 0) once per actually-read value change across all programs of the GL context. */
   syncUboGlobal(P, dev, v, flip, tgt) {
     const g = this.ensureUboGlobal(), f = g.f32, bits = P.uboGlobalBits;
-    const sameDev = g.dev === dev && !this.noStateCache;
+    if (g.dev !== dev) {
+      g.dev = dev;
+      g.vp = -1; g.vpo = null; g.flip = undefined; g.pk = NaN;
+      g.svPs = -1; g.svAr = -1; g.svFog = -1; g.svTf = -1; g.svAmb = -1;
+    }
+    const useCache = !this.noStateCache;
     if (this.noStateCache) { g.gpuU32.fill(0xffffffff); g.arWord = -1; g.fcWord = -1; g.tfWord = -1; g.ambWord = -1; g.fsWord = NaN; }
     let lo = 28, hi = -1;
     const mark = (a, b) => { if (a < lo) lo = a; if (b > hi) hi = b; };
-    if ((bits & 1) && (!sameDev || g.vp !== dev.viewportVersion || g.vpo !== v || g.flip !== flip || g.pk !== tgt.kx)) {
+    if ((bits & 1) && (!useCache || g.vp !== dev.viewportVersion || g.vpo !== v || g.flip !== flip || g.pk !== tgt.kx)) {
       g.vp = dev.viewportVersion; g.vpo = v; g.flip = flip; g.pk = tgt.kx;
       f[0] = v.x; f[1] = v.y; f[2] = v.w; f[3] = v.h;
       f[4] = v.w ? 1 / v.w : 0; f[5] = v.h ? 1 / v.h : 0; f[6] = flip ? -1 : 1;
@@ -2018,68 +2038,72 @@ export class WebGLDevice {
       f[8] = v.minZ; f[9] = v.maxZ;
       mark(0, 10);
     }
-    if ((bits & 1) && (!sameDev || g.svPs !== dev.stateVersion)) {
+    if ((bits & 1) && (!useCache || g.svPs !== dev.stateVersion)) {
       g.svPs = dev.stateVersion;
       const ps = this.rs(RS.POINTSIZE, 0);
       if (g.ps !== ps) { g.ps = ps; f[7] = (asFloat(ps) || 1) * tgt.kx; mark(7, 8); }
     }
-    if ((bits & 2) && (!sameDev || g.svAr !== dev.stateVersion)) {
+    if ((bits & 2) && (!useCache || g.svAr !== dev.stateVersion)) {
       g.svAr = dev.stateVersion;
       const ar = this.rs(RS.ALPHAREF, 0) & 0xff;
       if (g.arWord !== ar) { g.arWord = ar; f[10] = ar / 255; f[11] = ar; mark(10, 12); }
     }
-    if ((bits & 4) && (!sameDev || g.svFog !== dev.stateVersion)) {
+    if ((bits & 4) && (!useCache || g.svFog !== dev.stateVersion)) {
       g.svFog = dev.stateVersion;
       const fs = this.rs(RS.FOGSTART, 0), fe = this.rs(RS.FOGEND, 0), fd = this.rs(RS.FOGDENSITY, 0);
       if (g.fsWord !== fs || g.feWord !== fe || g.fdWord !== fd) { g.fsWord = fs; g.feWord = fe; g.fdWord = fd; f[12] = asFloat(fs); f[13] = asFloat(fe); f[14] = asFloat(fd); f[15] = 0; mark(12, 16); }
       const fc = this.rs(RS.FOGCOLOR, 0);
       if (g.fcWord !== fc) { g.fcWord = fc; f[16] = ((fc >> 16) & 0xff) / 255; f[17] = ((fc >> 8) & 0xff) / 255; f[18] = (fc & 0xff) / 255; f[19] = ((fc >>> 24) & 0xff) / 255; mark(16, 20); }
     }
-    if ((bits & 8) && (!sameDev || g.svTf !== dev.stateVersion)) {
+    if ((bits & 8) && (!useCache || g.svTf !== dev.stateVersion)) {
       g.svTf = dev.stateVersion;
       const tf = this.rs(RS.TEXTUREFACTOR, 0xffffffff);
       if (g.tfWord !== tf) { g.tfWord = tf; f[20] = ((tf >> 16) & 0xff) / 255; f[21] = ((tf >> 8) & 0xff) / 255; f[22] = (tf & 0xff) / 255; f[23] = ((tf >>> 24) & 0xff) / 255; mark(20, 24); }
     }
-    if ((bits & 16) && (!sameDev || g.svAmb !== dev.stateVersion)) {
+    if ((bits & 16) && (!useCache || g.svAmb !== dev.stateVersion)) {
       g.svAmb = dev.stateVersion;
       const amb = this.rs(RS.AMBIENT, 0);
       if (g.ambWord !== amb) { g.ambWord = amb; f[24] = ((amb >> 16) & 0xff) / 255; f[25] = ((amb >> 8) & 0xff) / 255; f[26] = (amb & 0xff) / 255; f[27] = ((amb >>> 24) & 0xff) / 255; mark(24, 28); }
     }
-    g.dev = dev;
     if (this.noStateCache) this.uploadUboRange(g, 0, 28);
     else if (hi > lo) this.uploadUboRange(g, lo, hi);
   }
   /** Sync shared UboFF (binding 1) for fixed-function vertex shaders (exact GPU transform order). */
   syncUboFF(P, info, dev, skipWorld0 = false) {
     const u = this.ensureUboFF(), f = u.f32;
-    const sameDev = u.dev === dev && !this.noStateCache;
+    if (u.dev !== dev) {
+      u.dev = dev;
+      u.tv = -1; u.lv = -1; u.lViewVer = -1; u.viewVer = -1; u.projVer = -1; u.w0Skipped = false;
+      u.wVer.fill(-1); u.texVer.fill(-1);
+      for (let i = 0; i < u.slots.length; i++) u.slots[i].view = -1;
+    }
+    const useCache = !this.noStateCache;
     if (this.noStateCache) u.gpuU32.fill(0xffffffff);
     const tsv = dev.transformSlotVersion, tall = dev.transformAllVersion;
     const viewVer = Math.max(tsv.get(TS_VIEW) ?? 0, tall);
     let dirtyWorld = false, dirtyTex = false, dirtyLight = false;
-    if (!sameDev || u.tv !== dev.transformVersion) {
-      u.tv = dev.transformVersion;
-      const maxW = P.uboMultiWorld ? 4 : 1;
-      for (let i = skipWorld0 ? 1 : 0; i < maxW; i++) {
+    if (!useCache || u.tv !== dev.transformVersion || (u.w0Skipped && !skipWorld0)) {
+      u.tv = dev.transformVersion; u.w0Skipped = skipWorld0;
+      for (let i = skipWorld0 ? 1 : 0; i < 4; i++) {
         const sv = Math.max(tsv.get(TS_WORLD + i) ?? 0, tall);
-        if (!sameDev || u.wVer[i] !== sv) { u.wVer[i] = sv; f.set(dev.transforms.get(TS_WORLD + i) ?? IDENTITY, i << 4); dirtyWorld = true; }
+        if (!useCache || u.wVer[i] !== sv) { u.wVer[i] = sv; f.set(dev.transforms.get(TS_WORLD + i) ?? IDENTITY, i << 4); dirtyWorld = true; }
       }
-      if (!sameDev || u.viewVer !== viewVer) { f.set(dev.transforms.get(TS_VIEW) ?? IDENTITY, 64); dirtyWorld = true; }
+      if (!useCache || u.viewVer !== viewVer) { f.set(dev.transforms.get(TS_VIEW) ?? IDENTITY, 64); dirtyWorld = true; }
       const projVer = Math.max(tsv.get(TS_PROJECTION) ?? 0, tall);
-      if (!sameDev || u.projVer !== projVer) { u.projVer = projVer; f.set(dev.transforms.get(TS_PROJECTION) ?? IDENTITY, 80); dirtyWorld = true; }
+      if (!useCache || u.projVer !== projVer) { u.projVer = projVer; f.set(dev.transforms.get(TS_PROJECTION) ?? IDENTITY, 80); dirtyWorld = true; }
     }
     if (P.uboTexMask) {
       for (let m = P.uboTexMask; m !== 0; m &= m - 1) {
         const i = 31 - Math.clz32(m & -m);
         const sv = Math.max(tsv.get(TS_TEXTURE0 + i) ?? 0, tall);
-        if (!sameDev || u.texVer[i] !== sv) { u.texVer[i] = sv; f.set(dev.transforms.get(TS_TEXTURE0 + i) ?? IDENTITY, 96 + (i << 4)); dirtyTex = true; }
+        if (!useCache || u.texVer[i] !== sv) { u.texVer[i] = sv; f.set(dev.transforms.get(TS_TEXTURE0 + i) ?? IDENTITY, 96 + (i << 4)); dirtyTex = true; }
       }
     }
     if (info.lighting) {
-      if (!sameDev || u.lv !== dev.lightVersion || u.lViewVer !== viewVer) {
+      if (!useCache || u.lv !== dev.lightVersion || u.lViewVer !== viewVer) {
         u.lv = dev.lightVersion; u.lViewVer = viewVer;
         const m = dev.material;
-        if (!sameDev || !sameF32(u.mat, m, 17)) {
+        if (!useCache || !sameF32(u.mat, m, 17)) {
           for (let k = 0; k < 17; k++) { u.mat[k] = m[k]; f[224 + k] = m[k]; }
           f[241] = f[242] = f[243] = 0;
           dirtyLight = true;
@@ -2089,7 +2113,7 @@ export class WebGLDevice {
         for (const i of this.enabledLights()) {
           const l = dev.lights.get(i); if (!l || n >= MAX_LIGHTS) continue;
           const slot = u.slots[n] ?? (u.slots[n] = { data: new Float32Array(26).fill(NaN), view: -1 });
-          if (!sameDev || slot.view !== viewVer || !sameF32(slot.data, l, 26)) {
+          if (!useCache || slot.view !== viewVer || !sameF32(slot.data, l, 26)) {
             slot.view = viewVer; for (let k = 0; k < 26; k++) slot.data[k] = l[k];
             const o = 244 + n * 28;
             for (let k = 0; k < 12; k++) f[o + k] = l[1 + k];
@@ -2104,7 +2128,7 @@ export class WebGLDevice {
         if (u.i32[468] !== n) { u.i32[468] = n; dirtyLight = true; }
       }
     }
-    u.viewVer = viewVer; u.dev = dev;
+    u.viewVer = viewVer;
     if (dirtyWorld || dirtyTex || dirtyLight || this.noStateCache) {
       const hi = dirtyLight || this.noStateCache ? 472 : dirtyTex ? 224 : 96;
       const lo = dirtyWorld || this.noStateCache ? 0 : dirtyTex ? 96 : 224;
@@ -3477,10 +3501,15 @@ export class WebGLDevice {
       if (B.kind === 1) {
         const key0 = (nl0_0 << 16) | nl1_0;
         if (vb.id === B.vb0.id && key1 !== key0) return false;
+      } else if (varN === 0) {
+        const key0 = (nl0_0 << 16) | nl1_0;
+        if (key1 !== key0) {
+          for (let j = 0; j < B.spCount; j++) if (B.spItems[j].vbId === vb.id) return false;
+        }
       } else {
         const prev = B.spVbLayers.get(vb.id);
         if (prev !== undefined) {
-          const updatedPrev = newN === 0 ? prev : varN === 0 ? ((nl0_0 << 16) | nl1_0) : ((prev & 0xffff0000) | nl1_0);
+          const updatedPrev = newN === 0 ? prev : ((prev & 0xffff0000) | nl1_0);
           if (updatedPrev !== key1) return false;
         }
       }
