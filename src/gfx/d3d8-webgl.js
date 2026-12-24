@@ -319,6 +319,7 @@ export class WebGLDevice {
     this.depths = new Map(); // `<depth surface id>:<w>x<h>` -> a depth-stencil storage (syncDepth)
     this.samplerPool = new Map(); // parameter combination -> WebGLSampler
     this.cLog = [0, 1].map(() => ({ seq: 0, lo: new Int32Array(CLOG_N), hi: new Int32Array(CLOG_N) })); // (constant writes: constTouched)
+    this.cMax = [0, 0]; this.cMaxSrc = [null, null]; // high-water mark of touched floats per stage (caps scans on relative-indexed shaders)
     this.invalidateGlState();
     this.upVbo = gl.createBuffer(); this.upIbo = gl.createBuffer();
     this.vao = gl.createVertexArray();
@@ -512,6 +513,7 @@ export class WebGLDevice {
     this.staticPool?.reset(null); this.texArrPool?.reset(null);
     this.vaos?.clear(); this.vaosByBuf?.clear(); this.vaoGen = (this.vaoGen ?? 0) + 1; this.curVao = null; this.gamma = null;
     this.glCtx.uboPool = null; this.glCtx.uboGlobal = null; this.glCtx.uboFF = null; this.glCtx.uboInst = null; this.glCtx.uboVC = null; this.glCtx.uboPC = null;
+    this.glCtx.varProgs?.clear();
     this.upVbo = gl.createBuffer(); this.upIbo = gl.createBuffer(); this.vao = gl.createVertexArray();
     this.invalidateGlState(); gl.bindVertexArray(this.vao);
     this.reset(this.dev);
@@ -534,7 +536,10 @@ export class WebGLDevice {
     for (const fb of this.depthFbos ?? []) gl.deleteFramebuffer(fb);
     for (const b of this.buffers.values()) { gl.deleteBuffer(b.buf); if (b.sliceBuf) gl.deleteBuffer(b.sliceBuf); }
     this.dropTargets();
-    for (const p of this.programsBySrc.values()) { this.forEachVariant(p, (v) => gl.deleteProgram(v.prog)); gl.deleteProgram(p.prog); }
+    for (const p of this.programsBySrc.values()) {
+      this.forEachVariant(p, (v) => { if (!v.ctxShared) gl.deleteProgram(v.prog); });
+      gl.deleteProgram(p.prog);
+    }
   }
 
   // ---------------------------------------------------------------- resources
@@ -1428,7 +1433,10 @@ export class WebGLDevice {
    * dropped, as when the GL null mode ends), so that the capture knows their values.
    */
   flickerResend() {
-    for (const d of this.contextDevices()) for (const r of [...d.programsBySrc.values(), ...(d.pc ? [...d.pc.ready.values()].map((e) => e.rec).filter(Boolean) : [])]) { r.v = undefined; r.cs = null; r.ibU = undefined; r.altCs = null; d.forEachVariant(r, (v) => { v.altCs = null; }); }
+    for (const d of this.contextDevices()) {
+      for (const r of [...d.programsBySrc.values(), ...(d.pc ? [...d.pc.ready.values()].map((e) => e.rec).filter(Boolean) : [])]) { r.v = undefined; r.cs = null; r.ibU = undefined; r.altCs = null; d.forEachVariant(r, (v) => { v.cs = null; v.altCs = null; }); }
+      if (d.glCtx?.varProgs) for (const e of d.glCtx.varProgs.values()) if (e.rec) { e.rec.cs = null; e.rec.altCs = null; }
+    }
   }
   /**
    * The GL objects of this context's devices described for a flicker capture: Map object -> description (textures: the
@@ -1522,6 +1530,7 @@ export class WebGLDevice {
       this.textures.clear(); this.texGen = (this.texGen ?? 0) + 1; this.buffers.clear(); this.samplerPool.clear(); this.smpCache = null; this.gamma = null; this.gammaDirty = true;
       this.staticPool?.reset(gl); this.texArrPool?.reset(gl);
       this.glCtx.uboPool = null; this.glCtx.uboGlobal = null; this.glCtx.uboFF = null; this.glCtx.uboInst = null; this.glCtx.uboVC = null; this.glCtx.uboPC = null;
+      if (this.glCtx.varProgs) for (const e of this.glCtx.varProgs.values()) if (e.rec) { e.rec.cs = null; e.rec.altCs = null; gl.useProgram(e.rec.prog); setSamplerUnits(gl, e.rec.u); }
       const recs = [...this.programsBySrc.values(), ...(this.pc ? [...this.pc.ready.values()].map((e) => e.rec).filter(Boolean) : [])];
       for (const r of recs) {
         r.v = undefined; r.cs = null; r.altCs = null;
@@ -1813,13 +1822,46 @@ export class WebGLDevice {
     u.dirtyLo = maxLen; u.dirtyHi = 0;
     return u;
   }
-  /** Compile a synchronous batching variant (TexArray or Auto-Instancing); caches null on failure. */
+  /**
+   * Build or reuse a batching variant (TexArray or Auto-Instancing) cached per GL context (this.glCtx.varProgs).
+   * When KHR_parallel_shader_compile is available, compiles asynchronously in the background and returns `undefined`
+   * until ready (zero frame hitch, seamless fallback to the base program `P`); returns `null` only on compile failure.
+   */
   compileVariant(vsSrc, fsSrc, key, attrNames) {
+    const srcKey = programSourceKey(vsSrc, fsSrc, attrNames);
+    const cache = this.glCtx.varProgs ?? (this.glCtx.varProgs = new Map());
+    let entry = cache.get(srcKey);
+    if (entry) {
+      if (entry.rec !== undefined) {
+        if (entry.rec && entry.rec.ownerDev !== this) { entry.rec.cs = null; entry.rec.ownerDev = this; }
+        return entry.rec;
+      }
+      if (entry.building) {
+        if (entry.polledFrame === this.frame) return undefined;
+        entry.polledFrame = this.frame;
+        if (!this.buildDone(entry.building.prog)) return undefined;
+        const r = resolveProgram(this.gl, entry.building, key, attrNames, vsSrc, fsSrc, this.log);
+        entry.building = null;
+        if (!r.ok) { this.stats.errors++; entry.rec = null; return null; }
+        r.rec.ctxShared = true; r.rec.ownerDev = this;
+        this.gs.prog = r.rec.prog;
+        this.stats.programs++;
+        entry.rec = r.rec;
+        return r.rec;
+      }
+    }
+    const par = this.parallelExt ?? (this.parallelExt = this.gl.getExtension('KHR_parallel_shader_compile') ?? false);
     const h = this.startProgram(vsSrc, fsSrc, attrNames);
+    if (par) {
+      cache.set(srcKey, { building: h, polledFrame: this.frame, rec: undefined });
+      return undefined;
+    }
     const r = resolveProgram(this.gl, h, key, attrNames, vsSrc, fsSrc, this.log);
-    if (!r.ok) { this.stats.errors++; return null; }
+    if (!r.ok) { this.stats.errors++; cache.set(srcKey, { building: null, polledFrame: -1, rec: null }); return null; }
+    r.rec.ctxShared = true; r.rec.ownerDev = this;
     this.gs.prog = h.prog;
     this.stats.programs++;
+    cache.set(srcKey, { building: null, polledFrame: -1, rec: r.rec });
     return r.rec;
   }
   /** Get or build a TEXTURE_2D_ARRAY variant of `P` for `varStages[0..varN-1]`. */
@@ -1829,31 +1871,30 @@ export class WebGLDevice {
     if (map.has(k)) return map.get(k);
     const stages = varN === 1 ? [varStages[0]] : [varStages[0], varStages[1]];
     const built = P.vsSrc && P.fsSrc ? buildTexArraySources(P.vsSrc, P.fsSrc, stages) : null;
-    const rec = built ? this.compileVariant(built.vs, built.fs, `${P.key}|ta:${stages.join(',')}`, [...P.attrNames, 'a_texArrL']) : null;
-    map.set(k, rec);
-    return rec;
+    if (!built) { map.set(k, null); return null; }
+    const rec = this.compileVariant(built.vs, built.fs, `${P.key}|ta:${stages.join(',')}`, [...P.attrNames, 'a_texArrL']);
+    if (rec !== undefined) map.set(k, rec);
+    return rec ?? null;
   }
   /** Get or build an auto-instanced SM2 VS variant of `P` reading u_vc[r0..r0+K-1] from uniform vec4 u_inst[]. */
   getInstVcProg(P, r0, K) {
     const k = (r0 << 5) | K;
     const map = P.instProgs ?? (P.instProgs = new Map());
     if (map.has(k)) return map.get(k);
-    // Avoid compiling one-off cold instanced shader variants until a (P, r0, K) pair repeats
-    const hits = P.instPairHits ?? (P.instPairHits = new Map());
-    const n = (hits.get(k) ?? 0) + 1;
-    hits.set(k, n);
-    if (n < 4) return null;
     const vs = P.vsSrc && P.fsSrc ? buildInstVcSources(P.vsSrc, r0, K, this.instMaxVec4s) : null;
-    const rec = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|inst:${r0}+${K}`, P.attrNames) : null;
-    map.set(k, rec);
-    return rec;
+    if (!vs) { map.set(k, null); return null; }
+    const rec = this.compileVariant(vs, P.fsSrc, `${P.key}|inst:${r0}+${K}`, P.attrNames);
+    if (rec !== undefined) map.set(k, rec);
+    return rec ?? null;
   }
   /** Get or build an auto-instanced FF VS variant of `P` reading per-instance world[0] from uniform vec4 u_inst[]. */
   getInstFfProg(P) {
     if (P.instFfProg !== undefined) return P.instFfProg;
     const vs = P.vsSrc && P.fsSrc ? buildInstFfSources(P.vsSrc, this.instMaxVec4s) : null;
-    P.instFfProg = vs ? this.compileVariant(vs, P.fsSrc, `${P.key}|instff`, P.attrNames) : null;
-    return P.instFfProg;
+    if (!vs) { P.instFfProg = null; return null; }
+    const rec = this.compileVariant(vs, P.fsSrc, `${P.key}|instff`, P.attrNames);
+    if (rec !== undefined) P.instFfProg = rec;
+    return rec ?? null;
   }
   /** Sync standalone u_vc/u_pc on a batching variant `P_alt` from `P_orig`'s Draw-0 constant snapshot, sharing P_alt.cs. */
   syncAltConsts(P_alt, P_orig, skipR0, skipK) {
@@ -2498,6 +2539,18 @@ export class WebGLDevice {
     if (k > 1) return;
     const g = this.cLog[k], i = g.seq & (CLOG_N - 1);
     g.lo[i] = lo; g.hi[i] = hi; g.seq++;
+    if (hi > this.cMax[k]) this.cMax[k] = (hi + 3) & ~3;
+  }
+  /** Active touched float length for stage `slot` (0 vs, 1 ps), bounded by `lim`. */
+  constHi(slot, src, lim) {
+    if (this.cMaxSrc[slot] !== src) {
+      this.cMaxSrc[slot] = src;
+      let hi = src.length;
+      while (hi > 0 && src[hi - 1] === 0) hi--;
+      const aligned = (hi + 3) & ~3;
+      if (aligned > this.cMax[slot]) this.cMax[slot] = aligned;
+    }
+    return Math.min(lim, this.cMax[slot], src.length);
   }
   /** A transform slot to program uniform `l`, when its version moved since this program last received it (`seen`). */
   uploadTransform(seen, slot, l, tsv, tall) {
@@ -3477,7 +3530,7 @@ export class WebGLDevice {
     } else {
       const origC = P.cs?.[0];
       if (!origC || origC.src !== dev.vsConst) return false;
-      origU = origC.seen; curU = origC.srcU; lim = origU.length;
+      origU = origC.seen; curU = origC.srcU; lim = this.constHi(0, dev.vsConst, origU.length);
     }
     let rMin = lim, rMax = -1;
     for (let i = 0; i < lim; i++) {
@@ -3764,12 +3817,12 @@ export class WebGLDevice {
       if (deferProg) {
         B.progDeferred = true;
         if (!(P.uboMask & 8)) {
-          const lim0 = Math.min(P.constLim?.[0] ?? dev.vsConst.length, dev.vsConst.length, B.d0VcF32.length);
+          const lim0 = this.constHi(0, dev.vsConst, Math.min(P.constLim?.[0] ?? dev.vsConst.length, B.d0VcF32.length));
           B.d0VcLim = lim0; B.d0VcSrc = dev.vsConst;
           if (lim0 > 0) B.d0VcF32.set(dev.vsConst.subarray(0, lim0), 0);
         } else { B.d0VcLim = 0; B.d0VcSrc = null; }
         if (!(P.uboMask & 16)) {
-          const lim1 = Math.min(P.constLim?.[1] ?? dev.psConst.length, dev.psConst.length, B.d0PcF32.length);
+          const lim1 = this.constHi(1, dev.psConst, Math.min(P.constLim?.[1] ?? dev.psConst.length, B.d0PcF32.length));
           B.d0PcLim = lim1; B.d0PcSrc = dev.psConst;
           if (lim1 > 0) B.d0PcF32.set(dev.psConst.subarray(0, lim1), 0);
         } else { B.d0PcLim = 0; B.d0PcSrc = null; }
