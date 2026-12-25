@@ -292,7 +292,7 @@ function makePack(m, reply) {
 async function openCache(c) {
   if (opts.profile || opts.blockCounts) return null; // (instrumented translations: not kept)
   const key = await translatorKey(c);
-  const store = c.store ?? await openOpfsStore('orthros-jitcache', `${String(c.name).replace(/[^A-Za-z0-9._-]/g, '_')}.bin`);
+  const store = c.store ?? await openOpfsStore('orthros-jitcache', `${String(c.name).replace(/[^A-Za-z0-9._~-]/g, '_')}.bin`);
   const cc = new CodeCache(store, key, c.maxBytes);
   if (c.idleMs !== undefined) cc.idleMs = c.idleMs; // (tests)
   if (c.refreshGapMs !== undefined) cc.refreshGapMs = c.refreshGapMs;

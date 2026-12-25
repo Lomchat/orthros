@@ -9,6 +9,19 @@
 const CACHE = 'orthros-hotcode';
 const urlOf = (name, file) => `/hotcode/${encodeURIComponent(name)}${file}`;
 
+/** the bytes kept for each game (Map: name -> bytes), and those of game `name` removed: the page's storage screen (web/data-store.js). V8's machine code beside a module is not told by the browser. */
+export async function hotCodeSizes() {
+  const out = new Map(); if (typeof caches === 'undefined' || !(await caches.has(CACHE))) return out;
+  const c = await caches.open(CACHE);
+  for (const k of await c.keys()) { const m = /^\/hotcode\/([^/]+?)(\.[0-9a-z]+\.wasm|\.json)$/.exec(new URL(k.url).pathname); if (m) { const g = decodeURIComponent(m[1]); out.set(g, (out.get(g) ?? 0) + (Number((await c.match(k))?.headers.get('Content-Length')) || 0)); } }
+  return out;
+}
+export async function clearHotCode(name) {
+  if (typeof caches === 'undefined' || !(await caches.has(CACHE))) return;
+  const c = await caches.open(CACHE);
+  for (const k of await c.keys()) if (new URL(k.url).pathname.startsWith(urlOf(name, '.'))) await c.delete(k);
+}
+
 /** the browser's (null where there is none: Node, a page without a secure context) */
 export function browserHotStore() {
   if (typeof caches === 'undefined' || typeof WebAssembly.compileStreaming !== 'function') return null;
@@ -23,8 +36,8 @@ export function browserHotStore() {
       return { module: await WebAssembly.compileStreaming(r), meta };
     },
     async save(name, { wasm, meta }) {
+      await clearHotCode(name); // (the former pack, and V8's code of it)
       const c = await caches.open(CACHE), url = urlOf(name, `.${Date.now().toString(36)}.wasm`);
-      for (const k of await c.keys()) if (new URL(k.url).pathname.startsWith(urlOf(name, '.'))) await c.delete(k); // (the former pack, and V8's code of it)
       await c.put(url, new Response(wasm, { headers: { 'Content-Type': 'application/wasm', 'Content-Length': String(wasm.length) } }));
       await c.put(urlOf(name, '.json'), new Response(JSON.stringify({ url, meta }), { headers: { 'Content-Type': 'application/json' } }));
     },
