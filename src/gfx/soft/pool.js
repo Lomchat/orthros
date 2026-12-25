@@ -7,14 +7,127 @@ import { buildTileEngineModule, PIPE_TABLE_SIZE } from './tile-engine.js';
 
 const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
 
-/** Default thread count for software rendering: leave 1 core free for the emulator on 4-core CPUs. */
+/** Default initial thread count for software rendering (starts at 3 on 4-core CPUs; auto-tuner scales 2..4). */
 export function defaultSoftThreads() {
   const env = Number(globalThis.ORTHROS_SOFT_THREADS);
   if (env >= 1 && env <= MAX_WORKERS) return env | 0;
   const hw = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-  // On 4-core machines: 3 threads (render worker + 2 helpers) leave 1 core free for emulator.
-  // On 6+ core machines: scale up to cores - 2 (max 8) to use available cores without starving the emulator.
   return Math.max(1, Math.min(MAX_WORKERS, hw <= 2 ? 1 : hw <= 4 ? hw - 1 : hw - 2));
+}
+
+/** Max helper ceiling for dynamic auto-tuning (4 on 4-core CPUs when not explicitly pinned). */
+export function defaultMaxSoftThreads(initialThreads = defaultSoftThreads()) {
+  const env = Number(globalThis.ORTHROS_SOFT_THREADS);
+  if (env >= 1 && env <= MAX_WORKERS) return env | 0;
+  const auto = globalThis.ORTHROS_SOFT_AUTO_THREADS;
+  if (auto === 0 || auto === false || auto === '0' || auto === 'off') return initialThreads;
+  const hw = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  if (hw <= 2) return initialThreads;
+  return Math.max(initialThreads, Math.min(MAX_WORKERS, hw <= 4 ? hw : hw - 1));
+}
+
+/**
+ * Automatic dynamic thread-count controller (e.g. 2 / 3 / 4 threads on a 4-core CPU).
+ * Observes render-worker busy fraction (replay.ms vs replay.waitMs) and emulator wait pressure
+ * (CTL.EMU_WAIT & frame queue depth):
+ *  - Emulator-bound (loading, light menus): steps DOWN toward minThreads (2) so the emulator gets uncontended CPU.
+ *  - Renderer-bound (live gameplay where emulator waits ~85% on rendering): steps UP toward maxThreads (4)
+ *    with a hill-climbing check that reverts if stepping to maxThreads degrades fps by >3%.
+ */
+export class SoftThreadTuner {
+  /**
+   * @param {{ activeThreads: number, maxThreads: number, setActiveThreads: (n: number) => number, degraded?: boolean }} pool
+   * @param {{ minThreads?: number, maxThreads?: number, log?: (m: string) => void, cooldownMs?: number }} [opts]
+   */
+  constructor(pool, opts = {}) {
+    this.pool = pool;
+    this.minThreads = Math.max(1, Math.min(pool.maxThreads, opts.minThreads ?? Math.min(2, pool.maxThreads)));
+    this.maxThreads = Math.max(this.minThreads, Math.min(pool.maxThreads, opts.maxThreads ?? pool.maxThreads));
+    this.log = opts.log ?? (() => {});
+    this.cooldownMs = opts.cooldownMs ?? 15000;
+    this.upStreak = 0;
+    this.downStreak = 0;
+    this.probe = null; // { fromN, baseFps, windowsLeft, fpsSum, fpsCount }
+    this.upCooldownUntil = 0;
+    this.lastBusyPct = 0;
+    this.lastEmuWaitPct = 0;
+    this.transitions = 0;
+  }
+
+  /**
+   * Feed one measurement window (~1 s) from the render worker.
+   * @param {{ dtMs: number, dFrames: number, dRenderMs: number, dWaitMs: number, emuWaitFrac: number, avgQueueDepth: number, nowMs?: number }} s
+   * @returns {number} active thread count after update
+   */
+  update(s) {
+    const pool = this.pool;
+    if (!pool || pool.degraded || this.maxThreads <= this.minThreads) return pool?.activeThreads ?? 1;
+    const totalMs = (s.dRenderMs ?? 0) + (s.dWaitMs ?? 0);
+    if (totalMs < 200 || (s.dtMs ?? 0) < 200) return pool.activeThreads;
+    const nowMs = s.nowMs ?? performance.now();
+    const busyFrac = s.dRenderMs / totalMs;
+    const emuWaitFrac = Math.max(0, Math.min(1, s.emuWaitFrac ?? 0));
+    const qDepth = Math.max(0, s.avgQueueDepth ?? 0);
+    const fps = (s.dFrames ?? 0) * 1000 / s.dtMs;
+    this.lastBusyPct = Math.round(busyFrac * 100);
+    this.lastEmuWaitPct = Math.round(emuWaitFrac * 100);
+
+    const cur = pool.activeThreads;
+    const renderBound = busyFrac >= 0.82 && (emuWaitFrac >= 0.25 || qDepth >= 1.2 || ((s.dFrames ?? 0) >= 3 && busyFrac >= 0.90));
+    const emuBound = busyFrac <= 0.58 && emuWaitFrac <= 0.15 && qDepth <= 0.6;
+
+    // 1. Verify hill-climbing probe after stepping up into maxThreads (never starve a CPU-heavy emulator!)
+    if (this.probe) {
+      if (emuBound) {
+        // Workload switched to emulator-bound during probe: cancel probe and let normal down-step handle it
+        this.probe = null;
+      } else if ((s.dFrames ?? 0) >= 2) {
+        this.probe.fpsSum += fps;
+        this.probe.fpsCount++;
+        if (--this.probe.windowsLeft <= 0) {
+          const avgFps = this.probe.fpsSum / Math.max(1, this.probe.fpsCount);
+          const { fromN, baseFps } = this.probe;
+          this.probe = null;
+          if (baseFps > 0 && avgFps < baseFps * 0.97) {
+            pool.setActiveThreads(fromN);
+            this.upCooldownUntil = nowMs + this.cooldownMs;
+            this.upStreak = 0; this.downStreak = 0;
+            this.transitions++;
+            this.log(`d3d-soft: auto-threads ${cur} -> ${fromN} (revert: ${avgFps.toFixed(1)} vs ${baseFps.toFixed(1)} fps, cooldown ${(this.cooldownMs / 1000).toFixed(0)}s)`);
+            return pool.activeThreads;
+          }
+        }
+        return cur;
+      }
+    }
+
+    // 2. Hysteresis (2 consecutive windows) to prevent oscillation
+    if (emuBound && cur > this.minThreads) {
+      this.downStreak++; this.upStreak = 0;
+      if (this.downStreak >= 2) {
+        const next = cur - 1;
+        this.downStreak = 0;
+        pool.setActiveThreads(next);
+        this.transitions++;
+        this.log(`d3d-soft: auto-threads ${cur} -> ${next} (render ${this.lastBusyPct}% busy, emuWait ${this.lastEmuWaitPct}%, emu-bound)`);
+      }
+    } else if (renderBound && cur < this.maxThreads && nowMs >= this.upCooldownUntil) {
+      this.upStreak++; this.downStreak = 0;
+      if (this.upStreak >= 2) {
+        const next = cur + 1;
+        this.upStreak = 0;
+        pool.setActiveThreads(next);
+        this.transitions++;
+        if (next === this.maxThreads && (s.dFrames ?? 0) >= 2 && fps > 0) {
+          this.probe = { fromN: cur, baseFps: fps, windowsLeft: 2, fpsSum: 0, fpsCount: 0 };
+        }
+        this.log(`d3d-soft: auto-threads ${cur} -> ${next} (render ${this.lastBusyPct}% busy, emuWait ${this.lastEmuWaitPct}%, render-bound)`);
+      }
+    } else {
+      this.upStreak = 0; this.downStreak = 0;
+    }
+    return pool.activeThreads;
+  }
 }
 
 export class TilePool {

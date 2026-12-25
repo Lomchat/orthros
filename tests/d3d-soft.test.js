@@ -5,7 +5,7 @@
 // StretchRect, readback, and device reset/resolution change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSoftBackend } from '../src/gfx/soft/index.js';
+import { createSoftBackend, SoftThreadTuner } from '../src/gfx/soft/index.js';
 import { GuestMemory } from '../src/cpu/memory.js';
 import { FMT } from '../src/win32/d3d8.js';
 import { RS, TSS, TOP, TA, FVF } from '../src/gfx/d3d8-shaders.js';
@@ -1495,4 +1495,46 @@ test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black s
   const left = (16 * 32 + 4) * 4, right = (16 * 32 + 24) * 4;
   assert.deepEqual([fused.px[left], fused.px[left + 1], fused.px[left + 2]], [0, 0, 0]);
   assert.ok(fused.px[right] > 50 && fused.px[right + 2] > 50);
+});
+
+test('Auto thread tuner (2/3/4): emu-bound downscale, render-bound upscale, and hill-climb revert', () => {
+  const events = [];
+  const fakePool = {
+    activeThreads: 3, maxThreads: 4, degraded: false,
+    setActiveThreads(n) { this.activeThreads = n; return n; },
+  };
+  const tuner = new SoftThreadTuner(fakePool, { minThreads: 2, maxThreads: 4, cooldownMs: 15000, log: (m) => events.push(m) });
+  // 1) Emulator-bound (loading: render 20% busy, emuWait 0%) -> 2 windows step 3 -> 2
+  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 200, dWaitMs: 800, emuWaitFrac: 0, avgQueueDepth: 0, nowMs: 1000 });
+  assert.equal(fakePool.activeThreads, 3, 'hysteresis must not step on single window');
+  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 180, dWaitMs: 820, emuWaitFrac: 0, avgQueueDepth: 0, nowMs: 2000 });
+  assert.equal(fakePool.activeThreads, 2, 'sustained emu-bound must step 3 -> 2');
+
+  // 2) Render-bound gameplay (render 94% busy, emuWait 85%) -> steps 2 -> 3, then 3 -> 4
+  tuner.update({ dtMs: 1000, dFrames: 11, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.85, avgQueueDepth: 2, nowMs: 3000 });
+  tuner.update({ dtMs: 1000, dFrames: 11, dRenderMs: 950, dWaitMs: 50, emuWaitFrac: 0.85, avgQueueDepth: 2, nowMs: 4000 });
+  assert.equal(fakePool.activeThreads, 3, 'render-bound must step 2 -> 3');
+  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.82, avgQueueDepth: 2, nowMs: 5000 });
+  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.84, avgQueueDepth: 2, nowMs: 6000 });
+  assert.equal(fakePool.activeThreads, 4, 'render-bound must step 3 -> 4 (entering hill-climb probe)');
+
+  // 3) Hill-climb probe: if 4 threads improves fps (14 -> 15.5 fps), commit 4 threads!
+  tuner.update({ dtMs: 1000, dFrames: 15.5, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.78, avgQueueDepth: 2, nowMs: 7000 });
+  tuner.update({ dtMs: 1000, dFrames: 15.5, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.78, avgQueueDepth: 2, nowMs: 8000 });
+  assert.equal(fakePool.activeThreads, 4, 'improving fps must stay on 4 threads');
+  assert.equal(tuner.probe, null);
+
+  // 4) Hill-climb revert: on a CPU-heavy game where 3 -> 4 degrades fps >3% (14 -> 12 fps), revert to 3 with cooldown!
+  fakePool.activeThreads = 3;
+  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 10000 });
+  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 11000 });
+  assert.equal(fakePool.activeThreads, 4);
+  tuner.update({ dtMs: 1000, dFrames: 12, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 12000 });
+  tuner.update({ dtMs: 1000, dFrames: 12, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 13000 });
+  assert.equal(fakePool.activeThreads, 3, 'degraded fps on 4 threads must revert to 3');
+  // Cooldown must prevent immediate retry for 15s
+  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 14000 });
+  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 15000 });
+  assert.equal(fakePool.activeThreads, 3, 'cooldown must block immediate re-step to 4');
+  assert.ok(events.some((e) => e.includes('revert')), 'revert must be logged');
 });

@@ -11,7 +11,7 @@ import { SoftResources, isDxt } from './textures.js';
 import { compileFFVertexShader, compileShaderVertexShader, OUT_VERT_BYTES, FFU, SHU } from './compiler-vs.js';
 import { buildGeometryModule, DRAW_PS, SP } from './geometry.js';
 import { compilePsPipeline, extractUniformCmpRegs, getPsUsedSamplers } from './compiler-ps.js';
-import { TilePool, defaultSoftThreads } from './pool.js';
+import { TilePool, SoftThreadTuner, defaultSoftThreads, defaultMaxSoftThreads } from './pool.js';
 
 const SAMP = { ADDRESSU: 1, ADDRESSV: 2, ADDRESSW: 3, BORDERCOLOR: 4, MAGFILTER: 5, MINFILTER: 6, MIPFILTER: 7, MIPMAPLODBIAS: 8, MAXMIPLEVEL: 9, MAXANISOTROPY: 10, SRGBTEXTURE: 11 };
 const SAMP_TO_TSS = { [SAMP.ADDRESSU]: TSS.ADDRESSU, [SAMP.ADDRESSV]: TSS.ADDRESSV, [SAMP.ADDRESSW]: TSS.ADDRESSW, [SAMP.BORDERCOLOR]: TSS.BORDERCOLOR, [SAMP.MAGFILTER]: TSS.MAGFILTER, [SAMP.MINFILTER]: TSS.MINFILTER, [SAMP.MIPFILTER]: TSS.MIPFILTER, [SAMP.MIPMAPLODBIAS]: TSS.MIPMAPLODBIAS, [SAMP.MAXMIPLEVEL]: TSS.MAXMIPLEVEL, [SAMP.MAXANISOTROPY]: TSS.MAXANISOTROPY };
@@ -1985,11 +1985,14 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   if (canvas && !ctx2d) { log('d3d-soft: 2D canvas context unavailable'); return null; }
   const arena = new SoftArena({ shared: opts.shared, initialPages: opts.initialPages, maxPages: opts.maxPages });
   const threads = opts.threads ?? defaultSoftThreads();
-  const pool = new TilePool(arena, { threads, maxThreads: opts.maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
+  const explicitPin = opts.threads !== undefined || Number(globalThis.ORTHROS_SOFT_THREADS) >= 1;
+  const maxThreads = opts.maxThreads ?? (explicitPin ? threads : defaultMaxSoftThreads(threads));
+  const pool = new TilePool(arena, { threads, maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
   await pool.start();
   const geomMod = new WebAssembly.Module(buildGeometryModule(arena.shared));
   const geomInst = new WebAssembly.Instance(geomMod, { env: { mem: arena.memory } });
-  const rendererName = `Orthros Soft (WASM SIMD, ${pool.threads} thread${pool.threads > 1 ? 's' : ''})`;
+  const autoCap = maxThreads > threads ? `..${maxThreads} auto` : '';
+  const rendererName = `Orthros Soft (WASM SIMD, ${pool.activeThreads}${autoCap} thread${pool.maxThreads > 1 ? 's' : ''})`;
   log(`d3d-soft: ready (${rendererName}, shared=${arena.shared})`);
   const vsCache = new Map(), psCache = new Map();
   const precompiledVs = new Map(), precompiledPs = new Map();
@@ -1998,7 +2001,12 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   const devices = new Set();
   const owner = { open: null, inFlight: null };
   let destroyed = false;
-  const MAX_PRECOMPILE_LIVE = 4, MAX_PRECOMPILE_CACHE = 512;
+  const hwCores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  const MAX_PRECOMPILE_LIVE = hwCores <= 4 ? 1 : 4, MAX_PRECOMPILE_CACHE = 512;
+  const autoOff = globalThis.ORTHROS_SOFT_AUTO_THREADS === 0 || globalThis.ORTHROS_SOFT_AUTO_THREADS === false || globalThis.ORTHROS_SOFT_AUTO_THREADS === '0' || globalThis.ORTHROS_SOFT_AUTO_THREADS === 'off';
+  const threadTuner = (!explicitPin && !autoOff && pool.maxThreads > 1)
+    ? new SoftThreadTuner(pool, { minThreads: Math.min(2, pool.maxThreads), maxThreads: pool.maxThreads, log })
+    : null;
   const prewarmJobs = [];
   const programCache = {
     queue: [], ready: new Map(), learned: [], used: [],
@@ -2168,11 +2176,13 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
     isSoft: true,
     arena,
     pool,
+    threadTuner,
     device: null,
     devices,
     programCache,
     renderer: rendererName,
     gl: null,
+    tuneThreads(sample) { return threadTuner ? threadTuner.update(sample) : pool.activeThreads; },
     prewarm(budgetMs = 2) { drainPrewarm(budgetMs); },
     afterSlice() { drainPrewarm(1); },
     beforeSlice() {},
