@@ -133,3 +133,21 @@ and disk (`tools/mem-check.sh`, `tools/disk-check.sh`), and runs the browser in 
   (videos and sound files read by DirectShow or MCI: [media-playback.md](media-playback.md)).
 - Tools: `tools/check/vfs-check.mjs` (bytes served), `tools/bench/sse-bench.mjs`, `tools/bench/x87-bench.mjs`,
   `tools/bench/chain-bench.mjs`, `tools/dev/jit-dump.mjs` (the WebAssembly emitted per instruction).
+
+## Turning the WebGL optimisations off without a deploy (since 2026-12-25)
+
+The renderer's draw merging, uniform buffers and shader optimiser were released without ever having run on a Windows GPU
+here. If players see wrong pictures or errors (`node tools/dev/telemetry-report.mjs /var/lib/orthros/telemetry --perf`:
+`optFallbacks` and `glErrors` must stay 0), write `/var/lib/orthros/learn/gl-overrides.json`; no restart, the next page load of
+a game takes it:
+
+- everyone back to the earlier renderer: `{"legacy": true}`
+- one kind of GPU: `{"byClass": {"integrated": {"legacy": true}}}` (`software`, `integrated`, `discrete`, `unknown`)
+- by name: `{"rules": [{"id": "uhd", "match": "Intel.*UHD", "legacy": true}]}`
+
+`batch: false` also stops the plain merges of before: slower than `legacy`. Check with `curl -s 127.0.0.1:8095/api/config`; a file
+that does not parse is reported in the journal and the last good one stays. Delete the file to turn everything back on.
+
+The learned GL programs are converted at a change of `PROGRAM_GLSL_VERSION` with the service stopped (running, it writes its
+own list over the converted one): `node tools/dev/migrate-programs.mjs /var/lib/orthros/learn --corpus <captures> --write`, then no
+`*.tmp` left there and the files given back to the service's user (`chown --reference=<an untouched file there> programs2-*.json`).

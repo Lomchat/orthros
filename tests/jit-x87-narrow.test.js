@@ -347,3 +347,49 @@ test('bounded narrow arithmetic under truncation (x87Bounds): straight-line prog
   }
   assert.ok(bounded > 0, 'the bounded path ran');
 });
+
+test('isFild16: partial-register writes (al/ah/ax) and 1-operand IMUL are not mistaken for 16-bit FILD m32', () => {
+  // Each sequence leaves a 32-bit integer > 2^24 in [esp+4], loads it with FILD m32 and stores via FSTP m64:
+  // in 24-bit precision (0x007f / 0x0c7f), x87 FILD loads the exact 32-bit integer without rounding to float32.
+  const TAIL = [
+    0x89, 0x44, 0x24, 0x04,       // mov [esp+4], eax
+    0xdb, 0x44, 0x24, 0x04,       // fild dword ptr [esp+4]
+    0xdd, 0x1d, ...le(OUT),       // fstp qword ptr [OUT]
+    0xf4,                         // hlt
+  ];
+  const cases = [
+    // 1) and al, 0x7f -> upper 24 bits of eax untouched (0x09130087 -> 0x09130007 = 152240135)
+    ['and al, 0x7f', [0xb8, ...le(0x09130087), 0x24, 0x7f, ...TAIL]],
+    // 2) and ax, 0x0fff -> upper 16 bits of eax untouched (0x09123457 -> 0x09120457 = 152175703)
+    ['and ax, 0x0fff', [0xb8, ...le(0x09123457), 0x66, 0x25, 0xff, 0x0f, ...TAIL]],
+    // 3) movzx ax, cl -> upper 16 bits of eax untouched (0x09121234 with cl=0x5c -> 0x0912005c = 152174684)
+    ['movzx ax, cl', [0xb8, ...le(0x09121234), 0xb9, ...le(0x5c), 0x66, 0x0f, 0xb6, 0xc1, ...TAIL]],
+    // 4) movzx eax, cx ; imul ecx -> 1-operand IMUL clobbers EDX:EAX with a full 32-bit product
+    ['movzx eax, cx ; imul ecx', [0xb9, ...le(0x0001e341), 0x0f, 0xb7, 0xc1, 0xf7, 0xe9, ...TAIL]],
+    // 5) movzx eax, cx ; mov ah, 0x7f ; shl eax, 16? No: xor eax, eax ; mov eax, 0x09130007 via movzx+mov ah after wide load
+    // Even simpler: movzx eax, cx ; or eax, 0x09120000 ; mov ah, 0x7f (verify regOverlaps stops at 8-bit high write)
+    ['movzx eax, cx ; mov ah, 0x7f', [0xb9, ...le(0x1234), 0x0f, 0xb7, 0xc1, 0xb4, 0x7f, ...TAIL]],
+    // 6) valid 32-bit movzx eax, cx control case (exact 16-bit integer -> also matches interpreter bit-for-bit)
+    ['movzx eax, cx (valid 16-bit)', [0xb9, ...le(0x1234ffff), 0x0f, 0xb7, 0xc1, ...TAIL]],
+  ];
+  const run = (code, cw, useJit) => {
+    const mem = new GuestMemory();
+    const cpu = new CpuState(mem, THREAD_STATES_BASE);
+    const I = new Interp(mem, cpu);
+    cpu.reset();
+    mem.writeBytes(CODE, Uint8Array.from(code));
+    mem.write16(cpu.base + ST.FPU_CW, cw);
+    cpu.eip = CODE; cpu.esp = DATA + 0x10000; cpu.eflags = F.RESERVED1 | F.IF;
+    const end = CODE + code.length - 1;
+    let r;
+    if (useJit) { const jit = new Jit(mem, I, { smc: true }); jit.cpu = cpu; jit.boundaries = new Set([end]); r = jit.run({ stopAt: end, maxInsns: 1e6 }); }
+    else r = I.run({ stopAt: end, maxInsns: 1e6 });
+    assert.equal(r, EXIT.HALT);
+    return mem.readF64(OUT);
+  };
+  for (const [label, code] of cases) {
+    for (const cw of [0x007f, 0x0c7f]) {
+      assert.equal(run(code, cw, true), run(code, cw, false), `${label} cw=0x${cw.toString(16)}`);
+    }
+  }
+});

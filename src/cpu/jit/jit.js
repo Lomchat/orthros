@@ -76,6 +76,23 @@ function visitWords(v) {
   const w = new Uint32Array(3 * v.length); v.forEach((x, i) => { w[3 * i] = x[0]; w[3 * i + 1] = x[1]; w[3 * i + 2] = x[2]; }); return w;
 }
 
+/**
+ * Default off-thread TurboFan pre-warm config: enabled by default only in Chromium with >= 4 logical cores,
+ * with a global per-process cap (learned + urgent + consolidated) scaled by core count (lower at 4 cores than 8+).
+ */
+export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator, isNode = !!(globalThis.process?.versions?.node)) {
+  const envCores = Number(globalThis.ORTHROS_JIT_WARM_CORES ?? globalThis.process?.env?.ORTHROS_JIT_WARM_CORES) || 0;
+  const cores = envCores || (Number(nav?.hardwareConcurrency) || 0);
+  const isChromium = !isNode && typeof nav?.userAgent === 'string' && /Chrom(?:e|ium)\//.test(nav.userAgent);
+  let warm;
+  if (rawWarm === undefined || rawWarm === '') warm = isChromium && cores >= 4;
+  else warm = !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
+  const defaultBudget = cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700;
+  const parsedBudget = Number(rawBudget);
+  const budget = Number.isFinite(parsedBudget) && parsedBudget > 0 ? Math.floor(parsedBudget) : defaultBudget;
+  return { warm, budget };
+}
+
 export class Jit {
   /**
    * @param {import('../memory.js').GuestMemory} mem
@@ -582,7 +599,7 @@ export class Jit {
     // the code pages the blocks cover (a region can span distant functions: not every page in between)
     const pages = new Set();
     for (let o = 0, last = -1; o < w.length; o += 3) for (let p = w[o] >>> 12; p <= (w[o + 1] - 1) >>> 12; p++) if (p !== last) { pages.add(p); last = p; }
-    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, calls: stats.calls, counters: stats.counters ?? -1, visits: visitWords(stats.visits), visitsLeft: stats.visits ? (stats.visits instanceof Uint32Array ? stats.visits.length : 3 * stats.visits.length) : 0, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
+    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, loops: stats.loops ?? 0, calls: stats.calls, counters: stats.counters ?? -1, visits: visitWords(stats.visits), visitsLeft: stats.visits ? (stats.visits instanceof Uint32Array ? stats.visits.length : 3 * stats.visits.length) : 0, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
     this.byFn.set(fnIdx, region);
     this.regions.push(region);
     if (region.visits) this.visitRegions.push(region);
@@ -682,11 +699,12 @@ export class Jit {
    */
   attachBackground(port, cache = null, pack = null) {
     const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
-    const warm = rawWarm === 1 || rawWarm === '1' || rawWarm === true || rawWarm === 'true' || rawWarm === 'on';
+    const rawBudget = globalThis.ORTHROS_JIT_WARM_BUDGET ?? globalThis.process?.env?.ORTHROS_JIT_WARM_BUDGET;
+    const { warm, budget } = warmConfig(rawWarm, rawBudget);
     this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), consolInflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: [] };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null; `pack`: the hot pack kept, the same, see hot-pack.js)
     const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };
-    port.postMessage({ type: 'init', memory: this.mem.memory, cache, pack: this.hotCounts === null ? null : pack, opts: bgOpts });
+    port.postMessage({ type: 'init', memory: this.mem.memory, cache, pack: this.hotCounts === null ? null : pack, warmBudget: budget, opts: bgOpts });
     if (this.heat instanceof RangeHeat) {
       const pairs = this.heat.pairs();
       port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
@@ -766,7 +784,7 @@ export class Jit {
     if (!live.length) return;
     const epoch = this.abEpoch ?? 0;
     // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
-    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.stats?.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
     const id = bg.nextId++;
     let shard = 0; for (let s = 1; s < bg.shards; s++) if (bg.load[s] < bg.load[shard]) shard = s; // (any translator can: the least busy one)
     bg.consolInflight.set(id, { live, epoch });
@@ -969,8 +987,13 @@ export class Jit {
       try { inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), this.imports); }
       catch (e) { for (const r of regs) this.dropOne(r); u.failed += regs.length; this.opts.warn?.(`jit: region group failed: ${e.message}`); continue; }
       regs.forEach((r, k) => this.table.set(r.fnIdx, inst.exports['r' + k]));
-      // (block -1 on a state block no thread uses: the prologue runs, then the dispatcher traps — see bg-translate.js compileHere)
-      for (let k = 0; k < regs.length; k++) { try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ } }
+      // (block -1 on a state block no thread uses: FPU mode matched so prologue jumps directly to def -> return 0, zero traps)
+      for (let k = 0; k < regs.length; k++) {
+        const fpc = regs[k].fpc;
+        this.mem.u32[(JIT_WARM_STATE + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
+        this.mem.u8[JIT_WARM_STATE + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+        try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ }
+      }
       u.regions += regs.length; u.modules++; u.bytes += bytes.length;
     }
     u.ms = +(performance.now() - t0).toFixed(1);

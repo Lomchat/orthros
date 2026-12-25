@@ -1535,8 +1535,9 @@ class Emitter {
     this.retSitesOf = regionRetSites(blocks, byEip, !this.t2);
     // top level: the region's dispatcher (entries, unstructured edges) routes a block to its top-level unit
     this.emitUnits(top, () => this.dispatchAmong(top, 0, blocks.length - 1, null, def));
-    c.end(); // def (invalid block index, e.g. L_BLK = -1 used by bg-translate compileHere/warmFunc: return 0 with zero guest execution and zero traps)
-    if (this.t2) c.unreachable(); else c.i32(0).return_();
+    c.end(); // def (L_BLK = -1 is the compileHere/warmFunc probe: return 0 cleanly; any other out-of-range block traps)
+    if (this.t2) c.unreachable();
+    else { c.get(L_BLK).i32(-1).eq(); const ok = c.if_(); c.i32(0).return_(); c.end(); void ok; c.unreachable(); }
     c.end(); // dispatch loop
     // no transfer went back through the dispatcher (every backward one stays in a structured loop): its loop is a block
     // (the same control flow — nothing branches to its start —, but TurboFan aligns a loop header, checks the stack

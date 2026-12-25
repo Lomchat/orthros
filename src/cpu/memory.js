@@ -37,8 +37,9 @@ export const SMC_MAP_BASE = 0x7fe00000;
 // leaves the region before the instruction (Emitter.smcCheck, see nullpage.js)
 export const SMC_CODE = 1, SMC_WATCH = 2, SMC_NEXT = 4, SMC_NULL = 8;
 export const JIT_SCRATCH_BASE = 0x7fd50000;
-// a state block no guest thread uses: the background translator calls its regions there once, to compile them
-// (bg-translate.js compileHere; past the runtime's tables in the JIT scratch area)
+// state blocks no guest thread uses (one 4 KiB page per thread: the emulator's, each background translator's — four at most):
+// compileHere / warmFunc pass L_BLK=-1 with their own page so no 2 GiB dummy memory is needed and workers never race
+export const JIT_WARM_STATE_BG = JIT_SCRATCH_BASE + 0xad000; // (the translator i's: i pages below, translator-pool.js)
 export const JIT_WARM_STATE = JIT_SCRATCH_BASE + 0xae000;
 // Block execution counters of profiling translations (Jit opts.blockCounts): word 0 is the bump allocator (next free
 // counter index, shared by the background translator through the shared memory), then one u32 per translated block

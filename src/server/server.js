@@ -43,6 +43,7 @@ import { launchSummary, launchSet, entryPieces, contentLight, PRE_PLAYABLE, CONT
 import { createBrCache } from './br-cache.js';
 import { moduleGraph, withPreloads } from './module-graph.js';
 import { PERF_MAX_BYTES, sanitizePerfRecord } from '../shared/perf-record.js';
+import { sanitizeGlOverrides } from '../gfx/gl-overrides.js';
 import { CAPTURE_POST_MAX_BYTES, sanitizeFlickerRecord } from '../shared/flicker-record.js';
 import { REPORT_POST_MAX_BYTES, REPORT_GAP_MS, sanitizeDisplayReport } from '../shared/display-report.js';
 import { DRAW_PROBE_POST_MAX_BYTES, sanitizeDrawProbe } from '../shared/draw-probe.js';
@@ -1433,6 +1434,27 @@ export function createServer(opts = {}) {
    * every version, as a fixed-function one: the session rebuilds its sources from the recipe.
    */
   const programsLearned = new Map(); // manifest -> { sessions, m: Map(id -> { key, vs, fs, attrs, t, n, s, v, r }) }
+  const glOvCache = { key: null, val: null };
+  const glOvFile = opts.glOverridesFile ?? (opts.learnDir ? path.join(opts.learnDir, 'gl-overrides.json') : null);
+  const readGlOverrides = () => {
+    if (opts.glOverrides !== undefined) return sanitizeGlOverrides(opts.glOverrides);
+    if (!glOvFile) return null;
+    try {
+      const st = fs.statSync(glOvFile);
+      const key = `${st.mtimeMs}:${st.size}`;
+      if (glOvCache.key === key) return glOvCache.val;
+      glOvCache.key = key; // (a file that does not parse is told once, and the last good one stays: a stray comma must not turn everything back on)
+      try {
+        const parsed = sanitizeGlOverrides(JSON.parse(fs.readFileSync(glOvFile, 'utf8')));
+        if (!parsed) console.error(`orthros: ${glOvFile} sets nothing: no GL override`);
+        glOvCache.val = parsed;
+      } catch (e) { console.error(`orthros: ${glOvFile} unreadable (${e.message}): ${glOvCache.val ? 'the previous GL overrides stay' : 'no GL override'}`); }
+      return glOvCache.val;
+    } catch { // (no file)
+      glOvCache.key = null; glOvCache.val = null;
+      return null;
+    }
+  };
   const learnName = (name) => name.replace(/[^A-Za-z0-9._-]/g, '_');
   const programsFile = (name) => opts.learnDir && path.join(opts.learnDir, `programs2-${learnName(name)}.json`);
   const programsFileV1 = (name) => opts.learnDir && path.join(opts.learnDir, `programs-${learnName(name)}.json`);
@@ -2149,7 +2171,7 @@ export function createServer(opts = {}) {
         return;
       }
       // (the version: of the build the page names — withBuild —, else of the one a page loaded now gets; `build` its id)
-      if (p === '/api/config') { const b = namedBuild(url) ?? pageBuild(req, url); return send(res, 200, JSON.stringify({ version: b ? `${b.version ?? '?'}/${b.id}` : buildVersion(), build: b?.id ?? null, defaultManifest: opts.defaultManifest ?? null, telemetry: !!opts.telemetryDir, accounts: !!accountApi, library: access, google: !!accountApi?.googleEnabled(), mmo: !!mmoDir, encodedRanges: true, prefetch: true, programCache: true, regionCache: true, profileSeed: true }), { 'Content-Type': 'application/json' }); }
+      if (p === '/api/config') { const b = namedBuild(url) ?? pageBuild(req, url); const glOverrides = readGlOverrides(); return send(res, 200, JSON.stringify({ version: b ? `${b.version ?? '?'}/${b.id}` : buildVersion(), build: b?.id ?? null, defaultManifest: opts.defaultManifest ?? null, telemetry: !!opts.telemetryDir, accounts: !!accountApi, library: access, google: !!accountApi?.googleEnabled(), mmo: !!mmoDir, encodedRanges: true, prefetch: true, programCache: true, regionCache: true, profileSeed: true, ...(glOverrides ? { glOverrides } : {}) }), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); }
       // (the sources snapshots depend on, docs/snapshot.md: a page keeps its snapshot of a game only while they are the same
       // — the sources of the build it runs, `build=`: a page of a build no longer kept gets none, no snapshot of another
       // version's machine restored)

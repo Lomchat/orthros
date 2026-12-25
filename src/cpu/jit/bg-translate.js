@@ -7,7 +7,7 @@
 // those bytes.
 // With a persistent cache (init `cache`: code-cache.js, an OPFS file per game) a region whose extent, bytes and
 // inline-API slots are those of an earlier session's translation by the same translator is not translated again.
-import { GuestMemory } from '../memory.js';
+import { GuestMemory, JIT_WARM_STATE_BG } from '../memory.js';
 import { ST } from '../state.js';
 import { ModuleBuilder, Code, T } from './wasm.js';
 import { buildRuntime, supportsReturnCall, MATH_KERNELS, REGION_PARAMS, REGION_RESULTS } from './runtime.js';
@@ -260,7 +260,7 @@ function refreshStep() {
  * region sizes...: every option changing the code. `c`: see openCache.
  */
 async function translatorKey(c) {
-  return c.key ?? `${hashText(await moduleClosureText(c.sources, (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.text(); })))}|${JSON.stringify(opts)}|${JSON.stringify(JIT_DEFAULTS)}`;
+  return c.key ?? `${hashText(await moduleClosureText(c.sources, (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.text(); })))}|${JSON.stringify({ ...opts, warm: undefined })}|${JSON.stringify(JIT_DEFAULTS)}`;
 }
 
 // ---- The hot pack (hot-pack.js, hot-store.js): this game's, kept by an earlier visit, given to the emulator as the
@@ -286,7 +286,7 @@ function makePack(m, reply) {
     reply({ ...told, url });
     const on = () => hot === h && mem !== null;
     if (!url || !h.store.open || !(opts.packWarm ?? JIT_DEFAULTS.packWarm) || !on()) return;
-    const warm = await warmPack(await h.store.open(url), pack.meta, { shared: mem.memory.buffer instanceof SharedArrayBuffer, on });
+    const warm = await warmPack(await h.store.open(url), pack.meta, { on });
     if (on()) reply({ type: 'pack-warm', ...warm });
   }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
   return true;
@@ -294,13 +294,13 @@ function makePack(m, reply) {
 /** pause after each region warmed (ms): V8's optimizing compiler, ~10 ms a region, takes about a quarter of one core */
 const PACK_WARM_GAP = 40;
 /**
- * The functions of a pack kept for the next visits run here, on a memory of their own (warmFunc below), until V8 has
+ * The functions of a pack kept for the next visits run here, on this worker's state page (warmFunc below), until V8 has
  * optimized them, the hottest first, one at a time while the game plays: V8 writes that code beside the module as it
  * goes (hot-store.js), and the next visit starts with it instead of making it. `on()`: whether to go on. Kept
  * referenced a few seconds after the last one (V8's own write comes ~2 s after the code).
  */
-export function warmPack(module, meta, { shared = true, on = () => true, gap = PACK_WARM_GAP } = {}) {
-  const env = getWarmEnv(shared), inst = new WebAssembly.Instance(module, env.imports); let k = 0, ms = 0;
+export function warmPack(module, meta, { on = () => true, gap = PACK_WARM_GAP } = {}) {
+  const env = getWarmEnv(mem.memory), inst = new WebAssembly.Instance(module, env.imports); let k = 0, ms = 0;
   return new Promise((done) => {
     const wait = (f, t) => { setTimeout(f, t).unref?.(); };
     const step = () => {
@@ -342,23 +342,22 @@ function armIdle() {
   idleTimer.unref?.(); // (Node tests: no wait for it at exit)
 }
 
-// ---- Off-thread Liftoff compilation and TurboFan pre-warming on an isolated dummy memory.
+// ---- Off-thread Liftoff compilation and TurboFan pre-warming on the guest memory's per-worker state page.
 // V8 compiles a WebAssembly function lazily on first call and tiers it up to TurboFan once its dynamic tiering budget
 // (~13M native Liftoff code bytes) runs out. Because a WebAssembly.Module sent between workers shares its native code
-// and tiering counters across all instances in the process, calling a region here on this worker's OWN dummy memory
-// (same (32768, 32768, shared) import limits, never touching guest memory) compiles Liftoff (compileHere) and triggers
-// TurboFan ahead of time (warmFunc) for the game thread too.
+// and tiering counters across all instances in the process, calling a region here compiles Liftoff (compileHere) and
+// triggers TurboFan ahead of time (warmFunc) for the game thread too.
 //
 // Zero-trap, zero-guest-execution contract (essential in Chromium/chrome-headless-shell where any WASM OOB SIGSEGV
-// kills the renderer tab):
-// - Both compileHere and warmFunc invoke every region with L_BLK = -1 and L_STATE = DUMMY_STATE (0x100000).
-// - Only the region prologue reads DUMMY_STATE (FS_BASE, FPU_CW, FPU_TOP, XMM — all strictly inside 0x100000..0x101000);
-//   then the top-level br_table branches directly to its default arm `def` at the end of the function body, which
-//   executes `i32.const 0; return` (translate.js).
+// kills the renderer tab, and allowing reuse of the existing guest WebAssembly.Memory without reserving 2 GiB/worker):
+// - Both compileHere and warmFunc invoke every region with L_BLK = -1 and L_STATE = warmState (each worker's own
+//   dedicated 4 KiB page in private memory, never used by any guest thread).
+// - FPU_CW and FPU_TOP on warmState are matched to the region's fpc before calling, so the prologue's fpcAssume guard
+//   always passes (zero reads of JIT_ALT_BASE, zero writes to EXIT_ARG), then br_table jumps directly to its default
+//   arm `def` at the end of the function body, where L_BLK === -1 returns 0 cleanly (any other invalid block traps).
 // - Zero guest instructions execute, zero guest addresses are read or written, zero loops or imports run, and zero
-//   memory traps or unreachable traps can occur. Yet Liftoff decrements the function's tiering budget on every return
-//   across the full function body, triggering TurboFan compilation of the entire region cleanly.
-const DUMMY_STATE = 0x100000;
+//   memory traps or unreachable traps occur. Yet Liftoff decrements the tiering budget on every return.
+let warmState = JIT_WARM_STATE_BG;
 let warmHelperMod = null;
 function getWarmHelperMod() {
   if (warmHelperMod) return warmHelperMod;
@@ -377,67 +376,75 @@ function getWarmHelperMod() {
   return (warmHelperMod = new WebAssembly.Module(mb.build()));
 }
 
-const warmEnvByShared = [null, null];
-function getWarmEnv(shared) {
-  const idx = shared ? 1 : 0;
-  if (warmEnvByShared[idx]) return warmEnvByShared[idx];
-  const memory = new WebAssembly.Memory({ initial: 32768, maximum: 32768, shared });
-  const u8 = new Uint8Array(memory.buffer), u32 = new Uint32Array(memory.buffer);
-  const table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
-  const helper = new WebAssembly.Instance(getWarmHelperMod(), { env: { table } }).exports;
-  const rt = new WebAssembly.Instance(new WebAssembly.Module(buildRuntime({ shared, tailCalls: supportsReturnCall() })), {
-    env: { memory, table, now: () => 0, mmTime: () => 0, tickCount: () => 0 },
-  }).exports;
-  const imports = { env: { memory, table, flags: rt.flags, round24: rt.round24, chain: helper.chain, fastApi: helper.fastApi, fallback: helper.fallback } };
-  for (const [name] of MATH_KERNELS) imports.env[name] = rt[name];
-  return (warmEnvByShared[idx] = { shared, memory, u8, u32, table, helper, imports });
+const warmEnvByMem = new WeakMap();
+function getWarmEnv(memory) {
+  let env = warmEnvByMem.get(memory);
+  if (env) return env;
+  try {
+    const shared = memory.buffer instanceof SharedArrayBuffer;
+    const table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
+    const helper = new WebAssembly.Instance(getWarmHelperMod(), { env: { table } }).exports;
+    const rt = new WebAssembly.Instance(new WebAssembly.Module(buildRuntime({ shared, tailCalls: supportsReturnCall() })), {
+      env: { memory, table, now: () => 0, mmTime: () => 0, tickCount: () => 0 },
+    }).exports;
+    const imports = { env: { memory, table, flags: rt.flags, round24: rt.round24, chain: helper.chain, fastApi: helper.fastApi, fallback: helper.fallback } };
+    for (const [name] of MATH_KERNELS) imports.env[name] = rt[name];
+    env = { memory, table, helper, imports };
+    warmEnvByMem.set(memory, env);
+    return env;
+  } catch { return null; }
 }
 
-/** Compile the functions of batch `b`'s module ({ codes, module, inst, compiled }) from b.compiled on, up to `n` of them now; true once all are. */
+/** The x87 state a region translated for mode `fpc` (null: any) expects at its entry, on this worker's state page */
+function setWarmFpc(fpc) {
+  mem.u32[(warmState + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
+  mem.u8[warmState + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+}
+
+/** Compile the functions of batch `b`'s module ({ codes, module, inst, compiled, fpcs: their x87 modes }) from b.compiled on, up to `n` of them now; true once all are. */
 function compileHere(b, n = Infinity) {
-  if (b.inst === null) { try { b.inst = new WebAssembly.Instance(b.module, getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer).imports); } catch { return true; } }
+  if (b.inst === null) { const env = getWarmEnv(mem.memory); if (!env) return true; try { b.inst = new WebAssembly.Instance(b.module, env.imports); } catch { return true; } }
   // (L_BLK = -1: returns 0 cleanly at `def`, once Liftoff compiled the function — zero traps)
-  for (const end = Math.min(b.codes.length, b.compiled + n); b.compiled < end; b.compiled++) b.inst.exports['r' + b.compiled](-1, DUMMY_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  for (const end = Math.min(b.codes.length, b.compiled + n); b.compiled < end; b.compiled++) { setWarmFpc(b.fpcs[b.compiled]); try { b.inst.exports['r' + b.compiled](-1, warmState, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ } }
   return b.compiled >= b.codes.length;
 }
 
 /**
- * Trigger TurboFan tier-up on a single compiled region function on the isolated dummy memory without executing
+ * Trigger TurboFan tier-up on a single compiled region function on the worker's dedicated state page without executing
  * any guest instructions or touching any guest memory (L_BLK = -1 returns 0 at the function-end `def` arm).
  */
 function warmFunc(env, fn, len, fpc) {
-  const u32 = env.u32, u8 = env.u8;
-  u32[(DUMMY_STATE + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
-  u8[DUMMY_STATE + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+  setWarmFpc(fpc);
   env.table.set(0, fn);
   const t0 = performance.now();
   const target = Math.min(28000, Math.max(4096, Math.ceil(60000000 / Math.max(512, len))));
-  let done = 0;
+  let done = 0, ok = true;
   while (done < target) {
     const step = Math.min(1024, target - done);
-    env.helper.warm(0, step, DUMMY_STATE);
+    try { env.helper.warm(0, step, warmState); } catch { ok = false; break; }
     done += step;
     if (performance.now() - t0 > 3) break; // strict per-region time cap
   }
   env.table.set(0, null);
-  return true;
+  return ok;
 }
 
 // ---- Paced pre-warming queues (TurboFan ahead of time without starving 4 cores)
-let warmOn = false, warmPhase = 0; // 0 = boot, 1 = menu/load (pre-warm next phase), 2 = active 3D play
+let warmOn = false, warmPhase = 0, warmBudget = 700; // 0 = boot, 1 = menu/load (pre-warm next phase), 2 = active 3D play
 let warmUrgent = [], warmLearned = [], warmTimer = null;
-let warmStats = { warmed: 0, consol: 0, learned: 0, ms: 0, skipped: 0 }, warmReported = 0;
-const WARM_URGENT_MAX = 32, WARM_LEARNED_MAX = 256, WARM_LEARNED_BUDGET = 1800;
+let warmStats = { warmed: 0, consol: 0, learned: 0, urgent: 0, ms: 0, skipped: 0 }, warmReported = 0;
+const WARM_URGENT_MAX = 32, WARM_LEARNED_MAX = 256;
+const warmLearnedCap = () => Math.max(1, Math.floor(warmBudget * 0.7));
 
 function clearWarmQueues() {
   clearTimeout(warmTimer); warmTimer = null;
   warmUrgent = []; warmLearned = [];
-  warmStats = { warmed: 0, consol: 0, learned: 0, ms: 0, skipped: 0 }; warmReported = 0;
+  warmStats = { warmed: 0, consol: 0, learned: 0, urgent: 0, ms: 0, skipped: 0 }; warmReported = 0;
 }
 
 function scheduleWarm(delayMs) {
-  if (!warmOn || warmTimer) return;
-  const canLearned = warmLearned.length > 0 && warmPhase >= 1 && warmStats.learned < WARM_LEARNED_BUDGET;
+  if (!warmOn || warmTimer || warmStats.warmed >= warmBudget) return;
+  const canLearned = warmLearned.length > 0 && warmPhase >= 1 && warmStats.learned < warmLearnedCap();
   if (!warmUrgent.length && !canLearned) return;
   warmTimer = setTimeout(warmStep, delayMs);
   warmTimer.unref?.();
@@ -451,9 +458,9 @@ function reportWarm(force = false) {
 }
 
 function enqueueWarm(module, inst, items, urgent) {
-  if (!warmOn || !module || !items.length) return;
-  if (!urgent && warmStats.learned >= WARM_LEARNED_BUDGET) return;
-  // Don't retain extra dummy instances while queued for later phases; warmStep instantiates lazily.
+  if (!warmOn || !module || !items.length || warmStats.warmed >= warmBudget) return;
+  if (!urgent && warmStats.learned >= warmLearnedCap()) return;
+  // Don't retain extra instances while queued for later phases; warmStep instantiates lazily.
   const entry = { module, inst: urgent || warmPhase >= 1 ? inst : null, items, i: 0, urgent };
   const q = urgent ? warmUrgent : warmLearned;
   const cap = urgent ? WARM_URGENT_MAX : WARM_LEARNED_MAX;
@@ -465,17 +472,19 @@ function enqueueWarm(module, inst, items, urgent) {
 function warmStep() {
   warmTimer = null;
   if (!warmOn || !mem) return;
+  // Global cap covers learned + urgent + consolidated functions so CPU and WASM code space stay bounded.
+  if (warmStats.warmed >= warmBudget) { warmUrgent = []; warmLearned = []; reportWarm(true); return; }
   const hasUrgent = warmUrgent.length > 0;
-  // Never warm learned batches during boot (warmPhase === 0) or past the per-process learned budget:
-  // save TurboFan CPU and WASM code space for genuinely hot functions without starving 4 cores during load.
-  if (!hasUrgent && (!warmLearned.length || warmPhase === 0 || warmStats.learned >= WARM_LEARNED_BUDGET)) {
-    if (warmStats.learned >= WARM_LEARNED_BUDGET) warmLearned = [];
+  // Never warm learned batches during boot (warmPhase === 0) or past the learned sub-cap (reserving headroom for urgent/consol).
+  if (!hasUrgent && (!warmLearned.length || warmPhase === 0 || warmStats.learned >= warmLearnedCap())) {
+    if (warmStats.learned >= warmLearnedCap()) warmLearned = [];
     reportWarm(true);
     return;
   }
   // Yield learned warming briefly whenever a fresh translation batch just ran
   if (!hasUrgent && performance.now() - lastBatchAt < (warmPhase === 1 ? 20 : 35)) { scheduleWarm(30); return; }
-  const env = getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer);
+  const env = getWarmEnv(mem.memory);
+  if (!env) return;
   // LIFO: warm urgent cold batches first, then the most recently translated (upcoming-phase) learned batches
   const q = hasUrgent ? warmUrgent : warmLearned;
   const maxFns = hasUrgent ? (warmPhase === 0 ? 3 : 6) : warmPhase === 1 ? 6 : 3;
@@ -483,25 +492,29 @@ function warmStep() {
   const gapMs = hasUrgent ? (warmPhase === 0 ? 45 : 25) : warmPhase === 1 ? 25 : 60;
   const t0 = performance.now();
   let fns = 0, bytes = 0;
-  while (q.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 4) {
-    if (!hasUrgent && warmStats.learned >= WARM_LEARNED_BUDGET) { warmLearned = []; break; }
+  while (q.length && warmStats.warmed < warmBudget && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 4) {
+    if (!hasUrgent && warmStats.learned >= warmLearnedCap()) { warmLearned = []; break; }
     const top = q[q.length - 1];
     if (!top.inst) {
       try { top.inst = new WebAssembly.Instance(top.module, env.imports); } catch { q.pop(); continue; }
     }
-    while (top.i < top.items.length && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 4) {
-      if (!hasUrgent && warmStats.learned >= WARM_LEARNED_BUDGET) break;
+    while (top.i < top.items.length && warmStats.warmed < warmBudget && fns < maxFns && bytes < maxBytes && performance.now() - t0 < 4) {
+      if (!hasUrgent && warmStats.learned >= warmLearnedCap()) break;
       const it = top.items[top.i++];
       const fn = top.inst.exports['r' + it.k];
       if (!fn) continue;
-      if (warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; if (!hasUrgent) warmStats.learned++; fns++; bytes += it.len; }
-      else warmStats.skipped++;
+      if (warmFunc(env, fn, it.len, it.fpc)) {
+        warmStats.warmed++;
+        if (hasUrgent) warmStats.urgent++; else warmStats.learned++;
+        fns++; bytes += it.len;
+      } else warmStats.skipped++;
     }
     if (top.i >= top.items.length) { top.module = null; top.inst = null; q.pop(); }
   }
+  if (warmStats.warmed >= warmBudget) { warmUrgent = []; warmLearned = []; }
   warmStats.ms += performance.now() - t0;
   reportWarm(false);
-  if (warmUrgent.length || (warmPhase >= 1 && warmLearned.length && warmStats.learned < WARM_LEARNED_BUDGET)) scheduleWarm(gapMs);
+  if (warmStats.warmed < warmBudget && (warmUrgent.length || (warmPhase >= 1 && warmLearned.length && warmStats.learned < warmLearnedCap()))) scheduleWarm(gapMs);
   else reportWarm(true);
 }
 
@@ -527,7 +540,7 @@ function pickBatchWarmItems(codes, out, urgent) {
   return urgent ? cands : cands.slice(0, 6);
 }
 
-const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0, urgent: !!m.urgent, made: false, module: null, inst: null, compiled: 0, compileMs: 0 });
+const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0, urgent: !!m.urgent, made: false, module: null, inst: null, compiled: 0, fpcs: null, compileMs: 0 });
 /** Batch `b` a step further: `n` regions translated, or their module made, or `n` of its functions compiled; true once all is done. */
 function workOn(b, n) {
   do {
@@ -542,7 +555,10 @@ function workOn(b, n) {
       }
       const compile = opts.bgCompile ?? JIT_DEFAULTS.bgCompile;
       done = b.module === null || !compile || (compile === 'asked' && !b.urgent);
-    } else done = compileHere(b, n);
+    } else {
+      if (b.fpcs === null) { b.fpcs = new Array(b.codes.length).fill(null); for (const r of b.out) if (r.k >= 0) b.fpcs[r.k] = r.fpc; }
+      done = compileHere(b, n);
+    }
     b.compileMs += performance.now() - t0;
     if (done) return true;
   } while (n === Infinity);
@@ -585,23 +601,26 @@ function consolidateBatch(m, reply) {
   if (codes.length) {
     try { module = new WebAssembly.Module(buildRegionModule(codes, names, mem.memory.buffer instanceof SharedArrayBuffer)); }
     catch { module = null; }
-    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) { const all = { codes, module, inst: null, compiled: 0 }; compileHere(all); inst = all.inst; }
+    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) { const all = { codes, module, inst: null, compiled: 0, fpcs: m.items.map((it) => it.fpc ?? null) }; compileHere(all); inst = all.inst; }
   }
   const finish = () => {
     const t1 = performance.now();
     reportWarm(true);
     reply({ type: 'consolidated', id: m.id, epoch: m.epoch, module, entries, ms: t1 - t0 });
   };
-  if (!warmOn || !module || !cands.length) { finish(); return; }
+  const rem = warmBudget - warmStats.warmed;
+  if (!warmOn || !module || !cands.length || rem <= 0) { finish(); return; }
   cands.sort((a, b) => b.score - a.score || b.len - a.len);
   const maxConsol = smallTest ? 128 : warmPhase === 0 ? 24 : 64;
-  const list = cands.slice(0, maxConsol);
-  const env = getWarmEnv(mem.memory.buffer instanceof SharedArrayBuffer);
+  const list = cands.slice(0, Math.min(maxConsol, rem));
+  const env = getWarmEnv(mem.memory);
+  if (!env) { finish(); return; }
   if (!inst) { try { inst = new WebAssembly.Instance(module, env.imports); } catch { finish(); return; } }
   // Small modules (e.g. unit tests calling handleMessage synchronously) warm synchronously and reply immediately.
   if (smallTest) {
     const tw0 = performance.now();
     for (const it of list) {
+      if (warmStats.warmed >= warmBudget) break;
       const fn = inst.exports['r' + it.k];
       if (fn && warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; warmStats.consol++; } else warmStats.skipped++;
     }
@@ -617,14 +636,14 @@ function consolidateBatch(m, reply) {
     const limFns = warmPhase === 0 ? 4 : 6;
     const limBytes = warmPhase === 0 ? 20000 : 36000;
     let fns = 0, bytes = 0;
-    while (pos < list.length && fns < limFns && bytes < limBytes && performance.now() - ts0 < 4) {
+    while (pos < list.length && warmStats.warmed < warmBudget && fns < limFns && bytes < limBytes && performance.now() - ts0 < 4) {
       const it = list[pos++];
       const fn = inst.exports['r' + it.k];
       if (fn && warmFunc(env, fn, it.len, it.fpc)) { warmStats.warmed++; warmStats.consol++; fns++; bytes += it.len; }
       else warmStats.skipped++;
     }
     warmStats.ms += performance.now() - ts0;
-    if (pos < list.length) { const tm = setTimeout(step, warmPhase === 0 ? 30 : 20); tm.unref?.(); }
+    if (pos < list.length && warmStats.warmed < warmBudget) { const tm = setTimeout(step, warmPhase === 0 ? 30 : 20); tm.unref?.(); }
     else { const tm = setTimeout(finish, 35); tm.unref?.(); } // brief settle for V8 background TurboFan threads
   };
   step();
@@ -640,11 +659,11 @@ export function handleMessage(m, reply) {
     return;
   }
   if (m.type === 'init') {
-    mem = new GuestMemory({ memory: m.memory }); opts = m.opts; cache = null; cacheReady = null; covered = new Map();
+    mem = new GuestMemory({ memory: m.memory }); opts = m.opts; warmState = m.warmState ?? JIT_WARM_STATE_BG; cache = null; cacheReady = null; covered = new Map();
     heat = null; visitSlots = new VisitSlots(); // (this thread's visit flags)
     answered = new Map(); heatAdded = 0; heatLog = []; refresh = null; clearTimeout(refreshTimer); refreshTimer = null; refreshDoneAt = 0; refreshNext = 0; lastBatchAt = 0; report = reply;
     clearWarmQueues();
-    warmOn = !!opts?.warm; warmPhase = 0;
+    warmOn = !!opts?.warm; warmPhase = 0; warmBudget = m.warmBudget > 0 ? Math.floor(m.warmBudget) : 700;
     hot = null;
     if (m.pack) openHotPack(m.pack, reply).catch((e) => reply({ type: 'pack-error', message: String(e?.message ?? e) }));
     if (m.cache) {

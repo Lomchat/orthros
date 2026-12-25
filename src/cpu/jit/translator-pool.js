@@ -3,6 +3,7 @@
 // (`shardOf`): the regions it translated, the blocks they cover and its persistent cache's file are its own, the same
 // ones at every session. Jit.bgPrewarm splits its requests; everything else (code heat, options) goes to them all.
 import { TRANSLATOR_CACHE_BYTES } from './code-cache.js';
+import { JIT_WARM_STATE_BG } from '../memory.js';
 
 /**
  * Translators for a machine of `cores` threads (the game's own thread, the renderer's, audio and downloads keep theirs) and
@@ -17,8 +18,8 @@ export class TranslatorPool {
   postMessage(m, shard) {
     if (shard !== undefined) { this.workers[shard].postMessage(m); return; }
     if (m.type !== 'init' || this.shards === 1) { for (const w of this.workers) w.postMessage(m); return; }
-    // (a cache file each, the hot pack with the first)
-    this.workers.forEach((w, i) => w.postMessage({ ...m, pack: i ? null : m.pack, cache: m.cache && { ...m.cache, name: i ? `${m.cache.name}~${i}` : m.cache.name, maxBytes: Math.floor((m.cache.maxBytes ?? TRANSLATOR_CACHE_BYTES) / this.shards) } }));
+    // (a cache file, a state page and a share of the pre-warming each; the hot pack with the first)
+    this.workers.forEach((w, i) => w.postMessage({ ...m, pack: i ? null : m.pack, warmState: JIT_WARM_STATE_BG - 0x1000 * i, warmBudget: m.warmBudget && Math.max(1, Math.floor(m.warmBudget / this.shards)), cache: m.cache && { ...m.cache, name: i ? `${m.cache.name}~${i}` : m.cache.name, maxBytes: Math.floor((m.cache.maxBytes ?? TRANSLATOR_CACHE_BYTES) / this.shards) } }));
   }
   terminate() { for (const w of this.workers) { try { w.terminate?.(); } catch { /* gone */ } } }
 }

@@ -153,13 +153,14 @@ export class PerfRecorder {
     if (pace !== undefined) this.paceNow = pace ? { ...pace, h: pace.h.slice() } : null;
     if (gpu !== undefined) this.gpuNow = gpu ? { state: gpu.state ?? null, frames: gpu.frames ?? 0, ms: gpu.ms ?? 0, lost: gpu.lost ?? 0, hist: gpu.hist ? Array.from(gpu.hist) : null,
       run: gpuSeries(gpu.runFrames, gpu.runMs, gpu.runHist), fence: gpuSeries(gpu.fenceN, gpu.fenceMs, gpu.fenceHist),
-      scale: Number.isFinite(gpu.scale) ? gpu.scale : null, scaleChanges: gpu.scaleChanges ?? 0 } : null; // (the adaptive render resolution: src/gfx/render-scale.js)
+      scale: Number.isFinite(gpu.scale) ? gpu.scale : null, scaleChanges: gpu.scaleChanges ?? 0,
+      optFallbacks: gpu.optFallbacks ?? 0, glErrors: gpu.glErrors ?? 0, lastGlError: gpu.lastGlError ?? 0 } : null; // (the adaptive render resolution & GL safety counters)
     if (data !== undefined) this.dataNow = data ? { waits: data.waits ?? 0, ms: data.ms ?? 0 } : null;
     // (what the waits were for: the source kept, compacted only when a record takes it — take() follows counters() in the
     // same task, so the same values; compacting every clock tick sorted every file waited for once a second)
     if (data && 'sum' in data) this.dataSumSrc = data;
     else if (data !== undefined) this.takeDataSum(); // (the source gone: what it said last kept, as when compacted at each tick)
-    if (this.tot.gpu === null && this.gpuNow) this.tot.gpu = { state: this.gpuNow.state, frames: 0, ms: 0, hist: this.gpuNow.hist ? new Array(this.gpuNow.hist.length).fill(0) : null, run: null, fence: null };
+    if (this.tot.gpu === null && this.gpuNow) this.tot.gpu = { state: this.gpuNow.state, frames: 0, ms: 0, hist: this.gpuNow.hist ? new Array(this.gpuNow.hist.length).fill(0) : null, run: null, fence: null, optFallbacks: 0, glErrors: 0, lastGlError: 0 };
     if (this.tot.data === null && this.dataNow) this.tot.data = { waits: 0, ms: 0 };
   }
   /** The host timing probe's results (timing-probe.js runTimingProbe), sent once. */
@@ -188,6 +189,13 @@ export class PerfRecorder {
     } else if (g1) out.gpu = { state: g1.state ?? 'none' };
     // the render scale at the end of the stretch and its changes in it (the adaptive render resolution)
     if (g1 && g1.scale !== null && g1.scale !== undefined) { out.gpu.scale = g1.scale; if (!total) out.gpu.scaleChanges = grow(g0?.scaleChanges, g1.scaleChanges); }
+    if (g1) {
+      const fb = total ? c.gpu?.optFallbacks ?? 0 : grow(g0?.optFallbacks, g1.optFallbacks);
+      const ge = total ? c.gpu?.glErrors ?? 0 : grow(g0?.glErrors, g1.glErrors);
+      const lastErr = total ? c.gpu?.lastGlError ?? 0 : g1.lastGlError ?? 0;
+      if (fb > 0) out.gpu.optFallbacks = fb;
+      if (ge > 0) { out.gpu.glErrors = ge; if (lastErr) out.gpu.lastGlError = lastErr; }
+    }
     // the game data's waits (reads the engine waited for)
     const d0 = c.data, d1 = this.dataNow;
     if (d1) out.data = total ? { n: c.data?.waits ?? 0, ms: Math.round(c.data?.ms ?? 0) } : { n: grow(d0?.waits, d1.waits), ms: Math.round(grow(d0?.ms, d1.ms)) };
@@ -202,6 +210,9 @@ export class PerfRecorder {
   syncTotals() {
     const t = this.tot, g = this.gpuNow, d = this.dataNow;
     if (g && t.gpu) { t.gpu.frames += grow(t.gpuBase?.frames, g.frames); t.gpu.ms += grow(t.gpuBase?.ms, g.ms); if (g.hist && t.gpu.hist) g.hist.forEach((v, i) => { t.gpu.hist[i] += grow(t.gpuBase?.hist?.[i], v); }); t.gpu.state = g.state;
+      t.gpu.optFallbacks = (t.gpu.optFallbacks ?? 0) + grow(t.gpuBase?.optFallbacks, g.optFallbacks);
+      t.gpu.glErrors = (t.gpu.glErrors ?? 0) + grow(t.gpuBase?.glErrors, g.glErrors);
+      if (g.lastGlError) t.gpu.lastGlError = g.lastGlError;
       for (const k of ['run', 'fence']) if (g[k]) { const d = seriesDelta(t.gpuBase?.[k], g[k]), a = t.gpu[k] ??= { n: 0, ms: 0, hist: new Array(g[k].hist.length).fill(0) }; a.n += d.n; a.ms += d.ms; d.hist.forEach((v, i) => { a.hist[i] += v; }); } }
     if (d && t.data) { t.data.waits += grow(t.dataBase?.waits, d.waits); t.data.ms += grow(t.dataBase?.ms, d.ms); }
     t.gpuBase = g; t.dataBase = d;
@@ -276,9 +287,9 @@ const nullable = (f) => (v) => (v === null ? null : f(v));
 const GPU_SERIES = { n: (v) => int(v), mean: (v) => num(v, 1e5), p50: nullable((v) => num(v, 1e5)), p99: nullable((v) => num(v, 1e5)) };
 const gpuPart = (g) => {
   if (!g || typeof g !== 'object') return undefined;
-  const scale = pick(g, { scale: (v) => num(v, 1), scaleChanges: (v) => int(v) });
-  if (typeof g.state === 'string') return { state: g.state.slice(0, 16), ...scale };
-  return pick(g, { scale: (v) => num(v, 1), scaleChanges: (v) => int(v), n: (v) => int(v), lost: (v) => int(v), mean: (v) => num(v, 1e5), p50: nullable((v) => num(v, 1e5)), p90: nullable((v) => num(v, 1e5)), p99: nullable((v) => num(v, 1e5)),
+  const extra = pick(g, { scale: (v) => num(v, 1), scaleChanges: (v) => int(v), optFallbacks: (v) => int(v), glErrors: (v) => int(v), lastGlError: (v) => int(v) });
+  if (typeof g.state === 'string') return { state: g.state.slice(0, 16), ...extra };
+  return pick(g, { scale: (v) => num(v, 1), scaleChanges: (v) => int(v), optFallbacks: (v) => int(v), glErrors: (v) => int(v), lastGlError: (v) => int(v), n: (v) => int(v), lost: (v) => int(v), mean: (v) => num(v, 1e5), p50: nullable((v) => num(v, 1e5)), p90: nullable((v) => num(v, 1e5)), p99: nullable((v) => num(v, 1e5)),
     run: (v) => (v && typeof v === 'object' ? pick(v, GPU_SERIES) : undefined), fence: (v) => (v && typeof v === 'object' ? pick(v, GPU_SERIES) : undefined) });
 };
 const hist = (h) => (Array.isArray(h) && h.length <= 2 * HIST_N && h.every((x) => Number.isInteger(x) && x >= 0 && x < 1e9) ? h : undefined);
@@ -313,7 +324,7 @@ const PROBE = Object.fromEntries([...PROBE_KINDS.map((k) => [k, TIMES]), ['batte
 const bool = (v) => (typeof v === 'boolean' ? v : undefined);
 /** the browser's storage (src/web/storage-persist.js: persisted, its usage and quota in MiB, persist() asked) */
 const STORAGE = { persisted: nullable(bool), usageMB: nullable((v) => int(v, 1 << 30)), quotaMB: nullable((v) => int(v, 1 << 30)), asked: bool };
-const ENV = { gpu: (v) => str(v, 200), gpuVendor: (v) => str(v, 120), gpuClass: (v) => str(v, 16), cores: (v) => int(v, 4096), memGB: (v) => num(v, 4096), ua: (v) => str(v, 400), screen: (v) => str(v, 40),
+const ENV = { gpu: (v) => str(v, 200), gpuVendor: (v) => str(v, 120), gpuClass: (v) => str(v, 16), cores: (v) => int(v, 4096), memGB: (v) => num(v, 4096), ua: (v) => str(v, 400), screen: (v) => str(v, 40), gl: (v) => str(v, 120),
   storage: (v) => (v && typeof v === 'object' ? pick(v, STORAGE) : undefined) };
 
 /**

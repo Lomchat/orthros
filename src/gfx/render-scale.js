@@ -77,10 +77,8 @@ export function resampleRgba(src, w, h, dw, dh) {
  * The mode a value of ORTHROS_RENDER_SCALE asks for: { mode: 'auto' | 'off' | 'fixed', s }.
  * `gpu` may be a boolean (`software` flag, legacy callers/tests) or a gpuClass string
  * ('software' | 'integrated' | 'discrete' | 'unknown').
- * Defaults (v === undefined):
- * - software rasterizer: auto starting immediately at 0.5 (4x fewer pixels from frame 1)
- * - integrated GPU: auto starting at 1 (native sharpness until render time exceeds budget)
- * - discrete / unknown GPU: off (always native 1.0 unless explicitly enabled)
+ * Full native resolution (`off`, scale 1.0) is the default on every GPU. Adaptive scaling is opt-in via
+ * `ORTHROS_RENDER_SCALE=auto` (or a fixed factor in (0, 1]).
  */
 export function scaleMode(v, gpu) {
   if (v === 'off' || v === 0 || v === '0' || v === false) return { mode: 'off', s: 1 };
@@ -88,11 +86,68 @@ export function scaleMode(v, gpu) {
   if (n > 0 && n <= 1) return { mode: 'fixed', s: Math.max(FIXED_MIN, n) };
   const kind = typeof gpu === 'string' ? gpu : gpu ? 'software' : 'discrete';
   if (v === 'auto') return { mode: 'auto', s: kind === 'software' ? 0.5 : 1 };
-  if (v === undefined || v === '') {
-    if (kind === 'software') return { mode: 'auto', s: 0.5 };
-    if (kind === 'integrated') return { mode: 'auto', s: 1 };
-  }
   return { mode: 'off', s: 1 };
+}
+
+/**
+ * Pick the automatic first-launch display mode from `modes` for `screenPx` and `gpuKind`:
+ * - discrete / unknown: uncapped (largest mode)
+ * - integrated: ~1920x1080 pixel budget
+ * - software: ~1024x768 pixel budget
+ * When capping, prefers a mode matching the player's screen aspect ratio (within 4%) of comparable area
+ * (e.g. 1280x720 on a 16:9 screen without a GPU, 1920x1200 on a 16:10 integrated laptop).
+ */
+export function pickCappedMode(modes, screenPx, gpuKind) {
+  const largest = (list) => {
+    let best = null;
+    for (const m of list) if (!best || m[0] * m[1] > best[0] * best[1] || (m[0] * m[1] === best[0] * best[1] && m[0] > best[0])) best = m;
+    return best;
+  };
+  if (!modes?.length) return null;
+  const capPx = gpuKind === 'software' ? 1024 * 768 : gpuKind === 'integrated' ? 1920 * 1080 : Infinity;
+  const [sw, sh] = screenPx ?? [1920, 1080];
+  if (!Number.isFinite(capPx) || sw * sh <= capPx) return largest(modes);
+  const scrAspect = sw / sh;
+  const aspectMaxPx = Math.round(capPx * (gpuKind === 'software' ? 1.35 : 1.2));
+  const aspectMinPx = Math.round(capPx * 0.65);
+  let bestAspect = null, bestAspectDist = Infinity;
+  for (const m of modes) {
+    const area = m[0] * m[1];
+    if (area < aspectMinPx || area > aspectMaxPx) continue;
+    if (Math.abs((m[0] / m[1]) / scrAspect - 1) > 0.04) continue;
+    const dist = Math.abs(area - capPx);
+    if (!bestAspect || dist < bestAspectDist || (dist === bestAspectDist && area < bestAspect[0] * bestAspect[1])) {
+      bestAspect = m; bestAspectDist = dist;
+    }
+  }
+  if (bestAspect) return bestAspect;
+  // Wide / ultra-wide display (e.g. 21:9, 32:9) whose exact aspect ratio has no mode in the capped area band:
+  // prefer the closest widescreen mode (e.g. 1280x720 on software, 1920x1080 on integrated) over a 4:3 mode.
+  if (scrAspect > 1.5) {
+    let bestWide = null, bestRatioDiff = Infinity, bestAreaDist = Infinity;
+    for (const m of modes) {
+      const area = m[0] * m[1], aspect = m[0] / m[1];
+      if (area < aspectMinPx || area > aspectMaxPx || aspect < 1.5) continue;
+      const ratioDiff = Math.abs(aspect / scrAspect - 1), areaDist = Math.abs(area - capPx);
+      if (!bestWide || ratioDiff < bestRatioDiff - 0.02 || (Math.abs(ratioDiff - bestRatioDiff) <= 0.02 && areaDist < bestAreaDist)) {
+        bestWide = m; bestRatioDiff = ratioDiff; bestAreaDist = areaDist;
+      }
+    }
+    if (bestWide) return bestWide;
+  }
+  const under = modes.filter((m) => m[0] * m[1] <= capPx);
+  if (under.length) {
+    let best = null;
+    for (const m of under) {
+      if (!best) { best = m; continue; }
+      const da = m[0] * m[1] - best[0] * best[1];
+      if (da > 0 || (da === 0 && Math.abs((m[0] / m[1]) / scrAspect - 1) < Math.abs((best[0] / best[1]) / scrAspect - 1))) best = m;
+    }
+    return best;
+  }
+  let smallest = modes[0];
+  for (const m of modes) if (m[0] * m[1] < smallest[0] * smallest[1]) smallest = m;
+  return smallest;
 }
 
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };

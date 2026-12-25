@@ -570,7 +570,7 @@ export function translatePixelShader(code, env, lean = leanShaders()) {
       case 64: // texcoord (1.0-1.3) / texcrd (1.4)
         if (is14) body.push(assign(d, s[0] ? s[0] : `v_tex${dn}`)); else body.push(`  t${dn} = clamp(v_tex${dn}, 0.0, 1.0);`);
         break;
-      case 65: body.push(`  if (any(lessThan((${s[0] ?? `t${dn}`}).xyz, vec3(0.0)))) discard;`); break; // texkill
+      case 65: body.push(`  if (any(lessThan((${d.name}).xyz, vec3(0.0)))) discard;`); break; // texkill (its operand: t#, or r# in ps_1_4)
       case 66: // tex (1.0-1.3) / texld (1.4)
         if (is14) body.push(assign(d, sample(dn, s[0] ?? `v_tex${dn}`))); else body.push(`  t${dn} = ${sample(dn, `v_tex${dn}`)};`);
         break;
