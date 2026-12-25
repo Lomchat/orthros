@@ -230,15 +230,17 @@ try {
   await page.screenshot({ path: `${root}/browser-worlds.png` });
   if (!browserWorlds) {
     browserTabKept &&= await frame.getByRole('button', { name: 'Copier vers Orthros…' }).isVisible();
-    // (back to the private worlds, then a world of this browser asked for, as a link or a dropped folder does)
-    await frame.getByRole('button', { name: 'Retour' }).click();
+    // (back to the private worlds, then a world of this browser asked for, as a link or a dropped folder does; the list just read said
+    // that this browser keeps none: its flag again, else the line goes and, with no private world either, the creation opens by itself)
+    const keeps = () => frame.evaluate(() => localStorage.setItem('hasLocalWorlds', '1'));
+    await keeps(); await frame.getByRole('button', { name: 'Retour' }).click();
     browserTabKept &&= await browserTab.waitFor({ timeout: 10000 }).then(() => true, () => false);
     await frame.evaluate(() => window.dispatchEvent(new CustomEvent('singleplayer', { detail: { levelName: 'Interdit', version: '1.21.4' } })));
     const refused = await frame.getByText('Ici, les mondes se jouent sur Orthros').first().waitFor({ timeout: 10000 }).then(() => true, () => false);
     log(`a world of this browser asked for: ${refused ? 'refused' : 'NOT refused'}`);
     await page.screenshot({ path: `${root}/refused.png` });
     browserTabKept &&= refused && !await frame.evaluate(() => !!window.localServer);
-    await frame.getByRole('button', { name: /^(Retour|Back|Annuler|Cancel)/ }).last().click();
+    await keeps(); await frame.getByRole('button', { name: /^(Retour|Back|Annuler|Cancel)/ }).last().click();
     if (!await browserTab.isVisible()) await frame.locator('[data-test-id="singleplayer-button"]').click({ timeout: 30000 });
     await browserTab.waitFor({ timeout: 30000 });
   }

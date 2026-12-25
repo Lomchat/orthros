@@ -5419,8 +5419,8 @@ What else fills the link there, the land come: a player standing among 60 animal
 moves 2.4, heads 0.7, sounds 0.8), walking beside them 6.7 and the land's 5.9. Nothing of it is ours to spare: it is what the game's
 own client gets.
 
-FC2M2's own rate can now be raised (`player-max-chunk-send-rate`, with `player-max-chunk-load-rate` a third above; measured on a
-copy, 3 passes, not changed on the live server): at 4 MB/s 49 chunks come in 1.06, 0.55, 0.51 s and all of them in 6.9, 3.4, 2.1 s
+FC2M2's own rate is now 150 chunks a second (`player-max-chunk-send-rate`, with `player-max-chunk-load-rate` 200; on the live server
+since 2026-12-25; measured on a copy, 3 passes): at 4 MB/s 49 chunks come in 1.06, 0.55, 0.51 s and all of them in 6.9, 3.4, 2.1 s
 at 75, 150, 300 a second, and the answers at 85 KB/s stay as they are at 75. But the page's thread is then taken for 15, 23, 44 ms
 of any 50 on arrival (95 %, at 2.7 ms a chunk): 150 is the most to give. In flight it is 38 ms at any of them, before and after
 alike: Paper sends a new row of chunks at once.
