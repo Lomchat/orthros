@@ -5397,6 +5397,10 @@ sends a chunk, the nearest to the player first, whenever the link takes one.
 The bench is the one above (80 ms, TLS, a 256 KB relay, 3 passes alternated, medians, the machine loaded at 23 to 79; a pass's answers move by some 30 ms with the server's tick), 2 ms of the
 page's thread a chunk added. In flight the land goes as far ahead as before (11 chunks). In simulation the answers do not drift over
 ten minutes on a full link (275 / 390 ms); a link that changes between 500 and 85 KB/s is followed.
+In a real browser (2026-12-25, the assembled r25 against the candidate without this part; FC2M2's copy, 85 KB/s and 80 ms, a view of
+8 chunks, two arrivals on new land each): a door clicked while the land came was answered 6.9 and 26.1 s later → 0.41 and 0.65 s, a
+chest opened after up to 26.6 s → 0.29 and 0.39 s, a block dug by hand 0.35 and 0.27 s; sprinting in the air, 0 to 8 blocks of land
+ahead of the player for most of the flight → 24 to 48 all along. Time to join and to the first picture: the same (24 s).
 Heavier land (a scripted server, 75 chunks a second), received in 60 s: 8 KB chunks at 85 KB/s 4844 → 4636 KB, 12 KB 4844 → 4755; at 200
 KB/s, 8 KB 11262 → 11192, 20 KB 11404 → 11246.
 Older and newer clients on that server, 85 KB/s, one pass each, on arrival, medians: 26.4 16308 → 262 ms, 1.16.5 9177 → 265, 1.12.2
