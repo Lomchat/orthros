@@ -658,3 +658,18 @@ shared server (1-min load 1-6). Seconds of the phase marks; worker CPU = the emu
 - 400 %: neutral (means 186 vs 189 s, the spread ±10 s; one merged run at 202 s). With the browser capped by a CPU quota
   the load is bounded by SwiftShader's GPU process (560-640 s CPU for a 180-200 s load: the quota throttles every
   period, docs/render-worker.md section 11). Texture jobs off made it no faster (195, 192 s).
+
+## Names found without case in a large folder (2026-12-25)
+
+A game's files are found by name whatever the case (`src/vfs/game-tree.js`): each lookup whose case differed, or that found
+nothing, walked the folder's whole list — Age of the Ring keeps 31 781 files in one folder, 5 ms a time, and opens files 12 555
+times on its way to the menu. An index by lower-case name, made at the first such lookup, answers in 3-15 µs; `FindFirstFile`
+of one name asks it too, instead of making the folder's listing (41 ms). 480 000 random lookups give the former answers.
+
+## The translator's own speed (2026-12-25)
+
+About 30 % less processor time a region on the background translators, 15 % on the emulator's thread, for the same bytes (18 000
+learned regions of three games hashed, modules, hints, blocks and dependencies; four option sets): a region decoded once
+instead of twice — the bytes each instruction was decoded from are kept and compared before the translation is
+(`CodeLog`: the game runs meanwhile) —, one-byte LEBs written at once, one buffer for a module, tables kept from a region to the
+next, analyses that allocate only when a block has something to say.
