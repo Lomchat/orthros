@@ -42,7 +42,7 @@ async function init(m) {
   const disableSoft = softFlag === 0 || softFlag === false || softFlag === '0' || softFlag === 'off';
   if (forceSoft) {
     try {
-      backend = await createSoftBackend(canvas, log, dump);
+      backend = await createSoftBackend(canvas, log, dump, { autoThreads: true });
     } catch (err) {
       log(`render worker: software backend failed (${err?.message ?? err}), falling back to WebGL2`);
       backend = null;
@@ -65,7 +65,7 @@ async function init(m) {
         const softCanvas = new OffscreenCanvas(w0, h0);
         let soft = null;
         try {
-          soft = await createSoftBackend(softCanvas, log, dump);
+          soft = await createSoftBackend(softCanvas, log, dump, { autoThreads: true });
         } catch (err) {
           log(`render worker: software backend failed (${err?.message ?? err})`);
         }

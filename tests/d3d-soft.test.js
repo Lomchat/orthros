@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSoftBackend, SoftThreadTuner } from '../src/gfx/soft/index.js';
 import { GuestMemory } from '../src/cpu/memory.js';
-import { FMT } from '../src/win32/d3d8.js';
+import { FMT, writeFloatTexels, surfacePitch } from '../src/win32/d3d8.js';
 import { RS, TSS, TOP, TA, FVF } from '../src/gfx/d3d8-shaders.js';
 
 const FVF_TEX1 = 0x100;
@@ -1423,10 +1423,11 @@ test('Counter-review #3-#6: helper recovery & thread scaling, shared pipeIdx rec
   }
 });
 
-test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black shroud skip & UV0 alias)', async () => {
+test('Review-4 #2: terrain fusion OFF by default; opt-in ORTHROS_SOFT_FUSE=1 bit-exact & guards UP/decl/dup', async () => {
   const mem = new GuestMemory({ shared: true });
-  const runScene = async (noFuse) => {
-    globalThis.ORTHROS_SOFT_NO_FUSE = noFuse ? 1 : 0;
+  const runScene = async (fuseOn, mode = 'normal') => {
+    if (fuseOn) globalThis.ORTHROS_SOFT_FUSE = 1;
+    else delete globalThis.ORTHROS_SOFT_FUSE;
     const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
     try {
       const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
@@ -1434,7 +1435,6 @@ test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black s
       dev.fvf = FVF.XYZ | FVF.DIFFUSE | FVF_TEX1;
       dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 1); dev.rs.set(RS.ZWRITEENABLE, 1); dev.rs.set(RS.ZFUNC, 4);
       dev.rs.set(RS.LIGHTING, 0); dev.rs.set(RS.COLORWRITEENABLE, 7);
-      // 3D quad covering full 32x32 viewport (z = 0.5)
       const vb = new ArrayBuffer(4 * 24), vdv = new DataView(vb);
       const pts = [[-1, 1, 0, 0], [1, 1, 1, 0], [1, -1, 1, 1], [-1, -1, 0, 1]];
       for (let i = 0; i < 4; i++) {
@@ -1460,81 +1460,458 @@ test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black s
         return dev.regCom(t);
       };
       const tBase = mkTex(9701, (x, y) => [60 + x * 24, 40 + y * 24, 180]);
-      const tShroud = mkTex(9702, (x) => (x < 4 ? [0, 0, 0] : [200, 160, 120])); // left half pure black shroud!
+      const tAlt = mkTex(9704, () => [20, 240, 40]);
+      const tShroud = mkTex(9702, (x) => (x < 4 ? [0, 0, 0] : [200, 160, 120]));
       const tCloud = mkTex(9703, (x, y) => [220, 200 - y * 10, 240]);
-      // ps_1_1: tex t0; mov r0, t0; end
       const ps1 = { code: new Uint32Array([0xffff0101, 0x01000042, 0x800f0000 | 0x30000000, 0x02000001, 0x800f0000, 0xb0e40000, 0x0000ffff]) };
       soft.clear(0, 0, 3, 0xff112233, 1.0, 0);
-      // Pass 1: opaque intSM terrain
       dev.psObj = ps1; dev.textures[0] = tBase;
       dev.rs.set(RS.ALPHABLENDENABLE, 0);
       dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 0);
       dev.stateVersion++; dev.programVersion++;
-      soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
-      // Pass 2: multiplicative FF (DESTCOLOR * SRC = blendMode 5) with shroud + cloud
-      dev.psObj = null; dev.textures[0] = tShroud; dev.textures[1] = tCloud;
-      dev.rs.set(RS.ALPHABLENDENABLE, 1); dev.rs.set(RS.SRCBLEND, 9); dev.rs.set(RS.DESTBLEND, 1); // DESTCOLOR, ZERO
-      dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
-      dev.tss[1].set(TSS.COLOROP, TOP.MODULATE); dev.tss[1].set(TSS.COLORARG1, TA.TEXTURE); dev.tss[1].set(TSS.COLORARG2, TA.CURRENT);
-      dev.tss[2].set(TSS.COLOROP, TOP.DISABLE);
-      dev.samplers[1].set(1, 3); dev.samplers[1].set(2, 3); dev.samplers[1].set(5, 2); dev.samplers[1].set(6, 2); dev.samplers[1].set(7, 0);
-      dev.stateVersion++; dev.programVersion++;
-      soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+      if (mode === 'up') {
+        // DrawIndexedPrimitiveUP twice with different verts/textures -> must NEVER alias shared scratch!
+        soft.drawIndexedPrimitiveUP(4, 0, 4, 2, ibMem, FMT.INDEX16, vbMem, 24);
+        dev.textures[0] = tAlt; dev.stateVersion++;
+        const vb2 = new ArrayBuffer(4 * 24), v2 = new DataView(vb2);
+        const pts2 = [[-1, 1, 0, 0], [0, 1, 1, 0], [0, -1, 1, 1], [-1, -1, 0, 1]];
+        for (let i = 0; i < 4; i++) {
+          const o = i * 24;
+          v2.setFloat32(o, pts2[i][0], true); v2.setFloat32(o + 4, pts2[i][1], true); v2.setFloat32(o + 8, 0.25, true);
+          v2.setUint32(o + 12, 0xffffffff, true); v2.setFloat32(o + 16, pts2[i][2], true); v2.setFloat32(o + 20, pts2[i][3], true);
+        }
+        soft.drawIndexedPrimitiveUP(4, 0, 4, 2, new Uint8Array(mem.u8.buffer, ibMem, 12), FMT.INDEX16, new Uint8Array(vb2), 24);
+      } else {
+        soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+        if (mode === 'dup') {
+          // Same mesh drawn a second time with a different texture before P2 arrives!
+          dev.textures[0] = tAlt; dev.stateVersion++;
+          soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+        }
+        dev.psObj = null; dev.textures[0] = tShroud; dev.textures[1] = tCloud;
+        dev.rs.set(RS.ALPHABLENDENABLE, 1); dev.rs.set(RS.SRCBLEND, 9); dev.rs.set(RS.DESTBLEND, 1);
+        dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+        dev.tss[1].set(TSS.COLOROP, TOP.MODULATE); dev.tss[1].set(TSS.COLORARG1, TA.TEXTURE); dev.tss[1].set(TSS.COLORARG2, TA.CURRENT);
+        dev.tss[2].set(TSS.COLOROP, TOP.DISABLE);
+        dev.samplers[1].set(1, 3); dev.samplers[1].set(2, 3); dev.samplers[1].set(5, 2); dev.samplers[1].set(6, 2); dev.samplers[1].set(7, 0);
+        if (mode === 'decl') {
+          dev.fvf = 0;
+          dev.vertexDecl = { elements: [
+            { stream: 0, offset: 0, type: 2, usage: 0, idx: 0 },
+            { stream: 0, offset: 12, type: 4, usage: 10, idx: 0 },
+            { stream: 0, offset: 16, type: 1, usage: 5, idx: 0 },
+          ] };
+        }
+        dev.stateVersion++; dev.programVersion++;
+        soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+      }
       return { px: soft.readBackBufferTopDown().px.slice(), fused: soft.fusedDraws };
     } finally {
-      delete globalThis.ORTHROS_SOFT_NO_FUSE;
+      delete globalThis.ORTHROS_SOFT_FUSE;
       backend.destroy();
     }
   };
-  const unfused = await runScene(true);
-  const fused = await runScene(false);
-  assert.equal(unfused.fused, 0);
-  assert.equal(fused.fused, 1, 'matching P1+P2 terrain draws must fuse');
-  assert.deepEqual(fused.px, unfused.px, 'fused P1+P2 output must be bit-identical to unfused');
-  // Verify black shroud left half is (0,0,0) and visible right half is non-zero
+  const defOff = await runScene(false, 'normal');
+  const fused = await runScene(true, 'normal');
+  assert.equal(defOff.fused, 0, 'terrain fusion must be OFF by default');
+  assert.equal(fused.fused, 1, 'ORTHROS_SOFT_FUSE=1 must fuse matching P1+P2');
+  assert.deepEqual(fused.px, defOff.px, 'fused P1+P2 output must be bit-identical to unfused');
   const left = (16 * 32 + 4) * 4, right = (16 * 32 + 24) * 4;
   assert.deepEqual([fused.px[left], fused.px[left + 1], fused.px[left + 2]], [0, 0, 0]);
   assert.ok(fused.px[right] > 50 && fused.px[right + 2] > 50);
+
+  // Guard 1: DrawIndexedPrimitiveUP must never queue/corrupt shared scratch
+  const upOff = await runScene(false, 'up'), upOn = await runScene(true, 'up');
+  assert.equal(upOn.fused, 0);
+  assert.deepEqual(upOn.px, upOff.px, 'DrawIndexedPrimitiveUP must match unfused');
+  // Guard 2: D3D9 vertexDecl mismatch must not fuse
+  const declOff = await runScene(false, 'decl'), declOn = await runScene(true, 'decl');
+  assert.equal(declOn.fused, 0, 'mismatched vertexDecl must not fuse');
+  assert.deepEqual(declOn.px, declOff.px);
+  // Guard 3: Same mesh drawn twice before P2 must match unfused (P2 modulates 2nd P1, not 1st!)
+  const dupOff = await runScene(false, 'dup'), dupOn = await runScene(true, 'dup');
+  assert.deepEqual(dupOn.px, dupOff.px, 'duplicate P1 mesh before P2 must match unfused');
 });
 
-test('Auto thread tuner (2/3/4): emu-bound downscale, render-bound upscale, and hill-climb revert', () => {
+test('Review-4 #7: simplified 2 <-> 4 thread tuner (4 when emulator waits, 2 during loading, no 3-vs-4 probe)', () => {
   const events = [];
   const fakePool = {
-    activeThreads: 3, maxThreads: 4, degraded: false,
+    activeThreads: 2, maxThreads: 4, degraded: false,
     setActiveThreads(n) { this.activeThreads = n; return n; },
   };
-  const tuner = new SoftThreadTuner(fakePool, { minThreads: 2, maxThreads: 4, cooldownMs: 15000, log: (m) => events.push(m) });
-  // 1) Emulator-bound (loading: render 20% busy, emuWait 0%) -> 2 windows step 3 -> 2
-  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 200, dWaitMs: 800, emuWaitFrac: 0, avgQueueDepth: 0, nowMs: 1000 });
-  assert.equal(fakePool.activeThreads, 3, 'hysteresis must not step on single window');
-  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 180, dWaitMs: 820, emuWaitFrac: 0, avgQueueDepth: 0, nowMs: 2000 });
-  assert.equal(fakePool.activeThreads, 2, 'sustained emu-bound must step 3 -> 2');
+  const tuner = new SoftThreadTuner(fakePool, { minThreads: 2, maxThreads: 4, log: (m) => events.push(m) });
+  // 1) Loading (emu-bound: render 15% busy, emuWait 0%) -> stays at 2
+  tuner.update({ dtMs: 1000, dFrames: 1, dRenderMs: 150, dWaitMs: 850, emuWaitFrac: 0, avgQueueDepth: 0 });
+  assert.equal(fakePool.activeThreads, 2, 'loading stays at 2 threads');
 
-  // 2) Render-bound gameplay (render 94% busy, emuWait 85%) -> steps 2 -> 3, then 3 -> 4
-  tuner.update({ dtMs: 1000, dFrames: 11, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.85, avgQueueDepth: 2, nowMs: 3000 });
-  tuner.update({ dtMs: 1000, dFrames: 11, dRenderMs: 950, dWaitMs: 50, emuWaitFrac: 0.85, avgQueueDepth: 2, nowMs: 4000 });
-  assert.equal(fakePool.activeThreads, 3, 'render-bound must step 2 -> 3');
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.82, avgQueueDepth: 2, nowMs: 5000 });
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.84, avgQueueDepth: 2, nowMs: 6000 });
-  assert.equal(fakePool.activeThreads, 4, 'render-bound must step 3 -> 4 (entering hill-climb probe)');
+  // 2) Emulator waits on frame -> jumps straight 2 -> 4 (no intermediate 3-thread step, no fps probe!)
+  tuner.update({ dtMs: 1000, dFrames: 8, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.70, avgQueueDepth: 2 });
+  assert.equal(fakePool.activeThreads, 4, 'emu waiting must jump directly 2 -> 4');
 
-  // 3) Hill-climb probe: if 4 threads improves fps (14 -> 15.5 fps), commit 4 threads!
-  tuner.update({ dtMs: 1000, dFrames: 15.5, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.78, avgQueueDepth: 2, nowMs: 7000 });
-  tuner.update({ dtMs: 1000, dFrames: 15.5, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.78, avgQueueDepth: 2, nowMs: 8000 });
-  assert.equal(fakePool.activeThreads, 4, 'improving fps must stay on 4 threads');
-  assert.equal(tuner.probe, null);
+  // 3) Single light window during gameplay must not oscillate (2-window downscale hysteresis)
+  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 300, dWaitMs: 700, emuWaitFrac: 0, avgQueueDepth: 0 });
+  assert.equal(fakePool.activeThreads, 4, 'single light window must not downscale');
 
-  // 4) Hill-climb revert: on a CPU-heavy game where 3 -> 4 degrades fps >3% (14 -> 12 fps), revert to 3 with cooldown!
-  fakePool.activeThreads = 3;
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 10000 });
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 11000 });
+  // 4) Sustained emulator-bound loading (2 consecutive windows) -> drops straight 4 -> 2
+  tuner.update({ dtMs: 1000, dFrames: 1, dRenderMs: 200, dWaitMs: 800, emuWaitFrac: 0, avgQueueDepth: 0 });
+  assert.equal(fakePool.activeThreads, 2, 'sustained emu-bound must drop directly 4 -> 2');
+
+  // 5) Low-fps gameplay still stays at 4 (no noisy 3%-fps revert!)
+  tuner.update({ dtMs: 1000, dFrames: 5, dRenderMs: 950, dWaitMs: 50, emuWaitFrac: 0.85, avgQueueDepth: 2 });
   assert.equal(fakePool.activeThreads, 4);
-  tuner.update({ dtMs: 1000, dFrames: 12, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 12000 });
-  tuner.update({ dtMs: 1000, dFrames: 12, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 13000 });
-  assert.equal(fakePool.activeThreads, 3, 'degraded fps on 4 threads must revert to 3');
-  // Cooldown must prevent immediate retry for 15s
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 14000 });
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 15000 });
-  assert.equal(fakePool.activeThreads, 3, 'cooldown must block immediate re-step to 4');
-  assert.ok(events.some((e) => e.includes('revert')), 'revert must be logged');
+  tuner.update({ dtMs: 1000, dFrames: 4, dRenderMs: 960, dWaitMs: 40, emuWaitFrac: 0.85, avgQueueDepth: 2 });
+  tuner.update({ dtMs: 1000, dFrames: 4, dRenderMs: 960, dWaitMs: 40, emuWaitFrac: 0.85, avgQueueDepth: 2 });
+  assert.equal(fakePool.activeThreads, 4, 'must stay at 4 threads without reverting on frame quantization noise');
+  assert.ok(events.every((e) => !e.includes('-> 3') && !e.includes('revert')));
+});
+
+test('Review-4 #1 & #6: VS position invariance across lighting/fog/texgen/VS-shaders in EQUAL and Hi-Z LESSEQUAL', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 128, h: 128, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZ | FVF.NORMAL | FVF.DIFFUSE | FVF_TEX1;
+    // Non-trivial tilted world * view * perspective projection (stresses both WVP vs PROJ*(WV*p) and Hi-Z plane slope!)
+    const W = Float32Array.from([
+      0.8660254, 0.25, -0.4330127, 0,
+      -0.3535534, 0.9185587, -0.1767767, 0,
+      0.3535534, 0.3061862, 0.8838835, 0,
+      0.13, -0.07, 2.4, 1,
+    ]);
+    const V = Float32Array.from([
+      0.98, 0.04, -0.19, 0,
+      -0.06, 0.99, -0.11, 0,
+      0.19, 0.12, 0.97, 0,
+      -0.25, 0.18, 1.35, 1,
+    ]);
+    const P = Float32Array.from([
+      1.3, 0, 0, 0,
+      0, 1.3, 0, 0,
+      0, 0, 1.05, 1,
+      0, 0, -0.21, 0,
+    ]);
+    dev.transforms.set(256, W);
+    dev.transforms.set(2, V);
+    dev.transforms.set(3, P);
+    // Dense 8x8 tilted mesh (128 triangles covering thousands of pixels at varied depths/slopes)
+    const grid = 8, stride = 36, nVerts = (grid + 1) * (grid + 1);
+    const vb = new ArrayBuffer(nVerts * stride), vdv = new DataView(vb);
+    for (let gy = 0; gy <= grid; gy++) for (let gx = 0; gx <= grid; gx++) {
+      const idx = gy * (grid + 1) + gx, o = idx * stride;
+      const x = -2.2 + 4.4 * (gx / grid), y = -2.2 + 4.4 * (gy / grid), z = 0.35 * Math.sin(x * 1.7 + y * 1.3);
+      vdv.setFloat32(o, x, true); vdv.setFloat32(o + 4, y, true); vdv.setFloat32(o + 8, z, true);
+      vdv.setFloat32(o + 12, 0, true); vdv.setFloat32(o + 16, 0, true); vdv.setFloat32(o + 20, -1, true);
+      vdv.setUint32(o + 24, 0xffff0000, true); // red
+      vdv.setFloat32(o + 28, gx / grid, true); vdv.setFloat32(o + 32, gy / grid, true);
+    }
+    const idxs = [];
+    for (let gy = 0; gy < grid; gy++) for (let gx = 0; gx < grid; gx++) {
+      const a = gy * (grid + 1) + gx, b = a + 1, c = a + grid + 1, d = c + 1;
+      idxs.push(a, b, d, a, d, c);
+    }
+    const vbMem = allocMem(mem, vb.byteLength); mem.u8.set(new Uint8Array(vb), vbMem);
+    const ibMem = allocMem(mem, idxs.length * 2); new Uint16Array(mem.u8.buffer, ibMem, idxs.length).set(idxs);
+    const vbPtr = dev.regCom({ id: 9801, mem: vbMem, length: vb.byteLength, dirty: true, dirtyRange: false });
+    const ibPtr = dev.regCom({ id: 9802, mem: ibMem, length: idxs.length * 2, fmt: FMT.INDEX16, dirty: true, dirtyRange: false });
+    dev.streams[0] = { vb: vbPtr, offset: 0, stride };
+    dev.indices = { ib: ibPtr, base: 0 };
+    dev.lights.set(0, Float32Array.from([3, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 100, 1, 1, 0, 0, 0, 0]));
+    dev.lightEnabled.add(0);
+
+    const checkPass2 = (label, setupPass2, zFunc = 3) => {
+      // Pass 1: plain FF (no lighting, no fog, no texgen) writing RED + depth
+      dev.vsObj = null; dev.psObj = null;
+      dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 1); dev.rs.set(RS.ZWRITEENABLE, 1); dev.rs.set(RS.ZFUNC, 4);
+      dev.rs.set(RS.LIGHTING, 0); dev.rs.set(RS.FOGENABLE, 0); dev.rs.set(RS.FOGVERTEXMODE, 0);
+      dev.rs.set(RS.TEXTUREFACTOR, 0xffff0000);
+      dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TFACTOR);
+      dev.tss[0].set(TSS.TEXCOORDINDEX, 0); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 0);
+      dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+      dev.stateVersion++; dev.programVersion++; dev.lightVersion++;
+      soft.clear(0, 0, 3, 0xff000000, 1.0, 0);
+      soft.drawIndexedPrimitive(4, 0, nVerts, 0, idxs.length / 3, 0);
+      soft.flushPass(false, true);
+      const p1 = soft.readBackBufferTopDown().px.slice();
+      let litCount = 0;
+      for (let i = 0; i < p1.length; i += 4) if (p1[i] > 200) litCount++;
+      assert.ok(litCount > 2000, `${label}: Pass 1 must cover mesh (${litCount} px)`);
+
+      // Pass 2: GREEN with ZFUNC=EQUAL (3) or LESSEQUAL (4) — MUST reject 0 pixels!
+      dev.rs.set(RS.ZWRITEENABLE, 0); dev.rs.set(RS.ZFUNC, zFunc);
+      dev.rs.set(RS.TEXTUREFACTOR, 0xff00ff00);
+      dev.rs.set(RS.FOGCOLOR, 0xff00ff00);
+      setupPass2();
+      dev.stateVersion++; dev.programVersion++; dev.lightVersion++;
+      soft.drawIndexedPrimitive(4, 0, nVerts, 0, idxs.length / 3, 0);
+      const p2 = soft.readBackBufferTopDown().px;
+      let rejected = 0;
+      for (let i = 0; i < p2.length; i += 4) if (p1[i] > 200 && p2[i + 1] < 200) rejected++;
+      assert.equal(rejected, 0, `${label}: 0 pixels must be rejected in ZFUNC=${zFunc} (got ${rejected}/${litCount})`);
+    };
+
+    checkPass2('FF lighting ON', () => { dev.rs.set(RS.LIGHTING, 1); }, 3);
+    checkPass2('FF vertex fog ON', () => { dev.rs.set(RS.FOGENABLE, 1); dev.rs.set(RS.FOGVERTEXMODE, 3); }, 3);
+    checkPass2('FF CAMERASPACEPOSITION texgen ON', () => { dev.tss[0].set(TSS.TEXCOORDINDEX, 0x20000); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 2); }, 3);
+    checkPass2('FF lighting + fog + texgen ON (EQUAL)', () => {
+      dev.rs.set(RS.LIGHTING, 1); dev.rs.set(RS.FOGENABLE, 1); dev.rs.set(RS.FOGVERTEXMODE, 3);
+      dev.tss[0].set(TSS.TEXCOORDINDEX, 0x20000); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 2);
+    }, 3);
+    checkPass2('FF lighting + fog + texgen ON (Hi-Z LESSEQUAL)', () => {
+      dev.rs.set(RS.LIGHTING, 1); dev.rs.set(RS.FOGENABLE, 1); dev.rs.set(RS.FOGVERTEXMODE, 3);
+      dev.tss[0].set(TSS.TEXCOORDINDEX, 0x20000); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 2);
+    }, 4);
+
+    // Programmable VS invariance: m4x4 oPos, v0, c0 vs 4x dp4 oPos.{x,y,z,w}, v0, c{0..3}
+    const mul4 = (a, b) => {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      return o;
+    };
+    const wvp = mul4(P, mul4(V, W));
+    // Transpose into rows c0..c3 for m4x4 / dp4
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) dev.vsConst[r * 4 + c] = wvp[c * 4 + r];
+    // vs_2_0: dcl_position v0; m4x4 oPos, v0, c0; end
+    const vsM4 = { code: new Uint32Array([0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000, 0x0000ffff]) };
+    // vs_2_0: dcl_position v0; dp4 oPos.x,v0,c0; dp4 oPos.y,v0,c1; dp4 oPos.z,v0,c2; dp4 oPos.w,v0,c3; end
+    const vsDp4 = { code: new Uint32Array([
+      0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+      0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000,
+      0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001,
+      0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002,
+      0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003,
+      0x0000ffff,
+    ]) };
+    checkPass2('FF Pass 1 -> vs_2_0 m4x4 Pass 2 (EQUAL)', () => { dev.vsObj = vsM4; }, 3);
+    checkPass2('FF Pass 1 -> vs_2_0 4x dp4 Pass 2 (EQUAL)', () => { dev.vsObj = vsDp4; }, 3);
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review-4 #4 & #5: all 6 float formats (FF + SM2) match WebGL channels & FF/SM cache keys isolate sRGB/float/ch', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 16, h: 16, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    // SPECULARENABLE=1 forces float-path FF (canIntFF=false) so RGBA8 vs sRGB vs float would collide if cache key omitted them!
+    dev.rs.set(RS.SPECULARENABLE, 1);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG1); dev.tss[0].set(TSS.ALPHAARG1, TA.TEXTURE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); dev.samplers[0].set(5, 1); dev.samplers[0].set(6, 1); dev.samplers[0].set(7, 0);
+
+    const q = makeRhwVerts([
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 16, y: 0, u: 0.5, v: 0.5 }, { x: 16, y: 16, u: 0.5, v: 0.5 },
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 16, y: 16, u: 0.5, v: 0.5 }, { x: 0, y: 16, u: 0.5, v: 0.5 },
+    ]);
+    const mkRgba8 = (id, r, g, b, a) => {
+      const addr = allocMem(mem, 4 * 4 * 4);
+      for (let i = 0; i < 16; i++) {
+        const o = addr + i * 4;
+        mem.u8[o] = b; mem.u8[o + 1] = g; mem.u8[o + 2] = r; mem.u8[o + 3] = a;
+      }
+      const lv = { id: id * 10 + 1, width: 4, height: 4, fmt: FMT.A8R8G8B8, usage: 0, pitch: 16, bytes: 64, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const t = { id, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+      return dev.regCom(t);
+    };
+    const mkFloatTex = (id, fmt, r, g, b, a) => {
+      const pitch = surfacePitch(fmt, 4);
+      const bytes = pitch * 4;
+      const addr = allocMem(mem, bytes);
+      const src = new Float32Array(4 * 4 * 4);
+      for (let i = 0; i < 16; i++) { src[i * 4] = r; src[i * 4 + 1] = g; src[i * 4 + 2] = b; src[i * 4 + 3] = a; }
+      writeFloatTexels(mem.u8, addr, 4, 4, pitch, fmt, src);
+      const lv = { id: id * 10 + 1, width: 4, height: 4, fmt, usage: 0, pitch, bytes, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const t = { id, fmt, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+      return dev.regCom(t);
+    };
+    // ps_2_0: dcl t0.xy; dcl_2d s0; texld r0, t0, s0; mov oC0, r0; end
+    const psSample = { code: new Uint32Array([
+      0xffff0200,
+      0x0200001f, 0x80000000, 0xb0030000,
+      0x0200001f, 0x90000000, 0xa00f0800,
+      0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+      0x02000001, 0x800f0800, 0x80e40000,
+      0x0000ffff,
+    ]) };
+
+    const sampleMid = (texPtr, psObj, srgb = 0) => {
+      dev.psObj = psObj;
+      dev.textures[0] = texPtr;
+      dev.samplers[0].set(11, srgb); // Note: intentionally do NOT bump stateVersion/programVersion for sRGB toggle!
+      soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      const px = soft.readBackBufferTopDown().px;
+      const mid = (8 * 16 + 8) * 4;
+      return [px[mid], px[mid + 1], px[mid + 2], px[mid + 3]];
+    };
+
+    const tRgba = mkRgba8(9900, 128, 128, 128, 200);
+    const floatCases = [
+      { name: 'R16F', fmt: FMT.R16F, rgba: [0.25, 0.5, 0.75, 0.4], exp: [64, 255, 255, 255] },
+      { name: 'G16R16F', fmt: FMT.G16R16F, rgba: [0.25, 0.5, 0.75, 0.4], exp: [64, 128, 255, 255] },
+      { name: 'A16B16G16R16F', fmt: FMT.A16B16G16R16F, rgba: [0.25, 0.5, 0.75, 0.4], exp: [64, 128, 191, 102] },
+      { name: 'R32F', fmt: FMT.R32F, rgba: [0.3, 0.6, 0.8, 0.5], exp: [77, 255, 255, 255] },
+      { name: 'G32R32F', fmt: FMT.G32R32F, rgba: [0.3, 0.6, 0.8, 0.5], exp: [77, 153, 255, 255] },
+      { name: 'A32B32G32R32F', fmt: FMT.A32B32G32R32F, rgba: [0.3, 0.6, 0.8, 0.5], exp: [77, 153, 204, 128] },
+    ];
+    const floatPtrs = floatCases.map((fc, i) => ({ ...fc, ptr: mkFloatTex(9910 + i, fc.fmt, ...fc.rgba) }));
+
+    // 1) Fixed-function: warm cache with linear RGBA8 first, then toggle sRGB=1 (without version bump!) and test all 6 float formats!
+    const ffLin = sampleMid(tRgba, null, 0);
+    assert.deepEqual(ffLin, [128, 128, 128, 200], 'FF linear RGBA8');
+    const ffSrgb = sampleMid(tRgba, null, 1);
+    assert.ok(Math.abs(ffSrgb[0] - 55) <= 2 && ffSrgb[3] === 200, `FF sRGB RGBA8 must linearize 128 -> ~55, got ${ffSrgb}`);
+    for (const fc of floatPtrs) {
+      const got = sampleMid(fc.ptr, null, 0);
+      for (let ch = 0; ch < 4; ch++) {
+        assert.ok(Math.abs(got[ch] - fc.exp[ch]) <= 2, `FF ${fc.name} ch${ch}: expected ~${fc.exp[ch]}, got ${got}`);
+      }
+    }
+
+    // 2) Programmable SM 2.0: warm cache with linear RGBA8 first, then sRGB=1, then all 6 float formats (incl. 4-ch float!)
+    const smLin = sampleMid(tRgba, psSample, 0);
+    assert.deepEqual(smLin, [128, 128, 128, 200], 'SM2 linear RGBA8');
+    const smSrgb = sampleMid(tRgba, psSample, 1);
+    assert.ok(Math.abs(smSrgb[0] - 55) <= 2 && smSrgb[3] === 200, `SM2 sRGB RGBA8 must linearize 128 -> ~55, got ${smSrgb}`);
+    for (const fc of floatPtrs) {
+      const got = sampleMid(fc.ptr, psSample, 0);
+      for (let ch = 0; ch < 4; ch++) {
+        assert.ok(Math.abs(got[ch] - fc.exp[ch]) <= 2, `SM2 ${fc.name} ch${ch}: expected ~${fc.exp[ch]}, got ${got}`);
+      }
+    }
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review-4 #3 & #8: helper respawn never stalls draws while booting; evictedBackings enforces LRU byte cap', async () => {
+  const mem = new GuestMemory({ shared: true });
+  // #3: Start with 3 threads, kill a helper, start async recover() whose helpers take ~150 ms to report ready.
+  // Draws submitted DURING recover() must stay single-threaded with ZERO 5s stall and sync any new pipelines after promotion!
+  let holdReady = false;
+  const pendingReadies = [];
+  const { Worker } = await import('node:worker_threads');
+  const backend = await createSoftBackend(null, () => {}, null, {
+    threads: 3, waitTimeoutMs: 1500, recoverDelayMs: 60000,
+    workerFactory: (url) => {
+      const w = new Worker(url);
+      if (!holdReady) return w;
+      // Delay the 'ready' event to simulate slow worker respawn while Thread 0 keeps rendering!
+      const origOn = w.on.bind(w);
+      w.on = (ev, fn) => {
+        if (ev !== 'message') return origOn(ev, fn);
+        return origOn('message', (m) => {
+          if (m?.type === 'ready') pendingReadies.push(() => fn(m));
+          else fn(m);
+        });
+      };
+      return w;
+    },
+  });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = backend.createDevice(dev);
+    const q = makeRhwVerts([
+      { x: 0, y: 0, col: 0xff22aa44 }, { x: 32, y: 0, col: 0xff22aa44 }, { x: 32, y: 32, col: 0xff22aa44 },
+      { x: 0, y: 0, col: 0xff22aa44 }, { x: 32, y: 32, col: 0xff22aa44 }, { x: 0, y: 32, col: 0xff22aa44 },
+    ]);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    soft.flushPass(false, true);
+
+    await backend.pool.helpers[0].terminate();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(backend.pool.degraded, true);
+    assert.equal(backend.pool.helpers.length, 0);
+
+    // Kick off slow recover() — workers must NOT be published into pool.helpers until ALL send 'ready'!
+    holdReady = true;
+    const recP = backend.pool.recover();
+    // Compile a brand-new PS and draw synchronously WHILE recover() is still booting helpers!
+    const t0 = performance.now();
+    const psNew = { code: new Uint32Array([0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff]) };
+    dev.psObj = psNew; dev.psConst.set([0.2, 0.4, 0.8, 1], 0);
+    dev.programVersion++; dev.stateVersion++;
+    for (let k = 0; k < 4; k++) {
+      soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      soft.flushPass(false, true);
+    }
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 400, `draws during recover() must NEVER stall waiting for unready helpers (took ${elapsedMs.toFixed(0)} ms)`);
+    assert.equal(backend.pool.helpers.length, 0, 'unready helpers must not be exposed before ready');
+    assert.equal(backend.pool.activeThreads, 1, 'activeThreads must remain 1 until all helpers ready');
+
+    // Release delayed 'ready' signals -> atomic promotion + pending sync for psNew!
+    while (pendingReadies.length < 2) await new Promise((r) => setTimeout(r, 10));
+    for (const fire of pendingReadies.splice(0)) fire();
+    assert.equal(await recP, true, 'recover() must succeed once all helpers are ready');
+    assert.equal(backend.pool.helpers.length, 2);
+    assert.equal(backend.pool.activeThreads, 3);
+    // Draw with psNew on newly promoted helpers (verifies module registered during boot was synced!)
+    dev.psConst.set([0.8, 0.2, 0.6, 1], 0);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    const px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.ok(Math.abs(px[mid] - 204) <= 2 && Math.abs(px[mid + 1] - 51) <= 2 && Math.abs(px[mid + 2] - 153) <= 2, `recovered helpers must sync pipelines compiled during boot, got ${px.slice(mid, mid + 3)}`);
+  } finally {
+    backend.destroy();
+  }
+
+  // #8: evictedBackings must enforce maxEvictedBytes LRU cap and still reload from guest RAM when snapshot dropped
+  const cap = 600 * 1024; // 600 KiB cap -> holds at most 2 of our ~258 KiB (257x257x4) textures!
+  const bCap = await createSoftBackend(null, () => {}, null, { threads: 1, initialPages: 560, maxPages: 592, maxEvictedBytes: cap });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = bCap.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    const q = makeRhwVerts([
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 32, u: 0.5, v: 0.5 },
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 32, u: 0.5, v: 0.5 }, { x: 0, y: 32, u: 0.5, v: 0.5 },
+    ]);
+    const texs = [];
+    for (let k = 0; k < 20; k++) {
+      const addr = allocMem(mem, 256 * 256 * 4);
+      const r = (k * 12) & 255, g = 255 - ((k * 10) & 255), b = 80;
+      for (let i = 0; i < 256 * 256; i++) {
+        const o = addr + i * 4;
+        mem.u8[o] = b; mem.u8[o + 1] = g; mem.u8[o + 2] = r; mem.u8[o + 3] = 255;
+      }
+      const lv = { id: 99600 + k * 2, width: 256, height: 256, fmt: FMT.A8R8G8B8, usage: 0, pitch: 1024, bytes: 256 * 256 * 4, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const t = { id: 99600 + k * 2 + 1, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+      const ptr = dev.regCom(t);
+      texs.push({ t, ptr, r, g, b });
+      dev.textures[0] = ptr; dev.stateVersion++;
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      soft.flushPass(false, true);
+      assert.ok(soft.res.evictedBytes <= cap, `evictedBytes (${soft.res.evictedBytes}) must never exceed cap (${cap})`);
+    }
+    assert.ok(soft.res.stats.evictions >= 5, 'must trigger multiple evictions');
+    assert.ok(soft.res.stats.evictedDropped >= 3, 'oldest evicted snapshots must be dropped when exceeding cap');
+    assert.ok(soft.res.evictedBytes <= cap);
+    // Re-draw earliest texture whose snapshot was dropped by LRU cap: must re-upload from intact guest RAM, NOT render black!
+    dev.textures[0] = texs[0].ptr; dev.stateVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    const px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [texs[0].r, texs[0].g, texs[0].b], 'dropped-snapshot texture must re-upload from guest RAM');
+    soft.destroy();
+    assert.equal(soft.res.evictedBytes, 0, 'destroy must reset evictedBytes to 0');
+  } finally {
+    bCap.destroy();
+  }
 });

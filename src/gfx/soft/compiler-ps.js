@@ -195,8 +195,8 @@ export function analyzePsPipeline(desc) {
         const tb = texOff(desc, i);
         if (st.cube) { usesCube = true; addVec(tb, 3); }
         else if (st.volume) { usesVol = true; addVec(tb, 3); }
-        else if (st.projected) { uses2D = true; if ((desc.ch?.[i] ?? 4) !== 4) usesGen2D = true; addVec(tb, 4); }
-        else { uses2D = true; if (!desc.canIntFF && (desc.ch?.[i] ?? 4) !== 4) usesGen2D = true; addVec(tb, 2); }
+        else if (st.projected) { uses2D = true; if (desc.fl?.[i] || (desc.ch?.[i] ?? 4) !== 4) usesGen2D = true; addVec(tb, 4); }
+        else { uses2D = true; if (!desc.canIntFF && (desc.fl?.[i] || (desc.ch?.[i] ?? 4) !== 4)) usesGen2D = true; addVec(tb, 2); }
       }
       for (const a of [st.colorArg1, st.colorArg2, st.colorArg0, st.alphaArg1, st.alphaArg2, st.alphaArg0]) {
         if ((a & TA.SELECTMASK) === TA.SPECULAR) needSpec = true;
@@ -245,15 +245,16 @@ export function analyzePsPipeline(desc) {
     addMask(rt === 1 ? ((rn & 1) ? OV.D1 : OV.D0) : texOff(desc, rn), rawMask);
   };
   const getSamplerKind = (sn) => samplerKind.get(sn) ?? (desc.cube?.[sn] ? 'cube' : desc.volume?.[sn] ? 'volume' : '2d');
-  const markSampler = (sn) => {
+  const markSampler = (sn, needsGen = false) => {
     usedSamplers |= 1 << (sn & 0xf);
     const k = getSamplerKind(sn);
     if (k === 'cube') usesCube = true;
     else if (k === 'volume') usesVol = true;
     else {
       const ch = desc.ch?.[sn] ?? 4;
-      if (ch === 1) usesR32F = true;
-      else if (ch === 2) { uses2D = true; usesGen2D = true; }
+      const isFl = !!desc.fl?.[sn] || ch < 4;
+      if (isFl && ch === 1 && !needsGen) usesR32F = true;
+      else if (isFl) { uses2D = true; usesGen2D = true; }
       else uses2D = true;
     }
   };
@@ -285,7 +286,7 @@ export function analyzePsPipeline(desc) {
     if (op === 66) {
       if (sm2) {
         const sn = args[2] & 0xf, k = getSamplerKind(sn), proj = (ctrl & 1) !== 0, bias = (ctrl & 2) !== 0;
-        markSampler(sn);
+        markSampler(sn, bias);
         markSrc(args[1], k !== '2d' ? 7 : (proj || bias) ? 11 : 3);
       } else if (is14) {
         const sn = dn & 0xf, k = getSamplerKind(sn), cMask = k !== '2d' ? 7 : (desc.projected?.[sn] ? 11 : 3);
@@ -300,7 +301,7 @@ export function analyzePsPipeline(desc) {
       }
       continue;
     }
-    if (op === 95) { const sn = args[2] & 0xf; markSampler(sn); markSrc(args[1], getSamplerKind(sn) !== '2d' ? 15 : 11); continue; }
+    if (op === 95) { const sn = args[2] & 0xf; markSampler(sn, true); markSrc(args[1], getSamplerKind(sn) !== '2d' ? 15 : 11); continue; }
     if (op === 93) { const sn = args[2] & 0xf; markSampler(sn); markSrc(args[1], getSamplerKind(sn) !== '2d' ? 7 : 3); continue; }
     if (op === 64) {
       if (is14 || sm2) {
@@ -583,7 +584,7 @@ function computeSmPlan(insns, desc) {
       if ((ins.ctrl & 3) !== 0) return false; // no proj/bias
       if (regType(ins.args[1]) !== 3) return false; // immutable t# coord
       const sn = ins.args[2] & 0xf;
-      return getKind(sn) === '2d' && (desc.ch?.[sn] ?? 4) === 4;
+      return getKind(sn) === '2d' && !desc.fl?.[sn] && (desc.ch?.[sn] ?? 4) === 4;
     };
     for (let i = 0; i < n; i++) {
       if (!isPairable(i)) continue;
@@ -633,7 +634,7 @@ function computeSmPlan(insns, desc) {
       const ins = insns[i];
       if (ins.op !== 66 || ins.coissue || !liveOutMask[i] || sunkSet.has(i) || pairedSecondSet.has(i) || pairMap.has(i)) return false;
       const sn = ins.args[0] & 7;
-      return !desc.projected?.[sn] && getKind(sn) === '2d' && (desc.ch?.[sn] ?? 4) === 4;
+      return !desc.projected?.[sn] && getKind(sn) === '2d' && !desc.fl?.[sn] && (desc.ch?.[sn] ?? 4) === 4;
     };
     for (let i = 0; i < n; i++) {
       if (!isPairable1(i)) continue;
@@ -713,7 +714,7 @@ function computeSmPlan(insns, desc) {
             if (ins.op === 66 && (ins.ctrl & 3) === 0 && regType(ins.args[1]) === 3
               && !sunkSet.has(j) && !pairMap.has(j) && !pairedSecondSet.has(j) && !pcf4Map.has(j) && !pcf4SkipSet.has(j)) {
               const sn = ins.args[2] & 0xf;
-              if (getKind(sn) === '2d' && (desc.ch?.[sn] ?? 4) === 4) texIdx = j;
+              if (getKind(sn) === '2d' && !desc.fl?.[sn] && (desc.ch?.[sn] ?? 4) === 4) texIdx = j;
             }
             break;
           }
@@ -877,14 +878,15 @@ export function compilePsPipeline(desc, shared, log = null) {
     c.get(stCanHiZ).get(stFunc).i32(8).eq().and().set(stFastZPass);
   }
 
+  const HIZ_EPS = 1e-5; // Conservative margin so FMA vs non-FMA plane rounding never falsely rejects second passes!
   if (useHiZ) {
     if (desc.stencilEnable) c.get(stCanHiZ).if_();
     if (zLessLike) {
-      c.get(triMinZ).get(1).f32load(TILE_ZMINMAX_OFF);
+      c.get(triMinZ).f32c(HIZ_EPS).f32sub().get(1).f32load(TILE_ZMINMAX_OFF);
       if (desc.zFunc === 2) c.f32ge(); else c.f32gt();
       c.if_(); c.return_(); c.end();
     } else {
-      c.get(triMaxZ).get(1).f32load(TILE_ZMINMAX_OFF + 4);
+      c.get(triMaxZ).f32c(HIZ_EPS).f32add().get(1).f32load(TILE_ZMINMAX_OFF + 4);
       if (desc.zFunc === 5) c.f32le(); else c.f32lt();
       c.if_(); c.return_(); c.end();
     }
@@ -1064,7 +1066,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       c.get(tmpF)
         .get(dzdx).f32c(3.0).f32mul().f32c(0.0).f32min().f32add()
         .get(dzdy).f32c(3.0).f32mul().f32c(0.0).f32min().f32add()
-        .get(triMinZ).f32max()
+        .get(triMinZ).f32max().f32c(HIZ_EPS).f32sub()
         .get(1).get(bIdx).add().f32load(TILE_HIZ_MAX_OFF);
       if (desc.zFunc === 2) c.f32ge(); else c.f32gt();
       c.br_if(skipBlock);
@@ -1072,7 +1074,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       c.get(tmpF)
         .get(dzdx).f32c(3.0).f32mul().f32c(0.0).f32max().f32add()
         .get(dzdy).f32c(3.0).f32mul().f32c(0.0).f32max().f32add()
-        .get(triMaxZ).f32min()
+        .get(triMaxZ).f32min().f32c(HIZ_EPS).f32add()
         .get(1).get(bIdx).add().f32load(TILE_HIZ_MIN_OFF);
       if (desc.zFunc === 5) c.f32le(); else c.f32lt();
       c.br_if(skipBlock);
@@ -2588,8 +2590,9 @@ function emitFFPixelShader(desc, env) {
           c.get(t1).get(t3).f32x4mul().set(t1);
         }
         const ch = desc.ch?.[i] ?? 4;
+        const isFl = !!desc.fl?.[i] || ch < 4;
         const isBumpSt = st.colorOp === TOP.BUMPENVMAP || st.colorOp === TOP.BUMPENVMAPLUMINANCE;
-        if (ch === 4 && fnPacked2D >= 0) {
+        if (!isFl && ch === 4 && fnPacked2D >= 0) {
           if (fnLevel >= 0) {
             c.get(dsPtr).i32load(stageOff + 4).tee(sFlagsTmp).i32(1 << 25).and().if_(T.v128);
               c.get(dsPtr).i32load(stageOff).i32(TD.LEVELS).add()
@@ -2849,13 +2852,14 @@ function emitSMPixelShader(desc, env) {
       c.get(t1).get(t2).f32x4mul().set(t1);
     }
     const ch = desc.ch?.[sn] ?? 4;
-    if (ch === 1 && fnSampleR32f >= 0) {
+    const isFl = !!desc.fl?.[sn] || ch < 4;
+    if (isFl && ch === 1 && lodMode === 0 && fnSampleR32f >= 0) {
       // Dedicated fast R32F shadow-map fetch (15 SIMD ops, ZERO format dispatch!)
       c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).call(fnSampleR32f).set(dstVec[0]);
       if (outMask & 2) c.f32x4const(1.0).set(dstVec[1]);
       if (outMask & 4) c.f32x4const(1.0).set(dstVec[2]);
       if (outMask & 8) c.f32x4const(1.0).set(dstVec[3]);
-    } else if (ch === 4 && fnPacked2D >= 0) {
+    } else if (!isFl && ch === 4 && fnPacked2D >= 0) {
       // Direct singleMipFast bypass (saves fnPacked2D call frame on all 1-mip textures!) + inline linear unpack!
       if (lodMode === 0 && fnLevel >= 0) {
         c.get(dsPtr).i32load(stageOff + 4).tee(sFlagsTmp).i32(1 << 25).and().if_(T.v128);
