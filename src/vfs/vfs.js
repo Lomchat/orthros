@@ -28,7 +28,8 @@ export class Vfs {
   /** @param {string} winPath e.g. 'C:\\Game' @param {any} backend */
   mount(winPath, backend) {
     const prefix = normalizeWin(winPath);
-    this.mounts.push({ prefix, lower: prefix.toLowerCase(), backend }); // (paths match their mount whatever their case)
+    const lower = prefix.toLowerCase();
+    this.mounts.push({ prefix, lower, under: lower.endsWith('\\') ? lower : lower + '\\', backend }); // (paths match their mount whatever their case)
     this.mounts.sort((a, b) => b.prefix.length - a.prefix.length);
   }
 
@@ -37,8 +38,9 @@ export class Vfs {
     const p = normalizeWin(winPath), lp = p.toLowerCase();
     for (const m of this.mounts) {
       if (lp === m.lower) return { backend: m.backend, rel: '', prefix: m.prefix };
-      if (lp.startsWith(m.lower + '\\') || m.lower.endsWith('\\') && lp.startsWith(m.lower)) {
-        const rel = p.slice(m.prefix.length).replace(/^\\+/, '').split('\\').join('/');
+      if (lp.startsWith(m.under)) {
+        // (the part under the mount, without its leading separator, its separators as the backends take them)
+        const n = m.prefix.length, rel = p.slice(p.charCodeAt(n) === 92 ? n + 1 : n).replaceAll('\\', '/');
         return { backend: m.backend, rel, prefix: m.prefix };
       }
     }
@@ -81,8 +83,13 @@ export function mountGameCdrom(vfs, manifest, gameBackend) {
   vfs.mountDrive(L, gameBackend, { type: 5, label, fs: 'CDFS', serial });
 }
 
+/** A path normalizeWin gives back as it is, its last name ending in a space or period apart: no empty, "." or ".." part. */
+const NORMAL = /^[A-Z]:\\(?:(?!\.\.?(?:\\|$))[^\\/]+(?:\\(?!\.\.?(?:\\|$))[^\\/]+)*)?$/;
+
 /** Normalize a Windows path: uppercase drive, backslashes, resolve . and .., no trailing slash. */
 export function normalizeWin(p, cwd = 'C:\\') {
+  // (most paths are normal already — a game's full paths, and each path again at each of the machine's file functions)
+  if (typeof p === 'string' && NORMAL.test(p)) { const c = p.charCodeAt(p.length - 1); if (c !== 32 && c !== 46) return p; }
   let s = String(p).replace(/\//g, '\\');
   const literal = /^\\\\\?\\/.test(s); // (\\?\ paths are taken as they are)
   if (literal) s = s.slice(4);
