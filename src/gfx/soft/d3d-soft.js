@@ -1414,17 +1414,25 @@ export class SoftDevice {
   }
 
   deleteVertexShader(sh) {
-    if (this.ownsCaches) for (const [k, r] of this.vsCache) if (r.shaders.has(sh)) this.vsCache.delete(k);
+    if (!sh) return;
+    for (const [k, r] of this.vsCache) {
+      if (r.shaders.delete(sh) && r.shaders.size === 0) {
+        this.vsCache.delete(k);
+        for (const d of this.devices ?? [this]) { d.lastResolvedSig = ''; d.lastResolvedInfo = null; }
+      }
+    }
   }
   deletePixelShader(sh) {
-    if (this.ownsCaches) {
-      for (const [k, r] of this.psCache) {
-        if (r.shaders.has(sh)) {
-          this.flushPass(false, true);
-          this.pool.releasePipeline(r.pipeIdx);
-          if (r.varOffsPtr) this.arena.free(r.varOffsPtr, r.varOffs.length * 4);
-          this.psCache.delete(k);
-        }
+    if (!sh) return;
+    for (const [k, r] of this.psCache) {
+      if (r.shaders.delete(sh) && r.shaders.size === 0) {
+        if (this.owner.open) this.owner.open.flushPass(false, true);
+        if (this.owner.inFlight) this.owner.inFlight.waitInFlight();
+        else this.waitInFlight();
+        this.pool.releasePipeline(r.pipeIdx);
+        if (r.varOffsPtr) this.arena.free(r.varOffsPtr, r.varOffs.length * 4);
+        this.psCache.delete(k);
+        for (const d of this.devices ?? [this]) { d.lastResolvedSig = ''; d.lastResolvedInfo = null; }
       }
     }
   }
@@ -1625,7 +1633,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   if (canvas && !ctx2d) { log('d3d-soft: 2D canvas context unavailable'); return null; }
   const arena = new SoftArena({ shared: opts.shared, initialPages: opts.initialPages, maxPages: opts.maxPages });
   const threads = opts.threads ?? defaultSoftThreads();
-  const pool = new TilePool(arena, { threads, log, waitTimeoutMs: opts.waitTimeoutMs });
+  const pool = new TilePool(arena, { threads, maxThreads: opts.maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
   await pool.start();
   const geomMod = new WebAssembly.Module(buildGeometryModule(arena.shared));
   const geomInst = new WebAssembly.Instance(geomMod, { env: { mem: arena.memory } });

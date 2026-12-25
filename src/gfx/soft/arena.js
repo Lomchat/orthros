@@ -22,7 +22,8 @@ export const CTL = Object.freeze({
   PHASE: 48,        // i32 index 48 (byte 192): 0=idle, 1=render pass, 2=shutdown
   NUM_WORKERS: 64,  // i32 index 64 (byte 256): total participating threads (1..MAX_WORKERS)
   SYNC_SEQ: 80,     // i32 index 80 (byte 320): pipeline sync epoch (wait until workers load new modules)
-  SYNC_DONE: 96,    // i32 index 96 (byte 384): workers finished loading modules
+  SYNC_DONE: 96,    // i32 index 96 (byte 384): workers finished loading modules / unpark ack
+  PARK_SEQ: 112,    // i32 index 112 (byte 448): bumped to wake helpers parked by dynamic thread scaling
 });
 
 // Pass descriptor starting at byte 512 (i32 index 128)

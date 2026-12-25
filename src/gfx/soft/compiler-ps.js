@@ -1423,9 +1423,12 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
       c.get(tmpD).i32load(TD.MAX_LEVEL).set(sMaxL);
       // Only hoist isotropic (aniso <= 1) — covers 99.9% of RHW_CONST (UI, bloom, clouds, sky!)
       c.get(sAniso).i32(1).le_s().if_();
-        // Compute constant LOD ONCE for the whole triangle!
+        // Compute constant LOD ONCE for the whole triangle (also when minF != magF without mipmaps!)
         c.f32c(0.0).set(fLod);
-        c.get(sMaxL).i32(0).gt_s().get(sMipF).i32(0).gt_s().and().if_();
+        c.get(sMaxL).i32(0).gt_s().get(sMipF).i32(0).gt_s().and()
+          .get(tmpF).i32(9).shr_u().i32(3).and().i32(2).ge_s()
+          .get(tmpF).i32(11).shr_u().i32(3).and().i32(2).ge_s().ne()
+          .or().if_();
           c.get(tmpD).i32load(TD.W0).f32convert_i32_s().set(fW0);
           c.get(tmpD).i32load(TD.H0).f32convert_i32_s().set(fH0);
           if (uIdx !== undefined) c.get(varDxF[uIdx]).get(fW0).f32mul().tee(tmpLogF).get(tmpLogF).f32mul(); else c.f32c(0);
