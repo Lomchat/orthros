@@ -419,6 +419,7 @@ export class Recorder {
     this.texHook = 0; this.streamHook = 0; this.constHook = 0; this.shaderHook = false;
     this.texHint = []; this.texHintPtr = []; this.sHint = []; this.sHintPtr = [];
     this.xfDirty = []; this.xfWords = []; this.xfVers = []; this.nXf = 0;
+    this.verMask = 0; this.verN = 0; this.verWords = new Int32Array(VERSION_FIELDS.length); // (the counters moved since the last flush: putVersions)
     this.srKey = undefined; this.sr = null; // (streamsRead: the last layout's streams)
     this.fbos = new Set(); // surfaces the backend holds a framebuffer for (its `fbos` keys): StretchRect's GPU path
     this.s = { api9: !!dev.api9, rs: null, tss: null, samplers: null, pp: null, bb: null, rt: undefined, rtRes: null, ds: undefined, vp: null, sc: undefined, fvf: undefined, decl: undefined, vs: undefined, ps: undefined, vs8: undefined, vs8o: undefined, ps8: undefined, ps8o: undefined,
@@ -677,10 +678,19 @@ export class Recorder {
     if (d.transformAllVersion !== V[6]) this.putVersion(6, d.transformAllVersion);
     if (d.vsConstVersion !== undefined && d.vsConstVersion !== V[7]) this.putVersion(7, d.vsConstVersion);
     if (d.psConstVersion !== undefined && d.psConstVersion !== V[8]) this.putVersion(8, d.psConstVersion);
+    if (this.verMask !== 0) this.putVersions();
   }
+  /** a counter that moved (in VERSION_FIELDS order): gathered for putVersions, a value that is no uint32 sent on its own */
   putVersion(i, v) {
-    const W = this.w; this.s.versions[i] = v;
-    if ((v >>> 0) === v) { const p = W.begin(OP.VERSION, 3), I = W.I; I[p] = i; I[p + 1] = 0; I[p + 2] = v; } else W.put(OP.VERSION, i, v);
+    this.s.versions[i] = v;
+    if ((v >>> 0) === v) { this.verWords[this.verN++] = v; this.verMask |= 1 << i; } else this.w.put(OP.VERSION, i, v);
+  }
+  /** one command for all of them (a draw moves two or three) */
+  putVersions() {
+    const W = this.w, n = this.verN, p = W.begin(OP.VERSIONS, n + 2), I = W.I, v = this.verWords;
+    I[p] = n + 1; I[p + 1] = this.verMask;
+    for (let i = 0; i < n; i++) I[p + 2 + i] = v[i];
+    this.verMask = 0; this.verN = 0;
   }
   syncTables() {
     const d = this.dev, s = this.s, W = this.w;

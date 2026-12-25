@@ -42,6 +42,7 @@ export const OPS = [
   ['DS', 'u'], // depth-stencil surface id (0: none)
   ['BACKBUFFERS', 'w'],
   ['VERSION', 'un'], // counter index (VERSION_FIELDS), value
+  ['VERSIONS', 'w'], // the counters a draw moved, in one command: a mask of VERSION_FIELDS indices, then their uint32 values, lowest first
   ['XFORMS', ''], // fresh transform maps
   ['XFORM', 'unw'], // slot, slot version, matrix (16 words; none: deleted)
   ['LIGHTS', ''], // fresh light map and enabled set
