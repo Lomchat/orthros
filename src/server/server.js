@@ -76,6 +76,7 @@ import { RangeHeat } from '../cpu/jit/heat.js';
 import { CodeShare, servedHeat, servedRegions } from './code-share.js';
 import { snapshotSourcesHash } from './snapshot-sources.js';
 import { BuildStore, pageInBuild } from './build-store.js';
+import { HotCodeStore, MAX_WIRE } from './hot-code-store.js';
 import { BUILD_ID, buildOf, buildUrl } from '../shared/build-path.js';
 import { ContentTwins, treePlaces } from './content-twins.js';
 import { SnapshotStore, SnapshotJobs, SnapshotQueue, SNAPSHOT_KEY, publishMode } from './snapshot-store.js';
@@ -2053,7 +2054,7 @@ export function createServer(opts = {}) {
   /** Request `req` may read version `name`'s data and pages. */
   const mayPlay = (req, name) => { const games = gamesFor(req); return games === null || versionsOf(games).has(name); };
   // (the paths that are a version's: its data, its manifest, tree and learned data, its multiplayer, its port's page)
-  const VERSION_PATH = /^\/(?:gamez|game)\/([^/]+)\/|^\/gamezb\/([^/]+)$|^\/api\/(?:manifest|tree|twins|regions|heat|programs|snapshot|warm-learned|profile-seed|prefetch|places|rooms|udp|map-image|mmo)\/([^/]+)|^\/ports\/[a-z0-9]+\/([^/]+)\//;
+  const VERSION_PATH = /^\/(?:gamez|game)\/([^/]+)\/|^\/gamezb\/([^/]+)$|^\/api\/(?:manifest|tree|twins|regions|heat|hotcode|programs|snapshot|warm-learned|profile-seed|prefetch|places|rooms|udp|map-image|mmo)\/([^/]+)|^\/ports\/[a-z0-9]+\/([^/]+)\//;
   const versionOfPath = (p) => { const m = p === null ? null : VERSION_PATH.exec(p); return m ? m[1] ?? m[2] ?? m[3] ?? m[4] : null; };
   // the shared worlds of the versions whose manifest has an `mmo` entry (src/server/mmo.js): none without accounts
   const mmoDir = accountApi ? path.resolve(opts.mmoDir ?? path.join(opts.accountsDir, 'mmo')) : null;
@@ -2086,6 +2087,7 @@ export function createServer(opts = {}) {
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, player: identifyAny, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   // (the resource packs the Minecraft servers send, kept and served by this site: opts.minecraftPacksDir)
+  const hotCode = opts.hotCodeDir ? new HotCodeStore(opts.hotCodeDir) : null; // (the browsers' hot packs)
   const mcPacks = minecraftPacks({ getManifest, dir: opts.minecraftPacksDir ?? null, ...(opts.minecraftPacksFetch ? { fetchImpl: opts.minecraftPacksFetch } : {}) });
   // (an account's private worlds, a guest's too, on the game's own server: their manager's routes, and the gateway's way to them)
   const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
@@ -2368,6 +2370,22 @@ export function createServer(opts = {}) {
           return;
         }
         return send(res, 200, JSON.stringify(regionsList(m[1], url.searchParams.get('share') !== '0')), { 'Content-Type': 'application/json' });
+      }
+      // (the hot pack a browser made of a game's code, left here and read back at its next visits: hot-code-store.js. Its own
+      // cache keeps it — the browser ties the machine code to that answer —; private: no copy on the way)
+      m = /^\/api\/hotcode\/([^/]+)\/([0-9a-f]{64})\.wasm$/.exec(p);
+      if (m) {
+        if (!hotCode || !getManifest(m[1])) return send(res, 404, 'none', { 'Cache-Control': 'no-store' });
+        if (req.method === 'POST') {
+          const parts = []; let size = 0;
+          req.on('data', (d) => { size += d.length; if (size <= MAX_WIRE) parts.push(d); });
+          req.on('end', () => { if (size > MAX_WIRE) return send(res, 413, 'too large'); hotCode.put(m[2], Buffer.concat(parts)).then((code) => send(res, code, ''), (e) => send(res, 500, String(e.message ?? e))); });
+          return;
+        }
+        const br = hotCode.get(m[2]); if (!br) return send(res, 404, 'none', { 'Cache-Control': 'no-store' });
+        const plain = !/\bbr\b/.test(String(req.headers['accept-encoding'] ?? '')), body = plain ? zlib.brotliDecompressSync(br) : br;
+        res.writeHead(200, headers({ 'Content-Type': 'application/wasm', 'Content-Length': body.length, ...(plain ? {} : { 'Content-Encoding': 'br' }), 'Vary': 'Accept-Encoding', 'Cache-Control': 'private, max-age=31536000, immutable' }));
+        return res.end(req.method === 'HEAD' ? undefined : body);
       }
       m = /^\/api\/heat\/([^/]+)$/.exec(p);
       if (m) {
@@ -2723,10 +2741,6 @@ export function createServer(opts = {}) {
         // (weak: the same tag for the brotli and the plain bytes — a strong one must differ per content coding)
         return sendSource(req, res, file, MIME[path.extname(file)] ?? 'application/octet-stream', { 'Cache-Control': IMMUTABLE, 'ETag': `W/"${hash}"` }, '#' + hash);
       }
-      // (the hot packs' service worker and loader, web/hotcode/: at an address of their own, whatever the build — a service
-      // worker's scope is its folder; the packs themselves are only in the browser: cpu/jit/hot-store.js)
-      m = /^\/hotcode\/(sw|loader)\.js$/.exec(p);
-      if (m) return sendSource(req, res, path.join(ROOT, 'src/web/hotcode', `${m[1]}.js`), MIME['.js'], { 'Cache-Control': 'no-cache' });
       // (the live tree's code asked by a frozen build's own — a module or worker of /b/<id>/ naming an absolute /src/
       // address: the Referer says its build —: answered from that build, a session never mixes two versions' code)
       if (p.startsWith('/src/') && builds) {
@@ -2827,7 +2841,9 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   // (--minecraft-packs <dir>: the Minecraft servers' resource packs this site keeps, default <learn>/../minecraft-packs —
   // off without --learn, or with `off`)
   const mcPacksArg = arg('--minecraft-packs'), minecraftPacksDir = mcPacksArg === 'off' ? null : mcPacksArg ?? (learnDir ? path.join(learnDir, '..', 'minecraft-packs') : null);
-  const server = createServer({ prewarmSrc: true, buildsDir, coverDir, minecraftPacksDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
+  // (--hot-code <dir>: the hot packs browsers leave, default <learn>/../hotcode — off without --learn, or with `off`)
+  const hotArg = arg('--hot-code'), hotCodeDir = hotArg === 'off' ? null : hotArg ?? (learnDir ? path.join(learnDir, '..', 'hotcode') : null);
+  const server = createServer({ prewarmSrc: true, hotCodeDir, buildsDir, coverDir, minecraftPacksDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
     // (--no-content-twins: files identical by content not looked for, /api/twins empty)
     contentTwins: !args.includes('--no-content-twins'),
     // (--admins <name,...>: the accounts of the administration, D170; --open: every game for everyone, no library)

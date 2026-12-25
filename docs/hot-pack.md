@@ -4,8 +4,10 @@ A session translates a game's code again and again into WebAssembly modules buil
 one visit to the next (docs/startup.md "Translated code kept across sessions"), the machine code does not: V8 compiles every
 region with its baseline compiler, runs it at about a quarter of the speed until its optimizing compiler has made it again,
 and does so at each visit, beside the game that is starting. V8 keeps optimized code from one visit to the next for one kind
-of module only: those `WebAssembly.compileStreaming` compiled from a network answer, or from an entry of the browser's Cache
-Storage that a service worker answered a fetch with.
+of module only: those `WebAssembly.compileStreaming` compiled from a server's answer that the browser's HTTP cache holds.
+Measured (Chromium 1255, a module of 1 200 functions, its first calls at the second and third visits): from the HTTP cache
+4.1 → 0.97 ns; an entry of the Cache Storage compiled directly 3.4 → 3.4, 3.9; the same entry answered to a fetch by a
+service worker 3.8 → 4.1, 3.9; a buffer never.
 
 So the page keeps one such module per game, of the regions the game spends its time in:
 
@@ -16,20 +18,23 @@ So the page keeps one such module per game, of the regions the game spends its t
   spent in the pack in use or made since (`Jit.makePack`); under 85 % it asks its first translator for another (three a
   session at most): the regions seen, the most time first, then the former pack's, up to 4 096 regions or 28 MiB.
   `PackBuilder` translates them a region at a time once nothing else waits there (2 700 regions: 3.3 s of that thread).
-- **Keeping it** (`hot-store.js`): Cache Storage `orthros-hotcode`, `/hotcode/<manifest>.json` (what each region is: module,
-  offset, x87 mode, blocks, a hash of its code bytes, the fast APIs run inline) and `/hotcode/<manifest>.<id>.wasm`. Counted
-  and cleared with the game's cache in the storage screen (web/data-store.js).
-- **Reading it back**: `web/hotcode/sw.js` is a service worker whose scope is `/hotcode/` and nothing else (registered by the
-  page at a Windows game's start, served at that fixed address whatever the build: the site's pages, files and games never go
-  through it); `web/hotcode/loader.js`, a worker of that folder, fetches the pack through it, compiles it and hands the module
-  over, then stays while the game runs (V8 gives the machine code made later to that context). No service worker yet, or none
-  allowed: the entry is read directly, and the module starts in baseline code — still one module, in place from the start.
+- **Keeping it** (`hot-store.js`): the page leaves the pack on the server, at `/api/hotcode/<manifest>/<SHA-256>.wasm`, and
+  reads it back once, which puts it in its HTTP cache. The server (`src/server/hot-code-store.js`, `--hot-code <dir>`, default
+  `<learn>/../hotcode`) keeps it only when its bytes have that SHA-256 and start as a module: what a page asks for is what it
+  left. 1 GB in all, the least asked for removed first, 60 taken every ten minutes; the paths are the version's (a player
+  without the game has no access). Not left over a thin link (under 3 Mbit/s by the browser's estimate, or its data saver).
+- **A copy here**: Cache Storage `orthros-hotcode`, `/hotcode/<manifest>.json` (what each region is: module, offset, x87 mode,
+  blocks, a hash of its code bytes, the fast APIs run inline; the address on the server) and `/hotcode/<manifest>.wasm`.
+  Counted and cleared with the game's cache in the storage screen (web/data-store.js).
+- **Reading it back**: from the HTTP cache alone (`only-if-cached`: at the start the network is the game's), with its machine
+  code. No longer there: the copy, in V8's baseline code — still one module, in place from the start —, and the pack is left on
+  the server again three minutes later, for the next visit.
 - **Using it**: the first translator loads it as it starts (same translator sources and options, else none) and hands the
   module over; its regions are installed as their modules load (`Jit.packStep`), each checked: the module at the same base,
   the same code bytes, the same fast API behind each thunk. What differs is left out and translated as usual. Table indexes:
   4 096 kept for it from the first (`Jit.packBase`: a body names its own index).
 - Off: `?dbg=ORTHROS_HOTPACK=0`, `?codecache=0`; on machines that report 4 GB or less (it costs ~80 MB of memory).
-- Tests: `tests/hot-pack.test.js`. In Node: `startbench --hot-pack <dir>` (hot-store-node.mjs keeps V8's code itself).
+- Tests: `tests/hot-pack.test.js`, `tests/hot-code-store.test.js`. In Node: `startbench --hot-pack <dir>` (hot-store-node.mjs keeps V8's code itself).
 
 ## Measured (Node, 2026-12-25)
 
