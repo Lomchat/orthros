@@ -1,9 +1,10 @@
 // Whether folders changed, told by the file system (inotify, fs.watch) instead of a stat of each at every look: a game's
 // tree is listed from hundreds of folders (Morrowind and its mods: 1 100), and /api/manifests looked at 8 000 of them,
 // 45 ms of the server's only thread. A folder that cannot be watched (not there, no watch left) is stat'ed as before
-// (dirsStamp), and every watched one is stat'ed again now and then, after the answer: an event queue that overflowed is
+// (dirsStamp), as are the topmost ones, and every watched one is stat'ed again now and then, after the answer: an event queue that overflowed is
 // not told to us.
 import fs from 'node:fs';
+import path from 'node:path';
 import { dirsStamp, DirListings } from './game-files.js';
 
 /** A watched folder's state, compared by the verification. */
@@ -26,6 +27,10 @@ export class DirWatch {
       const e = this.entry(dir, handle);
       if (e) { if (!e.subs.has(handle)) { e.subs.add(handle); handle.own.push(dir); } } else handle.other.push(dir);
     }
+    // (the topmost folders — a game's base/, its version's — stat'ed at each look as well, by their path: a folder above
+    // them swapped for another moves their watches along with them, untold)
+    const all = new Set(dirs);
+    for (const dir of handle.own) if (!all.has(path.dirname(dir))) handle.other.push(dir);
     handle.stamp = dirsStamp(handle.other);
     handle.changed = () => {
       if (handle.stale || (handle.other.length && dirsStamp(handle.other) !== handle.stamp)) return true;

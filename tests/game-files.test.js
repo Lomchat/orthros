@@ -134,13 +134,14 @@ test('watched folders tell their changes: added, removed, replaced, a folder tha
   for (const opts of [{}, { max: 0 }]) {
     const watch = new DirWatch(opts); t.after(() => watch.close());
     const changes = [() => fs.writeFileSync(path.join(b, 'f'), '1'), () => fs.renameSync(path.join(b, 'f'), path.join(b, 'g')), () => fs.rmSync(path.join(b, 'g')),
-      () => { fs.rmSync(b, { recursive: true }); fs.mkdirSync(b); }, () => fs.writeFileSync(path.join(b, 'h'), '1'), () => fs.mkdirSync(later)];
+      () => { fs.rmSync(b, { recursive: true }); fs.mkdirSync(b); }, () => fs.writeFileSync(path.join(b, 'h'), '1'), () => fs.mkdirSync(later),
+      () => { fs.renameSync(root, `${root}.old`); fs.mkdirSync(b, { recursive: true }); fs.rmSync(`${root}.old`, { recursive: true }); }]; // (a folder above swapped)
     for (const change of changes) {
       await tick(); const h = watch.follow([a, b, later]); assert.equal(h.changed(), false, 'nothing yet');
       await tick(); change(); await turn(); assert.equal(h.changed(), true, `${change} (${JSON.stringify(opts)})`); h.close();
     }
     assert.equal(watch.size, 0, 'no watch left');
-    fs.rmSync(later, { recursive: true }); fs.rmSync(path.join(b, 'h'));
+    fs.rmSync(path.join(b, 'h'), { force: true });
   }
   // (watches that tell nothing, as an overflowed queue: the verification finds it)
   const deaf = new DirWatch({ verifyMs: 0, watch: () => ({ on() {}, close() {} }) });
