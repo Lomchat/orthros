@@ -1104,3 +1104,14 @@ load, loading screen, play) 1,741 presents, 253,059 draws, 2.47 M calls: the sam
 the end, the same guest instructions per phase, no stream frequency ever set (`freqMask` 0 throughout). Per draw (`backend-draw-bench.mjs
 d3d9 300 100`, two alternated runs each): backend 5.45 / 5.48 us base, 5.42 / 5.65 us after; recorder 4.53 / 4.74,
 4.41 / 4.85 (the machine's noise).
+
+## Buffer contents into the ring by one WebAssembly copy (2026-12-25)
+
+The bytes of the dynamic buffers travel in the command ring (docs/render-worker.md): shared memory to shared memory, which a
+typed array copies one element at a time. The ring is a WebAssembly memory of its own now and `ringCopier` (`src/gfx/ring-copy.js`) a function
+of a module that imports both (`memory.copy` from one to the other; Chrome 120 on; without it, the typed arrays as before):
+Node 24, `set` / a loop over words / this: 256 bytes 144 / 99 / 18 ns, 1 KB 356 / 235 / 26, 16 KB 3 814 / 3 896 / 245.
+
+In play it is worth less than that, the guest's bytes being seldom in the cache: BFME1 1.08, 25 s of a kept machine's play, both
+at once: `bufDataRaw` 249 ms → 8, and 143 in the copy: −0.13 ms per frame, 0.7 % of the thread's work; frames the same. Kept
+for its size. (`ORTHROS_RING_COPY=0`: startbench without it.)

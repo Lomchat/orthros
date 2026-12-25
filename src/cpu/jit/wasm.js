@@ -296,7 +296,8 @@ export class Code extends ByteWriter {
   f64promote() { return this.byte(0xbb); } f32demote() { return this.byte(0xb6); }
   i32reinterpret_f32() { return this.byte(0xbc); } i64reinterpret_f64() { return this.byte(0xbd); }
   f32reinterpret_i32() { return this.byte(0xbe); } f64reinterpret_i64() { return this.byte(0xbf); }
-  memcopy() { this.byte(0xfc).u(10).byte(0).byte(0); return this; }
+  /** memory.copy to memory `to` from memory `from` (indexes of the module's memories) */
+  memcopy(to = 0, from = 0) { this.byte(0xfc).u(10).byte(to).byte(from); return this; }
   memfill() { this.byte(0xfc).u(11).byte(0); return this; }
 }
 

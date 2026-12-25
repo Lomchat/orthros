@@ -19,6 +19,8 @@ export class BlockList {
   *[Symbol.iterator]() { for (let i = 0, n = this.length; i < n; i++) yield this.at(i); }
   map(f) { const out = new Array(this.length); for (let i = 0; i < out.length; i++) out[i] = f(this.at(i), i); return out; }
   filter(f) { return this.map((b) => b).filter(f); }
+  forEach(f) { for (let i = 0, n = this.length; i < n; i++) f(this.at(i), i); }
+  reduce(f, v) { this.forEach((b) => { v = f(v, b); }); return v; }
   some(f) { for (let i = 0, n = this.length; i < n; i++) if (f(this.at(i), i)) return true; return false; }
   every(f) { return !this.some((b, i) => !f(b, i)); }
   /** does a block overlap [lo, hi)? */

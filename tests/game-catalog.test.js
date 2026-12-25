@@ -51,7 +51,7 @@ test('the catalog read again — every home does — lists no unchanged folder o
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-games-')), readdir = fs.readdirSync, recent = DirListings.RECENT_MS;
   t.after(() => { fs.readdirSync = readdir; DirListings.RECENT_MS = recent; fs.rmSync(root, { recursive: true, force: true }); });
   game(root, 'alpha', { versions: [{ id: 'alpha-1', dir: '1.0', version: '1.0', exe: 'Game.exe' }] });
-  DirListings.RECENT_MS = 0; // (the folders as if old)
+  DirListings.RECENT_MS = -Infinity; // (the folders as if old: 0 took one made within this very millisecond, its time a fraction ahead of Date.now(), for a recent one)
   const memo = new DirListings(), listed = [];
   fs.readdirSync = (dir, ...a) => { listed.push(path.relative(root, dir)); return readdir(dir, ...a); };
   loadGameCatalog(root, null, { memo });

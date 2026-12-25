@@ -5,7 +5,7 @@ import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MA
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
 import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, FID_GET_XFORM, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
-import { packItems, HotCounts, PACK_REGIONS } from './hot-pack.js';
+import { packItems, HotCounts, PACK_REGIONS, PACK_SHARE } from './hot-pack.js';
 import { BlockList, BlockMap, unpackBatch } from './block-table.js';
 import { translateRegion, buildRegionModule, JIT_PROF, PROF_OPS_BASE, JIT_DEFAULTS, profOffset, VisitSlots, x87ModeOf, X87_MODE_TOP } from './translate.js';
 import { OP_NAMES, OP, OT, decode } from '../decoder.js';
@@ -901,7 +901,8 @@ export class Jit {
     for (const [entry, , s] of list) { all += s; if (inUse.has(entry)) have += s; if (made?.entries.has(entry)) haveMade += s; }
     this.hotCounts.held = all > 0 ? Math.max(have, haveMade) / all : 0;
     if (!this.bg || !(all > 0) || (p && have >= least * (p.meta.share ?? 1) * all) || (made && haveMade >= least * made.share * all)) return null;
-    const seen = new Set(list.map((x) => x[0])), l = list.slice(0, 2 * PACK_REGIONS);
+    const l = []; for (let i = 0, t = 0; i < list.length && t < PACK_SHARE * all; i++) { l.push(list[i]); t += list[i][2]; }
+    const seen = new Set(l.map((x) => x[0]));
     for (const x of used) if (!seen.has(x[0])) l.push([x[0], x[1], 0]);
     this.bg.port.postMessage({ type: 'pack', list: l, modules: modules.map((m) => ({ name: m.name, base: m.base, size: m.size })), fnBase: this.packBase }, 0);
     return { entries: new Set(l.slice(0, PACK_REGIONS).map((x) => x[0])), share: 1 };

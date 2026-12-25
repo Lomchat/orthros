@@ -16,28 +16,32 @@ So the page keeps one such module per game, of the regions the game spends its t
   minute of play weighs a minute, whatever the billions of instructions a map's load runs through.
 - **Making it**: after two minutes of a game running, then every two minutes, the emulator looks at the share of the time
   spent in the pack in use or made since (`Jit.makePack`); under 85 % it asks its first translator for another (three a
-  session at most): the regions seen, the most time first, then the former pack's, up to 4 096 regions or 28 MiB.
-  `PackBuilder` translates them a region at a time once nothing else waits there (2 700 regions: 3.3 s of that thread).
+  session at most): the regions that hold 99 % of the time seen (`PACK_SHARE`), the most first, then the former pack's, up to
+  20 MiB (`PACK_BYTES`). `PackBuilder` translates them a region at a time once nothing else waits there (1 800 regions: 1.7 s
+  of that thread).
 - **Keeping it** (`hot-store.js`): the page leaves the pack on the server, at `/api/hotcode/<manifest>/<SHA-256>.wasm`, and
   reads it back once, which puts it in its HTTP cache. The server (`src/server/hot-code-store.js`, `--hot-code <dir>`, default
   `<learn>/../hotcode`) keeps it only when its bytes have that SHA-256 and start as a module: what a page asks for is what it
   left. 1 GB in all, the least asked for removed first; one taken at a time, ten an hour from one player (else 429: the copy
   below serves, left again later); the paths are the version's (a player without the game has no access). Not left over a thin link (under 3 Mbit/s by the browser's estimate, or its data saver).
-- **Optimizing it at once** (`warmPack`, bg-translate.js): the pack just kept is compiled from the HTTP cache by the first
-  translator, and its functions run there one after the other, the hottest first, every 40 ms, on that thread's state page
-  and with a block index that returns at once (the "Off-thread ... pre-warming" there): V8 optimizes them in the background
-  and writes their machine code beside the module, so the next visit starts with it. Those that hold 98 % of the time
-  (`WARM_SHARE`) and no more: V8 writes the whole module's code again for each MiB it adds — 40 MiB of it are 40 files, 0.8 GB
-  in all —, and the rest is optimized when the game runs it. All of a pack of 1 508 regions (15.2 MiB): 2.3 s of the
-  translator, 12 s of processor in all, 26.6 MiB of machine code, over about a minute; 95 % of the time is half of that.
-  `packWarm: false`: off (the machine code then comes from the second visit's own play, for the third).
+- **Its machine code, written once** (`finishPack`, `warmPack`, bg-translate.js): the first translator runs the pack's functions
+  one after the other, the hottest first, every 40 ms, on that thread's state page and with a block index that returns at once
+  (the "Off-thread ... pre-warming" there), until V8 has optimized them in the background: 1 508 regions (15.2 MiB) take 2.3 s of
+  the translator, 12 s of processor in all, 26.6 MiB of machine code, over about a minute. V8 writes the machine code of a module
+  compiled from the HTTP cache beside it, but all of it again for each MiB more: a pack of 25 MiB optimized that way left 24
+  files and 436 MB in Chrome's wasm code cache, which keeps ~450 MB for all games — each game would have pushed the others' out.
+  So all but the last three regions are optimized in a module of the same bytes compiled from memory, of which nothing is
+  written; then the kept one is opened from the HTTP cache — the same machine code, V8 having one copy of a module's — and its
+  last regions make V8 write it, once (a module of 13 MiB: 1 file instead of 12). Only then does the page note the address: the
+  next visit starts from there. A visit too short to finish it, or one without the HTTP cache's: finished three minutes into
+  the next one. `packWarm: false`: not optimized ahead (the machine code comes from the next visit's own play).
 - **A copy here**: Cache Storage `orthros-hotcode`, `/hotcode/<manifest>.json` (what each region is: module, offset, x87 mode,
   blocks, a hash of its code bytes, the fast APIs run inline; the module's SHA-256, its address on the server) and
   `/hotcode/<manifest>.<SHA-256>.wasm`: a module is never read with the metadata of another.
   Counted and cleared with the game's cache in the storage screen (web/data-store.js).
 - **Reading it back**: from the HTTP cache alone (`only-if-cached`: at the start the network is the game's), with its machine
-  code. No longer there: the copy, in V8's baseline code — still one module, in place from the start —, and the pack is left on
-  the server again three minutes later, for the next visit.
+  code. Not finished yet, or no longer there: the copy, compiled from a buffer in V8's baseline code — still one module, in
+  place from the start.
 - With its machine code, the general pre-warming of the learned regions (jit.js warmConfig) is off: 96-98 % of the time is in
   the pack, and what it would spend belongs to the game that is starting.
 - **Using it**: the first translator loads it as it starts (same translator sources and options, else none) and hands the
@@ -92,6 +96,11 @@ translated code cache):
 | ... the guest's code per frame | 21.4-21.9 ms | 16.8-17.7 ms |
 | the map's load, after 50 s of menus | 11.8, 12.7, 12.7 s | 12.0, 12.2, 12.8, 13.0, 13.0 s |
 | 40 s of play: p99 | 41.7-43.4 ms | 40.0-41.5 ms |
+
+That was the whole pack, its machine code written as V8 went (24 files, 436 MB in the cache). As it is now — 99 % of the time, written
+once —, three visits of the same bench: a pack of 1 826 regions (17.1 MiB), 4.5 s of the translator to optimize it, one file of
+29.9 MiB, the same after the third visit; the start 37.6 s, then 30.8 and 31.2. In Node (a kept machine, one pair each, a pack of
+99 % / 95 % / all of the time): RotWK's load − / 13.4 → 10.3 s / 13.0 → 9.8; AotR's 19.7 → 18.4 / 18.0 → 17.4 / 22.2 → 18.7.
 
 The map's load gains nothing there: 50 s in the menus are enough for the translators and V8 to be ready. The gain in Node above
 is that of a player who starts the map at once (a machine kept at the setup screen).

@@ -20,10 +20,11 @@ import { translateRegion, buildRegionModule, discoverRegion } from './translate.
 
 /** the format of a pack's metadata */
 export const PACK_VERSION = 1;
-/** bounds of a pack: regions, bytes of WebAssembly */
-export const PACK_REGIONS = 4096, PACK_BYTES = 28 * 1024 * 1024;
-/** the part of a pack's time whose regions are optimized as soon as it is made (bg-translate.js warmPack: meta.warm of them, the first) */
-const WARM_SHARE = 0.98;
+/**
+ * Bounds of a pack: table indexes kept for it, bytes of WebAssembly (about twice as many of machine code, one entry of Chrome's
+ * code cache), the part of the time seen whose regions it holds (Jit.makePack).
+ */
+export const PACK_REGIONS = 4096, PACK_BYTES = 20 * 1024 * 1024, PACK_SHARE = 0.99;
 
 /** Two 32-bit lanes over bytes (64 bits in all): the identity of a region's code. */
 export function codeHash(u8, spans) {
@@ -80,7 +81,7 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
  */
 export class PackBuilder {
   constructor(mem, list, { opts, heat = null, modules, key = '', shared = true, fnBase = 0, maxRegions = PACK_REGIONS, maxBytes = PACK_BYTES }) {
-    Object.assign(this, { mem, list, opts, heat, modules, key, shared, fnBase, maxRegions, maxBytes, i: 0, bytes: 0, took: 0, shares: [], codes: [], regions: [], covered: new Set() });
+    Object.assign(this, { mem, list, opts, heat, modules, key, shared, fnBase, maxRegions, maxBytes, i: 0, bytes: 0, took: 0, codes: [], regions: [], covered: new Set() });
   }
   /** `n` entries more; true once there is nothing left to take */
   step(n = Infinity) {
@@ -101,7 +102,7 @@ export class PackBuilder {
       for (let i = 0; i + 2 < t.deps.length; i += 3) if (t.deps[i + 2] < 0x100) deps.push(t.deps[i + 1] >>> 0, t.deps[i + 2]); // (thunk, fast API id; a library kernel checks itself at run time)
       const blocks = []; for (const b of t.blocks) blocks.push(b.eip - base, b.end - b.eip, b.index);
       regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(was, [[0, was.length]]), n: t.stats.native, i: t.stats.fallback, s: t.code.length });
-      codes.push(t.code); this.shares.push(share); this.bytes += t.code.length; this.took += share;
+      codes.push(t.code); this.bytes += t.code.length; this.took += share;
       for (const b of t.blocks) covered.add(b.eip);
     }
     return this.i >= list.length;
@@ -109,9 +110,8 @@ export class PackBuilder {
   /** (share: the part of the time of `list` it holds — less than all of it when some regions cannot be in a pack, or it is full) @returns {{ wasm: Uint8Array, meta: object }} */
   finish() {
     let all = 0; for (const x of this.list) all += x[2] ?? 0;
-    let warm = 0; for (let t = 0, own = this.shares.reduce((a, s) => a + s, 0); warm < this.shares.length && t < WARM_SHARE * own; warm++) t += this.shares[warm]; // (own: without the time of entries inside a region)
     const wasm = buildRegionModule(this.codes, this.codes.map(() => ''), this.shared);
-    return { wasm, meta: { v: PACK_VERSION, key: this.key, fnBase: this.fnBase, share: all > 0 ? this.took / all : 1, warm, modules: this.modules.map((m) => ({ name: m.name.toLowerCase(), base: m.base, size: m.size })), regions: this.regions } };
+    return { wasm, meta: { v: PACK_VERSION, key: this.key, fnBase: this.fnBase, share: all > 0 ? this.took / all : 1, modules: this.modules.map((m) => ({ name: m.name.toLowerCase(), base: m.base, size: m.size })), regions: this.regions } };
   }
 }
 /** ... all at once (tools) */
