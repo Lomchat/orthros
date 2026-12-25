@@ -236,7 +236,8 @@ async function showMenu() {
   const load = async () => {
     home.setLoading();
     try {
-      const res = (await gamesAsked) ?? await fetch('/api/manifests'); gamesAsked = null; if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const asked = gamesAsked; gamesAsked = null; // (an answer is read once: another load meanwhile asks again)
+      const res = (await asked) ?? await fetch('/api/manifests'); if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const all = await res.json();
       home.setGames(all.filter((g) => !g.hidden || params.has('all')), last);
     } catch (e) { home.setError(String(e.message ?? e), load); }
