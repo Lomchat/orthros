@@ -279,15 +279,16 @@ export function createServer(opts = {}) {
   };
   const encodedJson = (key, json) => {
     let c = treeEncoded.get(key);
-    if (c?.json !== json) treeEncoded.set(key, c = { json, br: null, gz: null, best: false, etag: `W/"${crypto.createHash('sha1').update(json).digest('base64url')}"` });
+    if (c?.json !== json) treeEncoded.set(key, c = { key, json, br: null, gz: null, best: false, etag: `W/"${crypto.createHash('sha1').update(json).digest('base64url')}"` });
     return c;
   };
   const brotliOf = (json, quality) => ({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } });
-  // (brotli 11 takes ~2 s for 1 MB, off this thread: one at a time — libuv's pool left to the game data)
+  // (brotli 11 takes ~2 s for 1 MB, off this thread: one at a time — libuv's pool left to the game data —, a text
+  // replaced meanwhile skipped)
   let bestTurn = Promise.resolve();
   const brotliBest = (c) => {
     if (c.best) return; c.best = true;
-    bestTurn = bestTurn.then(async () => { const out = await compressed(zlib.brotliCompress, c.json, brotliOf(c.json, 11)); if (out) c.br = Promise.resolve(out); });
+    bestTurn = bestTurn.then(async () => { if (treeEncoded.get(c.key) !== c) return; const out = await compressed(zlib.brotliCompress, c.json, brotliOf(c.json, 11)); if (out) c.br = Promise.resolve(out); });
   };
   /**
    * Files identical by content (content-twins.js, /api/twins): opts.contentTwins — true, or { rate, delayMs, everyMs } —,
@@ -2503,7 +2504,7 @@ export function createServer(opts = {}) {
           return;
         }
         const v = url.searchParams.has('v') ? Number(url.searchParams.get('v')) : null;
-        return sendJsonEncoded(req, res, `programs\n${m[1]}`, JSON.stringify(programsList(m[1], v)), true); // (one key whatever `v`, a client's word)
+        return sendJsonEncoded(req, res, `programs\n${m[1]}`, JSON.stringify(programsList(m[1], v))); // (one key whatever `v`, a client's word: never `best`, two pages of different versions would have it made again at each request)
       }
       // a new player's starting point (snapshot-store.js): the shared snapshot of this key, language and first-launch
       // profile; none yet: a publishing session queued — at the page's display mode when the version's new-player

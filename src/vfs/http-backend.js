@@ -940,6 +940,7 @@ export class HttpBackend {
         const why = await res.text().catch(() => '');
         if ((res.status === 404 || res.status === 405) && !/^batch item/.test(why)) this.batchOff = true;
         this.stats.batchFallbacks = (this.stats.batchFallbacks ?? 0) + 1;
+        if (tok.wantBatch) return rest(null); // (asked again one by one within their own window: runWants)
         alone = true;
         return;
       }
@@ -1109,7 +1110,7 @@ export class HttpBackend {
     const w = { forLoad: !place, u: false, get urgent() { return this.u; }, set urgent(v) { this.u = !!v; if (v && job.queued) { self.urgentQueued = true; self.pumpWant(); } } };
     const job = { path, size, mtime, c0, c1, whole, w, place, loose, predict: !!this.predicting, queued: true, resolve: null };
     const done = new Promise((res) => { job.resolve = res; });
-    done.w = w; done.job = job;
+    done.w = w; done.job = job; job.done = done;
     for (let c = c0; c <= c1; c++) this.flights.set(`${path}#${c}`, done);
     (place ? this.placeQ : this.wantQ).push(job);
     this.stats[place ? 'placeUnits' : 'wantUnits'] = (this.stats[place ? 'placeUnits' : 'wantUnits'] ?? 0) + 1;
@@ -1156,7 +1157,7 @@ export class HttpBackend {
   }
   /** A queued announced unit that waits to share its request (batched, see batch): small, not waited for, the link not thin. */
   gathers(job) {
-    if (job.w.u || job.place || Math.min(job.size, (job.c1 + 1) * CHUNK) - job.c0 * CHUNK > BATCH_ITEM_MAX) return false;
+    if (job.w.u || job.alone || job.place || Math.min(job.size, (job.c1 + 1) * CHUNK) - job.c0 * CHUNK > BATCH_ITEM_MAX) return false;
     if (!this.encoded || this.batchOff || !this.batchUrl || this.net.thin()) return false;
     const v = String(globalThis.ORTHROS_BATCH ?? '');
     return v === '' || v === 'want' || (v !== 'pf' && v !== 'ahead' && Number(v) !== 0);
@@ -1189,7 +1190,7 @@ export class HttpBackend {
     for (const g of groups.values()) this.runWants(g.jobs);
     this.pumpWant();
   }
-  /** Gathered units in one batched request; those it did not bring go alone (runWant: its retries). */
+  /** Gathered units in one batched request; those it did not bring go back to the queue, each to go alone (runWant: its retries). */
   runWants(jobs) {
     if (jobs.length === 1) { this.runWant(jobs[0]); return; }
     const w = { forLoad: true, urgent: true }, predict = jobs[0].predict, loose = jobs[0].loose;
@@ -1209,11 +1210,19 @@ export class HttpBackend {
       }).then((ok) => ok === true, () => false);
     });
     B.send();
-    jobs.forEach((job, i) => all[i].then((ok) => {
-      if (ok) job.resolve(true);
-      else { job.queued = true; job.w.u = true; this.runWant(job).then(job.resolve); }
-    }));
-    Promise.all(all).then(() => { this.wantInFlight--; if (loose) this.wantLooseInFlight--; this.pumpWant(); });
+    const back = [];
+    jobs.forEach((job, i) => all[i].then((ok) => { if (ok) job.resolve(true); else back.push(job); }));
+    Promise.all(all).then(() => {
+      this.wantInFlight--; if (loose) this.wantLooseInFlight--;
+      // (those it did not bring: at the head of the queue again, on their way again, each to go alone within the window —
+      // all at once, a server that refuses batches or is down for a moment got hundreds of requests)
+      for (const job of back) {
+        job.alone = job.queued = true;
+        for (let c = job.c0; c <= job.c1; c++) { const k = `${job.path}#${c}`; if (!this.flights.has(k)) this.flights.set(k, job.done); }
+      }
+      this.wantQ.unshift(...back);
+      this.pumpWant();
+    });
   }
   /** An announced (or a predicted place's) unit's request (retried on a network failure): its pieces here, true; or false. */
   async runWant(job) {

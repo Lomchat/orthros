@@ -441,3 +441,24 @@ test('small files announced at one moment go as one batched request; one the gam
     assert.ok(names.every((p, i) => b.wantRange(p, 20000 + i, 7, 0, 20000 + i) === true), "all here");
   } finally { globalThis.fetch = real; }
 });
+
+test('a batch the server refuses or fails: its files asked one by one, within the window, all here at the end', async () => {
+  const real = globalThis.fetch;
+  try {
+    for (const status of [500, 405]) {
+      let now = 0, peak = 0, batches = 0;
+      globalThis.fetch = async (url, init = {}) => {
+        if (init.body) { batches++; return { status, headers: { get: () => null }, text: async () => 'no', arrayBuffer: async () => new ArrayBuffer(0) }; }
+        peak = Math.max(peak, ++now); await new Promise((r) => setTimeout(r, 2)); now--;
+        const m = /[?&]r=(\d+)-(\d+)/.exec(url), body = Uint8Array.from(bytes(+m[1], +m[2]));
+        return { status: 206, headers: { get: () => null }, arrayBuffer: async () => body.buffer };
+      };
+      const names = Array.from({ length: 300 }, (_, i) => `n${i}.nif`), files = Object.fromEntries(names.map((p) => [p, { size: 3000, mtime: 7 }]));
+      const b = new HttpBackend('/game/v/', { dirs: {}, files }, { encoded: true, batch: true, net: mid() });
+      const oks = await Promise.all(b.wantList(names.map((p) => [p, 0, -1])));
+      assert.ok(batches > 0 && oks.every(Boolean), `${status}: every file came`);
+      assert.ok(peak <= 40, `${status}: ${peak} requests at once`);
+      assert.equal(b.wantInFlight, 0); assert.equal(b.wantQ.length, 0); assert.equal(b.flights.size, 0);
+    }
+  } finally { globalThis.fetch = real; }
+});
