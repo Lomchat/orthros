@@ -1050,6 +1050,8 @@ export function discoverRegion(mem, entry, opts) {
   const limited = globalThis.ORTHROS_SITE_PROF ? new Set() : null;
   const jtabs = !!(opts.jumpTables ?? JIT_DEFAULTS.jumpTables);
   // pass 1: find leaders
+  let from = 0; // (the instruction the successors are of: one closure for the discovery, not one per instruction)
+  const addLeader = (t) => { if (!isBoundary(t) && !leaders.has(t) && !cold(from, t)) { if (leaders.size < MAX_BLOCKS) { leaders.add(t); queue.push(t); } else limited?.add(t); } };
   for (let head = 0; head < queue.length && leaders.size <= MAX_BLOCKS && total < MAX_INSNS * 2;) {
     let a = queue[head++]; // (a cursor: shift() moved the whole queue each time)
     for (let n = 0; n < MAX_INSNS; n++) {
@@ -1058,7 +1060,7 @@ export function discoverRegion(mem, entry, opts) {
       try { insn = dec(a); } catch { break; }
       total++;
       const term = termOf(insn);
-      const addLeader = (t) => { if (!isBoundary(t) && !leaders.has(t) && !cold(insn.addr, t)) { if (leaders.size < MAX_BLOCKS) { leaders.add(t); queue.push(t); } else limited?.add(t); } };
+      from = insn.addr;
       // (a library kernel's call run inline: its return site a block all the same — the ordinary call, taken until the
       // kernel is installed, returns there through the hash table instead of starting a region in the middle of a block)
       if (term === TERM_NONE) { a = insn.next; if (insn.libInline) addLeader(a); if (leaders.has(a)) break; continue; }
@@ -1075,7 +1077,7 @@ export function discoverRegion(mem, entry, opts) {
     }
   }
   // pass 2: decode blocks up to the next leader / terminator
-  const sorted = Float64Array.from(leaders).sort(); // (a typed array sorts by value, without a comparator)
+  const sorted = queue.sort((x, y) => x - y); // (the queue holds each leader once: sorted in place, no copy of the set)
   const blocks = [];
   const byEip = new Map();
   let count = 0;
@@ -1700,8 +1702,8 @@ class Emitter {
     // the function body is kept so several regions can later be packed into one module (see Jit.consolidate)
     this.stats.calls = c.callsTo ? c.callsTo.slice() : null; // [import, guest op] of every call (a call anywhere costs spills in the whole function)
     // (in address order whatever the layout: callers compare the blocks of translations of the same code)
-    const out = blocks.map((b) => ({ eip: b.eip, index: b.index, end: b.end }));
-    if (this.layout) out.sort((x, y) => x.eip - y.eip);
+    // (this.discovered is still that order: the layout made its own array)
+    const out = this.discovered.map((b) => ({ eip: b.eip, index: b.index, end: b.end }));
     // (deps in address order, as code-cache.js inlineDeps over a discovery pass gives them)
     return { code: c.finish(), blocks: out, stats: this.stats, usesX87: this.usesX87, fpcAssume: this.fpcAssume === null || this.topAssume === null ? this.fpcAssume : this.fpcAssume | X87_MODE_TOP | this.topAssume, altAt: this.altAt, deps: inlineDeps(this.discovered) };
   }
