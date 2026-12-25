@@ -5,8 +5,8 @@
 // the Playwright browsers and the shared /tmp of the slots. A session's time (`timeout`) begins once it has its slot: on a busy
 // server the wait can last hours, and the server is told so (/api/warm-job), else every deploy made on such a day left the
 // games without their snapshots (2026-12-24: seven sessions in a row ended by the time spent waiting).
-//   node tools/snapshot-jobs.mjs --queue <learn>/snapshots/queue.json --server http://127.0.0.1:8095 [--once]
-//   --once: the requests there now, then exit
+//   node tools/snapshot-jobs.mjs --queue <learn>/snapshots/queue.json --server http://127.0.0.1:8095 [--once] [--parallel <n>]
+//   --once: the requests there now, then exit; --parallel: sessions at once (1: the service's)
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -35,17 +35,21 @@ const run = (j) => new Promise((resolve) => {
 });
 // The folders of sessions killed without a chance to clean up (3 GB each): a session lasts 25 minutes at most.
 const sweep = () => { const dir = '/tmp/orthros-scratch'; try { for (const f of fs.readdirSync(dir)) if (/^(snapshot-publish|warm-learn)-/.test(f) && Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 6 * 3600e3) fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch { /* the next one */ } };
-for (;;) {
-  let jobs = [];
-  try { jobs = JSON.parse(fs.readFileSync(queue, 'utf8')).jobs ?? []; } catch { /* none yet */ }
-  const j = jobs.find((x) => !done.has(x.token) && !x.ended && Date.now() - x.at < 2 * 3600e3);
-  if (j) { // (one, then the queue read again: hours may have gone by)
-    sweep();
-    done.add(j.token);
-    log(`${j.name} ${j.lang}: ${j.kind === 'learn' ? 'learn session' : 'publishing the snapshot'} of key ${j.key}`);
-    log(`${j.name} ${j.lang}: exit ${await run(j)}`);
-    continue;
+/** One lane: a session at a time, for as long as there are requests (the service: for ever). */
+const lane = async () => {
+  for (;;) {
+    let jobs = [];
+    try { jobs = JSON.parse(fs.readFileSync(queue, 'utf8')).jobs ?? []; } catch { /* none yet */ }
+    const j = jobs.find((x) => !done.has(x.token) && !x.ended && Date.now() - x.at < 2 * 3600e3);
+    if (j) { // (one, then the queue read again: hours may have gone by)
+      sweep();
+      done.add(j.token);
+      log(`${j.name} ${j.lang}: ${j.kind === 'learn' ? 'learn session' : 'publishing the snapshot'} of key ${j.key}`);
+      log(`${j.name} ${j.lang}: exit ${await run(j)}`);
+      continue;
+    }
+    if (once) break;
+    await new Promise((r) => setTimeout(r, 30000));
   }
-  if (once) break;
-  await new Promise((r) => setTimeout(r, 30000));
-}
+};
+await Promise.all(Array.from({ length: Math.max(1, Number(opt('parallel', 1))) }, lane));

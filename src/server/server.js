@@ -1680,6 +1680,8 @@ export function createServer(opts = {}) {
   // shared snapshots (snapshot-store.js, docs/snapshot.md stage 3): kept with the learned data; their publishing
   // sessions started by this server only when asked (--snapshot-jobs: headless browsers on this machine)
   const snapshots = opts.learnDir ? new SnapshotStore(path.join(opts.learnDir, 'snapshots')) : null;
+  // (an upload the last restart cut: its file of a few hundred MB is nobody's)
+  if (snapshots) try { for (const f of fs.readdirSync(snapshots.dir)) if (/^upload-\d+-\d+\.tmp$/.test(f)) fs.rmSync(path.join(snapshots.dir, f), { force: true }); } catch { /* no store yet */ }
   // (the pieces of the snapshots kept before them, made a minute after the start, one at a time: ~20 s of libuv threads each)
   if (snapshots) setTimeout(() => snapshots.piecesAll(), 60000).unref?.();
   // (opts.snapshotJobs: 'queue' — requests left in a file for tools/snapshot-jobs.mjs —, true — sessions started here —,
