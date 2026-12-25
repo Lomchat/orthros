@@ -916,7 +916,8 @@ export class Jit {
   /** A time slice ended at `eip` (Vm.sliceEnd): the region there counted. */
   hotSample(eip) { const f = this.blockMap.fnAt(eip); if (f >= 0) this.hotCounts.sample(f); }
   /** A hot pack compiled (`module`, `meta`: hot-pack.js), its indexes reserved: its regions are installed as their modules load (packStep). */
-  attachPack(module, meta) { if ((meta.fnBase ?? 0) !== this.packBase || this.pack) return; this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
+  // (`native`: it came with its machine code — what the pre-warming of the learned regions is for is there already, on nearly all the time)
+  attachPack(module, meta, native = false) { if ((meta.fnBase ?? 0) !== this.packBase || this.pack) return; if (native) this.bg?.port.postMessage({ type: 'warm', on: false }); this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
   /**
    * Install the pack's regions of the modules loaded (`moduleList`: the process's), the hottest first, for about
    * `budgetMs` (thousands of them: a part at each call, until none is left for the modules there).

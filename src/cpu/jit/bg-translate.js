@@ -673,6 +673,7 @@ export function handleMessage(m, reply) {
     }
     return;
   }
+  if (m.type === 'warm') { warmOn = m.on && !!opts?.warm; if (!warmOn) { clearTimeout(warmTimer); warmTimer = null; warmUrgent = []; warmLearned = []; } return; }
   if (m.type === 'phase') {
     const prev = warmPhase;
     warmPhase = m.phase | 0;

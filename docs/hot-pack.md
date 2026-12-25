@@ -36,6 +36,8 @@ So the page keeps one such module per game, of the regions the game spends its t
 - **Reading it back**: from the HTTP cache alone (`only-if-cached`: at the start the network is the game's), with its machine
   code. No longer there: the copy, in V8's baseline code — still one module, in place from the start —, and the pack is left on
   the server again three minutes later, for the next visit.
+- With its machine code, the general pre-warming of the learned regions (jit.js warmConfig) is off: 96-98 % of the time is in
+  the pack, and what it would spend belongs to the game that is starting.
 - **Using it**: the first translator loads it as it starts (same translator sources and options, else none) and hands the
   module over; its regions are installed as their modules load (`Jit.packStep`), each checked: the module at the same base,
   the same code bytes, the same fast API behind each thunk. What differs is left out and translated as usual. Table indexes:
