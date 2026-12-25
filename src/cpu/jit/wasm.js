@@ -49,9 +49,9 @@ export class ByteWriter {
  * objects rather than raw depths.
  */
 export class Code extends ByteWriter {
-  constructor(cap) { super(cap); this.labels = []; this.hints = []; this.trackLo = 0; this.trackN = 0; this.used = this.written = 0; }
+  constructor(cap) { super(cap); this.labels = []; this.hints = []; this.trackLo = 0; this.trackN = 0; this.used = this.written = 0; this.localAt = new Int32Array(1024); this.nLocalAt = 0; this.locals = null; }
   /** empty the builder for another function body (the buffer is kept) */
-  reset() { this.len = 0; this.labels = []; this.hints = []; this.callsTo = null; this.trackLo = this.trackN = this.used = this.written = 0; return this; }
+  reset() { this.len = 0; this.labels = []; this.hints = []; this.callsTo = null; this.trackLo = this.trackN = this.used = this.written = 0; this.nLocalAt = 0; this.locals = null; return this; }
   /**
    * Local accesses recorded: bit k of `used` set by every get / set / tee of local trackLo + k (k < trackN, at most 32;
    * trackN = 0: nothing recorded) — which of a range of locals a function body touches; bit k of `written` by its sets
@@ -65,8 +65,33 @@ export class Code extends ByteWriter {
    * the unlikely side as deferred code (spills and reloads stay off the hot path).
    */
   hint(likely) { this.hints.push(this.len, likely ? 1 : 0); return this; }
-  /** Function body bytes; the branch hints travel with them (`.hints`, pairs offset/direction). */
-  finish() { const b = super.finish(); b.hints = this.hints; return b; }
+  /**
+   * Function body bytes; the branch hints travel with them (`.hints`, pairs offset/direction), and after compactLocals the
+   * types of the locals the function declares (`.locals`; null: whatever its builder declares for every body).
+   */
+  finish() { const b = super.finish(); b.hints = this.hints; b.locals = this.locals; return b; }
+
+  /** (get, set, tee of a local below 0x80: the position of its index in the body is kept, for compactLocals) */
+  local(op, i) {
+    if (this.nLocalAt === this.localAt.length) { const a = new Int32Array(2 * this.nLocalAt); a.set(this.localAt); this.localAt = a; }
+    this.localAt[this.nLocalAt++] = this.len + 1;
+    return this.pair(op, i);
+  }
+  /**
+   * Renumber the declared locals (index `first` on, of the types `types`) so that only those the body names are declared, in
+   * the same order: `.locals`, their types. The indices are one byte long and stay so: nothing moves in the body. (V8's
+   * baseline compiler gives every declared local a stack slot and zeroes them all at each entry of the function, used or
+   * not, and both its compilers carry them all through every control-flow merge.)
+   */
+  compactLocals(first, types) {
+    if (first + types.length > 0x80) throw new Error('compactLocals: a local index of two bytes');
+    const { buf, localAt, nLocalAt } = this, map = new Uint8Array(0x80), locals = [];
+    // (an access overwritten with `nop`s since — its opcode byte is one — names nothing)
+    for (let k = 0; k < nLocalAt; k++) { const p = localAt[k]; if (buf[p - 1] !== 0x01) map[buf[p]] = 1; }
+    for (let i = 0; i < 0x80; i++) if (i < first) map[i] = i; else if (map[i]) { map[i] = first + locals.length; locals.push(types[i - first]); }
+    for (let k = 0; k < nLocalAt; k++) { const p = localAt[k]; if (buf[p - 1] !== 0x01) buf[p] = map[buf[p]]; }
+    this.nLocalAt = 0; this.locals = locals;
+  }
 
   // ---- control
   // a label records its position on the control stack (fixed while it is open): depth is O(1)
@@ -90,9 +115,9 @@ export class Code extends ByteWriter {
   select() { this.byte(0x1b); return this; }
 
   // ---- variables
-  get(i) { if ((i - this.trackLo) >>> 0 < this.trackN) this.used |= 1 << (i - this.trackLo); return i < 0x80 ? this.pair(0x20, i) : this.byte(0x20).u(i); }
-  set(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } return i < 0x80 ? this.pair(0x21, i) : this.byte(0x21).u(i); }
-  tee(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } return i < 0x80 ? this.pair(0x22, i) : this.byte(0x22).u(i); }
+  get(i) { if ((i - this.trackLo) >>> 0 < this.trackN) this.used |= 1 << (i - this.trackLo); return i < 0x80 ? this.local(0x20, i) : this.byte(0x20).u(i); }
+  set(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } return i < 0x80 ? this.local(0x21, i) : this.byte(0x21).u(i); }
+  tee(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } return i < 0x80 ? this.local(0x22, i) : this.byte(0x22).u(i); }
   gget(i) { this.byte(0x23).u(i); return this; }
   gset(i) { this.byte(0x24).u(i); return this; }
 
