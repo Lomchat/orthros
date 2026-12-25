@@ -63,6 +63,23 @@ export class DeviceMirror {
   }
 }
 
+let stage = null;
+/**
+ * dst.set(src, at) for a view of the shared ring. A typed array copies shared memory by words only when source and
+ * destination have the same alignment modulo 8, else byte by byte (16 KiB: 6.8 us against 0.9): a misaligned source goes
+ * through a staging array from its aligned start, and the copy out of it (not shared) is fast at any alignment.
+ */
+export function copyRing(dst, at, src) {
+  const skew = src.byteOffset & 7;
+  if (src.length < 64 || ((src.byteOffset - dst.byteOffset - at) & 7) === 0) { dst.set(src, at); return; }
+  stage ??= new Uint8Array(65536);
+  for (let done = 0, lead = skew; done < src.length; lead = 0) {
+    const n = Math.min(src.length - done, stage.length - lead);
+    stage.set(new Uint8Array(src.buffer, src.byteOffset + done - lead, lead + n));
+    dst.set(stage.subarray(lead, lead + n), at + done);
+    done += n;
+  }
+}
 /** VERSION_FIELDS[k] = v, one store site per field: a keyed store whose name changes at each command is several times slower */
 function setVersion(m, k, v) {
   switch (k) {
@@ -271,7 +288,7 @@ export class Replayer {
         const b = this.res.get(a[0]); if (!b) break;
         if (a[2] === 0) g?.lockBuffer?.(b, 0);
         const bytes = a[3], sh = b.shadow ??= new Uint8Array(b.length);
-        sh.set(bytes, a[1]);
+        copyRing(sh, a[1], bytes);
         if (a[2] === 0) { b.dirty = true; g?.bufferUpdated(b, a[1], bytes.length); }
         break;
       }
