@@ -261,6 +261,13 @@ entries met were 7 000 / 14 000 / 40 000 places (p10 / p50 / p90, RotWK) ahead o
   its slice ended every 1 500 so that the answer comes in; the VM returns to the event loop after 2 ms while answers are
   due (`Jit.coldDue`, as for file reads); a batch of the cold tier passes the learned ones, even one begun
   (`urgentFirst` in bg-translate.js: a region translated, or one compiled, between two looks). Median answer: 37 → 15 ms.
+  It refuses an instruction writing a page that holds translated code (reads of one are free), and takes MOVS / STOS when
+  every page of their ranges is ordinary memory, the REP forms in one bulk operation (`Jit.coldString`; 2026-12-25:
+  translations on the game thread over a map load and its loading screen, RotWK 192 → 55 and 0.47 → 0.29 s, AotR
+  177 → 38 and 0.38 → 0.26 s; what is left is mostly entries that reach their 16 000 instructions before the answer.
+  64 000 instead was tried: less translation, more interpretation, no gain).
+  Five pairs of kept-machine runs, load + loading screen, game thread: translation −0.31 s on both games,
+  interpretation +0.17 s (the copies are counted there now), together −0.15 s.
 
 Game thread, translation + interpretation (startbench `--cold`, real clock, arms at once, server load 35-60):
 
