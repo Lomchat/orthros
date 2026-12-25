@@ -139,6 +139,17 @@ if (process.env.ORTHROS_PERF_FIFO) {
 // --regions <file>: learned region entries (the server's regions-<manifest>.json) translated ahead in the background
 // worker as the page worker does (feedBackground), in their order of first use
 const learnedRegions = opt('regions') ? JSON.parse(fs.readFileSync(opt('regions'), 'utf8')).sort((x, y) => x[1] - y[1]).map(([k]) => { const [m, rva, fpc] = k.split(':'); return [m, Number(rva), fpc === '' ? null : Number(fpc)]; }) : null;
+// --hot-pack <dir> (with --bg / --cold): the hot pack (src/cpu/jit/hot-pack.js) kept in that folder, made after --hot-windows
+// half seconds (default 240, the page's), its machine code kept at the end of a run that used it (hot-store-node.mjs)
+const hotDir = opt('hot-pack') ? path.resolve(opt('hot-pack')) : null, hotEvery = Number(opt('hot-windows') ?? 240);
+const hotTools = hotDir ? await import('./hot-store-node.mjs') : null;
+const hotName = (v) => `${path.basename(target)}${v === vm ? '' : '-child'}`;
+const hotMessage = (v, d) => {
+  if (d.type !== 'pack') { console.log(`[hot pack] ${JSON.stringify(d)}`); return; }
+  v.jit.attachPack(d.module, d.meta); hotUsed = { name: hotName(v), module: d.module, jit: v.jit };
+  console.log(`[hot pack] ${d.meta.regions.length} regions here after ${d.ms.toFixed(0)} ms${d.meta.native ? ` with ${(d.meta.native / 1048576).toFixed(1)} MB of machine code` : ''}`);
+};
+let hotUsed = null, hotTickAt = 0, hotLook = hotEvery, hotMade = null;
 const bgThreads = bgWanted ? await import('node:worker_threads') : null;
 // --hot-eips <from s>:<to s>[:<lo>:<hi>] (with --bg / --cold; lo, hi: a code range in hexadecimal, for the slices ending in it the chain of return
 // addresses through EBP, inside the range << outside): where the time slices of those seconds end — each a fixed number of guest
@@ -151,11 +162,14 @@ const attachBg = (v) => {
   for (let i = 0; i < Number(opt('translators') ?? 1); i++) { // (--translators <n>: several, as the page has on a machine with threads to spare — translator-pool.js)
     const ch = new MessageChannel(); channels.push(ch);
     const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage, urgentFirst } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
+      import { nodeHotStore } from ${JSON.stringify(new URL('./hot-store-node.mjs', import.meta.url).href)};
       const reply = (r, t = []) => workerData.port.postMessage(r, t);
-      workerData.port.on('message', ${args.includes('--fifo')} ? (m) => handleMessage(m, reply) : urgentFirst(reply, setImmediate));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+      const on = ${args.includes('--fifo')} ? (m) => handleMessage(m, reply) : urgentFirst(reply, setImmediate);
+      workerData.port.on('message', (m) => { if (m.type === 'init' && m.pack) m.pack.store = nodeHotStore(m.pack.dir); on(m); });`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
     w.unref();
   }
-  v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)));
+  if (hotDir && v.jit.hot === null) v.jit.enableHotPack();
+  v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)), null, hotDir ? { name: hotName(v), dir: hotDir, key: 'bench' } : null);
   v.jit.coldTier = args.includes('--cold');
   const shards = channels.length, feed = learnedRegions ? new RegionFeed(learnedRegions) : null;
   if (args.includes('--miss-report')) v.jit.learned = [];
@@ -171,7 +185,7 @@ const attachBg = (v) => {
       while (v.jit.bgLeast() < 2 && v.jit.bgPending() < 4 * shards && ready[1].length < 4 * shards) { const list = feed.next(48 * shards); if (!list.length) break; v.jit.bgPrewarm(list); }
     }
     if (v.jit.coldQueue.length) v.jit.flushCold();
-    channels.forEach((ch, i) => { for (let m; (m = receiveMessageOnPort(ch.port1)); ) { const d = m.message; if (d.type === 'warm-stats') { if (v.jit.bg) v.jit.bg.warm[i] = d.warm; } else ready[d.type === 'consolidated' || v.jit.bgIsUrgent(d.id) ? 0 : 1].push(d); } });
+    channels.forEach((ch, i) => { for (let m; (m = receiveMessageOnPort(ch.port1)); ) { const d = m.message; if (d.type === 'warm-stats') { if (v.jit.bg) v.jit.bg.warm[i] = d.warm; } else if (d.type.startsWith('pack')) hotMessage(v, d); else ready[d.type === 'consolidated' || v.jit.bgIsUrgent(d.id) ? 0 : 1].push(d); } });
     if (ready[0].length || ready[1].length) { const t1 = performance.now(), all = globalThis.ORTHROS_BG_BUDGET === 0; do v.jit.bgInstall(ready[0].length ? ready[0].shift() : ready[1].shift()); while ((ready[0].length || ready[1].length) && (all || performance.now() - t1 < 3)); }
     const now = performance.now();
     if (now - lastPhaseAt >= 500 && v.jit.bg) { // (the session's phase, for the translators' pre-warming)
@@ -179,6 +193,11 @@ const attachBg = (v) => {
       const d = v.d3dDevice;
       if (!d || d.frames === 0) v.jit.bgPhase(0);
       else { const df = d.frames - lastPhaseFrames, dd = d.draws - lastPhaseDraws; lastPhaseFrames = d.frames; lastPhaseDraws = d.draws; v.jit.bgPhase(df > 0 && dd / df >= 120 ? 2 : 1); }
+    }
+    if (hotDir && v.jit.pack) v.jit.packStep(v.proc.moduleList, 2);
+    if (hotDir && performance.now() - hotTickAt >= 500) {
+      hotTickAt = performance.now(); v.jit.hot.tick();
+      if (v.jit.hot.windows >= hotLook) { hotLook = v.jit.hot.windows + hotEvery; const made = v.jit.makePack(v.proc.moduleList, hotMade); console.log(`[hot pack] ${(100 * v.jit.hot.held).toFixed(1)} % of the time in code kept${made ? `; ${made.size} regions asked for a new pack` : ''}`); if (made) hotMade = made; }
     }
     return sliceEnd(t, o);
   };
@@ -332,6 +351,7 @@ const report = (why) => {
     }
   }
   if (hotEips?.in) for (const [k, n] of [...hotEips.from2].sort((x, y) => y[1] - x[1]).slice(0, 24)) console.log(`[hot-eips] ${(100 * n / hotEips.in).toFixed(1).padStart(5)} %  ${k}`);
+  if (hotUsed) { hotUsed.jit.hot.tick(); hotUsed.jit.makePack([], null, 0); console.log(`[hot pack] used: ${hotUsed.jit.pack.installed} regions in place in ${hotUsed.jit.pack.ms.toFixed(0)} ms; ${(100 * hotUsed.jit.hot.held).toFixed(1)} % of the time in them; ${(hotTools.keepNative(hotDir, hotUsed.name, hotUsed.module) / 1048576).toFixed(1)} MB of machine code kept`); }
   // --miss-report (with --regions): the entries met before their translation (translated here, or asked by the cold tier), by phase
   if (args.includes('--miss-report') && learnedRegions) {
     const known = new Set(learnedRegions.map(([m, rva]) => `${m}:${rva}`)), by = new Map();

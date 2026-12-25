@@ -46,6 +46,8 @@ export class BlockMap {
   }
   has(eip) { return this.find(eip >>> 0) >= 0; }
   get(eip) { const i = this.find(eip >>> 0); if (i < 0) return undefined; const region = this.byFn.get(this.fns[i]); return region && { region, block: this.idx[i] }; }
+  /** the table index of the region holding a block at `eip`, or -1 */
+  fnAt(eip) { const i = this.find(eip >>> 0); return i < 0 ? -1 : this.fns[i]; }
   /** the block at `eip` is number `block` of the region at table index `fnIdx` */
   put(eip, fnIdx, block) {
     eip >>>= 0;

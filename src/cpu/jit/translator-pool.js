@@ -16,8 +16,9 @@ export class TranslatorPool {
   /** `shard`: the translator a batch is for (absent: a message for all of them) */
   postMessage(m, shard) {
     if (shard !== undefined) { this.workers[shard].postMessage(m); return; }
-    this.workers.forEach((w, i) => w.postMessage(m.type === 'init' && m.cache && this.shards > 1
-      ? { ...m, cache: { ...m.cache, name: i ? `${m.cache.name}~${i}` : m.cache.name, maxBytes: Math.floor((m.cache.maxBytes ?? TRANSLATOR_CACHE_BYTES) / this.shards) } } : m));
+    if (m.type !== 'init' || this.shards === 1) { for (const w of this.workers) w.postMessage(m); return; }
+    // (a cache file each, the hot pack with the first)
+    this.workers.forEach((w, i) => w.postMessage({ ...m, pack: i ? null : m.pack, cache: m.cache && { ...m.cache, name: i ? `${m.cache.name}~${i}` : m.cache.name, maxBytes: Math.floor((m.cache.maxBytes ?? TRANSLATOR_CACHE_BYTES) / this.shards) } }));
   }
   terminate() { for (const w of this.workers) { try { w.terminate?.(); } catch { /* gone */ } } }
 }
