@@ -50,6 +50,32 @@ export function encodeString(s, cp = CP_ACP, defaultChar = 0x3f) {
   return { bytes: out, lossy };
 }
 
+/** The single-byte code pages (all of them but UTF-8 and UTF-16). */
+export const singleByte = (cp) => cp !== CP_UTF8 && cp !== 1200;
+
+/**
+ * MultiByteToWideChar of `n` single-byte characters at `src` written at `dst` (apart from the source), straight
+ * between the guest's bytes and words — decodeBytes' characters, without a string.
+ */
+export function widenBytes(mem, src, n, dst, cp) {
+  const u8 = mem.u8, dv = mem.dv, win = cp === 0 || cp === 1 || cp === 3 || cp === 1252;
+  for (let i = 0; i < n; i++) { const b = u8[src + i]; dv.setUint16(dst + 2 * i, win && b >= 0x80 && b < 0xa0 ? CP1252_HIGH[b - 0x80] : b, true); }
+}
+
+/** encodeString of the `n` UTF-16 units at `src` for a single-byte code page, without a string. */
+export function narrowUnits(mem, src, n, cp) {
+  const dv = mem.dv, out = new Uint8Array(n), win = cp === 0 || cp === 1 || cp === 3 || cp === 1252;
+  let lossy = false;
+  for (let i = 0; i < n; i++) {
+    const c = dv.getUint16(src + 2 * i, true);
+    if (c < 0x80 || (c >= 0xa0 && c <= 0xff)) out[i] = c;
+    else if (win && CP1252_REVERSE.has(c)) out[i] = CP1252_REVERSE.get(c);
+    else if (c >= 0x80 && c < 0xa0 && !win) out[i] = c;
+    else { out[i] = 0x3f; lossy = true; }
+  }
+  return { bytes: out, lossy };
+}
+
 export function upperA(s) { return caseMap(s, true, CP_ACP); }
 export function lowerA(s) { return caseMap(s, false, CP_ACP); }
 

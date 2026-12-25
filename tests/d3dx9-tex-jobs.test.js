@@ -117,3 +117,28 @@ test('texture jobs: helpers that never answer — their jobs run on the calling 
   assert.ok(got.stats.local > 0 && logs.length === 1, `jobs run here (${got.stats.local}), told once`);
   got.seen.forEach((g, i) => assert.deepEqual(g, want[i], `step ${i} (${want[i][0]})`));
 });
+
+/** a 16 x 16 gray JPEG: one baseline scan, every block its DC alone */
+function jpeg() {
+  const seg = (m, b) => [0xff, m, 0, b.length + 2, ...b], huff = [1, ...new Array(15).fill(0), 0];
+  return new Uint8Array([0xff, 0xd8, ...seg(0xdb, [0, ...new Array(64).fill(16)]), ...seg(0xc0, [8, 0, 16, 0, 16, 1, 1, 0x11, 0]),
+    ...seg(0xc4, [0x00, ...huff]), ...seg(0xc4, [0x10, ...huff]), ...seg(0xda, [1, 1, 0, 0, 63, 0]), 0, 0xff, 0xd9]);
+}
+
+test('texture jobs: a JPEG decoded by the helper gives the same texture; a file the decoder refuses is refused at once', () => {
+  const run = (jobs, file) => {
+    const { E, mem, com, call, devPtr, out } = env(jobs), buf = E.alloc(1024);
+    mem.writeBytes(buf, file);
+    const r = call('D3DXCreateTextureFromFileInMemory', devPtr, buf, file.length, out);
+    mem.fill(buf, file.length, 0xee);
+    if (r) return { r };
+    const t = com.implAt(mem.read32(out)); t.settleJobs();
+    return { r, levels: t.levels.map((l) => Array.from(mem.bytes(l.mem, l.bytes))), jobs: E.vm.host.texJobs?.stats.jobs };
+  };
+  const jobs = new TexJobs(1, spawnHelper), want = run(null, jpeg()), got = run(() => jobs, jpeg());
+  assert.equal(got.jobs, 1);
+  assert.deepEqual(got.levels, want.levels);
+  const broken = jpeg(); broken[broken.length - 8] = 9; // (the scan names a component the frame has not)
+  assert.equal(run(() => jobs, broken).r, run(null, broken).r);
+  assert.notEqual(run(() => jobs, broken).r, 0);
+});

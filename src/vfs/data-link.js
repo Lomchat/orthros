@@ -18,7 +18,7 @@
 // data worker without its store). A synchronous read that waits long tells the page the link's progress every second
 // (onWait: the emulator's own statistics stop while it waits).
 import { acct, C as ACCT } from '../core/frame-acct.js';
-import { treeLookup, treeStat, treeReaddir, isVideoFile } from './game-tree.js';
+import { treeLookup, treeStat, treeReaddir, treeChildName, isVideoFile } from './game-tree.js';
 import { SharedBlocks, fileKeys, BLOCK, CHUNK } from './shared-blocks.js';
 import { NetLink } from './net-link.js';
 
@@ -240,6 +240,7 @@ export class RemoteBackend {
   lookup(rel) { return treeLookup(this.tree, rel); }
   stat(rel) { return treeStat(this.tree, rel); }
   readdir(rel) { return treeReaddir(this.tree, rel); }
+  childName(rel, name) { return treeChildName(this.tree, rel, name); }
   open(rel, opts = {}) {
     if (opts.write || opts.create || opts.truncate) return null; // (read-only mount)
     const r = treeLookup(this.tree, rel); if (!r || r.dir) return null;

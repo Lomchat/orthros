@@ -28,6 +28,11 @@ export class FileAliasBackend {
     if (opts.write || opts.create || opts.truncate || this.hidden.has(this.key(rel))) return null;
     return this.backend.open(this.source(rel), opts);
   }
+  /** (Vfs.childName: undefined — ask the listing — where a hidden name or an alias' own is concerned) */
+  childName(rel, name) {
+    if (this.named.has(this.key(rel)) || this.hidden.has(this.key(rel ? `${rel}/${name}` : name))) return undefined;
+    return this.backend.childName?.(rel, name);
+  }
   readdir(rel) {
     const entries = this.backend.readdir(rel);
     if (!entries) return null;

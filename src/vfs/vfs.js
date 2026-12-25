@@ -47,6 +47,8 @@ export class Vfs {
 
   stat(winPath) { const r = this.resolve(winPath); return r ? r.backend.stat(r.rel) : null; }
   readdir(winPath) { const r = this.resolve(winPath); return r ? r.backend.readdir(r.rel) : null; }
+  /** The listed name of `name` in folder `winDir`, whatever its case: null when not there, undefined when only its listing tells. */
+  childName(winDir, name) { const r = this.resolve(winDir); return r ? r.backend.childName?.(r.rel, name) : null; }
   open(winPath, opts = {}) { this.opens++; const r = this.resolve(winPath); return r ? r.backend.open(r.rel, opts) : null; }
   mkdir(winPath) { const r = this.resolve(winPath); return r ? r.backend.mkdir(r.rel) : false; }
   unlink(winPath) { const r = this.resolve(winPath); return r ? r.backend.unlink(r.rel) : false; }

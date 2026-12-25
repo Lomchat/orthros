@@ -5,7 +5,7 @@ import { snapClass } from '../core/snapshot.js';
 import { FMT, FLOAT_FORMATS, floatFormat, surfaceBytes, surfacePitch, readShaderTokens, readFloatTexels, writeFloatTexels } from './d3d8.js';
 import { fvfLayout } from '../gfx/d3d8-shaders.js';
 import { defineD3DXMath } from './d3dx9-math.js';
-import { parseImage, parseImageInfo, toRgba, fromRgba, resizeRgba, resizeRgbaF, applyColorKey, isDxt, isDdsFile } from './d3dx9-image.js';
+import { parseImage, parseImageForTexture, parseImageInfo, toRgba, fromRgba, resizeRgba, resizeRgbaF, applyColorKey, isDxt, isDdsFile } from './d3dx9-image.js';
 import { runJob } from './d3dx9-tex-jobs.js';
 import { FILTER_POINT, encodable, levelData, fillChainFromImage, blitInto, blitKeepsRgba, sourceRgba, sourceSpan, filterChain, filledFrom } from './d3dx9-texwork.js';
 import { defineEffects } from './d3dx9-effect.js';
@@ -92,9 +92,10 @@ export function registerD3DX9(api, vm) {
   /** the image file at guest [a, a+n) (infoOnly: its D3DXIMAGE_INFO fields, pixels decoded only when that needs them) */
   // (information only: the file read in place — its header, or a copy when it has to be decoded. A DDS file is parsed in
   // place too: its levels are views of the guest's buffer, read before the call returns — the guest memory never moves)
-  const imageAt = (c, a, n, infoOnly = false) => {
+  // (texture: for createFromImage, which decodes what parseImageForTexture leaves undecoded)
+  const imageAt = (c, a, n, infoOnly = false, texture = false) => {
     if (!a || !n) return null;
-    try { const b = mem.bytes(a, n); return infoOnly ? parseImageInfo(b, true) : parseImage(isDdsFile(b) ? b : b.slice()); } catch (e) { vm.log('gfx', `d3dx: image decode failed: ${e.message}`); return null; }
+    try { const b = mem.bytes(a, n); return infoOnly ? parseImageInfo(b, true) : (texture ? parseImageForTexture : parseImage)(isDdsFile(b) ? b : b.slice()); } catch (e) { vm.log('gfx', `d3dx: image decode failed: ${e.message}`); return null; }
   };
   X.D3DXGetImageInfoFromFileInMemory = [3, (c) => { const im = imageAt(c, c.arg(0), c.arg(1), true); if (!im) return D3DXERR_INVALIDDATA; writeInfo(c.arg(2), im); return D3D_OK; }];
   const TEXTURE_OK = new Set([FMT.A8R8G8B8, FMT.X8R8G8B8, FMT.R5G6B5, FMT.X1R5G5B5, FMT.A1R5G5B5, FMT.A4R4G4B4, FMT.A8, FMT.L8, FMT.A8L8, FMT.DXT1, FMT.DXT2, FMT.DXT3, FMT.DXT4, FMT.DXT5, FMT.V8U8, FMT.Q8W8V8U8]);
@@ -188,12 +189,13 @@ export function registerD3DX9(api, vm) {
     if (J && encodable(fmt)) { // (every level written: allocated and marked now, their bytes from the helper)
       const lv = t.levels;
       for (const l of lv) jobMem(c, l);
-      const im0 = { width: im.width, height: im.height, depth: im.depth, mips: im.mips, fmt: im.fmt, images: [im.images[0].slice(0, im.mips).map(ownBytes)] };
+      const im0 = im.jpeg ? { jpeg: im.jpeg } : { width: im.width, height: im.height, depth: im.depth, mips: im.mips, fmt: im.fmt, images: [im.images[0].slice(0, im.mips).map(ownBytes)] };
       handOut(J, t, lv, { kind: 'image', im: im0, fmt, levels: lv.map(levelInfo), w, h, o: o2 });
       for (const l of lv) markFilled(l);
       if (tp) prof(`CreateTexture levels handed out fmt ${im.fmt} -> ${fmt}`, tp);
       return [D3D_OK, ptr];
     }
+    if (im.jpeg) im = parseImage(im.jpeg); // (no helper took it: decoded here)
     for (let f = 0; f < faces; f++) {
       const srcFace = Math.min(f, im.images.length - 1);
       if (kind !== 'volume') { const lv = kind === 'cube' ? t.faces[f] : t.levels; fillChainFromImage(mem, im, srcFace, fmt, lv, w, h, o2, (i, data) => fillSurface(c, lv[i], data)); continue; }
@@ -212,7 +214,7 @@ export function registerD3DX9(api, vm) {
     // volume: (dev, src, size, w, h, d, levels, usage, fmt, pool, filter, mipFilter, key, info, palette, pp)
     const a = (i) => c.arg(i);
     const tp = profOn() ? performance.now() : 0;
-    const im = imageAt(c, a(1), a(2));
+    const im = imageAt(c, a(1), a(2), false, true);
     if (tp && im) prof(`CreateTexture parse file format ${im.fileFormat} fmt ${im.fmt}`, tp);
     const outIdx = kind === 'tex' ? 14 : kind === 'cube' ? 13 : 15;
     if (!im) { if (a(outIdx)) mem.write32(a(outIdx), 0); vm.log('gfx', `d3dx: ${kind} from memory: not a supported image (${a(2)} bytes)`); return D3DXERR_INVALIDDATA; }
@@ -227,9 +229,9 @@ export function registerD3DX9(api, vm) {
   X.D3DXCreateTextureFromFileInMemoryEx = [15, fromMemoryEx('tex')];
   X.D3DXCreateCubeTextureFromFileInMemoryEx = [14, fromMemoryEx('cube')];
   X.D3DXCreateVolumeTextureFromFileInMemoryEx = [16, fromMemoryEx('volume')];
-  X.D3DXCreateTextureFromFileInMemory = [4, (c) => { const im = imageAt(c, c.arg(1), c.arg(2)); if (!im) return D3DXERR_INVALIDDATA; const [r, ptr] = createFromImage(c, 'tex', c.arg(0), im, { w: D3DX_DEFAULT, h: D3DX_DEFAULT, levels: D3DX_DEFAULT, usage: 0, fmt: 0, pool: 1, filter: 5, mipFilter: 5, colorKey: 0 }); if (c.arg(3)) mem.write32(c.arg(3), ptr); return r; }];
-  X.D3DXCreateCubeTextureFromFileInMemory = [4, (c) => { const im = imageAt(c, c.arg(1), c.arg(2)); if (!im) return D3DXERR_INVALIDDATA; const [r, ptr] = createFromImage(c, 'cube', c.arg(0), im, { w: D3DX_DEFAULT, h: D3DX_DEFAULT, levels: D3DX_DEFAULT, usage: 0, fmt: 0, pool: 1, filter: 5, mipFilter: 5, colorKey: 0 }); if (c.arg(3)) mem.write32(c.arg(3), ptr); return r; }];
-  X.D3DXCreateVolumeTextureFromFileInMemory = [4, (c) => { const im = imageAt(c, c.arg(1), c.arg(2)); if (!im) return D3DXERR_INVALIDDATA; const [r, ptr] = createFromImage(c, 'volume', c.arg(0), im, { w: D3DX_DEFAULT, h: D3DX_DEFAULT, d: D3DX_DEFAULT, levels: D3DX_DEFAULT, usage: 0, fmt: 0, pool: 1, filter: 5, mipFilter: 5, colorKey: 0 }); if (c.arg(3)) mem.write32(c.arg(3), ptr); return r; }];
+  X.D3DXCreateTextureFromFileInMemory = [4, (c) => { const im = imageAt(c, c.arg(1), c.arg(2), false, true); if (!im) return D3DXERR_INVALIDDATA; const [r, ptr] = createFromImage(c, 'tex', c.arg(0), im, { w: D3DX_DEFAULT, h: D3DX_DEFAULT, levels: D3DX_DEFAULT, usage: 0, fmt: 0, pool: 1, filter: 5, mipFilter: 5, colorKey: 0 }); if (c.arg(3)) mem.write32(c.arg(3), ptr); return r; }];
+  X.D3DXCreateCubeTextureFromFileInMemory = [4, (c) => { const im = imageAt(c, c.arg(1), c.arg(2), false, true); if (!im) return D3DXERR_INVALIDDATA; const [r, ptr] = createFromImage(c, 'cube', c.arg(0), im, { w: D3DX_DEFAULT, h: D3DX_DEFAULT, levels: D3DX_DEFAULT, usage: 0, fmt: 0, pool: 1, filter: 5, mipFilter: 5, colorKey: 0 }); if (c.arg(3)) mem.write32(c.arg(3), ptr); return r; }];
+  X.D3DXCreateVolumeTextureFromFileInMemory = [4, (c) => { const im = imageAt(c, c.arg(1), c.arg(2), false, true); if (!im) return D3DXERR_INVALIDDATA; const [r, ptr] = createFromImage(c, 'volume', c.arg(0), im, { w: D3DX_DEFAULT, h: D3DX_DEFAULT, d: D3DX_DEFAULT, levels: D3DX_DEFAULT, usage: 0, fmt: 0, pool: 1, filter: 5, mipFilter: 5, colorKey: 0 }); if (c.arg(3)) mem.write32(c.arg(3), ptr); return r; }];
   // from files: read through the VFS, then as from memory
   const readFile = (c, name) => { const st = vm.vfs.stat(c.proc.path(name)); if (!st || st.isDir) return null; const f = vm.vfs.open(c.proc.path(name)); return f ? f.read(0, st.size) : null; };
   const fromFile = (kind, wide, ex) => (c) => {

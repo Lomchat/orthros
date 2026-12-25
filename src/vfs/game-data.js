@@ -14,7 +14,7 @@ import { HttpBackend, BLOCK, CHUNK } from './http-backend.js';
 import { NetLink } from './net-link.js';
 import { OpfsBlockStore } from './opfs-store.js';
 import { OpenPredictor } from './open-predict.js';
-import { LIGHT_DIR, treeBytes, treeOwner, splitOwners, treeLookup, treeStat, treeReaddir, treeFile } from './game-tree.js';
+import { LIGHT_DIR, treeBytes, treeOwner, splitOwners, treeLookup, treeStat, treeReaddir, treeChildName, treeFile } from './game-tree.js';
 
 const enc = encodeURIComponent;
 async function json(url) {
@@ -477,6 +477,7 @@ export class PartsBackend {
   lookup(rel) { return treeLookup(this.tree, rel); }
   stat(rel) { return treeStat(this.tree, rel); }
   readdir(rel) { return treeReaddir(this.tree, rel); }
+  childName(rel, name) { return treeChildName(this.tree, rel, name); }
   open(rel, opts = {}) {
     if (opts.write || opts.create || opts.truncate) return null; // (read-only mount)
     const r = treeLookup(this.tree, rel); if (!r || r.dir) return null;
