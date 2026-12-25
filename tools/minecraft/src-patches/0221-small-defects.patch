@@ -1,0 +1,1683 @@
+diff --git a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+index e00a016..271491d 100644
+--- a/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
++++ b/patches/@nxg-org__mineflayer-physics-util@1.9.10.patch
+@@ -145,7 +145,7 @@ index 587dd23e74e4408db7464a9f1d99b39e1343969f..d824a3829888c0296b9e6e0264aedc90
+        );
+        const canReposition = !useCollisionGuard || !hasSolidCollision;
+ diff --git a/src/physics/engines/botcraft.ts b/src/physics/engines/botcraft.ts
+-index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be83b6447e6 100644
++index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..8e7ab953c75f27eccda20cbb8fcac2d1a851698d 100644
+ --- a/src/physics/engines/botcraft.ts
+ +++ b/src/physics/engines/botcraft.ts
+ @@ -13,6 +13,7 @@ import {
+@@ -768,7 +768,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        player.onClimbable = this.isInClimbable(player, world);
+      } // !livingplayer::AiStep
+  
+-@@ -633,15 +930,16 @@ export class BotcraftPhysics implements IPhysics {
++@@ -633,17 +930,20 @@ export class BotcraftPhysics implements IPhysics {
+    private inputsToCrouch(ctx: EPhysicsCtx, heading: Heading, world: World) {
+      const player = ctx.state as PlayerState;
+      if (this.verGreaterThan("1.13.2")) {
+@@ -780,29 +780,40 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        standBb.expand(-1e-7, -1e-7, -1e-7);
+ +      const collision = this.collisionContextOf(player);
+  
+++      // (LocalPlayer.aiStep: never in flight, where sneak goes down, as fast forward as before)
+        player.crouching =
+++        !player.flying &&
+          !this.isSwimmingAndNotFlying(ctx, world) &&
+ -        this.worldIsFree(world, sneakBb, true) &&
+ -        (player.prevControl.sneak || !this.worldIsFree(world, standBb, true));
+ +        this.worldIsFree(world, sneakBb, true, collision) &&
+ +        (player.prevControl.sneak || !this.worldIsFree(world, standBb, true, collision));
+      } else {
+-       player.crouching = !this.isSwimmingAndNotFlying(ctx, world) && player.prevControl.sneak;
++-      player.crouching = !this.isSwimmingAndNotFlying(ctx, world) && player.prevControl.sneak;
+++      player.crouching = !player.flying && !this.isSwimmingAndNotFlying(ctx, world) && player.prevControl.sneak;
+      }
+-@@ -653,11 +951,8 @@ export class BotcraftPhysics implements IPhysics {
+  
+-     // Handle post-1.21.3 sprinting conditions
+-     if (this.verGreaterThan("1.21.3")) {
++ 
++@@ -651,13 +951,11 @@ export class BotcraftPhysics implements IPhysics {
++     // Determine if moving slowly
++     const isMovingSlowly = this.isMovingSlowly(ctx, world);
++ 
++-    // Handle post-1.21.3 sprinting conditions
++-    if (this.verGreaterThan("1.21.3")) {
+ -      // TODO: just use stored blindness effect.
+ -      const hasBlindness = this.getEffectLevel(CheapEffects.BLINDNESS, player.effects) > 0;
+ -
+-       // Stop sprinting when crouching fix in 1.21.4+
++-      // Stop sprinting when crouching fix in 1.21.4+
+ -      if (hasBlindness || isMovingSlowly) {
+-+      if (player.blindness > 0 || isMovingSlowly) {
+++    // (LocalPlayer.shouldStopSprinting: 1.21.4's alone. Since 1.21.5 a glide, a crouch, a crawl, an item in use end no
+++    // sprint — only shouldStopRunSprinting and shouldStopSwimSprinting do, inputsToSprint —: it goes on through a landing
+++    // or out of the water, the one tick of which the pose is still the glide's or the swim's, moving slowly)
+++    if (this.verGreaterThan("1.21.3") && this.verLessThan("1.21.5")) {
+++      if (player.fallFlying || player.blindness > 0 || isMovingSlowly || (player.isUsingItem && !player.isUnderWater)) {
+          this.setSprinting(ctx, false);
+        }
+      }
+-@@ -672,7 +967,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -672,7 +970,9 @@ export class BotcraftPhysics implements IPhysics {
+          sneakCoefficient = 0.3 + player.swiftSneak * 0.15;
+          sneakCoefficient = Math.min(Math.max(0.0, sneakCoefficient), 1.0);
+        } else {
+@@ -813,7 +824,22 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        }
+        heading.forward *= sneakCoefficient;
+        heading.strafe *= sneakCoefficient;
+-@@ -739,7 +1036,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -712,7 +1012,7 @@ export class BotcraftPhysics implements IPhysics {
++     const player = ctx.state as PlayerState;
++ 
++     // console.log('is sprinting', player.sprinting, 'can sprint', this.canStartSprinting(ctx, heading), player.sprinting)
++-    if (this.canStartSprinting(ctx, heading) &&
+++    if (this.canStartSprinting(ctx, heading, world) &&
++       (player.control.sprint || (player.sprintTriggerTime > 0 && heading.forward >= (player.isInWater ? 1e-5 : 0.8)))) {
++       this.setSprinting(ctx, true);
++     }
++@@ -734,16 +1034,17 @@ export class BotcraftPhysics implements IPhysics {
++     }
++   }
++ 
++-  private canStartSprinting(ctx: EPhysicsCtx, heading: Heading): boolean {
+++  private canStartSprinting(ctx: EPhysicsCtx, heading: Heading, world: World): boolean {
++     const player = ctx.state as PlayerState;
+      return !player.sprinting &&
+        heading.forward >= (player.isInWater ? 1e-5 : 0.8) &&
+        this.hasEnoughFoodToSprint(ctx) &&
+@@ -823,7 +849,12 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        !player.blindness &&
+        //  (!player.isPassenger || this.vehicleCanSprint(ctx)) &&
+        (!player.fallFlying || player.isUnderWater) &&
+-@@ -787,9 +1085,13 @@ export class BotcraftPhysics implements IPhysics {
++-      (!player.crouching || player.isUnderWater) &&
+++      (!this.isMovingSlowly(ctx, world) || player.isUnderWater) &&
++       (!player.isInWater || player.isUnderWater);
++   }
++ 
++@@ -787,9 +1088,13 @@ export class BotcraftPhysics implements IPhysics {
+      }
+  
+      const { lookDir } = getLookingVector(player);
+@@ -840,7 +871,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+      --player.fireworkRocketDuration;
+    }
+  
+-@@ -819,23 +1121,14 @@ export class BotcraftPhysics implements IPhysics {
++@@ -819,23 +1124,14 @@ export class BotcraftPhysics implements IPhysics {
+     */
+    setSprinting(ctx: EPhysicsCtx, value: boolean) {
+      const player = ctx.state as PlayerState;
+@@ -866,7 +897,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+      player.sprinting = value;
+    }
+  
+-@@ -891,18 +1184,36 @@ export class BotcraftPhysics implements IPhysics {
++@@ -891,18 +1187,36 @@ export class BotcraftPhysics implements IPhysics {
+      if (entity instanceof PlayerState) {
+        const player = entity as PlayerState;
+  
+@@ -909,7 +940,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+          const blockJumpFactor = this.getBlockJumpFactor(player, world, worldSettings);
+          const jumpBoost = Math.fround(0.1 * player.jumpBoost); // in mineflayer, level 1 is 1, not 0.
+  
+-@@ -918,7 +1229,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -918,7 +1232,7 @@ export class BotcraftPhysics implements IPhysics {
+              player.vel.z += offsetZ
+            }
+          } else {
+@@ -918,7 +949,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+            const jumpPower = Math.fround(value * Math.fround(blockJumpFactor) + jumpBoost);
+            if (jumpPower > 1e-5) {
+              player.vel.y = Math.max(jumpPower, player.vel.y);
+-@@ -959,10 +1270,83 @@ export class BotcraftPhysics implements IPhysics {
++@@ -959,10 +1273,83 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    private getBlockBelowAffectingMovement(entity: IEntityState, world: World) {
+@@ -1006,7 +1037,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+      }
+    }
+  
+-@@ -973,57 +1357,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -973,57 +1360,41 @@ export class BotcraftPhysics implements IPhysics {
+     */
+   getMovementSpeedAttribute(entity: EPhysicsCtx) {
+      const isSprinting = entity.state instanceof PlayerState && entity.state.sprinting;
+@@ -1094,7 +1125,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+    }
+  
+    /**
+-@@ -1038,12 +1406,23 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1038,12 +1409,23 @@ export class BotcraftPhysics implements IPhysics {
+        const goingDown = player.vel.y <= 0.0;
+        const hasSlowFalling = player.slowFalling > 0;
+  
+@@ -1119,7 +1150,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        }
+  
+        if (player.isInWater && !player.flying) {
+-@@ -1055,7 +1434,9 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1055,7 +1437,9 @@ export class BotcraftPhysics implements IPhysics {
+            const depthStrider = player.depthStrider;
+            depthStriderMult = Math.min(depthStrider, 3) / 3;
+          } else {
+@@ -1130,7 +1161,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+          }
+  
+          if (!player.onGround) {
+-@@ -1106,20 +1487,41 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1106,20 +1490,41 @@ export class BotcraftPhysics implements IPhysics {
+          const bb = player.getBB().expand(-1e-7, -1e-7, -1e-7);
+          bb.translate(0, 0.6000000238418579 - player.pos.y + initY, 0);
+          bb.translateVec(player.vel);
+@@ -1176,7 +1207,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+            player.vel.y = ctx.worldSettings.outOfLiquidImpulse;
+          }
+        }
+-@@ -1165,22 +1567,33 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1165,22 +1570,33 @@ export class BotcraftPhysics implements IPhysics {
+  
+          // deviation. using our stores slipperiness values.
+          const blockSlipperiness = blockBelow ? this.blockSlipperiness[blockBelow.type] : undefined;
+@@ -1215,7 +1246,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+          } else {
+            inputStrength = this.getOffGroundSpeed(player);
+          }
+-@@ -1191,20 +1604,23 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1191,20 +1607,23 @@ export class BotcraftPhysics implements IPhysics {
+  
+          if (player.onClimbable) {
+            // LivingEntity::handleOnClimbable
+@@ -1245,7 +1276,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+            player.vel.y = 0.2;
+          }
+  
+-@@ -1218,7 +1634,7 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1218,7 +1637,7 @@ export class BotcraftPhysics implements IPhysics {
+          player.vel.z *= inertia;
+          // another magic number that I'm pretty sure is random/hardcoded.
+          // this can be generalized.
+@@ -1254,7 +1285,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        }
+  
+        this.applyFireworkBoost(player);
+-@@ -1249,34 +1665,40 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1249,34 +1668,40 @@ export class BotcraftPhysics implements IPhysics {
+  
+      let maxUpStep = ctx.stepHeight;
+      if (!this.verLessThan("1.20.5")) {
+@@ -1314,7 +1345,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        }
+      }
+  
+-@@ -1287,9 +1709,11 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1287,9 +1712,11 @@ export class BotcraftPhysics implements IPhysics {
+        const playerAABB = player.getBB();
+        const fuck = playerAABB.clone();
+        const hDist = (vec: Vec3) => Math.sqrt(vec.x * vec.x + vec.z * vec.z);
+@@ -1328,7 +1359,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+  
+  
+        const collisionX = Math.abs(movement.x - newMovement.x) > 1e-7;
+-@@ -1304,6 +1728,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1304,6 +1731,8 @@ export class BotcraftPhysics implements IPhysics {
+            world,
+            playerAABB,
+            new Vec3(movement.x, maxUpStep, movement.z),
+@@ -1337,7 +1368,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+          );
+  
+          const expand = playerAABB.expandTowardsCoords(movement.x, 0, movement.z)
+-@@ -1311,6 +1737,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1311,6 +1740,8 @@ export class BotcraftPhysics implements IPhysics {
+            world,
+            expand,
+            new Vec3(0, maxUpStep, 0),
+@@ -1346,7 +1377,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+          );
+  
+          if (stepOnlyMovement.y < maxUpStep) {
+-@@ -1319,6 +1747,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1319,6 +1750,8 @@ export class BotcraftPhysics implements IPhysics {
+  
+              playerAABB.move(stepOnlyMovement),
+              new Vec3(movement.x, 0, movement.z),
+@@ -1355,7 +1386,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+            ).add(stepOnlyMovement);
+  
+            if (hDist(adjustedStepUp) > hDist(stepUpMovement)) {
+-@@ -1332,6 +1762,8 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1332,6 +1765,8 @@ export class BotcraftPhysics implements IPhysics {
+                world,
+                playerAABB.move(stepUpMovement),
+                new Vec3(0, -stepUpMovement.y + movement.y, 0),
+@@ -1364,7 +1395,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+              )
+            );
+          }
+-@@ -1340,6 +1772,11 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1340,6 +1775,11 @@ export class BotcraftPhysics implements IPhysics {
+      }
+      // console.log('after all collision', movement)
+      if (movement.norm() ** 2 > 1e-7) {
+@@ -1376,7 +1407,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+        player.pos.add(movement);
+      }
+  
+-@@ -1378,13 +1815,15 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1378,13 +1818,15 @@ export class BotcraftPhysics implements IPhysics {
+            player.pos.y + 1,
+            player.pos.z + halfWidth
+          );
+@@ -1394,7 +1425,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+          }
+  
+          if (!player.onGround && player.supportingBlockPos != null) {
+-@@ -1399,61 +1838,197 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1399,61 +1841,197 @@ export class BotcraftPhysics implements IPhysics {
+        }
+      }
+  
+@@ -1630,7 +1661,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+    }
+  
+    // localPlayer.java
+-@@ -1521,15 +2096,17 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1521,15 +2099,17 @@ export class BotcraftPhysics implements IPhysics {
+            } else if (this.bubblecolumnId === block.type) {
+              const down = !block.metadata;
+              const aboveBlock = world.getBlock(blockPos.offset(0, 1, 0));
+@@ -1652,7 +1683,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+            } else if (this.honeyblockId === block.type) {
+              // Check if sliding down on the side of the block
+              if (
+-@@ -1547,28 +2124,34 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1547,28 +2127,34 @@ export class BotcraftPhysics implements IPhysics {
+                } else {
+                  player.vel.y = -0.05; // magic number.
+                }
+@@ -1690,7 +1721,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+      for (const block of blockCollisions) {
+        combinedColliders.push(block);
+      }
+-@@ -1738,15 +2321,10 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1738,15 +2324,10 @@ export class BotcraftPhysics implements IPhysics {
+    }
+  
+    applyInputs(inputStrength: number, player: PlayerState) {
+@@ -1709,7 +1740,7 @@ index 83803d75dd14e1ad089ecadf5ded000fb9904e7e..663088c0fc02b284bf889c1ad21c5be8
+  
+      const inputVector = new Vec3(player.heading.strafe, 0, player.heading.forward);
+      const sqrNorm = inputVector.norm() ** 2;
+-@@ -1773,27 +2351,39 @@ export class BotcraftPhysics implements IPhysics {
++@@ -1773,27 +2354,39 @@ export class BotcraftPhysics implements IPhysics {
+        return false;
+      }
+  
+@@ -3349,7 +3380,7 @@ index d58fa2541731d49e12df1963cda6d067c69e9963..38e2479bd86658c027d531df172949c3
+      other.attributesReady = this.attributesReady;
+      other.riderYaw = this.riderYaw;
+ diff --git a/src/physics/states/playerState.ts b/src/physics/states/playerState.ts
+-index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79e4df83d1 100644
++index 958fae7a54ea591f70a387c3c85a032678418cdf..a1c5bafa998f7db9b18cce99636697467f71807e 100644
+ --- a/src/physics/states/playerState.ts
+ +++ b/src/physics/states/playerState.ts
+ @@ -20,6 +20,7 @@ import type { IPhysics } from "../engines/IPhysics";
+@@ -3445,7 +3476,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+  
+      public effects: Effect[] = [];
+      public statusEffectNames: ReturnType<typeof  getStatusEffectNamesForVersion>;
+-@@ -208,29 +266,39 @@ export class PlayerState implements IEntityState {
++@@ -208,29 +266,41 @@ export class PlayerState implements IEntityState {
+          return this.onGround && !this.supportingBlockPos;
+      }
+  
+@@ -3468,10 +3499,13 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+ +                break;
+              case PlayerPoses.SNEAKING:
+ -                return 1.27;
++-            case PlayerPoses.DYING:
+ +                eyeHeight = 1.27;
+ +                break;
+-             case PlayerPoses.DYING:
+              case PlayerPoses.SLEEPING:
+++                eyeHeight = 0.2;
+++                break;
+++            case PlayerPoses.DYING:
+              case PlayerPoses.SWIMMING:
+              case PlayerPoses.FALL_FLYING:
+              case PlayerPoses.SPIN_ATTACK:
+@@ -3491,7 +3525,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+      }
+  
+      public readonly ctx: IPhysics;
+-@@ -262,6 +330,7 @@ export class PlayerState implements IEntityState {
++@@ -262,6 +332,7 @@ export class PlayerState implements IEntityState {
+          this.isInWeb = (bot.entity as any).isInWeb;
+          this.validElytraEquipped = isUsableElytraItem(bot.inventory.slots[bot.getEquipmentDestSlot('torso')]);
+          this.fireworkRocketDuration = bot.fireworkRocketDuration;
+@@ -3499,7 +3533,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+          this.isCollidedHorizontally = (bot.entity as any).isCollidedHorizontally;
+          this.isCollidedHorizontallyMinor = (bot.entity as any).isCollidedHorizontallyMinor;
+          this.isCollidedVertically = (bot.entity as any).isCollidedVertically;
+-@@ -279,7 +348,21 @@ export class PlayerState implements IEntityState {
++@@ -279,7 +350,21 @@ export class PlayerState implements IEntityState {
+          this.control = control ?? ControlStateHandler.COPY_BOT(bot); // prevControl only updated internally.
+  
+  
+@@ -3522,7 +3556,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+          this.isUsingMainHand = !whichHandIsEntityUsingBoolean(bot.entity, this.ctx.supportFeature) && this.isUsingItem;
+          this.isUsingOffHand = whichHandIsEntityUsingBoolean(bot.entity, this.ctx.supportFeature) && this.isUsingItem;
+  
+-@@ -293,52 +376,51 @@ export class PlayerState implements IEntityState {
++@@ -293,52 +378,55 @@ export class PlayerState implements IEntityState {
+          this.dolphinsGrace = this.ctx.getEffectLevel(CheapEffects.DOLPHINS_GRACE, this.effects);
+          this.slowFalling = this.ctx.getEffectLevel(CheapEffects.SLOW_FALLING, this.effects);
+          this.levitation = this.ctx.getEffectLevel(CheapEffects.LEVITATION, this.effects);
+@@ -3560,7 +3594,12 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+ +        const leggings = bot.inventory?.slots?.[7] ?? bot.entity.equipment?.[3];
+ +        this.swiftSneak = this.ctx.getEnchantmentLevel(CheapEnchantments.SWIFT_SNEAK, itemEnchantments(leggings));
+  
+-         this.pose = getPose(bot.entity);
++-        this.pose = getPose(bot.entity);
+++        // (Player.updatePlayerPose: the pose the last tick ended with is this one's — LocalPlayer.isMovingSlowly, the box in
+++        // fluids —, kept here: the server's comes a round trip late. Its sleeping is the server's, which alone knows the bed)
+++        const kept: PlayerPoses = (bot.entity as any).simulationPose ?? PlayerPoses.STANDING;
+++        this.pose = getPose(bot.entity, this.ctx.data) === PlayerPoses.SLEEPING ? PlayerPoses.SLEEPING
+++            : kept === PlayerPoses.SLEEPING ? PlayerPoses.STANDING : kept;
+          this.gameMode = bot.game.gameMode;
+          this.food = bot.food;
+  
+@@ -3599,7 +3638,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+                  this.mayFly = (bot.entity as any).canFly;
+                  break;
+              default:
+-@@ -369,6 +451,13 @@ export class PlayerState implements IEntityState {
++@@ -369,6 +457,13 @@ export class PlayerState implements IEntityState {
+          (bot.entity as any).isCollidedHorizontallyMinor = this.isCollidedHorizontallyMinor;
+          (bot.entity as any).isCollidedVertically = this.isCollidedVertically;
+          (bot.entity as any).supportingBlockPos = this.supportingBlockPos;
+@@ -3613,7 +3652,16 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+  
+          // dunno what to do about these, ngl.
+          (bot as any).jumpTicks = this.jumpTicks;
+-@@ -412,6 +501,7 @@ export class PlayerState implements IEntityState {
++@@ -382,7 +477,7 @@ export class PlayerState implements IEntityState {
++         bot.entity.width = this.halfWidth * 2;
++         (bot.entity as any).eyeHeight = this.eyeHeight;
++ 
++-        Object.assign(bot.entity, this.pose)
+++        (bot.entity as any).simulationPose = this.pose;
++         bot.game.gameMode = this.gameMode; // this should never actually be in charge.
++         bot.food = this.food; // this should also never actually be in charge.
++ 
++@@ -412,6 +507,7 @@ export class PlayerState implements IEntityState {
+          tmp.isInWeb = this.isInWeb;
+          tmp.validElytraEquipped = this.validElytraEquipped;
+          tmp.fireworkRocketDuration = this.fireworkRocketDuration;
+@@ -3621,7 +3669,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+          tmp.isCollidedHorizontally = this.isCollidedHorizontally;
+          tmp.isCollidedHorizontallyMinor = this.isCollidedHorizontallyMinor;
+          tmp.isCollidedVertically = this.isCollidedVertically;
+-@@ -435,6 +525,10 @@ export class PlayerState implements IEntityState {
++@@ -435,6 +531,10 @@ export class PlayerState implements IEntityState {
+          tmp.isUsingItem = this.isUsingItem;
+          tmp.isUsingMainHand = this.isUsingMainHand;
+          tmp.isUsingOffHand = this.isUsingOffHand;
+@@ -3632,7 +3680,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+  
+          // effects
+          tmp.effects = this.effects;
+-@@ -451,6 +545,19 @@ export class PlayerState implements IEntityState {
++@@ -451,6 +551,19 @@ export class PlayerState implements IEntityState {
+          tmp.soulSpeed = this.soulSpeed;
+          tmp.swiftSneak = this.swiftSneak;
+          tmp.depthStrider = this.depthStrider;
+@@ -3652,7 +3700,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+  
+          tmp.pose = this.pose;
+          tmp.gameMode = this.gameMode;
+-@@ -481,6 +588,7 @@ export class PlayerState implements IEntityState {
++@@ -481,6 +594,7 @@ export class PlayerState implements IEntityState {
+          this.isInWeb = other.isInWeb;
+          this.validElytraEquipped = other.validElytraEquipped;
+          this.fireworkRocketDuration = other.fireworkRocketDuration;
+@@ -3660,7 +3708,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+          this.isCollidedHorizontally = other.isCollidedHorizontally;
+          this.isCollidedHorizontallyMinor = other.isCollidedHorizontallyMinor
+          this.isCollidedVertically = other.isCollidedVertically;
+-@@ -504,6 +612,10 @@ export class PlayerState implements IEntityState {
++@@ -504,6 +618,10 @@ export class PlayerState implements IEntityState {
+          this.isUsingItem = other.isUsingItem;
+          this.isUsingMainHand = other.isUsingMainHand;
+          this.isUsingOffHand = other.isUsingOffHand;
+@@ -3671,7 +3719,7 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+  
+          // effects
+          this.effects = other.effects;
+-@@ -518,7 +630,21 @@ export class PlayerState implements IEntityState {
++@@ -518,7 +636,21 @@ export class PlayerState implements IEntityState {
+          this.swiftSneak = other.swiftSneak;
+          this.soulSpeed = other.soulSpeed;
+          this.levitation = other.levitation;
+@@ -3694,10 +3742,26 @@ index 958fae7a54ea591f70a387c3c85a032678418cdf..22a1272f1c5a568ca85fbd098a5f9e79
+          this.pose = other.pose;
+          this.gameMode = other.gameMode;
+ diff --git a/src/physics/states/poses.ts b/src/physics/states/poses.ts
+-index afa2882e441b7d516970f4f9986f43c3ccade427..f239e434c919cb7d2a601969e4c6c791f1ecf14b 100644
++index afa2882e441b7d516970f4f9986f43c3ccade427..bb7019e98e25ee817d9eaf75eef6031a33ad5af9 100644
+ --- a/src/physics/states/poses.ts
+ +++ b/src/physics/states/poses.ts
+-@@ -38,8 +38,10 @@ export const playerPoseCtx: PlayerPoseContext = {
++@@ -14,9 +14,12 @@ export enum PlayerPoses {
++   DYING,
++ }
++ 
++-export function getPose(entity: Entity) {
++-  const pose = entity.metadata.find((entry) => (entry as any)?.type === 18);
++-  return pose ? ((pose as any).value as number) : PlayerPoses.STANDING;
+++/** The pose the server says of a player (its metadata's `pose`, 1.14+; mineflayer keeps raw values, by their keys);
+++ * STANDING without the version's data, or for a pose a player has no box for. */
+++export function getPose(entity: Entity, data?: { entitiesByName: { [name: string]: any } }) {
+++  const index: number = data?.entitiesByName.player?.metadataKeys?.indexOf("pose") ?? -1;
+++  const pose = index < 0 ? undefined : (entity.metadata as any)?.[index];
+++  return pose in PlayerPoses ? Number(pose) : PlayerPoses.STANDING;
++ }
++ 
++ /**
++@@ -38,8 +41,10 @@ export const playerPoseCtx: PlayerPoseContext = {
+    7: { width: f32(0.2), height: f32(0.2) },
+  };
+  
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 58f1035..0cf5d37 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -12279,7 +12279,7 @@ index 8148f73494c22fc6244d2b4dc59055aeb3754038..16c22bbe93ff37a515083d56f1e90017
+    }
+  }
+ diff --git a/src/resourcesManager/resourcesManager.ts b/src/resourcesManager/resourcesManager.ts
+-index 311e60e0edd81598f237857d32344e2db4138a4d..e2b5794f38a480834d98d7c6f7784fdbb1bd9e26 100644
++index 311e60e0edd81598f237857d32344e2db4138a4d..fe3ee1b9241fd17b2c5470b272306e8629f33c72 100644
+ --- a/src/resourcesManager/resourcesManager.ts
+ +++ b/src/resourcesManager/resourcesManager.ts
+ @@ -2,9 +2,6 @@
+@@ -12449,7 +12449,7 @@ index 311e60e0edd81598f237857d32344e2db4138a4d..e2b5794f38a480834d98d7c6f7784fdb
+  
+      const recreateAtlasesLabel = `recreateAtlases-${myGen}`
+      console.time(recreateAtlasesLabel)
+-@@ -354,15 +380,26 @@ export class ResourcesManager extends (EventEmitter as new () => TypedEmitter<Re
++@@ -354,15 +380,27 @@ export class ResourcesManager extends (EventEmitter as new () => TypedEmitter<Re
+  
+    async recreateBlockAtlas(resources: LoadedResourcesTransferrable = this.currentResources!) {
+      const blockTexturesChanges = {} as Record<string, string>
+@@ -12476,21 +12476,22 @@ index 311e60e0edd81598f237857d32344e2db4138a4d..e2b5794f38a480834d98d7c6f7784fdb
+ +      largerFrames,
+ +      resources.texturesVersion
+ +    )
+++    const itemModelTextures = await this.itemModelTextures(resources)
+      console.time('createBlocksAtlas')
+      const { atlas: blocksAtlas, canvas: blocksCanvas } = await blocksAssetsParser.makeNewAtlas(
+        resources.texturesVersion,
+-@@ -371,23 +408,21 @@ export class ResourcesManager extends (EventEmitter as new () => TypedEmitter<Re
++@@ -371,29 +409,45 @@ export class ResourcesManager extends (EventEmitter as new () => TypedEmitter<Re
+          const texture = resources.customTextures.blocks?.textures[textureName]
+          const replacement = blockTexturesChanges[textureName] ?? texture
+          if (replacement) replacedBlockTextures.add(textureName)
+ -        return replacement
+ +        // (Orthros) a slot for each texture filled once drawn (three/blockEntityVisuals.ts)
+-+        return replacement ?? larger[textureName] ?? lateTexturePlaceholder(textureName)
+++        return replacement ?? itemModelTextures[textureName] ?? larger[textureName] ?? lateTexturePlaceholder(textureName)
+        },
+        undefined,
+        undefined,
+ -      customBlockTextures,
+-+      [...customBlockTextures, ...lateTextureNames()],
+++      [...customBlockTextures, ...lateTextureNames(), ...Object.keys(itemModelTextures)],
+        {
+          needHorizontalIndexes: !!this.currentConfig!.includeOnlyBlocks
+        }
+@@ -12507,7 +12508,31 @@ index 311e60e0edd81598f237857d32344e2db4138a4d..e2b5794f38a480834d98d7c6f7784fdb
+      resources.blocksAtlasImage = await createImageBitmap(blocksCanvas)
+      resources.blocksAtlasJson = this.blocksAtlasParser.atlas.latest
+  
+-@@ -414,6 +449,16 @@ export class ResourcesManager extends (EventEmitter as new () => TypedEmitter<Re
++     resources.worldBlockProvider = worldBlockProvider(resources.blockstatesModels, this.blocksAtlasParser.atlas, STABLE_MODELS_VERSION)
++   }
++ 
+++  /**
+++   * (Orthros) The item textures an item's 3D model is drawn with — the held spyglass's (item/spyglass_in_hand), the only
+++   * one of the game's —: such a model is meshed on the blocks atlas, which holds them too (appended: nothing else moves).
+++   */
+++  private async itemModelTextures(resources: LoadedResourcesTransferrable): Promise<Record<string, any>> {
+++    const custom = resources.customTextures.items?.textures.spyglass_model
+++    if (custom) return { 'item/spyglass_model': custom }
+++    const parser = new AtlasParser(this.sourceItemsAtlases, itemsAtlasLatest, itemsAtlasLegacy)
+++    const info = parser.getTextureInfo('spyglass_model', resources.texturesVersion)
+++    if (!info) return {}
+++    const image = await getLoadedImage(info.imageType === 'legacy' ? itemsAtlasLegacy : itemsAtlasLatest)
+++    const width = info.su * image.width
+++    const height = info.sv * image.height
+++    const canvas = new OffscreenCanvas(width, height)
+++    canvas.getContext('2d')!.drawImage(image as any, info.u * image.width, info.v * image.height, width, height, 0, 0, width, height)
+++    return { 'item/spyglass_model': canvas }
+++  }
+++
++   async recreateItemsAtlas(resources: LoadedResourcesTransferrable = this.currentResources!) {
++     const itemsAssetsParser = new AtlasParser(this.sourceItemsAtlases, itemsAtlasLatest, itemsAtlasLegacy)
++     const customItemTextures = Object.keys(resources.customTextures.items?.textures ?? {})
++@@ -414,6 +468,16 @@ export class ResourcesManager extends (EventEmitter as new () => TypedEmitter<Re
+      resources.itemsAtlasJson = this.itemsAtlasParser.atlas.latest
+    }
+  
+@@ -18811,7 +18836,7 @@ index b3c2e881242198368bea9cec9a4304b4df1b6663..8e20560e30c04ab635d5368f66342ce7
+      const offset = 0.001 // Very small offset in radians (about 0.057 degrees)
+  
+ diff --git a/src/three/chunkMeshManager.ts b/src/three/chunkMeshManager.ts
+-index a660b3d0af893a2ac119c117db40f67efce68c6c..32530a08fa80f9435fd2cd1bdf97092f60cdd966 100644
++index a660b3d0af893a2ac119c117db40f67efce68c6c..b4964b67af173498a0e9ae4fd7d8a24a2fa3f434 100644
+ --- a/src/three/chunkMeshManager.ts
+ +++ b/src/three/chunkMeshManager.ts
+ @@ -1,25 +1,18 @@
+@@ -18900,13 +18925,13 @@ index a660b3d0af893a2ac119c117db40f67efce68c6c..32530a08fa80f9435fd2cd1bdf97092f
+ +   * (Orthros) The game's terrain sampling of the atlas the block shaders use (worldRendererThree's terrain atlas):
+ +   * `filtered` once it has mip levels or a Texture Filtering.
+ +   */
+-+  terrainSampling = { filtered: false, filtering: 'none' as 'none' | 'rgss' | 'anisotropic', mipLevels: 0 }
+++  terrainSampling = { filtered: false, filtering: 'none' as 'none' | 'rgss' | 'anisotropic', mipLevels: 0, anisotropy: 2 }
+ +
+ +  /** (Orthros) the terrain sampling's uniforms on a block material; its cutout test 0.5 once filtered (the game's) */
+ +  private applyTerrainSampling(mat: THREE.ShaderMaterial, unfilteredCutout: number, filteredCutout = 0.5): void {
+-+    const { filtered, filtering, mipLevels } = this.terrainSampling
+++    const { filtered, filtering, mipLevels, anisotropy } = this.terrainSampling
+ +    if (mat.uniforms.u_terrainFiltered) mat.uniforms.u_terrainFiltered.value = filtered ? 1 : 0
+-+    if (mat.uniforms.u_textureFiltering) mat.uniforms.u_textureFiltering.value = ['none', 'rgss', 'anisotropic'].indexOf(filtering)
+++    if (mat.uniforms.u_textureFiltering) mat.uniforms.u_textureFiltering.value = filtering === 'anisotropic' ? anisotropy : filtering === 'rgss' ? 1 : 0
+ +    if (mat.uniforms.u_mipLevels) mat.uniforms.u_mipLevels.value = mipLevels
+ +    if (mat.uniforms.u_alphaCutout) mat.uniforms.u_alphaCutout.value = filtered ? filteredCutout : unfilteredCutout
+ +  }
+@@ -41891,10 +41916,10 @@ index 0000000000000000000000000000000000000000..1c3862ed171ccecc179ad0b59f5eeffe
+ +})
+ diff --git a/src/three/modules/particles.ts b/src/three/modules/particles.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..ebb753c88d4e9a0b7ed38429c02ea400d6fd781e
++index 0000000000000000000000000000000000000000..9d4882e5efcb3fed28abef932afec975e98678df
+ --- /dev/null
+ +++ b/src/three/modules/particles.ts
+-@@ -0,0 +1,3361 @@
++@@ -0,0 +1,3364 @@
+ +//@ts-nocheck
+ +/**
+ + * The game's particle engine (net.minecraft.client.particle in Java Edition 26.1): every particle type the server or the
+@@ -42123,6 +42148,8 @@ index 0000000000000000000000000000000000000000..ebb753c88d4e9a0b7ed38429c02ea400
+ +const ATLAS_PARTICLES = 0
+ +const ATLAS_BLOCKS = 1
+ +const ATLAS_ITEMS = 2
+++/** the items whose model has another item's picture (their fragments: eaten, broken) */
+++const ITEM_TEXTURES: Record<string, string> = { enchanted_golden_apple: 'golden_apple', crossbow: 'crossbow_standby' }
+ +
+ +// light coordinates as the game packs them: block and sky, 0..240 each (level × 16)
+ +const FULL_BRIGHT_BLOCK = 240
+@@ -45126,10 +45153,11 @@ index 0000000000000000000000000000000000000000..ebb753c88d4e9a0b7ed38429c02ea400
+ +    return found
+ +  }
+ +
+-+  /** an item's icon in the item atlas (blockFallback: a block item without its own icon gets its block's, from the block atlas) */
+++  /** an item's icon in the item atlas, that of its model (blockFallback: a block item without its own icon gets its block's, from the block atlas) */
+ +  itemSprite(name: string, blockFallback = true): Sprite | null {
+ +    const resources = this.resourcesChanged()
+ +    name = name.replace(/^minecraft:/, '')
+++    name = ITEM_TEXTURES[name] ?? name
+ +    const key = blockFallback ? name : `#${name}`
+ +    if (this.itemSpriteCache.has(key)) return this.itemSpriteCache.get(key)!
+ +    const atlas = resources?.itemsAtlasJson
+@@ -48264,16 +48292,16 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
+      // behind it (sky, terrain), no colour of its own (fading from the fog colour like vanilla read as white chunks flashing)
+ diff --git a/src/three/shaders/terrainSamplingGlsl.ts b/src/three/shaders/terrainSamplingGlsl.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..e9672f1e0958a2bb9e462aca9a878f9a6f540f39
++index 0000000000000000000000000000000000000000..d640ba2465fd4496da1403fc0740fe9fb884c7c3
+ --- /dev/null
+ +++ b/src/three/shaders/terrainSamplingGlsl.ts
+-@@ -0,0 +1,68 @@
++@@ -0,0 +1,79 @@
+ +//@ts-nocheck
+ +/**
+ + * (Orthros) The game's terrain texture sampling (26.3 shaders/include/texture_sampling.glsl, terrain.fsh), for the
+ + * blocks atlas of three/terrainAtlas.ts: Texture Filtering RGSS takes four samples on a rotated grid at the mip levels
+ + * of the pixel's footprint and blends them in as the texture gets minified (sampleRGSS); None samples the atlas at the
+-+ * pixel's own mip levels (trilinear), Anisotropic at its gradients (the sampler's anisotropy doing the rest). Here the
+++ * pixel's own mip levels (trilinear), Anisotropic along its footprint's long axis. Here the
+ + * atlas keeps nearest magnification (other meshes share it), so up close all are the plain texel.
+ + *
+ + * The game's atlas has a margin of each sprite's edge around it (Stitcher's padding, 16 texels at 4 mip levels); this one
+@@ -48282,7 +48310,7 @@ index 0000000000000000000000000000000000000000..e9672f1e0958a2bb9e462aca9a878f9a
+ + * colour of the sprites beside its own (a grid of dark lines over the grass). `tile`: the tile's corner, in texels.
+ + */
+ +export const TERRAIN_SAMPLING_GLSL = /* glsl */ `
+-+/** Texture Filtering: 0 None, 1 RGSS, 2 Anisotropic */
+++/** Texture Filtering: 0 None, 1 RGSS; Anisotropic its Anisotropic Filtering's ratio, 2, 4 or 8 */
+ +uniform float u_textureFiltering;
+ +/** the atlas' last mip level */
+ +uniform float u_mipLevels;
+@@ -48303,8 +48331,19 @@ index 0000000000000000000000000000000000000000..e9672f1e0958a2bb9e462aca9a878f9a
+ +    float duLength = length(du * atlasSize);
+ +    float dvLength = length(dv * atlasSize);
+ +    if (u_textureFiltering > 1.5) {
+-+        float level = clamp(floor(log2(max(min(duLength, dvLength), 1.0))), 0.0, u_mipLevels);
+-+        return textureGrad(atlas, terrainClamp(st, tile, level) * pixelSize, du, dv);
+++        // (the reads along the footprint's long axis, as the card's anisotropic filter takes them — but each kept inside
+++        // the tile, which the card's cannot be: they read the sprites beside it, thin lines between far blocks)
+++        float longLength = max(duLength, dvLength);
+++        float ratio = min(ceil(longLength / max(min(duLength, dvLength), 1.0)), u_textureFiltering);
+++        int taps = int(max(ratio, 1.0));
+++        float lod = clamp(log2(max(longLength / float(taps), 1.0)), 0.0, u_mipLevels);
+++        vec2 axis = (duLength > dvLength ? du : dv) * atlasSize;
+++        vec4 sum = vec4(0.0);
+++        for (int i = 0; i < taps; ++i) {
+++            vec2 at = st + axis * ((float(i) + 0.5) / float(taps) - 0.5);
+++            sum += textureLod(atlas, terrainClamp(at, tile, ceil(lod)) * pixelSize, lod);
+++        }
+++        return sum / float(taps);
+ +    }
+ +    float blendFactor = 0.0;
+ +    if (u_textureFiltering > 0.5) {
+@@ -51907,7 +51946,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+  }
+  
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a2d4eea8e 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..257a2755eefd760f25fb3cb7958211a8957c18ea 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -52426,7 +52465,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+  
+      const itemsTexture = loadThreeJsTextureFromBitmap(resources.itemsAtlasImage!)
+      itemsTexture.needsUpdate = true
+-@@ -782,7 +989,79 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -782,7 +989,64 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -52456,11 +52495,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+ +      texture.generateMipmaps = false
+ +      texture.needsUpdate = true
+ +      this.terrainAtlas = texture
+-+      if (filtering === 'anisotropic' && levels.length > 1) this.applyAtlasAnisotropy(texture, cfg.maxAnisotropyBit ?? 1)
+ +      console.debug(`[terrain atlas] ${levels.length - 1} mip levels, ${filtering}${opaqueLeaves ? ', opaque leaves' : ''}: ${Math.round(performance.now() - started)} ms`)
+ +    }
+ +    this.terrainAtlasSettings = this.wantedTerrainAtlas()
+-+    this.chunkMeshManager.terrainSampling = { filtered, filtering, mipLevels: mipmapLevels }
+++    // (Anisotropic Filtering: 2 to the power of Options.maxAnisotropyBit, 1 to 3)
+++    const anisotropy = 2 ** Math.max(1, Math.min(3, cfg.maxAnisotropyBit ?? 1))
+++    this.chunkMeshManager.terrainSampling = { filtered, filtering, mipLevels: mipmapLevels, anisotropy }
+ +    this.setupBlockAnimations(resources)
+ +    this.chunkMeshManager.syncCubeShaderUniforms()
+ +    this.chunkMeshManager.syncLegacyShaderUniforms()
+@@ -52473,22 +52513,6 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+ +    return [mipmapLevels, textureFiltering, maxAnisotropyBit, cutoutLeaves].join()
+ +  }
+ +
+-+  /**
+-+   * (Orthros) Texture Filtering Anisotropic: the atlas sampler's anisotropy, 2^Anisotropic Filtering (capped by the
+-+   * GPU). Set on the GL texture itself: three sets none for a texture magnified with nearest filtering.
+-+   */
+-+  private applyAtlasAnisotropy(texture: THREE.Texture, maxAnisotropyBit: number) {
+-+    const gl = this.renderer.getContext()
+-+    const extension = gl.getExtension('EXT_texture_filter_anisotropic')
+-+    if (!extension) return
+-+    this.renderer.initTexture(texture)
+-+    const glTexture = (this.renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture
+-+    if (!glTexture) return
+-+    const anisotropy = Math.min(2 ** Math.max(1, Math.min(3, maxAnisotropyBit)), gl.getParameter(extension.MAX_TEXTURE_MAX_ANISOTROPY_EXT) ?? 1)
+-+    this.renderer.state.bindTexture(gl.TEXTURE_2D, glTexture)
+-+    gl.texParameterf(gl.TEXTURE_2D, extension.TEXTURE_MAX_ANISOTROPY_EXT, anisotropy)
+-+  }
+-+
+ +  /** (Orthros) the terrain's atlas made again after a Video Settings change (Mipmap Levels, Texture Filtering, See-Through Leaves) */
+ +  private rebuildTerrainAtlas() {
+ +    const resources = this.resourcesManager.currentResources
+@@ -52507,7 +52531,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      this.blockAnimations?.dispose()
+      this.blockAnimations = undefined
+      if (!resources.blockAnimationAssets) return
+-@@ -790,7 +1069,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -790,7 +1054,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+        const { animations, framesImage } = resources.blockAnimationAssets
+        const replaced = new Set(resources.replacedBlockTextures)
+        this.blockAnimations = createAnimatedBlockTextures({
+@@ -52517,7 +52541,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+          atlasJson: resources.blocksAtlasJson,
+          version: resources.texturesVersion,
+          animations,
+-@@ -823,7 +1103,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -823,7 +1088,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.skyboxRenderer.updateTime(newTime)
+@@ -52526,7 +52550,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    }
+  
+    moonPhaseUpdated(phase: number): void {
+-@@ -832,24 +1112,79 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -832,24 +1097,79 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -52615,7 +52639,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    }
+  
+    getItemRenderData(item: Record<string, any>, specificProps: ItemSpecificContextProperties) {
+-@@ -893,7 +1228,8 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -893,7 +1213,8 @@ export class WorldRendererThree extends WorldRendererCommon {
+      if (this.debugOverlayAdded) return
+      this.debugOverlayAdded = true
+      const pane = addNewStat('debug-overlay', 80, 0, undefined, { className: MC_RENDERER_DEBUG_OVERLAY_CLASS })
+@@ -52625,7 +52649,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+        pane.setVisibility(this.displayAdvancedStats)
+        if (this.displayAdvancedStats) {
+          const formatFull = (num: number) => new Intl.NumberFormat('en-US', {}).format(num)
+-@@ -932,6 +1268,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -932,6 +1253,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+          this.backendInfoReport = text
+        }
+      }, 200)
+@@ -52633,7 +52657,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    }
+  
+    /**
+-@@ -993,7 +1330,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -993,7 +1315,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      // install would show the neighbour's faces still culled against the old
+      // block state, i.e. a see-through hole (sky flash) on dig/place.
+      const ready = selectReadySectionFlushes({
+@@ -52642,7 +52666,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+        startedAt: key => this.pendingSectionBufferStartTimes.get(key),
+        now,
+        maxBufferMs: WorldRendererThree.MAX_SECTION_UPDATE_BUFFER_MS,
+-@@ -1009,7 +1346,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1009,7 +1331,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        isBlockChangeUpdate: key => !!this.pendingSectionUpdates.get(key)?.urgent
+      })
+  
+@@ -52651,7 +52675,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+  
+      // a block change installed without its neighbour: the hole shows the sky until that neighbour arrives (slow worker / busy main thread)
+      const late = ready.find(item => item.missingBlockChangeNeighbors)
+-@@ -1020,10 +1357,11 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1020,10 +1342,11 @@ export class WorldRendererThree extends WorldRendererCommon {
+        )
+      }
+  
+@@ -52666,7 +52690,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+        if (isClientLightTraceEnabled()) {
+          recordClientLightTrace({
+            phase: 'flush',
+-@@ -1031,42 +1369,75 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1031,42 +1354,75 @@ export class WorldRendererThree extends WorldRendererCommon {
+            flushReason: reason
+          })
+        }
+@@ -52769,7 +52793,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      }
+    }
+  
+-@@ -1084,6 +1455,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1084,6 +1440,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (!this.loadedChunks[chunkKey] || !this.active) {
+          this.pendingSectionUpdates.delete(data.key)
+          this.pendingSectionBufferStartTimes.delete(data.key)
+@@ -52777,7 +52801,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+          return
+        }
+  
+-@@ -1102,11 +1474,14 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1102,11 +1459,14 @@ export class WorldRendererThree extends WorldRendererCommon {
+          // the mesher made the same mesh the section shows: keep it. If what is shown is not the mesh it compared with (replaced or dropped
+          // meanwhile, or a newer one is buffered), ask for the full mesh.
+          if (this.installedGeometryIds.get(data.key) !== data.sameAs || this.pendingSectionUpdates.has(data.key)) this.requestFullGeometry(data.key)
+@@ -52792,7 +52816,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+          // Per-section deadline: only set if we don't already have one, so
+          // repeated updates to the same section don't postpone its flush.
+          if (!this.pendingSectionBufferStartTimes.has(data.key)) {
+-@@ -1126,6 +1501,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1126,6 +1486,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (!this.chunkMeshManager.sectionHasRenderableContent(data.geometry)) {
+          this.chunkMeshManager.releaseSection(data.key)
+          this.chunkMeshManager.registerSectionOcclusion(data.key, data.geometry)
+@@ -52800,7 +52824,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+          return
+        }
+        this.chunkMeshManager.updateSection(data.key, data.geometry)
+-@@ -1137,6 +1513,57 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1137,6 +1498,57 @@ export class WorldRendererThree extends WorldRendererCommon {
+      return (target ?? this._tmpCameraPos).set(this.cameraWorldPos.x, this.cameraWorldPos.y, this.cameraWorldPos.z)
+    }
+  
+@@ -52858,7 +52882,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    getSectionCameraPosition() {
+      const pos = this.getCameraPosition()
+      return new Vec3(Math.floor(pos.x / 16), Math.floor(pos.y / 16), Math.floor(pos.z / 16))
+-@@ -1191,6 +1618,17 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1191,6 +1603,17 @@ export class WorldRendererThree extends WorldRendererCommon {
+        this.debugRaycast(pos, direction, distance)
+      }
+  
+@@ -52876,7 +52900,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      /** Swept-sphere radius for third-person camera collision (baked into voxel AABB expansion). */
+      const CAMERA_COLLISION_RADIUS = 0.25
+      /** Hard floor only guards zero/negative; never clamp up past a hit distance. */
+-@@ -1279,7 +1717,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1279,7 +1702,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    private updateSmoothFov(): void {
+@@ -52885,7 +52909,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+  
+      const baseFov = this.displayOptions.inWorldRenderingConfig.fov
+      const mult = this.playerStateReactive.fovMultiplier
+-@@ -1303,15 +1741,18 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1303,15 +1726,18 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+      this.lastFovAnimTime = now
+  
+@@ -52906,7 +52930,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+        return
+      }
+  
+-@@ -1335,21 +1776,19 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1335,21 +1761,19 @@ export class WorldRendererThree extends WorldRendererCommon {
+        if (restartTween) {
+          this.currentCameraTarget = { ...target }
+          this.currentCameraMovementMode = movementMode
+@@ -52936,7 +52960,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+              .start()
+          }
+        }
+-@@ -1459,20 +1898,117 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1459,20 +1883,117 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+    }
+  
+@@ -53055,7 +53079,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+  
+      this.updateSmoothFov()
+      if (sizeChanged) {
+-@@ -1489,6 +2025,10 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1489,6 +2010,10 @@ export class WorldRendererThree extends WorldRendererCommon {
+          ? (this.cameraGroupVr.children.find(child => child instanceof THREE.PerspectiveCamera) as THREE.PerspectiveCamera)
+          : this.camera
+      this.applyPendingSectionUpdates()
+@@ -53066,7 +53090,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      const camX = this.cameraWorldPos.x
+      const camY = this.cameraWorldPos.y
+      const camZ = this.cameraWorldPos.z
+-@@ -1526,19 +2066,24 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1526,19 +2051,24 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+      this.chunkMeshManager.markCullDirtyIfBufferStateChanged()
+      this.chunkMeshManager.setLegacyCameraOrigin(camX, camY, camZ)
+@@ -53100,7 +53124,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
+        globalLegacyBlendBuffer.uploadDirtyIndexRange()
+      }
+-@@ -1546,22 +2091,42 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1546,22 +2076,42 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const postEffects = this.syncPostEffectSettings()
+      this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+@@ -53149,7 +53173,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1575,7 +2140,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1575,7 +2125,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.waypoints.render()
+@@ -53158,7 +53182,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      this.postProcessing.end(this.renderer)
+  
+      for (const onRender of this.onRender) {
+-@@ -1606,9 +2171,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +2156,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -53182,7 +53206,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +2204,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +2189,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -53201,7 +53225,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      }
+      return info
+    }
+-@@ -1644,43 +2228,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +2213,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -53245,7 +53269,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +2249,71 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +2234,71 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -53317,7 +53341,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1753,6 +2359,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2344,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+    removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
+      super.removeColumn(x, z, opts)
+@@ -53325,7 +53349,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+  
+      this.clearPendingSectionUpdatesForChunk(x, z)
+      this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
+-@@ -1786,23 +2393,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1786,23 +2378,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    worldStop() {
+@@ -53367,7 +53391,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..4ea152cfc2b223be89e4dc0a9367dd8a
+    }
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+-@@ -1832,7 +2454,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1832,7 +2439,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    handleUserClick(button: 'left' | 'right') {
+diff --git a/src/gameFont.ts b/src/gameFont.ts
+index 7d81b55..ba3dfb9 100644
+--- a/src/gameFont.ts
++++ b/src/gameFont.ts
+@@ -93,12 +93,15 @@ const fontBytes = async (file: string) => {
+  * when a text has one of their characters
+  */
+ const faces = new Map<string, FontFace>()
++/** each face's file */
++const fileOf = new WeakMap<FontFace, string>()
+ const faceOf = async (family: string, file: string, ranges: string, first: boolean) => {
+   const key = `${family}|${file}|${ranges}|${first}`
+   let face = faces.get(key)
+   if (!face) {
+     face = first ? new FontFace(family, await fontBytes(file), { unicodeRange: ranges }) : new FontFace(family, `url(${fontUrl(file)})`, { unicodeRange: ranges })
+     faces.set(key, face)
++    fileOf.set(face, file)
+   }
+   return face
+ }
+@@ -158,6 +161,14 @@ const queueFonts = () => {
+   })
+ }
+ 
++/**
++ * The faces in use the page's texts have loaded, as @font-face rules in their order (the last one first in use there too):
++ * faces added by script are in no style sheet, and a copy of the page needs them to be drawn with the same letters (the F2
++ * picture, screenshot.ts).
++ */
++export const loadedFontRules = () => inUse.filter(face => face.status === 'loaded')
++  .map(face => `@font-face{font-family:${face.family};src:url("${fontUrl(fileOf.get(face)!)}");unicode-range:${face.unicodeRange}}`)
++
+ /** once the fonts asked for are set: whether the game's font is in use (else the text is in Mojangles, styles.css) */
+ export const gameFontReady = async () => {
+   await applying
+diff --git a/src/globalDomListeners.ts b/src/globalDomListeners.ts
+index 880e8b1..d2820fc 100644
+--- a/src/globalDomListeners.ts
++++ b/src/globalDomListeners.ts
+@@ -1,3 +1,4 @@
++import './textInputFilter'
+ import { saveServer } from './flyingSquidUtils'
+ import { isGameActive, activeModalStack } from './globalState'
+ import { options } from './optionsStorage'
+diff --git a/src/mineflayer/movementPhysics.test.ts b/src/mineflayer/movementPhysics.test.ts
+index b9d40a1..773794e 100644
+--- a/src/mineflayer/movementPhysics.test.ts
++++ b/src/mineflayer/movementPhysics.test.ts
+@@ -7,6 +7,7 @@ import prismarineBlock from 'prismarine-block'
+ import { BotcraftPhysics } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/engines/botcraft'
+ import { EPhysicsCtx } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/settings'
+ import type { PlayerState } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states'
++import { PlayerPoses } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/states/poses'
+ import { ControlStateHandler } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/physics/player'
+ import { applyMdToNewEntity } from '../../node_modules/@nxg-org/mineflayer-physics-util/src/util/physicsUtils'
+ 
+@@ -56,7 +57,7 @@ const player = (position: Vec3, attributes: Record<string, unknown> = {}, slots:
+     },
+     inventory: { slots }, food: 20, game: { gameMode: 'survival', dimension: 'overworld' }, registry: mcData,
+     abilities: { flyingSpeed: 0.05, walkingSpeed: 0.1 },
+-    getControlState: () => false, getEquipmentDestSlot: () => 6,
++    getControlState: () => false, setControlState () {}, getEquipmentDestSlot: () => 6,
+   }
+   bot.entity = applyMdToNewEntity(EPhysicsCtx, mcData.entitiesByName.player, bot.entity)
+   const physics = new BotcraftPhysics(mcData)
+@@ -66,7 +67,12 @@ const player = (position: Vec3, attributes: Record<string, unknown> = {}, slots:
+   const tick = (world: TestWorld, n = 1) => {
+     for (let i = 0; i < n; i++) physics.simulate(ctx, world as any)
+   }
+-  return { physics, ctx, state, tick }
++  /** a tick as mineflayer's physics plugin runs one: the state taken from the bot, simulated, applied to it */
++  const botTick = (world: TestWorld) => {
++    state.update(bot, state.control)
++    ;(physics.simulate(ctx, world as any) as PlayerState).apply(bot)
++  }
++  return { physics, ctx, state, tick, botTick, bot }
+ }
+ 
+ /** Blocks walked in 40 ticks along -z (yaw 0 faces north) from GROUND on a floor of `floor`. */
+@@ -98,6 +104,21 @@ describe('movement physics (26.1)', () => {
+     expect(walked('soul_sand', feet('diamond_boots', { soul_speed: 3 })) / stone).toBeGreaterThan(1.4)
+   })
+ 
++  it('sneaking in creative flight goes down, as fast forward as without (it crawled at a third of the speed)', () => {
++    const flown = (sneak: boolean) => {
++      const p = player(new Vec3(0.5, GROUND + 60, 0.5))
++      Object.assign(p.state, { onGround: false, lastOnGround: false, flying: true, mayFly: true })
++      Object.assign(p.state.control, { forward: true, sneak })
++      p.tick(new TestWorld(), 40)
++      return { ahead: 0.5 - p.state.pos.z, height: p.state.pos.y - GROUND }
++    }
++    const level = flown(false)
++    const down = flown(true)
++    expect(level.ahead).toBeGreaterThan(5)
++    expect(down.ahead).toBeCloseTo(level.ahead, 5)
++    expect(down.height).toBeLessThan(level.height - 5)
++  })
++
+   it('powder snow holds up a player in leather boots (the feet slot), who climbs it with jump', () => {
+     const world = new TestWorld()
+     for (let y = GROUND; y < GROUND + 3; y++) world.set(0, y, 0, 'powder_snow')
+@@ -193,6 +214,35 @@ describe('movement physics (26.1)', () => {
+     expect(p.physics.attributeValue(p.state, 'sneakingSpeed', 0.3)).toBeCloseTo(0.75, 6)
+   })
+ 
++  it('crawls at the crawling pace from one tick to the next, the server saying its pose a round trip late, and stands up after', () => {
++    const world = new TestWorld()
++    for (let z = -8; z <= 0; z++) world.set(0, GROUND + 1, z, 'stone')
++    const p = player(new Vec3(0.5, GROUND, -0.5))
++    p.state.control.forward = true
++    for (let i = 0; i < 10; i++) p.botTick(world)
++    const from = p.bot.entity.position.z
++    for (let i = 0; i < 20; i++) p.botTick(world)
++    // (1.3 blocks a second, not the 4.3 of a walk)
++    expect(from - p.bot.entity.position.z).toBeGreaterThan(1)
++    expect(from - p.bot.entity.position.z).toBeLessThan(1.6)
++    expect(p.bot.entity.height).toBeCloseTo(0.6, 5)
++    expect(p.bot.entity.eyeHeight).toBe(0.4)
++    for (let i = 0; i < 200; i++) p.botTick(world)
++    expect(p.bot.entity.height).toBeCloseTo(1.8, 5)
++  })
++
++  it('a sprint goes on through a landing, or out of the water by the side: the one tick whose pose is still the last one ends none', () => {
++    for (const pose of [PlayerPoses.FALL_FLYING, PlayerPoses.SWIMMING]) {
++      const p = player(new Vec3(0.5, GROUND, 0.5))
++      Object.assign(p.state.control, { forward: true, sprint: true })
++      p.botTick(new TestWorld())
++      p.bot.entity.simulationPose = pose
++      p.botTick(new TestWorld())
++      expect(p.bot.entity.sprinting).toBe(true)
++      expect(p.bot.entity.simulationPose).toBe(PlayerPoses.STANDING)
++    }
++  })
++
+   it('a fall: crossing a ladder in one fast tick forgets it (Entity.move clip), the landing tells the rest of it', () => {
+     const fallThrough = (ladder: boolean) => {
+       const world = new TestWorld()
+diff --git a/src/mineflayer/playerState.ts b/src/mineflayer/playerState.ts
+index ca581a8..4b7c9f1 100644
+--- a/src/mineflayer/playerState.ts
++++ b/src/mineflayer/playerState.ts
+@@ -2,7 +2,7 @@ import { getInitialPlayerState, getPlayerStateUtils, PlayerStateReactive, Player
+ import states from 'minecraft-protocol/src/states'
+ import { subscribe } from 'valtio'
+ import { subscribeKey } from 'valtio/utils'
+-import { HandItemBlock, UseItemAction, UseItemParticleEffect, UseItemSession, UseItemSnapshot } from 'minecraft-renderer/src/playerState/types'
++import { HandItemBlock, UseItemSession } from 'minecraft-renderer/src/playerState/types'
+ import { getThreeJsRendererMethods } from 'minecraft-renderer/src/three/threeJsMethods'
+ import { getBotEyeHeight } from 'mineflayer-mouse/dist/reach'
+ import { beforeRenderFrame } from '../beforeRenderFrame'
+@@ -16,7 +16,7 @@ import { canUseItemAtHunger } from './useHungerGate'
+ import { watchSkyEnvironment } from './skyEnvironment'
+ import { watchLightmapInputs } from './lightmapInputs'
+ import { watchItemModelContext } from './itemModelContext'
+-import { useActionOf } from './useItemAction'
++import { getUseItemSnapshot } from './useItemAction'
+ 
+ type UseEffectRecord = {
+   boundaries: Set<number>
+@@ -30,60 +30,6 @@ const FAST_FOOD_ITEM_NAMES: Record<string, true> = {
+ type UseItemHand = 0 | 1
+ type UseItemEventItem = { name?: string | null } | null | undefined
+ 
+-const DRINK_ITEM_NAMES: Record<string, true> = {
+-  honey_bottle: true,
+-  milk_bucket: true,
+-  ominous_bottle: true,
+-  potion: true,
+-}
+-
+-const getUseItemSnapshot = (name: string, item?: { name?: string | null, componentMap?: Map<string, { data?: any }> } | null): UseItemSnapshot => {
+-  let action: UseItemAction = 'NONE'
+-  let durationTicks = 0
+-  let particleEffect: UseItemParticleEffect = 'none'
+-  // (Orthros) the item's own use animation (its consumable component — 1.21.2+: the server sends it where it is not
+-  // the item's default —, its animation and time, else its item's: useItemAction.ts) — a stack made edible or
+-  // drinkable, the trident, a spear, the spyglass, a goat horn, the brush, a bundle, a blocking item — and the
+-  // crossbow's charge time
+-  const own = useActionOf(item ?? { name })
+-  if (own) return { name, ...own }
+-
+-  switch (name) {
+-    case 'bow': {
+-      action = 'BOW'
+-      durationTicks = 20
+-      break
+-    }
+-    case 'crossbow': {
+-      action = 'CROSSBOW'
+-      durationTicks = 20
+-      break
+-    }
+-    case 'shield': {
+-      action = 'SHIELD'
+-      break
+-    }
+-    default: {
+-      if (DRINK_ITEM_NAMES[name]) {
+-        action = 'DRINK'
+-        durationTicks = name === 'honey_bottle' ? 40 : 32
+-        particleEffect = 'drink'
+-      } else if (typeof loadedData !== 'undefined' && loadedData?.foodsArray?.some(food => food.name === name)) {
+-        action = 'EAT'
+-        durationTicks = name === 'dried_kelp' ? 16 : 32
+-        particleEffect = 'food'
+-      }
+-    }
+-  }
+-
+-  return {
+-    name,
+-    durationTicks,
+-    action,
+-    particleEffect,
+-  }
+-}
+-
+ /** (Orthros) the movement speed attribute's keys, by protocol version and client */
+ const MOVEMENT_SPEED_KEYS = ['minecraft:movement_speed', 'movement_speed', 'generic.movement_speed', 'minecraft:generic.movement_speed', 'minecraft:movementSpeed']
+ /** the sprint's speed modifier (+30 % of the total), by its id since 1.21 and its UUID before */
+@@ -443,7 +389,7 @@ export class PlayerStateControllerMain {
+ 
+   private emitUseEffect (session: UseItemSession, phase: UseEffectPhase) {
+     const descriptor = getUseEffectDescriptor(session.action, session.itemSnapshot.name, phase)
+-    if (descriptor.particleCount > 0) {
++    if (descriptor.particleCount > 0 && session.itemSnapshot.particleEffect === 'food') {
+       const position = bot.entity?.position
+       if (position) {
+         const renderer = getThreeJsRendererMethods()
+diff --git a/src/mineflayer/useItemAction.ts b/src/mineflayer/useItemAction.ts
+index 30b97ae..cf92cc2 100644
+--- a/src/mineflayer/useItemAction.ts
++++ b/src/mineflayer/useItemAction.ts
+@@ -1,4 +1,4 @@
+-import type { UseItemAction, UseItemParticleEffect } from 'minecraft-renderer/src/playerState/types'
++import type { UseItemAction, UseItemParticleEffect, UseItemSnapshot } from 'minecraft-renderer/src/playerState/types'
+ import { crossbowChargeTicks, itemComponent, useAnimationOf } from 'minecraft-renderer/src/lib/itemUseAnimation'
+ import { instrumentOf, instrumentUseTicks } from './instruments'
+ 
+@@ -18,9 +18,9 @@ const enchantmentLevel = (item: UseItem, name: string) => {
+ 
+ /**
+  * (Orthros) A use session's action and duration as the game's item gives them (Item.getUseAnimation, its consumable
+- * component's time; CrossbowItem.getChargeDuration), when they are not the plain table's (playerState.ts
+- * getUseItemSnapshot): the trident, spears, the spyglass, goat horns, the brush, bundles, other blocking items, a stack
+- * the server made edible or drinkable, the crossbow's Quick Charge. undefined: the table's.
++ * component's time; CrossbowItem.getChargeDuration), when they are not the plain table's (getUseItemSnapshot): the
++ * trident, spears, the spyglass, goat horns, the brush, bundles, other blocking items, a stack the server made edible or
++ * drinkable, the crossbow's Quick Charge. undefined: the table's.
+  */
+ export function useActionOf (item: UseItem): { durationTicks: number, action: UseItemAction, particleEffect: UseItemParticleEffect } | undefined {
+   const name = String(item?.name ?? '').replace(/^minecraft:/, '')
+@@ -32,7 +32,9 @@ export function useActionOf (item: UseItem): { durationTicks: number, action: Us
+       if (!consumable) return undefined
+       // (Consumable.consumeTicks: (int)(consumeSeconds * 20F), a float product truncated)
+       const seconds = Number(consumable.consume_seconds ?? consumable.consumeSeconds ?? 1.6)
+-      return { action: animation, durationTicks: Math.max(0, Math.trunc(Math.fround(seconds * 20))), particleEffect: animation === 'EAT' ? 'food' : 'drink' }
++      // (its hasConsumeParticles — makes_particles in the protocol's data —: crumbs or none, whatever the animation)
++      const crumbs = consumable.makes_particles ?? animation === 'EAT'
++      return { action: animation, durationTicks: Math.max(0, Math.trunc(Math.fround(seconds * 20))), particleEffect: crumbs ? 'food' : animation === 'DRINK' ? 'drink' : 'none' }
+     }
+     case 'CROSSBOW':
+       return { action: 'CROSSBOW', durationTicks: crossbowChargeTicks(enchantmentLevel(item, 'quick_charge')), particleEffect: 'none' }
+@@ -48,3 +50,58 @@ export function useActionOf (item: UseItem): { durationTicks: number, action: Us
+       return { action: animation, durationTicks: 0, particleEffect: 'none' }
+   }
+ }
++
++const DRINK_ITEM_NAMES: Record<string, true> = {
++  honey_bottle: true,
++  milk_bucket: true,
++  ominous_bottle: true,
++  potion: true,
++}
++
++/** What using an item does, for how long, and what it gives off: for the own player's use session and another's crumbs. */
++export const getUseItemSnapshot = (name: string, item?: UseItem): UseItemSnapshot => {
++  let action: UseItemAction = 'NONE'
++  let durationTicks = 0
++  let particleEffect: UseItemParticleEffect = 'none'
++  // (Orthros) the item's own use animation (its consumable component — 1.21.2+: the server sends it where it is not
++  // the item's default —, its animation and time, else its item's: useActionOf) — a stack made edible or
++  // drinkable, the trident, a spear, the spyglass, a goat horn, the brush, a bundle, a blocking item — and the
++  // crossbow's charge time
++  const own = useActionOf(item ?? { name })
++  if (own) return { name, ...own }
++
++  switch (name) {
++    case 'bow': {
++      action = 'BOW'
++      durationTicks = 20
++      break
++    }
++    case 'crossbow': {
++      action = 'CROSSBOW'
++      durationTicks = 20
++      break
++    }
++    case 'shield': {
++      action = 'SHIELD'
++      break
++    }
++    default: {
++      if (DRINK_ITEM_NAMES[name]) {
++        action = 'DRINK'
++        durationTicks = name === 'honey_bottle' ? 40 : 32
++        particleEffect = 'drink'
++      } else if (typeof loadedData !== 'undefined' && loadedData?.foodsArray?.some(food => food.name === name)) {
++        action = 'EAT'
++        durationTicks = name === 'dried_kelp' ? 16 : 32
++        particleEffect = 'food'
++      }
++    }
++  }
++
++  return {
++    name,
++    durationTicks,
++    action,
++    particleEffect,
++  }
++}
+diff --git a/src/mineflayer/useItemSession.integration.test.ts b/src/mineflayer/useItemSession.integration.test.ts
+index 0b978a7..9b9b9ab 100644
+--- a/src/mineflayer/useItemSession.integration.test.ts
++++ b/src/mineflayer/useItemSession.integration.test.ts
+@@ -46,6 +46,7 @@ const loadedData = {
+     { name: 'bread' },
+     { name: 'dried_kelp' },
+     { name: 'golden_apple' },
++    { name: 'honey_bottle' }, // (a food of the data, which is drunk)
+   ],
+ }
+ 
+@@ -217,6 +218,8 @@ describe('item-use input/state/UI integration', () => {
+ 
+     expect(session.action).toBe(action)
+     expect(session.durationTicks).toBe(duration)
++    // (what another player's client draws the crumbs from too: particles/events.ts)
++    expect(session.itemSnapshot.particleEffect).toBe(action === 'EAT' ? 'food' : 'drink')
+     advanceToEnd(harness, session)
+     if (action === 'EAT') {
+       expect(harness.particles).toHaveLength(periodic)
+diff --git a/src/particles/events.ts b/src/particles/events.ts
+index e49c545..c884282 100644
+--- a/src/particles/events.ts
++++ b/src/particles/events.ts
+@@ -8,6 +8,8 @@ import { outlineShapes } from '../outlineShapes'
+ import { isEntityFrozen } from '../gameClock'
+ import { blockSoundType, NO_SOUND } from '../sounds/blockSounds'
+ import { terrainParticleTint } from '../mineflayer/blockTints'
++import { getUseItemSnapshot } from '../mineflayer/useItemAction'
++import { livingFlagsKey } from '../mineflayer/useItemLocal'
+ import { addParticle, blockParticleData, decodeParticle, flushParticles, particleRenderer, playLocalSound, type FireworkExplosion, type ParticleData } from '.'
+ 
+ const rand = Math.random
+@@ -624,7 +626,32 @@ export const meta = (e: AnyEntity, key: string) => {
+   return index < 0 ? undefined : e.metadata?.[index]
+ }
+ 
+-/** what entities give off each tick: crit arrows, tipped arrows, rockets, the swirls of their effects */
++/** what each other entity has been eating, and for how many ticks */
++const eating = new Map<number, { name: string, ticks: number }>()
++
++/**
++ * LivingEntity.updatingUsingItem, which every client runs for every living entity: the crumbs of what another player (a
++ * mob) eats — Consumable.emitParticlesAndSounds: after the first 21.875 % of its time, every 4 ticks; its sounds are the
++ * server's. The own player's are its use session's (mineflayer/playerState.ts).
++ */
++const useTick = (e: AnyEntity) => {
++  if (e === bot.entity) return
++  const flags = Number(meta(e, 'living_entity_flags') ?? (e.type === 'player' ? e.metadata?.[livingFlagsKey(bot as any)] : 0) ?? 0)
++  const item = flags & 1 ? e.equipment?.[flags & 2 ? 1 : 0] : undefined
++  if (!item?.name) {
++    eating.delete(e.id)
++    return
++  }
++  const before = eating.get(e.id)
++  const use = before && before.name === item.name ? before : { name: item.name as string, ticks: -1 }
++  eating.set(e.id, use)
++  use.ticks++
++  // (a drink — a honey bottle too, which is also a food — gives off none)
++  const { particleEffect, durationTicks } = getUseItemSnapshot(item.name, item)
++  if (particleEffect === 'food' && use.ticks > Math.trunc(durationTicks * 0.218_75) && (durationTicks - use.ticks) % 4 === 0) itemParticles(e, item.name, 5)
++}
++
++/** what entities give off each tick: crit arrows, tipped arrows, rockets, the swirls of their effects, crumbs */
+ const entityTick = () => {
+   const camera = bot.entity?.position
+   if (!camera) return
+@@ -637,6 +664,7 @@ const entityTick = () => {
+     movement.set(e.id, motion)
+     // (a frozen entity does not tick: TickRateManager.isEntityFrozen)
+     if (isEntityFrozen(e) || (e.position.x - camera.x) ** 2 + (e.position.z - camera.z) ** 2 > 64 * 64) continue
++    useTick(e)
+     const name = entityName(e)
+     if (name === 'arrow' || name === 'spectral_arrow' || name === 'trident') {
+       const inGround = !!meta(e, 'in_ground') || (prev && motion.x === 0 && motion.y === 0 && motion.z === 0)
+@@ -742,6 +770,7 @@ export const registerParticleEvents = () => {
+   })
+ 
+   bot.on('entityGone', (e: any) => {
++    eating.delete(e.id)
+     lastPos.delete(e.id)
+     movement.delete(e.id)
+   })
+diff --git a/src/react/ChatProvider.tsx b/src/react/ChatProvider.tsx
+index 2f0e561..c1eca2a 100644
+--- a/src/react/ChatProvider.tsx
++++ b/src/react/ChatProvider.tsx
+@@ -19,7 +19,6 @@ import Chat, { Message } from './Chat'
+ import { useIsModalActive } from './utilsApp'
+ import { findServerPassword, getServerIndex, saveServerPassword } from './serversStorage'
+ import { showAutoFillLoginModal } from './autoFillLoginState'
+-import { showOptionsModal } from './SelectOption'
+ import { withInjectableUi } from './extendableSystem'
+ import { useTypingIndicatorText } from './useTypingIndicatorText'
+ import MessageFormattedString from './MessageFormattedString'
+@@ -289,14 +288,9 @@ const ChatProviderBase = () => {
+         }
+         if (!builtinHandled) {
+           if (chatVanillaRestrictions && !miscUiState.flyingSquid) {
+-            const validation = isStringAllowed(message)
+-            if (!validation.valid) {
+-              const choice = await showOptionsModal(`Can't send invalid characters to vanilla server (${validation.invalid?.join(', ')}). You can use them only in command blocks.`, [
+-                'Remove Them & Send'
+-              ])
+-              if (!choice) return
+-              message = validation.clean!
+-            }
++            // (what the field did not filter — a history line, a suggestion, a line put there by the page —, taken out as
++            // silently as the game does)
++            message = isStringAllowed(message).clean ?? message
+           }
+ 
+           if (message) {
+diff --git a/src/screenshot.ts b/src/screenshot.ts
+index b728bf5..66a1111 100644
+--- a/src/screenshot.ts
++++ b/src/screenshot.ts
+@@ -8,9 +8,11 @@
+  * itself draws it over the world: a copy of the page — each element with its computed style, its pictures, canvases
+  * and fonts inlined as data URLs (the page's own files: nothing is asked of another site) — inside an SVG
+  * <foreignObject>, an image a canvas can draw. What the world's canvas covers in the page (painted before it) is hidden
+- * in the copy, and a backdrop filter over the world (a blurred menu background) is applied to the world itself.
++ * in the copy; where something of it mixes with the world (a menu's blurred background, the crosshair's inversion), the
++ * world is a picture of the copy too: the browser mixes them as in the page.
+  */
+ import { displayClientChat } from './botUtils'
++import { loadedFontRules } from './gameFont'
+ import { WORLD_CANVAS } from './screenshotCanvases'
+ 
+ // (the interface's own WebGL canvases keep their last frame for it: screenshotCanvases.ts, in the page's first code)
+@@ -31,9 +33,9 @@ const XHTML ='http://www.w3.org/1999/xhtml'
+ const SVG = 'http://www.w3.org/2000/svg'
+ /** Elements that draw nothing of the screen (or cannot be drawn from a copy) */
+ const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'AUDIO', 'VIDEO', 'SOURCE', 'TRACK', 'BASE', 'TITLE', 'HEAD'])
+-/** Computed properties a still picture does without (custom properties are resolved in the others; a backdrop filter
+- *  is applied to the world, and visibility is set by the copy) */
+-const SKIP_PROPERTY = /^(--|transition|animation|will-change|cursor|caret-color|pointer-events|user-select|-webkit-user-select|touch-action|-webkit-user-drag|-webkit-tap-highlight-color|backdrop-filter|-webkit-backdrop-filter|visibility)/
++/** Computed properties a still picture does without (custom properties are resolved in the others, visibility is set by the
++ *  copy, and -webkit-border-image is border-image again, but filling the box: an item's tooltip came out purple) */
++const SKIP_PROPERTY = /^(--|transition|animation|will-change|cursor|caret-color|pointer-events|user-select|-webkit-user-select|touch-action|-webkit-user-drag|-webkit-tap-highlight-color|-webkit-border-image|visibility)/
+ /** An HTML element's attributes the copy keeps (its look is its style attribute): any other name could be no XML name */
+ const KEPT_ATTRIBUTES = new Set(['class', 'src', 'alt', 'width', 'height', 'value', 'checked', 'selected', 'disabled', 'placeholder', 'type', 'colspan', 'rowspan', 'dir', 'lang', 'rows', 'cols', 'multiple', 'size'])
+ /** Characters no XML document may hold (a control character, a lone surrogate) */
+@@ -84,11 +86,12 @@ type Copy = {
+   /** each URL of the copy's styles, and the custom property its data URL is given as (once, on the copy's root) */
+   urls: Map<string, string>
+   families: Set<string>
+-  /** rules of the copy's pseudo-elements (::before, ::after) */
++  /** rules of the copy's pseudo-elements (::before, ::after, ::placeholder) */
+   rules: string[]
+   images: HTMLImageElement[]
+-  /** backdrop filters over the world: its region filtered before the interface is drawn */
+-  backdrops: Array<{ rect: DOMRect, filter: string }>
++  /** the world in the copy, at its canvas' place, and where something of the copy mixes with it (worldInCopy) */
++  worldImage?: HTMLImageElement
++  mixed: DOMRect[]
+   pseudoCount: number
+   elements: number
+ }
+@@ -151,9 +154,12 @@ const cloneNode = (copy: Copy, node: Node, parentStyle: CSSStyleDeclaration | un
+   const element = node as Element
+   if (SKIP_TAGS.has(element.tagName)) return undefined
+   if (element.id === WORLD_CANVAS) {
+-    // (drawn under the copy)
++    // (drawn under the copy, and in it where it is mixed with: worldInCopy)
+     copy.afterWorld = true
+-    return undefined
++    if (!copy.world) return undefined
++    copy.worldImage = document.createElement('img')
++    copy.worldImage.setAttribute('style', `${styleText(copy, getComputedStyle(element), defaultStyleOf(copy.sandbox, copy.worldImage), parentStyle, SIZE_PROPERTIES)}visibility:visible;`)
++    return copy.worldImage
+   }
+   const cs = getComputedStyle(element)
+   const isHtml = element.namespaceURI === XHTML
+@@ -178,11 +184,14 @@ const cloneNode = (copy: Copy, node: Node, parentStyle: CSSStyleDeclaration | un
+   copy.elements++
+   const replaced = out.localName === 'img' || out.localName === 'svg'
+   const style = styleText(copy, cs, defaultStyleOf(copy.sandbox, out), parentStyle, replaced ? SIZE_PROPERTIES : undefined)
++  // (a box that could scroll and does not: laid out before its fonts are there, the copy could overflow, and keep the scroll
++  // bar with the text wrapped for it once they are)
++  const still = cs.overflow.includes('auto') && element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight ? 'overflow:hidden;' : ''
++  // (in a picture the browser leaves out what paints nothing of its own, and its filter with it: a background no eye sees)
++  const seen = cs.backdropFilter !== 'none' && cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.backgroundImage === 'none' ? 'background-color:rgba(0,0,0,0.004);' : ''
+   // (under the world's canvas in the page: not drawn, its descendants over it still drawn)
+-  out.setAttribute('style', `${style}visibility:${layer.above ? cs.visibility : 'hidden'};`)
+-  if (layer.above && cs.backdropFilter && cs.backdropFilter !== 'none' && cs.visibility === 'visible') {
+-    copy.backdrops.push({ rect: element.getBoundingClientRect(), filter: cs.backdropFilter })
+-  }
++  out.setAttribute('style', `${style}${still}${seen}visibility:${layer.above ? cs.visibility : 'hidden'};`)
++  if (layer.above && cs.visibility === 'visible' && (cs.backdropFilter !== 'none' || cs.mixBlendMode !== 'normal')) copy.mixed.push(element.getBoundingClientRect())
+ 
+   if (element instanceof HTMLImageElement) {
+     out.removeAttribute('srcset')
+@@ -205,10 +214,11 @@ const cloneNode = (copy: Copy, node: Node, parentStyle: CSSStyleDeclaration | un
+   }
+ 
+   if (isHtml && !(element instanceof HTMLCanvasElement)) {
+-    for (const pseudo of ['::before', '::after']) {
++    const placeholder = (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.placeholder && !element.value
++    for (const pseudo of ['::before', '::after', ...placeholder ? ['::placeholder'] : []]) {
+       const ps = getComputedStyle(element, pseudo)
+       const content = ps.getPropertyValue('content')
+-      if (!content || content === 'none' || content === 'normal') continue
++      if (pseudo !== '::placeholder' && (!content || content === 'none' || content === 'normal')) continue
+       const name = `shot-pseudo-${copy.pseudoCount++}`
+       out.classList.add(name)
+       copy.rules.push(`.${name}${pseudo}{${styleText(copy, ps, undefined, undefined)}}`)
+@@ -249,9 +259,18 @@ const toDataUrl = async (url: string): Promise<string | undefined> => {
+   }
+ }
+ 
+-/** The page's @font-face rules of the families the copy uses, and its own scrollbars' rules, their URLs inlined. */
++/** A rule's text, the files of its URLs inlined. */
++const inlineRule = async (text: string, base: string) => {
++  const files = await Promise.all([...text.matchAll(/url\((["']?)(.*?)\1\)/g)].map(async ([whole, , url]) => [whole, await toDataUrl(new URL(url, base).href)] as const))
++  for (const [whole, data] of files) text = text.replace(whole, `url("${data ?? ''}")`)
++  return text
++}
++
++/** The page's fonts of the families the copy uses — its @font-face rules, then the game's font —, and the rules of the parts
++ *  no computed style tells (scrollbars, a slider's thumb: hidden, else the browser's own is drawn); all their files asked
++ *  for at once (in play each answer waits for the page's next frame). */
+ const pageRules = async (families: Set<string>) => {
+-  const out: string[] = []
++  const out: Array<string | Promise<string>> = []
+   for (const sheet of document.styleSheets) {
+     let rules: CSSRuleList
+     try {
+@@ -263,20 +282,16 @@ const pageRules = async (families: Set<string>) => {
+     for (const rule of rules) {
+       if (rule instanceof CSSFontFaceRule) {
+         const family = rule.style.getPropertyValue('font-family').trim().replaceAll(/^["']|["']$/g, '').toLowerCase()
+-        if (!families.has(family)) continue
+-        let text = rule.cssText
+-        for (const [whole, , url] of text.matchAll(/url\((["']?)(.*?)\1\)/g)) {
+-          // eslint-disable-next-line no-await-in-loop
+-          const data = await toDataUrl(new URL(url, base).href)
+-          text = text.replace(whole, data ? `url("${data}")` : 'url("")')
+-        }
+-        out.push(text)
+-      } else if (rule instanceof CSSStyleRule && rule.selectorText.includes('::-webkit-scrollbar')) {
++        if (families.has(family)) out.push(inlineRule(rule.cssText, base))
++      } else if (rule instanceof CSSStyleRule && rule.selectorText.includes('::-webkit-')) {
+         out.push(rule.cssText)
+       }
+     }
+   }
+-  return out
++  // (the game's font is added by script, over the sheets' Mojangles whose letters have other widths: a text drawn with
++  // those is cut, or goes onto a line more. The rule declared last wins too)
++  for (const rule of loadedFontRules()) out.push(inlineRule(rule, location.href))
++  return Promise.all(out)
+ }
+ 
+ type Frame = { world?: { canvas: HTMLCanvasElement, rect: DOMRect }, root: HTMLElement, copy: Copy }
+@@ -302,7 +317,7 @@ const captureFrame = async () => new Promise<Frame>((resolve, reject) => {
+         }
+       }
+       const copy: Copy = {
+-        sandbox, world: !!world, afterWorld: false, urls: new Map(), families: new Set(), rules: [], images: [], backdrops: [], pseudoCount: 0, elements: 0
++        sandbox, world: !!world, afterWorld: false, urls: new Map(), families: new Set(), rules: [], images: [], mixed: [], pseudoCount: 0, elements: 0
+       }
+       const root = document.createElement('div')
+       const bodyStyle = getComputedStyle(document.body)
+@@ -322,10 +337,36 @@ const captureFrame = async () => new Promise<Frame>((resolve, reject) => {
+   })
+ })
+ 
++/** The part of the world something of the copy mixes with, whole pixels of its canvas, put in the copy at its place. */
++const worldInCopy = ({ world, copy }: Frame) => {
++  const { worldImage, mixed } = copy
++  if (!world || !worldImage) return
++  const { canvas, rect } = world
++  const scaleX = canvas.width / rect.width
++  const scaleY = canvas.height / rect.height
++  const left = Math.max(0, Math.floor((Math.min(...mixed.map(r => r.left)) - rect.x) * scaleX))
++  const top = Math.max(0, Math.floor((Math.min(...mixed.map(r => r.top)) - rect.y) * scaleY))
++  const width = Math.min(canvas.width, Math.ceil((Math.max(...mixed.map(r => r.right)) - rect.x) * scaleX)) - left
++  const height = Math.min(canvas.height, Math.ceil((Math.max(...mixed.map(r => r.bottom)) - rect.y) * scaleY)) - top
++  // (nothing mixes with it: the crosshair hidden, no menu)
++  if (!mixed.length || width <= 0 || height <= 0) {
++    worldImage.remove()
++    return
++  }
++  const part = document.createElement('canvas')
++  part.width = width
++  part.height = height
++  part.getContext('2d')!.drawImage(canvas, -left, -top)
++  // (at once: toBlob waits for the page to be idle, seconds in play)
++  worldImage.setAttribute('src', part.toDataURL())
++  worldImage.setAttribute('style', `${worldImage.getAttribute('style')}inset:auto;left:${rect.x + left / scaleX}px;top:${rect.y + top / scaleY}px;width:${width / scaleX}px;height:${height / scaleY}px;`)
++}
++
+ /** The screen as a PNG: the world, the page's copy drawn over it. */
+ const renderScreen = async () => {
+   const t0 = performance.now()
+-  const { world, root, copy } = await captureFrame()
++  const frame = await captureFrame()
++  const { world, root, copy } = frame
+   const t1 = performance.now()
+   const width = innerWidth
+   const height = innerHeight
+@@ -338,19 +379,9 @@ const renderScreen = async () => {
+   ctx.fillRect(0, 0, out.width, out.height)
+   if (world) {
+     const { canvas, rect } = world
+-    const drawWorld = () => ctx.drawImage(canvas, rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
+-    drawWorld()
+-    // (a menu's blurred background: the world under it filtered — its blur radius in the picture's pixels)
+-    for (const { rect: r, filter } of copy.backdrops) {
+-      ctx.save()
+-      ctx.beginPath()
+-      ctx.rect(r.x * scale, r.y * scale, r.width * scale, r.height * scale)
+-      ctx.clip()
+-      ctx.filter = filter.replaceAll(/blur\(([\d.]+)px\)/g, (_, px: string) => `blur(${Number(px) * scale}px)`)
+-      drawWorld()
+-      ctx.restore()
+-    }
++    ctx.drawImage(canvas, rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
+   }
++  worldInCopy(frame)
+ 
+   const [urls, rules] = await Promise.all([
+     Promise.all([...copy.urls].map(async ([url, name]) => `${name}:url("${(await toDataUrl(url)) ?? ''}");`)),
+diff --git a/src/textInputFilter.ts b/src/textInputFilter.ts
+new file mode 100644
+index 0000000..7fc4276
+--- /dev/null
++++ b/src/textInputFilter.ts
+@@ -0,0 +1,21 @@
++// (Orthros) What is typed, pasted or dropped into a text field, as the game puts it there (EditBox.insertText and
++// MultilineTextField.insertText: StringUtil.filterText): no §, no control character — the chat, a book, an anvil's name, a
++// command block alike. What a field already holds is left as it is.
++import { isAllowedChatCharacter } from './chatUtils'
++import { options } from './optionsStorage'
++
++window.addEventListener('beforeinput', (e) => {
++  const field = e.target
++  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return
++  // (a composition cannot be cancelled: the character it ends with stays)
++  if (!options.chatVanillaRestrictions || !e.cancelable) return
++  const text = e.data ?? e.dataTransfer?.getData('text/plain')
++  if (!text) return
++  // (a multi-line field keeps its line ends and tabs)
++  const multiline = field instanceof HTMLTextAreaElement
++  const kept = [...text].filter(char => isAllowedChatCharacter(char) || (multiline && '\n\r\t'.includes(char))).join('')
++  if (kept === text) return
++  e.preventDefault()
++  // (put in as typed: the field's own handlers run, its length limit and undo hold)
++  if (kept) document.execCommand('insertText', false, kept)
++}, true)
