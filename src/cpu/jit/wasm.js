@@ -8,13 +8,16 @@ const UTF8 = new TextEncoder();
 export class ByteWriter {
   constructor(cap = 256) { this.buf = new Uint8Array(cap); this.len = 0; }
   ensure(n) { if (this.len + n > this.buf.length) { const nb = new Uint8Array(Math.max(this.buf.length * 2, this.len + n)); nb.set(this.buf.subarray(0, this.len)); this.buf = nb; } }
-  byte(b) { this.ensure(1); this.buf[this.len++] = b & 0xff; return this; }
+  byte(b) { if (this.len >= this.buf.length) this.ensure(1); this.buf[this.len++] = b; return this; } // (a Uint8Array store keeps the low byte)
+  /** two bytes (an opcode and a one-byte immediate, the commonest emission) */
+  pair(a, b) { if (this.len + 2 > this.buf.length) this.ensure(2); const d = this.buf, n = this.len; d[n] = a; d[n + 1] = b; this.len = n + 2; return this; }
   bytes(arr) { this.ensure(arr.length); this.buf.set(arr, this.len); this.len += arr.length; return this; }
   /** unsigned LEB128 */
-  u(v) { v >>>= 0; do { let b = v & 0x7f; v >>>= 7; if (v) b |= 0x80; this.byte(b); } while (v); return this; }
+  u(v) { v >>>= 0; if (v < 0x80) return this.byte(v); do { let b = v & 0x7f; v >>>= 7; if (v) b |= 0x80; this.byte(b); } while (v); return this; }
   /** signed LEB128 (32-bit) */
   s(v) {
     v |= 0;
+    if (((v + 64) >>> 0) < 128) return this.byte(v & 0x7f);
     for (;;) {
       const b = v & 0x7f; v >>= 7;
       if ((v === 0 && !(b & 0x40)) || (v === -1 && b & 0x40)) { this.byte(b); return this; }
@@ -85,9 +88,9 @@ export class Code extends ByteWriter {
   select() { this.byte(0x1b); return this; }
 
   // ---- variables
-  get(i) { if ((i - this.trackLo) >>> 0 < this.trackN) this.used |= 1 << (i - this.trackLo); this.byte(0x20).u(i); return this; }
-  set(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } this.byte(0x21).u(i); return this; }
-  tee(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } this.byte(0x22).u(i); return this; }
+  get(i) { if ((i - this.trackLo) >>> 0 < this.trackN) this.used |= 1 << (i - this.trackLo); return i < 0x80 ? this.pair(0x20, i) : this.byte(0x20).u(i); }
+  set(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } return i < 0x80 ? this.pair(0x21, i) : this.byte(0x21).u(i); }
+  tee(i) { if ((i - this.trackLo) >>> 0 < this.trackN) { this.used |= 1 << (i - this.trackLo); this.written |= 1 << (i - this.trackLo); } return i < 0x80 ? this.pair(0x22, i) : this.byte(0x22).u(i); }
   gget(i) { this.byte(0x23).u(i); return this; }
   gset(i) { this.byte(0x24).u(i); return this; }
 
@@ -250,7 +253,7 @@ export class Code extends ByteWriter {
   f64x2pmin() { return this.simd(0xf6); } f64x2pmax() { return this.simd(0xf7); }
 
   // ---- constants
-  i32(v) { this.byte(0x41).s(v | 0); return this; }
+  i32(v) { v |= 0; return ((v + 64) >>> 0) < 128 ? this.pair(0x41, v & 0x7f) : this.byte(0x41).s(v); }
   i64(v) { this.byte(0x42).s64(v); return this; }
   f32c(v) { this.byte(0x43).f32(v); return this; }
   f64c(v) { this.byte(0x44).f64(v); return this; }
