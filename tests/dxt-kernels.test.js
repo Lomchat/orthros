@@ -92,3 +92,42 @@ test("D3DX's DXT encoders linked into a program: the kernels against its own cod
   assert.equal(B.jit.libLive.size, 3, 'recognised in the program, whatever libScope says of its image');
   assert.equal(B.jit.stats.libFallbacks, 0);
 });
+
+// The X8R8G8B8 row reader (kind rowx8): exact — everything compared with the interpreter running the library's code.
+test("D3DX's X8R8G8B8 row reader linked into a program: the kernel against the interpreter", { skip }, () => {
+  const def = LIB_KERNELS.find((d) => d.kind === 'rowx8'), A = machine({ libKernels: false }), B = machine({ libKernels: true });
+  const CODEC = 0x20400000, SRC = 0x20500000, n = depth(2000, 150);
+  let taken = 0;
+  for (let i = 0; i < n; i++) {
+    const w = rnd() < 0.05 ? 0 : 1 + Math.floor(rnd() * (rnd() < 0.8 ? 16 : 300)), x = Math.floor(rnd() * 8), y = Math.floor(rnd() * 8);
+    const pitch = Math.floor(rnd() * 3), stride = Math.floor(rnd() * 1300), top = Math.floor(rnd() * 8), sw = Math.floor(rnd() * 65536) & 0x4700;
+    const out = rnd() < 0.05 ? SRC + Math.floor(rnd() * 64) : OUT + 4 * Math.floor(rnd() * 4), cw = [0x7f, 0x27f, 0x37f, 0x7f, 0x47f, 0x7e][Math.floor(rnd() * 6)];
+    const flag = rnd() < 0.05 ? 1 : 0, px = Uint8Array.from({ length: 0x4000 }, () => Math.floor(rnd() * 256));
+    const run = (M, interp) => {
+      const { mem, jit } = M, cpu = jit.cpu, I = jit.interp;
+      cpu.reset(); mem.writeBytes(SRC, px); mem.fill(OUT, 0x2000, 0xcc); mem.fill(ESP - 0x100, 0x200, 0x55);
+      mem.fill(CODEC, 0x70, 0); [[0x60, pitch], [0x64, stride], [0x20, SRC], [0x68, w], [0x18, flag]].forEach(([o, v]) => mem.write32(CODEC + o, v));
+      mem.write16(cpu.base + ST.FPU_CW, cw); mem.write16(cpu.base + ST.FPU_SW, sw); mem.write8(cpu.base + ST.FPU_TOP, top);
+      mem.fill(cpu.base + ST.FPR, 64, 0x3f);
+      cpu.eax = 9; cpu.ecx = CODEC; cpu.edx = 8; cpu.ebx = 1; cpu.esi = 2; cpu.edi = 3; cpu.ebp = 4; cpu.esp = ESP - 16; cpu.eip = def.ref; cpu.eflags = 2;
+      [RET, x, y, out].forEach((v, k) => mem.write32(ESP - 16 + 4 * k, v));
+      let insns;
+      if (interp) { I.run({ stopAt: RET, maxInsns: 100000 }); insns = 100000 - I.remaining() - 1; }
+      else { jit.run({ stopAt: RET, maxInsns: 100000 }); insns = 100000 - jit.remaining(); }
+      return {
+        insns,
+        regs: Array.from({ length: 8 }, (_, k) => cpu.reg(k)), eip: cpu.eip, eflags: cpu.eflags & 0x8d5,
+        x87: [mem.read16(cpu.base + ST.FPU_CW), mem.read16(cpu.base + ST.FPU_SW), mem.read16(cpu.base + ST.FPU_TW), mem.read8(cpu.base + ST.FPU_TOP)],
+        fpr: Buffer.from(mem.u8.subarray(cpu.base + ST.FPR, cpu.base + ST.FPR + 64)).toString('hex'),
+        out: Buffer.from(mem.u8.subarray(OUT, OUT + 0x2000)).toString('base64'), src: Buffer.from(mem.u8.subarray(SRC, SRC + 0x2000)).toString('base64'),
+        stack: Buffer.from(mem.u8.subarray(ESP - 0x100, ESP + 0x40)).toString('hex'),
+      };
+    };
+    const before = B.jit.stats.libFallbacks, a = run(A, true), b = run(B, false);
+    if (B.jit.stats.libFallbacks !== before) continue; // (off the kernel's path: the translation, not compared here)
+    taken++;
+    assert.deepEqual(b, a, `row reader case ${i}: w ${w} cw ${cw.toString(16)} out ${out.toString(16)}`);
+  }
+  assert.ok(B.jit.libLive?.has(def.ref), 'recognised');
+  assert.ok(taken > n / 2, `the kernel taken (${taken} of ${n})`);
+});

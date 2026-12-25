@@ -137,6 +137,8 @@ export const LIB_KERNELS = Object.freeze([
   // instructions a block (`n`: charged, about that)
   // RefPack's decompressor (Electronic Arts' archives: every file of a SAGE game's .big), linked into the program: exact, integers only
   { name: 'refpack!decode', kind: 'refpack', linked: true, ref: 0xaa17e0, first: 0x51, quick: 0x67627d92, ranges: [[0, 0x1bc]], relocs: [], data: [], hash: [0xe75ca21f, 0xeb24ad30], k: {} },
+  // D3DX's codec of A8R8G8B8's X8 kin: a row of 32-bit pixels read into RGBA floats, alpha 1 (thiscall (x, y, out))
+  { name: 'd3dx!rowX8R8G8B8', kind: 'rowx8', linked: true, ref: 0xe38d4a, first: 0x55, quick: 0xbbcebf42, ranges: [[0, 0xa6]], relocs: [0x26, 0x5c], data: [], hash: [0x34e97d17, 0x4447713c], k: {} },
   dxtKernel('dxt1', ['color', 'fit', 'to565', 'from565'], { fn: 'bc1', n: 7300, quick: 0x95c8f033, hash: [0x6b100fc, 0x9803fb59] }),
   dxtKernel('dxt3', ['color', 'fit', 'to565', 'from565'], { fn: 'bc2', n: 7800, quick: 0x5c05ec2e, hash: [0xc00ab258, 0x440df726] }),
   dxtKernel('dxt5', ['color', 'fit', 'to565', 'from565', 'fitAlpha'], { fn: 'bc3', n: 10000, quick: 0x548227d5, hash: [0x1808ad8b, 0xdb6aa21f] }),
@@ -286,6 +288,7 @@ export function buildLibKernelModule(opts = {}) {
     else if (d.kind === 'strtok') emitStrtok(c, fallback, KERNEL_LOCALS, null, null, d.k);
     else if (d.kind === 'dxt') emitDxt(c, dxt[d.fn], d, fallback);
     else if (d.kind === 'refpack') emitRefpack(c, fallback);
+    else if (d.kind === 'rowx8') emitRowX8(c, fallback);
     else throw new Error(`libkernels: unknown kind ${d.kind}`);
     emitReturn(c, chainIdx, opts.chain !== false, d.linked ? 12 : 0); // (stdcall, three arguments)
     c.end(); // fallback: the original code from its entry (Jit.run: EXIT_STEP; the instruction stepped charged here, as a region charges its own)
@@ -357,6 +360,58 @@ function emitDxt(c, fn, d, fallback) {
   c.get(L_B1).get(L_B2).get(L_S).i32load(12).call(fn);
   c.i32(0).set(P.EAX);
   c.i32(d.n).set(L_N);
+}
+/**
+ * D3DX's row reader of X8R8G8B8 (a thiscall method of its pixel codec: (x, y, out)): the pixels of a row — from
+ * [this+0x20] + [this+0x60] * x + [this+0x64] * y, [this+0x68] of them — each as four floats, R, G, B times the
+ * library's 1/255 (in single precision: an exact product rounded once, whatever the precision control) and 1. The code
+ * leaves eax and edx past the last pixel, the flags of cmp [this+0x10], 0 (zero), the last blue in its third argument's
+ * slot, ebp / esi / edi below ESP, the constant and 1.0 in the two x87 registers below TOP. A codec with a color key or
+ * a second pass ([this+0x18], [this+0x10]), no pixel, a rounding other than to nearest, overlapping buffers: the exact way.
+ */
+function emitRowX8(c, fallback) {
+  const L = KERNEL_LOCALS, CODEC = L_B1, IN = L_B2, OUT = L_J, COUNT = L_LEN, END = L_U, I = L_I;
+  guardStack(c, fallback, 12, 16);
+  guardPushes(c, fallback, 2);
+  c.get(L.CW).i32(0xc3f).and().i32(0x3f).ne().br_if(fallback);
+  c.get(P.ECX).tee(CODEC).i32(0x10000).sub().i32(0x7eb00000 - 0x10000 - 0x70).gt_u().br_if(fallback);
+  c.get(CODEC).i32load(0x18).get(CODEC).i32load(0x10).or().br_if(fallback);
+  c.get(CODEC).i32load(0x68).tee(COUNT).i32(1).sub().i32(0x100000).ge_u().br_if(fallback);
+  c.get(CODEC).i32load(0x60).get(L_S).i32load(4).mul().get(CODEC).i32load(0x64).get(L_S).i32load(8).mul().add().get(CODEC).i32load(0x20).add().set(IN);
+  c.get(L_S).i32load(12).set(OUT);
+  c.get(IN).get(COUNT).i32(2).shl().add().set(END);
+  const user = (a, n) => c.get(a).i32(0x10000).sub().i32(0x7eb00000 - 0x10000).get(n).sub().gt_u().br_if(fallback);
+  c.get(COUNT).i32(4).shl().set(L_X_LEN);
+  c.get(IN).i32(0x10000).sub().i32(0x7e000000).gt_u().br_if(fallback);
+  user(OUT, L_X_LEN);
+  // the output apart from the source, the codec and the frame
+  const apart = (lo, hi) => { c.get(OUT); hi(); c.lt_u(); lo(); c.get(OUT).get(L_X_LEN).add().lt_u().and().br_if(fallback); };
+  apart(() => c.get(IN), () => c.get(END));
+  apart(() => c.get(CODEC), () => c.get(CODEC).i32(0x70).add());
+  apart(() => c.get(L_S).i32(12).sub(), () => c.get(L_S).i32(16).add());
+  c.get(IN).get(L_S).i32(16).add().lt_u().get(L_S).i32(12).sub().get(END).lt_u().and().br_if(fallback); // (the source apart from the frame)
+  c.get(OUT).i32(12).shr_u().set(I);
+  const pages = c.loop();
+  c.get(I).i32load8u(SMC_MAP_BASE).i32(SMC_CODE | SMC_WATCH | SMC_NULL).and().br_if(fallback);
+  c.get(I).i32(1).add().tee(I).get(OUT).get(L_X_LEN).add().i32(1).sub().i32(12).shr_u().le_u().br_if(pages);
+  c.end(); void pages;
+  // the frame and the registers below TOP
+  const st = (d, r) => { at(c, d); c.get(r).i32store(0); };
+  st(4, P.EBP); st(8, P.ESI); st(12, P.EDI);
+  setFprBelow(c, 1, () => c.get(P.ENTRY).i32load(0x26, 0).f32load(0).f64promote());
+  setFprBelow(c, 2, () => c.f64c(1));
+  clearC1(c, null);
+  c.i32(0).set(I);
+  const lp = c.loop();
+  c.get(OUT).get(I).i32(4).shl().add();
+  c.get(IN).get(I).i32(2).shl().add().v128load32zero(0).v128const(new Uint8Array(16)).i8x16shuffle([2, 16, 16, 16, 1, 16, 16, 16, 0, 16, 16, 16, 16, 16, 16, 16]);
+  c.f32x4convert_i32x4_u().get(P.ENTRY).i32load(0x26, 0).v128load32splat(0).f32x4mul().f32c(1).f32x4replacelane(3).v128store(0);
+  c.get(I).i32(1).add().tee(I).get(COUNT).lt_u().br_if(lp);
+  c.end(); void lp;
+  c.get(L_S).get(END).i32(4).sub().i32load8u(0).i32store(12);
+  c.get(COUNT).i32(24).mul().i32(25).add().set(L_N);
+  c.get(END).tee(P.EAX).set(P.EDX);
+  c.i32((LZ.SUB << 2) | 2).set(P.LZOP); c.i32(0).set(P.LZA); c.i32(0).set(P.LZB); c.i32(0).set(P.LZRES);
 }
 /**
  * RefPack: decode(dst, src, consumed*) — stdcall; eax = the length the stream announces, *consumed = the bytes read. After a header (two bytes of type, a compressed length when its bit 8 is set, the length: 3
