@@ -2500,7 +2500,8 @@ export function createServer(opts = {}) {
           });
           return;
         }
-        return send(res, 200, JSON.stringify(programsList(m[1], url.searchParams.has('v') ? Number(url.searchParams.get('v')) : null)), { 'Content-Type': 'application/json' });
+        const v = url.searchParams.has('v') ? Number(url.searchParams.get('v')) : null;
+        return sendJsonEncoded(req, res, `programs\n${m[1]}`, JSON.stringify(programsList(m[1], v)), true); // (one key whatever `v`, a client's word)
       }
       // a new player's starting point (snapshot-store.js): the shared snapshot of this key, language and first-launch
       // profile; none yet: a publishing session queued — at the page's display mode when the version's new-player
@@ -2634,7 +2635,8 @@ export function createServer(opts = {}) {
         }
         // (its own order, then what other versions' sessions read of the files it shares with them: borrowedFor)
         const lang = markLang(man, url.searchParams.get('lang')), own = prefetchList(m[1], lang);
-        return send(res, 200, JSON.stringify(own.concat(borrowedFor(m[1], man, own, url.searchParams.get('lang')))), { 'Content-Type': 'application/json' });
+        // (brotli 9, made again once the order changed — every session's reads move it —; 304 for the browser that has it)
+        return sendJsonEncoded(req, res, `prefetch\n${m[1]}\n${lang ?? ''}`, JSON.stringify(own.concat(borrowedFor(m[1], man, own, url.searchParams.get('lang')))));
       }
       m = /^\/api\/places\/([^/]+)$/.exec(p);
       if (m) {
