@@ -1533,46 +1533,36 @@ test('Review-4 #2: terrain fusion OFF by default; opt-in ORTHROS_SOFT_FUSE=1 bit
   assert.deepEqual(dupOn.px, dupOff.px, 'duplicate P1 mesh before P2 must match unfused');
 });
 
-test('Auto thread tuner (2/3/4): emu-bound downscale, render-bound upscale, and hill-climb revert', () => {
+test('Review-4 #7: simplified 2 <-> 4 thread tuner (4 when emulator waits, 2 during loading, no 3-vs-4 probe)', () => {
   const events = [];
   const fakePool = {
-    activeThreads: 3, maxThreads: 4, degraded: false,
+    activeThreads: 2, maxThreads: 4, degraded: false,
     setActiveThreads(n) { this.activeThreads = n; return n; },
   };
-  const tuner = new SoftThreadTuner(fakePool, { minThreads: 2, maxThreads: 4, cooldownMs: 15000, log: (m) => events.push(m) });
-  // 1) Emulator-bound (loading: render 20% busy, emuWait 0%) -> 2 windows step 3 -> 2
-  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 200, dWaitMs: 800, emuWaitFrac: 0, avgQueueDepth: 0, nowMs: 1000 });
-  assert.equal(fakePool.activeThreads, 3, 'hysteresis must not step on single window');
-  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 180, dWaitMs: 820, emuWaitFrac: 0, avgQueueDepth: 0, nowMs: 2000 });
-  assert.equal(fakePool.activeThreads, 2, 'sustained emu-bound must step 3 -> 2');
+  const tuner = new SoftThreadTuner(fakePool, { minThreads: 2, maxThreads: 4, log: (m) => events.push(m) });
+  // 1) Loading (emu-bound: render 15% busy, emuWait 0%) -> stays at 2
+  tuner.update({ dtMs: 1000, dFrames: 1, dRenderMs: 150, dWaitMs: 850, emuWaitFrac: 0, avgQueueDepth: 0 });
+  assert.equal(fakePool.activeThreads, 2, 'loading stays at 2 threads');
 
-  // 2) Render-bound gameplay (render 94% busy, emuWait 85%) -> steps 2 -> 3, then 3 -> 4
-  tuner.update({ dtMs: 1000, dFrames: 11, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.85, avgQueueDepth: 2, nowMs: 3000 });
-  tuner.update({ dtMs: 1000, dFrames: 11, dRenderMs: 950, dWaitMs: 50, emuWaitFrac: 0.85, avgQueueDepth: 2, nowMs: 4000 });
-  assert.equal(fakePool.activeThreads, 3, 'render-bound must step 2 -> 3');
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.82, avgQueueDepth: 2, nowMs: 5000 });
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.84, avgQueueDepth: 2, nowMs: 6000 });
-  assert.equal(fakePool.activeThreads, 4, 'render-bound must step 3 -> 4 (entering hill-climb probe)');
+  // 2) Emulator waits on frame -> jumps straight 2 -> 4 (no intermediate 3-thread step, no fps probe!)
+  tuner.update({ dtMs: 1000, dFrames: 8, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.70, avgQueueDepth: 2 });
+  assert.equal(fakePool.activeThreads, 4, 'emu waiting must jump directly 2 -> 4');
 
-  // 3) Hill-climb probe: if 4 threads improves fps (14 -> 15.5 fps), commit 4 threads!
-  tuner.update({ dtMs: 1000, dFrames: 15.5, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.78, avgQueueDepth: 2, nowMs: 7000 });
-  tuner.update({ dtMs: 1000, dFrames: 15.5, dRenderMs: 920, dWaitMs: 80, emuWaitFrac: 0.78, avgQueueDepth: 2, nowMs: 8000 });
-  assert.equal(fakePool.activeThreads, 4, 'improving fps must stay on 4 threads');
-  assert.equal(tuner.probe, null);
+  // 3) Single light window during gameplay must not oscillate (2-window downscale hysteresis)
+  tuner.update({ dtMs: 1000, dFrames: 2, dRenderMs: 300, dWaitMs: 700, emuWaitFrac: 0, avgQueueDepth: 0 });
+  assert.equal(fakePool.activeThreads, 4, 'single light window must not downscale');
 
-  // 4) Hill-climb revert: on a CPU-heavy game where 3 -> 4 degrades fps >3% (14 -> 12 fps), revert to 3 with cooldown!
-  fakePool.activeThreads = 3;
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 10000 });
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 930, dWaitMs: 70, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 11000 });
+  // 4) Sustained emulator-bound loading (2 consecutive windows) -> drops straight 4 -> 2
+  tuner.update({ dtMs: 1000, dFrames: 1, dRenderMs: 200, dWaitMs: 800, emuWaitFrac: 0, avgQueueDepth: 0 });
+  assert.equal(fakePool.activeThreads, 2, 'sustained emu-bound must drop directly 4 -> 2');
+
+  // 5) Low-fps gameplay still stays at 4 (no noisy 3%-fps revert!)
+  tuner.update({ dtMs: 1000, dFrames: 5, dRenderMs: 950, dWaitMs: 50, emuWaitFrac: 0.85, avgQueueDepth: 2 });
   assert.equal(fakePool.activeThreads, 4);
-  tuner.update({ dtMs: 1000, dFrames: 12, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 12000 });
-  tuner.update({ dtMs: 1000, dFrames: 12, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 13000 });
-  assert.equal(fakePool.activeThreads, 3, 'degraded fps on 4 threads must revert to 3');
-  // Cooldown must prevent immediate retry for 15s
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 14000 });
-  tuner.update({ dtMs: 1000, dFrames: 14, dRenderMs: 940, dWaitMs: 60, emuWaitFrac: 0.8, avgQueueDepth: 2, nowMs: 15000 });
-  assert.equal(fakePool.activeThreads, 3, 'cooldown must block immediate re-step to 4');
-  assert.ok(events.some((e) => e.includes('revert')), 'revert must be logged');
+  tuner.update({ dtMs: 1000, dFrames: 4, dRenderMs: 960, dWaitMs: 40, emuWaitFrac: 0.85, avgQueueDepth: 2 });
+  tuner.update({ dtMs: 1000, dFrames: 4, dRenderMs: 960, dWaitMs: 40, emuWaitFrac: 0.85, avgQueueDepth: 2 });
+  assert.equal(fakePool.activeThreads, 4, 'must stay at 4 threads without reverting on frame quantization noise');
+  assert.ok(events.every((e) => !e.includes('-> 3') && !e.includes('revert')));
 });
 
 test('Review-4 #1 & #6: VS position invariance across lighting/fog/texgen/VS-shaders in EQUAL and Hi-Z LESSEQUAL', async () => {
@@ -1796,5 +1786,132 @@ test('Review-4 #4 & #5: all 6 float formats (FF + SM2) match WebGL channels & FF
     }
   } finally {
     backend.destroy();
+  }
+});
+
+test('Review-4 #3 & #8: helper respawn never stalls draws while booting; evictedBackings enforces LRU byte cap', async () => {
+  const mem = new GuestMemory({ shared: true });
+  // #3: Start with 3 threads, kill a helper, start async recover() whose helpers take ~150 ms to report ready.
+  // Draws submitted DURING recover() must stay single-threaded with ZERO 5s stall and sync any new pipelines after promotion!
+  let holdReady = false;
+  const pendingReadies = [];
+  const { Worker } = await import('node:worker_threads');
+  const backend = await createSoftBackend(null, () => {}, null, {
+    threads: 3, waitTimeoutMs: 1500, recoverDelayMs: 60000,
+    workerFactory: (url) => {
+      const w = new Worker(url);
+      if (!holdReady) return w;
+      // Delay the 'ready' event to simulate slow worker respawn while Thread 0 keeps rendering!
+      const origOn = w.on.bind(w);
+      w.on = (ev, fn) => {
+        if (ev !== 'message') return origOn(ev, fn);
+        return origOn('message', (m) => {
+          if (m?.type === 'ready') pendingReadies.push(() => fn(m));
+          else fn(m);
+        });
+      };
+      return w;
+    },
+  });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = backend.createDevice(dev);
+    const q = makeRhwVerts([
+      { x: 0, y: 0, col: 0xff22aa44 }, { x: 32, y: 0, col: 0xff22aa44 }, { x: 32, y: 32, col: 0xff22aa44 },
+      { x: 0, y: 0, col: 0xff22aa44 }, { x: 32, y: 32, col: 0xff22aa44 }, { x: 0, y: 32, col: 0xff22aa44 },
+    ]);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    soft.flushPass(false, true);
+
+    await backend.pool.helpers[0].terminate();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(backend.pool.degraded, true);
+    assert.equal(backend.pool.helpers.length, 0);
+
+    // Kick off slow recover() — workers must NOT be published into pool.helpers until ALL send 'ready'!
+    holdReady = true;
+    const recP = backend.pool.recover();
+    // Compile a brand-new PS and draw synchronously WHILE recover() is still booting helpers!
+    const t0 = performance.now();
+    const psNew = { code: new Uint32Array([0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff]) };
+    dev.psObj = psNew; dev.psConst.set([0.2, 0.4, 0.8, 1], 0);
+    dev.programVersion++; dev.stateVersion++;
+    for (let k = 0; k < 4; k++) {
+      soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      soft.flushPass(false, true);
+    }
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 400, `draws during recover() must NEVER stall waiting for unready helpers (took ${elapsedMs.toFixed(0)} ms)`);
+    assert.equal(backend.pool.helpers.length, 0, 'unready helpers must not be exposed before ready');
+    assert.equal(backend.pool.activeThreads, 1, 'activeThreads must remain 1 until all helpers ready');
+
+    // Release delayed 'ready' signals -> atomic promotion + pending sync for psNew!
+    while (pendingReadies.length < 2) await new Promise((r) => setTimeout(r, 10));
+    for (const fire of pendingReadies.splice(0)) fire();
+    assert.equal(await recP, true, 'recover() must succeed once all helpers are ready');
+    assert.equal(backend.pool.helpers.length, 2);
+    assert.equal(backend.pool.activeThreads, 3);
+    // Draw with psNew on newly promoted helpers (verifies module registered during boot was synced!)
+    dev.psConst.set([0.8, 0.2, 0.6, 1], 0);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    const px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.ok(Math.abs(px[mid] - 204) <= 2 && Math.abs(px[mid + 1] - 51) <= 2 && Math.abs(px[mid + 2] - 153) <= 2, `recovered helpers must sync pipelines compiled during boot, got ${px.slice(mid, mid + 3)}`);
+  } finally {
+    backend.destroy();
+  }
+
+  // #8: evictedBackings must enforce maxEvictedBytes LRU cap and still reload from guest RAM when snapshot dropped
+  const cap = 600 * 1024; // 600 KiB cap -> holds at most 2 of our ~258 KiB (257x257x4) textures!
+  const bCap = await createSoftBackend(null, () => {}, null, { threads: 1, initialPages: 560, maxPages: 592, maxEvictedBytes: cap });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = bCap.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    const q = makeRhwVerts([
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 32, u: 0.5, v: 0.5 },
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 32, u: 0.5, v: 0.5 }, { x: 0, y: 32, u: 0.5, v: 0.5 },
+    ]);
+    const texs = [];
+    for (let k = 0; k < 20; k++) {
+      const addr = allocMem(mem, 256 * 256 * 4);
+      const r = (k * 12) & 255, g = 255 - ((k * 10) & 255), b = 80;
+      for (let i = 0; i < 256 * 256; i++) {
+        const o = addr + i * 4;
+        mem.u8[o] = b; mem.u8[o + 1] = g; mem.u8[o + 2] = r; mem.u8[o + 3] = 255;
+      }
+      const lv = { id: 99600 + k * 2, width: 256, height: 256, fmt: FMT.A8R8G8B8, usage: 0, pitch: 1024, bytes: 256 * 256 * 4, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const t = { id: 99600 + k * 2 + 1, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+      const ptr = dev.regCom(t);
+      texs.push({ t, ptr, r, g, b });
+      dev.textures[0] = ptr; dev.stateVersion++;
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      soft.flushPass(false, true);
+      assert.ok(soft.res.evictedBytes <= cap, `evictedBytes (${soft.res.evictedBytes}) must never exceed cap (${cap})`);
+    }
+    assert.ok(soft.res.stats.evictions >= 5, 'must trigger multiple evictions');
+    assert.ok(soft.res.stats.evictedDropped >= 3, 'oldest evicted snapshots must be dropped when exceeding cap');
+    assert.ok(soft.res.evictedBytes <= cap);
+    // Re-draw earliest texture whose snapshot was dropped by LRU cap: must re-upload from intact guest RAM, NOT render black!
+    dev.textures[0] = texs[0].ptr; dev.stateVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    const px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [texs[0].r, texs[0].g, texs[0].b], 'dropped-snapshot texture must re-upload from guest RAM');
+    soft.destroy();
+    assert.equal(soft.res.evictedBytes, 0, 'destroy must reset evictedBytes to 0');
+  } finally {
+    bCap.destroy();
   }
 });

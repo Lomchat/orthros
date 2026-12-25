@@ -113,6 +113,7 @@ export class SoftDevice {
     this.devices = opts.devices ?? null;
     this.res = new SoftResources(arena, this.mem, this.log, {
       pool,
+      maxEvictedBytes: opts.maxEvictedBytes,
       waitInFlight: () => this.waitInFlight(),
       flushPass: () => this.flushPass(false, true),
       getProtectedTexIds: () => {
@@ -2011,10 +2012,16 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   const ctx2d = canvas ? canvas.getContext('2d', { alpha: false }) : null;
   if (canvas && !ctx2d) { log('d3d-soft: 2D canvas context unavailable'); return null; }
   const arena = new SoftArena({ shared: opts.shared, initialPages: opts.initialPages, maxPages: opts.maxPages });
-  const threads = opts.threads ?? defaultSoftThreads();
   const explicitPin = opts.threads !== undefined || Number(globalThis.ORTHROS_SOFT_THREADS) >= 1;
-  const maxThreads = opts.maxThreads ?? (explicitPin ? threads : defaultMaxSoftThreads(threads));
-  const pool = new TilePool(arena, { threads, maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
+  const autoOff = globalThis.ORTHROS_SOFT_AUTO_THREADS === 0 || globalThis.ORTHROS_SOFT_AUTO_THREADS === false || globalThis.ORTHROS_SOFT_AUTO_THREADS === '0' || globalThis.ORTHROS_SOFT_AUTO_THREADS === 'off';
+  const baseThreads = opts.threads ?? defaultSoftThreads();
+  const maxThreads = opts.maxThreads ?? (explicitPin ? baseThreads : defaultMaxSoftThreads(baseThreads));
+  const threads = (opts.autoThreads && !explicitPin && !autoOff && maxThreads > 1) ? Math.min(2, maxThreads) : baseThreads;
+  const pool = new TilePool(arena, {
+    threads, maxThreads, log,
+    waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs,
+    maxRecoveries: opts.maxRecoveries, workerFactory: opts.workerFactory,
+  });
   await pool.start();
   const geomMod = new WebAssembly.Module(buildGeometryModule(arena.shared));
   const geomInst = new WebAssembly.Instance(geomMod, { env: { mem: arena.memory } });
@@ -2030,7 +2037,6 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   let destroyed = false;
   const hwCores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
   const MAX_PRECOMPILE_LIVE = hwCores <= 4 ? 1 : 4, MAX_PRECOMPILE_CACHE = 512;
-  const autoOff = globalThis.ORTHROS_SOFT_AUTO_THREADS === 0 || globalThis.ORTHROS_SOFT_AUTO_THREADS === false || globalThis.ORTHROS_SOFT_AUTO_THREADS === '0' || globalThis.ORTHROS_SOFT_AUTO_THREADS === 'off';
   const threadTuner = (!explicitPin && !autoOff && pool.maxThreads > 1)
     ? new SoftThreadTuner(pool, { minThreads: Math.min(2, pool.maxThreads), maxThreads: pool.maxThreads, log })
     : null;
@@ -2221,6 +2227,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
     createDevice(dev) {
       const d = new SoftDevice(arena, pool, geomInst.exports, dev, {
         canvas, ctx2d, log, dump, vsCache, psCache, precompiledVs, precompiledPs, programCache, enqueuePredict, owner, devices,
+        maxEvictedBytes: opts.maxEvictedBytes,
       });
       devices.add(d);
       return (this.device = d);
