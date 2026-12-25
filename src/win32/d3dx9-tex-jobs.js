@@ -11,6 +11,7 @@
 // guest memory): each job names its memory, handed to the helpers the first time (and dropped once collected).
 import { fillChainFromImage, blitInto, sourceRgba, filterChain } from './d3dx9-texwork.js';
 import { acct, C as ACCT } from '../core/frame-acct.js';
+import { parseImage } from './d3dx9-image.js';
 
 export class TexJobs {
   /**
@@ -98,13 +99,13 @@ const writeLevel = (mem, l, data) => mem.writeBytes(l.mem, data.subarray(0, Math
 
 /**
  * Run one job on guest memory `mem`:
- * - image: { im (levels of face 0), fmt, levels, w, h, o } — fillChainFromImage
+ * - image: { im (levels of face 0; or a JPEG file's bytes, `jpeg`, decoded here), fmt, levels, w, h, o } — fillChainFromImage
  * - blit: { dst, dr, src: { fmt, bytes, start, pitch, sr, sw, sh }, filter, colorKey, keep } — the source rectangle's bytes
  *   (a copy, from `start`) as RGBA into dst (blitInto); keep: a shared array receiving the RGBA kept (D3DXFilterTexture's)
  * - filter: { levels (each its kept RGBA, `cache`), src, point } — filterChain
  */
 export function runJob(mem, job) {
-  if (job.kind === 'image') fillChainFromImage(mem, job.im, 0, job.fmt, job.levels, job.w, job.h, job.o, (i, data) => writeLevel(mem, job.levels[i], data));
+  if (job.kind === 'image') fillChainFromImage(mem, job.im.jpeg ? parseImage(job.im.jpeg) : job.im, 0, job.fmt, job.levels, job.w, job.h, job.o, (i, data) => writeLevel(mem, job.levels[i], data));
   else if (job.kind === 'blit') {
     const s = job.src, copy = s.bytes;
     const rgba = s.rgba ?? sourceRgba({ bytes: (a, n) => copy.subarray(a, a + n) }, s.fmt, -s.start, s.sr, s.pitch, s.sw, s.sh);
