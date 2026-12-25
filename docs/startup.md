@@ -287,6 +287,41 @@ it). On a machine that reports 4 GB or less (`navigator.deviceMemory`), one tran
 compiled when they first run instead of ahead (`bgCompile: 'asked'`; the cold tier's are): −170 MB of machine code, −6 s
 of background work, map load + loading screen ~11 % longer (that is why others keep compiling ahead). `--feed-in-order` and `--translators 1` are the former behaviour in startbench.
 
+What an order can and cannot give (2026-12-25, the same kept machines, two translators; the regions a run needs recorded
+by installing each learned region only when the game first came to it: 4 700-4 900 of 28 300 for RotWK, 6 200-6 400 of 30 500
+for AotR). Offline, the recorded demand against the translators' recorded speed, entries met before their translation
+during the map load / the loading screen:
+
+| order | RotWK | AotR |
+|---|---|---|
+| the list from its start | 1 933 / 3 281 | 2 181 / 464 |
+| the feed as it is | 1 467 / 1 003 | 1 488 / 214 |
+| the same, windows of 64 places, then up to 500 | 1 491 / 1 593 | 1 492 / 172 |
+| entries three sessions or more reported last | 1 501 / 1 176 | 1 360 / 154 |
+| nothing but the 500 places after a miss (never the rest) | 1 467 / 1 003 | 1 488 / 266 |
+| a perfect order | 87 / 0 | 60 / 0 |
+
+So the translators are fast enough; the list does not say what comes next. Nothing known beforehand tells the needed entries
+well enough: 28-34 % of those one or two sessions reported are, 10-15 % of those three or more did; never translating the rest saves
+7 to 14 % of the work, and would leave a machine kept at a menu, where nothing is missed, with nothing translated ahead.
+Tried in the JIT and dropped: learned regions registered at their first run only (the game's thread gains nothing: 850 → 860-990 ms
+of installs for RotWK, 830 → 810-910 for AotR), and their blocks left to the live regions that hold them (installs −8 to −22 %, but
+9 to 22 % more misses in five pairs of five).
+
+What does tell them is **an earlier run from the same kept machine**: the ~10 800 entries it needed or met, in that order,
+instead of the whole list (`--regions` with such a file), three pairs a game:
+
+| map load + loading screen | RotWK, whole list → recorded one | AotR |
+|---|---|---|
+| entries met before their translation (whole run) | 4 530, 6 140, 4 540 → 1 850, 2 520, 2 190 | 4 060, 4 260, 4 270 → 2 800, 2 600, 2 460 |
+| resident memory of the process at the end | 1 615, 1 617, 1 577 → 1 101, 1 144, 1 143 MB | 2 088, 2 047, 2 091 → 1 584, 1 511, 1 573 MB |
+| translation + interpretation (one pair, the others under a load of 75) | 2.13 → 1.41 s | 1.99 → 2.11 s |
+| installs (the same pair) | 0.73 → 0.37 s | 0.91 → 0.43 s |
+
+That is the best case: the run measured does what the recorded one did. The recorded list ahead of the whole one, instead of alone, gave
+none of it (one pair: 2.13 → 2.10 s, the same memory). Not built: it needs the server's snapshot jobs to record the list, and
+a measure of a session that plays something else (another map, another faction), whose code comes by the cold tier only.
+
 ### Why RotWK 2.02 and BFME II waited for data in the bench suite of 2026-10-23 (measured the same day)
 
 The live baseline's first launches (`--suite all`, fresh browser) waited 1.5 / 4.3 / 1.7 s for game data in RotWK's
