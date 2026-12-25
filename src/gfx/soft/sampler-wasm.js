@@ -186,20 +186,20 @@ function addSampleLevelRgba8Slow(mod) {
     c.get(c01).get(c11).i8x16shuffle(ZIP_LO).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot().set(botLo);
     c.get(c00).get(c10).i8x16shuffle(ZIP_HI).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot().set(topHi);
     c.get(c01).get(c11).i8x16shuffle(ZIP_HI).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot().set(botHi);
-    c.get(botLo).get(topLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topLo);
-    c.get(botHi).get(topHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topHi);
+    c.get(botLo).get(topLo).i16x8sub().get(wyLo).i16x8q15mulr().get(topLo).i16x8add().i16x8const(258).i16x8q15mulr().set(topLo);
+    c.get(botHi).get(topHi).i16x8sub().get(wyHi).i16x8q15mulr().get(topHi).i16x8add().i16x8const(258).i16x8q15mulr().set(topHi);
     c.get(topLo).get(topHi).i8x16narrow_i16x8_s().i8x16const(0x80).v128xor();
   } else {
     c.get(c00).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(topLo);
-    c.get(c10).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(topLo).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().set(topLo);
+    c.get(c10).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(topLo).i16x8sub().get(wxLo).i16x8q15mulr().get(topLo).i16x8add().set(topLo);
     c.get(c01).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(botLo);
-    c.get(c11).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(botLo).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(botLo).i16x8add().set(botLo);
-    c.get(botLo).get(topLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo);
+    c.get(c11).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(botLo).i16x8sub().get(wxLo).i16x8q15mulr().get(botLo).i16x8add().set(botLo);
+    c.get(botLo).get(topLo).i16x8sub().get(wyLo).i16x8q15mulr().get(topLo).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo);
     c.get(c00).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(topHi);
-    c.get(c10).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(topHi).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().set(topHi);
+    c.get(c10).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(topHi).i16x8sub().get(wxHi).i16x8q15mulr().get(topHi).i16x8add().set(topHi);
     c.get(c01).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(botHi);
-    c.get(c11).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(botHi).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(botHi).i16x8add().set(botHi);
-    c.get(botHi).get(topHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi);
+    c.get(c11).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(botHi).i16x8sub().get(wxHi).i16x8q15mulr().get(botHi).i16x8add().set(botHi);
+    c.get(botHi).get(topHi).i16x8sub().get(wyHi).i16x8q15mulr().get(topHi).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi);
     c.get(topLo).get(topHi).i8x16narrow_i16x8_u();
   }
   c.end();
@@ -295,27 +295,27 @@ export function addSampleLevelRgba8(mod) {
   if (HAS_RELAXED_DOT) {
     c.get(t01).get(t01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot().set(topLo);
     c.get(b01).get(b01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot()
-      .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topLo);
+      .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr().get(topLo).i16x8add().i16x8const(258).i16x8q15mulr().set(topLo);
     c.get(t23).get(t23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot().set(topHi);
     c.get(b23).get(b23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot()
-      .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topHi);
+      .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr().get(topHi).i16x8add().i16x8const(258).i16x8q15mulr().set(topHi);
     c.get(topLo).get(topHi).i8x16narrow_i16x8_s().i8x16const(0x80).v128xor();
   } else {
     c.get(t01).get(t01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(topLo);
     c.get(t01).get(t01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-      .get(topLo).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().set(topLo);
+      .get(topLo).i16x8sub().get(wxLo).i16x8q15mulr().get(topLo).i16x8add().set(topLo);
     c.get(b01).get(b01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(t01);
     c.get(b01).get(b01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-      .get(t01).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(t01).i16x8add()
-      .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s()
+      .get(t01).i16x8sub().get(wxLo).i16x8q15mulr().get(t01).i16x8add()
+      .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr()
       .get(topLo).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo);
     c.get(t23).get(t23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(topHi);
     c.get(t23).get(t23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-      .get(topHi).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().set(topHi);
+      .get(topHi).i16x8sub().get(wxHi).i16x8q15mulr().get(topHi).i16x8add().set(topHi);
     c.get(b23).get(b23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(t23);
     c.get(b23).get(b23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-      .get(t23).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(t23).i16x8add()
-      .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s()
+      .get(t23).i16x8sub().get(wxHi).i16x8q15mulr().get(t23).i16x8add()
+      .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr()
       .get(topHi).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi);
     c.get(topLo).get(topHi).i8x16narrow_i16x8_u();
   }
@@ -381,8 +381,8 @@ export function addSampleLevel2dAxisRgba8(mod) {
       c.i32x4const(127).get(fx8).i32x4sub().get(fx8).i32(8).i32x4shl().v128or().set(fx8);
       c.get(fx8).get(fx8).i8x16shuffle(SHUF_LO).set(wLo);
       c.get(fx8).get(fx8).i8x16shuffle(SHUF_HI).set(wHi);
-      c.get(t01).get(t01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wLo).i16x8relaxed_dot().i16x8const(258).i16x8q15mulr_sat_s()
-        .get(t23).get(t23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wHi).i16x8relaxed_dot().i16x8const(258).i16x8q15mulr_sat_s()
+      c.get(t01).get(t01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wLo).i16x8relaxed_dot().i16x8const(258).i16x8q15mulr()
+        .get(t23).get(t23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wHi).i16x8relaxed_dot().i16x8const(258).i16x8q15mulr()
         .i8x16narrow_i16x8_s().i8x16const(0x80).v128xor();
     } else {
       c.get(fx8).i32x4const(0xff).v128and().i32(7).i32x4shl().set(fx8);
@@ -390,10 +390,10 @@ export function addSampleLevel2dAxisRgba8(mod) {
       c.get(fx8).get(fx8).i8x16shuffle(SHUF_HI).set(wHi);
       c.get(t01).get(t01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(fx8);
       c.get(t01).get(t01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(fx8).i16x8sub().get(wLo).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wLo);
+        .get(fx8).i16x8sub().get(wLo).i16x8q15mulr().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wLo);
       c.get(t23).get(t23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(fx8);
       c.get(t23).get(t23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(fx8).i16x8sub().get(wHi).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wHi);
+        .get(fx8).i16x8sub().get(wHi).i16x8q15mulr().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wHi);
       c.get(wLo).get(wHi).i8x16narrow_i16x8_u();
     }
   c.else_();
@@ -423,10 +423,10 @@ export function addSampleLevel2dAxisRgba8(mod) {
     c.get(fy8).get(fy8).i8x16shuffle(SHUF_HI).set(wHi);
     c.get(t01).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(fx8);
     c.get(t23).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-      .get(fx8).i16x8sub().get(wLo).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wLo);
+      .get(fx8).i16x8sub().get(wLo).i16x8q15mulr().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wLo);
     c.get(t01).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(fx8);
     c.get(t23).i16x8extend_high_i8x16_u().i32(7).i16x8shl()
-      .get(fx8).i16x8sub().get(wHi).i16x8q15mulr_sat_s().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wHi);
+      .get(fx8).i16x8sub().get(wHi).i16x8q15mulr().get(fx8).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(wHi);
     c.get(wLo).get(wHi).i8x16narrow_i16x8_u();
   c.end().end();
 
@@ -528,27 +528,27 @@ export function addSampleLevelPairRgba8(mod, fnLevel) {
     if (HAS_RELAXED_DOT) {
       c.get(t01).get(t01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot().set(topLo);
       c.get(b01).get(b01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot()
-        .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topLo);
+        .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr().get(topLo).i16x8add().i16x8const(258).i16x8q15mulr().set(topLo);
       c.get(t23).get(t23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot().set(topHi);
       c.get(b23).get(b23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot()
-        .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topHi);
+        .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr().get(topHi).i16x8add().i16x8const(258).i16x8q15mulr().set(topHi);
       c.get(topLo).get(topHi).i8x16narrow_i16x8_s().i8x16const(0x80).v128xor();
     } else {
       c.get(t01).get(t01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(topLo);
       c.get(t01).get(t01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(topLo).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(topLo).i16x8add().set(topLo);
+        .get(topLo).i16x8sub().get(wxLo).i16x8q15mulr().get(topLo).i16x8add().set(topLo);
       c.get(b01).get(b01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(t01);
       c.get(b01).get(b01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(t01).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(t01).i16x8add()
-        .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s()
+        .get(t01).i16x8sub().get(wxLo).i16x8q15mulr().get(t01).i16x8add()
+        .get(topLo).i16x8sub().get(wyLo).i16x8q15mulr()
         .get(topLo).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo);
       c.get(t23).get(t23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(topHi);
       c.get(t23).get(t23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(topHi).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(topHi).i16x8add().set(topHi);
+        .get(topHi).i16x8sub().get(wxHi).i16x8q15mulr().get(topHi).i16x8add().set(topHi);
       c.get(b23).get(b23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(t23);
       c.get(b23).get(b23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(t23).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(t23).i16x8add()
-        .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s()
+        .get(t23).i16x8sub().get(wxHi).i16x8q15mulr().get(t23).i16x8add()
+        .get(topHi).i16x8sub().get(wyHi).i16x8q15mulr()
         .get(topHi).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi);
       c.get(topLo).get(topHi).i8x16narrow_i16x8_u();
     }
@@ -592,10 +592,10 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
   const blendTri = (a0, a1) => {
     c.get(7).i16x8splat().set(normV);
     c.get(a0).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(vA);
-    c.get(a1).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(vA).i16x8sub().get(normV).i16x8q15mulr_sat_s()
+    c.get(a1).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(vA).i16x8sub().get(normV).i16x8q15mulr()
       .get(vA).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(vA);
     c.get(a0).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(vB);
-    c.get(a1).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(vB).i16x8sub().get(normV).i16x8q15mulr_sat_s()
+    c.get(a1).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(vB).i16x8sub().get(normV).i16x8q15mulr()
       .get(vB).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(vB);
     c.get(vA).get(vB).i8x16narrow_i16x8_u();
   };
@@ -654,7 +654,7 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
               c.get(bBot).get(o0).add().v128load64zero(0).set(relOff);
               c.get(bBot).get(o1).add().get(relOff).v128load64lane(0, 1).set(relOff);
               c.get(relOff).get(relOff).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot()
-                .get(outA).i16x8sub().get(vD).i16x8q15mulr_sat_s()
+                .get(outA).i16x8sub().get(vD).i16x8q15mulr()
                 .get(outA).i16x8add().i32(3).i16x8shr_s().get(accReg).i16x8add().set(accReg);
             };
             accumPair2(baseA, baseAP, r0, r1, accALo);
@@ -694,9 +694,9 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
         c.end();
 
         c.i32(262144).get(8).i32(127).mul().tee(addr).i32(1).shr_u().add().get(addr).div_u().i16x8splat().set(normV);
-        c.get(accALo).get(normV).i16x8q15mulr_sat_s().get(accAHi).get(normV).i16x8q15mulr_sat_s()
+        c.get(accALo).get(normV).i16x8q15mulr().get(accAHi).get(normV).i16x8q15mulr()
           .i8x16narrow_i16x8_s().i8x16const(0x80).v128xor().set(outA);
-        c.get(accBLo).get(normV).i16x8q15mulr_sat_s().get(accBHi).get(normV).i16x8q15mulr_sat_s()
+        c.get(accBLo).get(normV).i16x8q15mulr().get(accBHi).get(normV).i16x8q15mulr()
           .i8x16narrow_i16x8_s().i8x16const(0x80).v128xor().set(outB);
       c.else_();
         // Generic fallback (MIRROR/BORDER/NEAREST/non-matching pitch)
@@ -718,8 +718,8 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
           c.get(fy12).get(dfy12).f32x4add().set(fy12);
           c.get(tap).i32(1).add().tee(tap).get(8).lt_s().br_if(glp);
         c.end();
-        c.get(accALo).get(normV).i16x8q15mulr_sat_s().get(accAHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outA);
-        c.get(accBLo).get(normV).i16x8q15mulr_sat_s().get(accBHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outB);
+        c.get(accALo).get(normV).i16x8q15mulr().get(accAHi).get(normV).i16x8q15mulr().i8x16narrow_i16x8_u().set(outA);
+        c.get(accBLo).get(normV).i16x8q15mulr().get(accBHi).get(normV).i16x8q15mulr().i8x16narrow_i16x8_u().set(outB);
       c.end();
     } else {
       c.get(11).get(9).get(offF).f32mul().f32x4splat().f32x4add().set(fx12);
@@ -740,8 +740,8 @@ function addSample2dPairAnisoRgba8(mod, fnLvlPair) {
         c.get(fy12).get(dfy12).f32x4add().set(fy12);
         c.get(tap).i32(1).add().tee(tap).get(8).lt_s().br_if(glp);
       c.end();
-      c.get(accALo).get(normV).i16x8q15mulr_sat_s().get(accAHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outA);
-      c.get(accBLo).get(normV).i16x8q15mulr_sat_s().get(accBHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outB);
+      c.get(accALo).get(normV).i16x8q15mulr().get(accAHi).get(normV).i16x8q15mulr().i8x16narrow_i16x8_u().set(outA);
+      c.get(accBLo).get(normV).i16x8q15mulr().get(accBHi).get(normV).i16x8q15mulr().i8x16narrow_i16x8_u().set(outB);
     }
   };
 
@@ -904,10 +904,10 @@ export function addSample2dPairRgba8(mod, fnLevel, fnPacked2D, fnLvlPairOpt = -1
   const blendTri = (a0, a1) => {
     c.get(fracI).i16x8splat().set(lo1);
     c.get(a0).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(lo0);
-    c.get(a1).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(lo0).i16x8sub().get(lo1).i16x8q15mulr_sat_s()
+    c.get(a1).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(lo0).i16x8sub().get(lo1).i16x8q15mulr()
       .get(lo0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(lo0);
     c.get(a0).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(hi0);
-    c.get(a1).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(hi0).i16x8sub().get(lo1).i16x8q15mulr_sat_s()
+    c.get(a1).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(hi0).i16x8sub().get(lo1).i16x8q15mulr()
       .get(hi0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(hi0);
     c.get(lo0).get(hi0).i8x16narrow_i16x8_u();
   };
@@ -946,10 +946,10 @@ export function addSampleLevelTrilinRgba8(mod, fnLevel) {
     c.get(0).get(2).get(3).get(5).get(6).call(fnLevel).set(vA);
     c.get(1).get(2).get(3).get(5).get(6).call(fnLevel).set(vB);
     c.get(vA).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(topLo0);
-    c.get(vB).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(topLo0).i16x8sub().get(4).i16x8q15mulr_sat_s()
+    c.get(vB).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(topLo0).i16x8sub().get(4).i16x8q15mulr()
       .get(topLo0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo0);
     c.get(vA).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(topHi0);
-    c.get(vB).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(topHi0).i16x8sub().get(4).i16x8q15mulr_sat_s()
+    c.get(vB).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(topHi0).i16x8sub().get(4).i16x8q15mulr()
       .get(topHi0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi0);
     c.get(topLo0).get(topHi0).i8x16narrow_i16x8_u().return_();
   };
@@ -1026,26 +1026,26 @@ export function addSampleLevelTrilinRgba8(mod, fnLevel) {
       // Output in biased signed i16x8 range [-16256, +16129] = 127 * (val - 128) — ZERO narrow yet!
       c.get(t01).get(t01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot().set(outLo);
       c.get(b01).get(b01).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxLo).i16x8relaxed_dot()
-        .get(outLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s().get(outLo).i16x8add().set(outLo);
+        .get(outLo).i16x8sub().get(wyLo).i16x8q15mulr().get(outLo).i16x8add().set(outLo);
       c.get(t23).get(t23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot().set(outHi);
       c.get(b23).get(b23).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(wxHi).i16x8relaxed_dot()
-        .get(outHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s().get(outHi).i16x8add().set(outHi);
+        .get(outHi).i16x8sub().get(wyHi).i16x8q15mulr().get(outHi).i16x8add().set(outHi);
     } else {
       // Output in Q7 unsigned i16x8 range [0, 32640] = 128 * val
       c.get(t01).get(t01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(outLo);
       c.get(t01).get(t01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(outLo).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(outLo).i16x8add().set(outLo);
+        .get(outLo).i16x8sub().get(wxLo).i16x8q15mulr().get(outLo).i16x8add().set(outLo);
       c.get(b01).get(b01).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(t01);
       c.get(b01).get(b01).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(t01).i16x8sub().get(wxLo).i16x8q15mulr_sat_s().get(t01).i16x8add()
-        .get(outLo).i16x8sub().get(wyLo).i16x8q15mulr_sat_s().get(outLo).i16x8add().set(outLo);
+        .get(t01).i16x8sub().get(wxLo).i16x8q15mulr().get(t01).i16x8add()
+        .get(outLo).i16x8sub().get(wyLo).i16x8q15mulr().get(outLo).i16x8add().set(outLo);
       c.get(t23).get(t23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(outHi);
       c.get(t23).get(t23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(outHi).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(outHi).i16x8add().set(outHi);
+        .get(outHi).i16x8sub().get(wxHi).i16x8q15mulr().get(outHi).i16x8add().set(outHi);
       c.get(b23).get(b23).i8x16shuffle(EVEN).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(t23);
       c.get(b23).get(b23).i8x16shuffle(ODD).i16x8extend_low_i8x16_u().i32(7).i16x8shl()
-        .get(t23).i16x8sub().get(wxHi).i16x8q15mulr_sat_s().get(t23).i16x8add()
-        .get(outHi).i16x8sub().get(wyHi).i16x8q15mulr_sat_s().get(outHi).i16x8add().set(outHi);
+        .get(t23).i16x8sub().get(wxHi).i16x8q15mulr().get(t23).i16x8add()
+        .get(outHi).i16x8sub().get(wyHi).i16x8q15mulr().get(outHi).i16x8add().set(outHi);
     }
   };
 
@@ -1054,12 +1054,12 @@ export function addSampleLevelTrilinRgba8(mod, fnLevel) {
 
   if (HAS_RELAXED_DOT) {
     // Difference |topLo1 - topLo0| <= 32387 < 32768 -> exact non-overflowing signed i16 trilinear blend + single narrow!
-    c.get(topLo1).get(topLo0).i16x8sub().get(4).i16x8q15mulr_sat_s().get(topLo0).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topLo0);
-    c.get(topHi1).get(topHi0).i16x8sub().get(4).i16x8q15mulr_sat_s().get(topHi0).i16x8add().i16x8const(258).i16x8q15mulr_sat_s().set(topHi0);
+    c.get(topLo1).get(topLo0).i16x8sub().get(4).i16x8q15mulr().get(topLo0).i16x8add().i16x8const(258).i16x8q15mulr().set(topLo0);
+    c.get(topHi1).get(topHi0).i16x8sub().get(4).i16x8q15mulr().get(topHi0).i16x8add().i16x8const(258).i16x8q15mulr().set(topHi0);
     c.get(topLo0).get(topHi0).i8x16narrow_i16x8_s().i8x16const(0x80).v128xor();
   } else {
-    c.get(topLo1).get(topLo0).i16x8sub().get(4).i16x8q15mulr_sat_s().get(topLo0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo0);
-    c.get(topHi1).get(topHi0).i16x8sub().get(4).i16x8q15mulr_sat_s().get(topHi0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi0);
+    c.get(topLo1).get(topLo0).i16x8sub().get(4).i16x8q15mulr().get(topLo0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topLo0);
+    c.get(topHi1).get(topHi0).i16x8sub().get(4).i16x8q15mulr().get(topHi0).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(topHi0);
     c.get(topLo0).get(topHi0).i8x16narrow_i16x8_u();
   }
 
@@ -1109,7 +1109,7 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
       c.get(fy12).get(dfy12).f32x4add().set(fy12);
       c.get(tap).i32(1).add().tee(tap).get(6).lt_s().br_if(glp);
     c.end();
-    c.get(accLo).get(normV).i16x8q15mulr_sat_s().get(accHi).get(normV).i16x8q15mulr_sat_s().i8x16narrow_i16x8_u().set(outV);
+    c.get(accLo).get(normV).i16x8q15mulr().get(accHi).get(normV).i16x8q15mulr().i8x16narrow_i16x8_u().set(outV);
   };
 
   const emitMipPass = (la, outV) => {
@@ -1157,7 +1157,7 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
           c.get(baseP).get(r0).add().v128load64zero(0).set(vD);
           c.get(baseP).get(r1).add().get(vD).v128load64lane(0, 1).set(vD);
           c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot()
-            .get(outV).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_LO).i16x8q15mulr_sat_s()
+            .get(outV).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_LO).i16x8q15mulr()
             .get(outV).i16x8add().i32(3).i16x8shr_s().get(accLo).i16x8add().set(accLo);
 
           c.get(vA).get(vA).i8x16shuffle(SHUF_HI).set(vC);
@@ -1167,7 +1167,7 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
           c.get(baseP).get(r2).add().v128load64zero(0).set(vD);
           c.get(baseP).get(r3).add().get(vD).v128load64lane(0, 1).set(vD);
           c.get(vD).get(vD).i8x16shuffle(PAIR).i8x16const(0x80).v128xor().get(vC).i16x8relaxed_dot()
-            .get(outV).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_HI).i16x8q15mulr_sat_s()
+            .get(outV).i16x8sub().get(vB).get(vB).i8x16shuffle(SHUF_HI).i16x8q15mulr()
             .get(outV).i16x8add().i32(3).i16x8shr_s().get(accHi).i16x8add().set(accHi);
 
           c.get(fx12).get(dfx12).i32x4add().set(fx12);
@@ -1199,7 +1199,7 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
       c.end();
 
       c.i32(262144).get(6).i32(127).mul().tee(addr).i32(1).shr_u().add().get(addr).div_u().i16x8splat().set(normV);
-      c.get(accLo).get(normV).i16x8q15mulr_sat_s().get(accHi).get(normV).i16x8q15mulr_sat_s()
+      c.get(accLo).get(normV).i16x8q15mulr().get(accHi).get(normV).i16x8q15mulr()
         .i8x16narrow_i16x8_s().i8x16const(0x80).v128xor().set(outV);
     c.else_();
       emitGenericMipPass(la, outV);
@@ -1211,10 +1211,10 @@ function addSample2dAnisoRgba8(mod, fnLevel) {
     emitMipPass(lvl1, p1);
     c.get(5).i16x8splat().set(normV);
     c.get(p0).i16x8extend_low_i8x16_u().i32(7).i16x8shl().set(vA);
-    c.get(p1).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(vA).i16x8sub().get(normV).i16x8q15mulr_sat_s()
+    c.get(p1).i16x8extend_low_i8x16_u().i32(7).i16x8shl().get(vA).i16x8sub().get(normV).i16x8q15mulr()
       .get(vA).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(vA);
     c.get(p0).i16x8extend_high_i8x16_u().i32(7).i16x8shl().set(vB);
-    c.get(p1).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(vB).i16x8sub().get(normV).i16x8q15mulr_sat_s()
+    c.get(p1).i16x8extend_high_i8x16_u().i32(7).i16x8shl().get(vB).i16x8sub().get(normV).i16x8q15mulr()
       .get(vB).i16x8add().i16x8const(64).i16x8add().i32(7).i16x8shr_u().set(vB);
     c.get(vA).get(vB).i8x16narrow_i16x8_u().set(p0);
   c.end();
