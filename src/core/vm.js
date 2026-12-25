@@ -444,6 +444,7 @@ export class Vm {
   sliceEnd(thread, opts) {
     this.clock.tick?.(0.5);
     this.slices++;
+    if ((this.slices & 3) === 0 && this.jit !== null && this.jit.hot !== null) this.jit.hotSample(thread.cpu.eip); // (which code the time goes to: hot-pack.js)
     if (this.profile) { const k = thread.cpu.eip >>> 6; this.profile.set(k, (this.profile.get(k) ?? 0) + 1); }
     if (this.deadline && performance.now() > this.deadline) throw new Error('time limit');
     if (this.progressAt && performance.now() > this.progressAt) { this.progressAt += this.progressEvery; this.onProgress?.(thread); }

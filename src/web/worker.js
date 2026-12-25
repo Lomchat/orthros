@@ -165,6 +165,11 @@ async function seedProfile(lang, session) {
 
 /** the persistent cache of translated code (code-cache.js): pages, and headless runs with a persistent profile (--opfs) */
 const codeCacheOn = (o) => o.codeCache !== false && (!o.headless || !!o.opfs);
+/** the hot pack (cpu/jit/hot-pack.js): with the translated code cache, not on little memory (~80 MB of its own); ?dbg=ORTHROS_HOTPACK=0 / 1 */
+const hotPackOn = (o) => globalThis.ORTHROS_HOTPACK !== 0 && codeCacheOn(o) && typeof caches !== 'undefined' && !(navigator.deviceMemory <= 4 && globalThis.ORTHROS_HOTPACK !== 1);
+/** its making (hotPackStep): windows of half a second watched before a look at what a pack should hold, packs made in this session at most */
+const HOT_WINDOWS = 240, HOT_MAKES = 3;
+let hotMade = null, hotMakes = 0, hotLookAt = HOT_WINDOWS;
 
 /** The profile's files: { path (original case, '/'-separated), data (a view: copy to keep) } */
 function profileFilesList() {
@@ -219,6 +224,7 @@ async function start(m) {
   for (const kv of (m.opts.dbg ?? '').split(',').filter(Boolean)) { const [k, v] = kv.split('='); if (/^ORTHROS_[A-Z0-9_]+$/.test(k)) globalThis[k] = Number.isNaN(Number(v)) ? v : Number(v); }
   refreshApiOpt();
   if (m.opts.jitOpts) try { globalThis.ORTHROS_JIT_OPTS = JSON.parse(m.opts.jitOpts); } catch (e) { log('warn', `jitopts ignored (not JSON: ${e.message}): ${m.opts.jitOpts}`); } // (debugging: ?jitopts={"consolidateEvery":...}; a run believed to use them must not silently run the defaults)
+  if (hotPackOn(m.opts)) (globalThis.ORTHROS_JIT_OPTS ??= {}).hotPack = true;
   // Fast native x87 arithmetic in the browser runtime (unless explicitly disabled by ORTHROS_X87_EXACT=1 or manifest.compat.x87Exact)
   if (globalThis.ORTHROS_X87_EXACT !== 1 && !manifest.compat?.x87Exact) {
     const jo = globalThis.ORTHROS_JIT_OPTS ?? (globalThis.ORTHROS_JIT_OPTS = {});
@@ -547,6 +553,11 @@ function startBackground(v) {
     workers.forEach((w, i) => {
       w.onmessage = (e) => {
         if (e.data?.type === 'batch') { jit.bgInstall(e.data); if (bgTranslator === translator) feedBackground(); }
+        else if (e.data?.type === 'pack') {
+          jit.attachPack(e.data.module, e.data.meta); jit.packStep(v.proc.moduleList);
+          log('file', `hot code: ${e.data.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(e.data.ms)} ms, ${jit.pack?.installed ?? 0} in place in ${Math.round(jit.pack?.ms ?? 0)} ms)`);
+        } else if (e.data?.type === 'pack-made') log('file', `hot code: ${e.data.regions} regions (${(e.data.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(e.data.ms)} ms ${e.data.error ? `, not kept: ${e.data.error}` : 'and kept for the next visit'}`);
+        else if (e.data?.type === 'pack-error') log('warn', `hot code: ${e.data.message}`);
         else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
         else if (e.data?.type === 'cache-stats' && jit.bg && e.data.cache) jit.bgCacheStats(e.data.cache, i);
       };
@@ -556,7 +567,8 @@ function startBackground(v) {
     if (navigator.deviceMemory <= 4) jit.opts.bgCompile ??= 'asked';
     // (translations kept across sessions in OPFS, keyed by the translator's own sources: ?codecache=0, off)
     const jitUrl = (f) => new URL(`../cpu/jit/${f}`, import.meta.url).href;
-    jit.attachBackground(translator, codeCacheOn(m.opts) ? { name: manifestName, sources: [jitUrl('bg-translate.js'), jitUrl('jit.js'), jitUrl('runtime.js')] } : null);
+    const kept = codeCacheOn(m.opts) ? { name: manifestName, sources: [jitUrl('bg-translate.js'), jitUrl('jit.js'), jitUrl('runtime.js')] } : null;
+    jit.attachBackground(translator, kept, kept);
     // cold tier (Jit.runCold): new code interpreted while the background worker translates it (?dbg=ORTHROS_COLD_TIER=0|1)
     jit.coldTier = !!(globalThis.ORTHROS_COLD_TIER ?? COLD_TIER_DEFAULT);
   } catch (e) { bgTranslator = null; log('warn', `background translation unavailable: ${e.message}`); }
@@ -576,7 +588,7 @@ function adoptForeground(v) {
   v.readSliceMs = prev.readSliceMs;
   if (regionSink && v.jit) { v.jit.learned ??= []; v.jit.coveredLearned ??= []; }
   if (heatSink && v.jit && v.jit.opts.visit === undefined && !v.jit.opts.blockCounts) v.jit.opts.visit = prev.jit?.opts.visit;
-  heatModules = 0; bgDoneLogged = false;
+  heatModules = 0; bgDoneLogged = false; hotMade = null; hotMakes = 0; hotLookAt = HOT_WINDOWS;
   if (bgTranslator && v.jit) {
     const old = bgTranslator; bgTranslator = null;
     old.terminate(); prev.jit?.detachBackground();
@@ -849,6 +861,7 @@ function pump() {
   gapEnd();
   if (learnedHeat && vm?.jit && vm.proc && vm.proc.moduleList.length !== heatModules) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
   if (bgTranslator && regionFeed) feedBackground();
+  if (vm?.jit?.pack) vm.jit.packStep(vm.proc.moduleList); // (its regions of modules loaded since)
   if (pumpEndAt) { const g = performance.now() - pumpEndAt; pumpIdleMs += g; pumpGaps++; if (g > pumpGapMax) pumpGapMax = g; }
   if (Atomics.load(host.ctl, CTL.STOP)) { stop('stopped'); return; }
   // (debugging, --dbg ORTHROS_BG_FIRST=1: the guest waits until the learned regions of the loaded modules are installed —
@@ -946,6 +959,7 @@ function pump() {
       const sites = new Map(); for (let i = 0; i < 1024; i++) { const a = u32[base + 0x40 + i]; if (a) sites.set(a, (sites.get(a) ?? 0) + 1); u32[base + 0x40 + i] = 0; }
       if (per.length) log('jitprof', `fast API calls per s: ${per.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}=${Math.round(n / dt)}`).join(' ')}; return sites (of the last 1024): ${[...sites].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([a, n]) => { let call = '?'; for (const len of [6, 2, 3, 5, 7, 4]) { try { const i = decode(vm.mem, a - len); if (i.next === a && OP_NAMES[i.op] === 'CALL') { call = fmtInsn(i); break; } } catch {} } return `${vm.proc.symbolize(a)} x${n} [${call}]`; }).join(', ')}`);
     }
+    if (vm.jit?.hot) hotPackStep(vm.jit);
     pumpStats.runs = pumpStats.sleeps = pumpStats.idles = pumpStats.sleepMs = pumpStats.runMs = 0;
     lastApi = vm.apiCalls; lastSlices = vm.slices; lastFrames = host.framesPresented; host.audioPeak = 0; host.audioMs = 0; host.audioFrames = 0;
     flushProfile();
@@ -989,6 +1003,18 @@ function feedBackground() {
     const bg = jit.bg;
     log('file', `regions: ${bg.installed} translated ahead in the background and installed by t=${(performance.now() / 1000).toFixed(1)}s (${Math.round(bg.bgMs)} ms there, ${Math.round(bg.translateMs)} of them translating, ${Math.round(bg.compileMs)} compiling, ${Math.round(jit.stats.bgInstallMs ?? 0)} ms installing here${bg.cache ? `; translated code cache: ${bg.cacheHits} reused, ${bg.cache.misses} not (${bg.cache.missNew} new, other extent ${bg.cache.missExtent}, other inline-API slots ${bg.cache.missDeps}, other bytes ${bg.cache.missBytes}, other heat ${bg.cache.missHeat ?? 0}), ${bg.cache.added} added, ${bg.cache.superseded ?? 0} superseded, ${bg.cache.evicted ?? 0} evicted, ${bg.cache.loaded} entries read in ${Math.round(bg.cache.loadMs)} ms (session ${bg.cache.session ?? '-'}), ${Math.round(bg.cache.bytes / 1048576)} MiB (${Math.round((bg.cache.dead ?? 0) / 1048576)} unused)${bg.cache.compactions ? `, ${bg.cache.compactions} compaction(s) in ${Math.round(bg.cache.compactMs)} ms` : ''}${bg.cache.reset ? ` (emptied: ${bg.cache.reset})` : ''}` : ''}), ${bg.rejected} dropped (code changed, or translated here first), ${bg.covered} skipped (blocks of regions translated before), ${bg.sent - bg.installed - bg.rejected - bg.covered} not translatable; ${regionFeed.taken - bg.sent} entries already translated or without code`);
   }
+}
+/**
+ * Each half second: where the time went counted (Jit.hot); every HOT_WINDOWS of them, a pack asked for when neither the one
+ * in use nor the last one made here holds enough of it (Jit.makePack).
+ */
+function hotPackStep(jit) {
+  jit.hot.tick();
+  if (jit.hot.windows < hotLookAt || hotMakes >= HOT_MAKES || !bgTranslator) return;
+  hotLookAt = jit.hot.windows + HOT_WINDOWS;
+  const made = jit.makePack(vm.proc.moduleList, hotMade);
+  if (made) { hotMade = made; hotMakes++; }
+  log('file', `hot code: ${Math.round(100 * jit.hot.held)} % of the time in code kept${made ? `: ${made.size} regions asked for a new pack` : ''}`);
 }
 /** the entries the game met before their translation, to the feed */
 function feedMisses(jit) {

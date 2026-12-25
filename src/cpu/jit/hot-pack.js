@@ -12,8 +12,8 @@
 // the background translator is (Jit.bgInstall), compared byte for byte once more there.
 //
 // Table indexes: the bodies of x87 regions name their table index (the slot of their next x87-mode version,
-// translate.js patchAltSlot), so a pack's regions have fixed ones: 0 .. n - 1, reserved by the Jit before any other
-// (Jit.reservePack).
+// translate.js patchAltSlot), so a pack's regions have fixed ones: PACK_REGIONS from Jit.packBase on, reserved by the Jit
+// before any other (Jit.reservePack).
 import { THUNK_BASE, THUNK_SIZE } from '../memory.js';
 import { FAST_TABLE } from './runtime.js';
 import { translateRegion, buildRegionModule } from './translate.js';
@@ -39,35 +39,72 @@ export function codeHash(u8, spans) {
 }
 
 /**
- * Translate `list` ([entry, x87 mode or null], the hottest first) into a pack. An entry that is a block of a region
- * already in the pack is passed over (entered there through the block hash), as one that does not translate or lies
- * outside `modules` ([{ name, base, size }]). `opts`: the translation options of the machine that will take it
- * (Jit.translateOptsBase without its heat and visit flags); `heat` shapes the regions.
- * @returns {{ wasm: Uint8Array, meta: object }}
+ * Which regions the game spends its time in, sampled where time slices end (Jit.hotSample: each a fixed number of guest
+ * instructions): shares of each window (tick: the page's half second), summed — so that a minute of play weighs a
+ * minute, whatever the instructions a map's load runs through. By table index; list(): what a pack is made of.
  */
-export function buildHotPack(mem, list, { opts, heat = null, modules, key = '', shared = true, maxRegions = PACK_REGIONS, maxBytes = PACK_BYTES }) {
-  const codes = [], regions = [], covered = new Set();
-  let bytes = 0;
-  const modOf = (a) => modules.findIndex((m) => a >= m.base && a < m.base + m.size);
-  for (const [eip0, mode] of list) {
-    if (codes.length >= maxRegions || bytes >= maxBytes) break;
-    const eip = eip0 >>> 0;
-    if (covered.has(eip)) continue;
-    const mod = modOf(eip); if (mod < 0) continue;
-    let t;
-    try { t = translateRegion(mem, eip, { ...opts, heat, visit: false, visitSlots: null, fnIdx: codes.length, fpcAssume: mode ?? null }); } catch { continue; }
-    // (a region spanning two modules — a call through a patched import — depends on both bases: left out)
-    if (!t.blocks.length || t.blocks.some((b) => modOf(b.eip) !== mod)) continue;
-    const base = modules[mod].base, deps = [];
-    for (let i = 0; i + 2 < t.deps.length; i += 3) if (t.deps[i + 2] < 0x100) deps.push(t.deps[i + 1] >>> 0, t.deps[i + 2]); // (thunk, fast API id; a library kernel checks itself at run time)
-    const blocks = []; for (const b of t.blocks) blocks.push(b.eip - base, b.end - b.eip, b.index);
-    regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(mem.u8, t.blocks.map((b) => [b.eip, b.end])), n: t.stats.native, i: t.stats.fallback });
-    codes.push(t.code); bytes += t.code.length;
-    for (const b of t.blocks) covered.add(b.eip);
+export class HotCounts {
+  constructor() { this.win = new Uint16Array(8192); this.score = new Float32Array(8192); this.touched = []; this.n = 0; this.windows = 0; }
+  sample(fnIdx) {
+    if (fnIdx >= this.win.length) { let n = this.win.length; while (n <= fnIdx) n *= 2; const w = new Uint16Array(n), s = new Float32Array(n); w.set(this.win); s.set(this.score); this.win = w; this.score = s; }
+    if (this.win[fnIdx] === 0) this.touched.push(fnIdx);
+    if (this.win[fnIdx] < 0xffff) this.win[fnIdx]++;
+    this.n++;
   }
-  const wasm = buildRegionModule(codes, codes.map(() => ''), shared);
-  return { wasm, meta: { v: PACK_VERSION, key, modules: modules.map((m) => ({ name: m.name.toLowerCase(), base: m.base, size: m.size })), regions } };
+  /** the end of a window; one with few samples (the game waited) is left to the next */
+  tick() {
+    if (this.n < 50) return;
+    for (const f of this.touched) { this.score[f] += this.win[f] / this.n; this.win[f] = 0; }
+    this.touched.length = 0; this.n = 0; this.windows++;
+  }
+  /** [entry, x87 mode, share of the time] of the regions of `byFn` (table index -> region) seen, the most time first */
+  list(byFn) {
+    const out = [];
+    for (let f = 0; f < this.score.length; f++) { const s = this.score[f]; if (s > 0) { const r = byFn.get(f); if (r) out.push([r.entry, r.fpc, s / this.windows]); } }
+    return out.sort((a, b) => b[2] - a[2]);
+  }
 }
+
+/**
+ * A pack in the making: `list` ([entry, x87 mode or null], the hottest first) translated a few regions at a time (step), then
+ * put in one module (finish). An entry that is a block of a region already in the pack is passed over (entered there
+ * through the block hash), as one that does not translate or lies outside `modules` ([{ name, base, size }]). `opts`: the
+ * translation options of the machine that will take it (Jit.translateOptsBase without its heat and visit flags); `heat`
+ * shapes the regions; `fnBase`: the table index of the first (Jit.packBase).
+ */
+export class PackBuilder {
+  constructor(mem, list, { opts, heat = null, modules, key = '', shared = true, fnBase = 0, maxRegions = PACK_REGIONS, maxBytes = PACK_BYTES }) {
+    Object.assign(this, { mem, list, opts, heat, modules, key, shared, fnBase, maxRegions, maxBytes, i: 0, bytes: 0, codes: [], regions: [], covered: new Set() });
+  }
+  /** `n` entries more; true once there is nothing left to take */
+  step(n = Infinity) {
+    const { mem, list, modules, codes, regions, covered } = this, modOf = (a) => modules.findIndex((m) => a >= m.base && a < m.base + m.size);
+    for (const end = Math.min(list.length, this.i + n); this.i < end; this.i++) {
+      if (codes.length >= this.maxRegions || this.bytes >= this.maxBytes) return true;
+      const mode = list[this.i][1], eip = list[this.i][0] >>> 0;
+      if (covered.has(eip)) continue;
+      const mod = modOf(eip); if (mod < 0) continue;
+      let t;
+      try { t = translateRegion(mem, eip, { ...this.opts, heat: this.heat, visit: false, visitSlots: null, fnIdx: this.fnBase + codes.length, fpcAssume: mode ?? null }); } catch { continue; }
+      // (a region spanning two modules — a call through a patched import — depends on both bases: left out)
+      if (!t.blocks.length || t.blocks.some((b) => modOf(b.eip) !== mod)) continue;
+      const base = modules[mod].base, deps = [];
+      for (let i = 0; i + 2 < t.deps.length; i += 3) if (t.deps[i + 2] < 0x100) deps.push(t.deps[i + 1] >>> 0, t.deps[i + 2]); // (thunk, fast API id; a library kernel checks itself at run time)
+      const blocks = []; for (const b of t.blocks) blocks.push(b.eip - base, b.end - b.eip, b.index);
+      regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(mem.u8, t.blocks.map((b) => [b.eip, b.end])), n: t.stats.native, i: t.stats.fallback });
+      codes.push(t.code); this.bytes += t.code.length;
+      for (const b of t.blocks) covered.add(b.eip);
+    }
+    return this.i >= list.length;
+  }
+  /** @returns {{ wasm: Uint8Array, meta: object }} */
+  finish() {
+    const wasm = buildRegionModule(this.codes, this.codes.map(() => ''), this.shared);
+    return { wasm, meta: { v: PACK_VERSION, key: this.key, fnBase: this.fnBase, modules: this.modules.map((m) => ({ name: m.name.toLowerCase(), base: m.base, size: m.size })), regions: this.regions } };
+  }
+}
+/** ... all at once (tools) */
+export function buildHotPack(mem, list, o) { const b = new PackBuilder(mem, list, o); b.step(); return b.finish(); }
 
 /**
  * The regions of a pack this machine can take now, as a background batch's items (Jit.bgInstallNow): `loaded` maps the
@@ -91,7 +128,7 @@ export function packItems(mem, meta, loaded, done) {
     for (let i = 0; i < r.d.length && ok; i += 2) ok = u8[FAST_TABLE + (r.d[i] - THUNK_BASE) / THUNK_SIZE] === r.d[i + 1];
     if (!ok) continue;
     const snap = new Uint8Array(n); let o = 0; for (const [lo, hi] of spans) { snap.set(u8.subarray(lo, hi), o); o += hi - lo; }
-    items.push({ eip: base + r.e, fnIdx: k, fpc: r.f, k, blocks, snap, stats: { native: r.n, fallback: r.i, calls: null, counters: undefined, visits: undefined } });
+    items.push({ eip: base + r.e, fnIdx: (meta.fnBase ?? 0) + k, fpc: r.f, k, blocks, snap, stats: { native: r.n, fallback: r.i, calls: null, counters: undefined, visits: undefined } });
   }
   return items;
 }

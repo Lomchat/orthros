@@ -5,7 +5,7 @@ import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MA
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
 import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
-import { packItems } from './hot-pack.js';
+import { packItems, HotCounts, PACK_REGIONS } from './hot-pack.js';
 import { BlockList, BlockMap, unpackBatch } from './block-table.js';
 import { translateRegion, buildRegionModule, JIT_PROF, PROF_OPS_BASE, JIT_DEFAULTS, profOffset, VisitSlots, x87ModeOf, X87_MODE_TOP } from './translate.js';
 import { OP_NAMES, OP, OT, decode } from '../decoder.js';
@@ -146,7 +146,7 @@ export class Jit {
     this.pageRegions = new Map(); // page -> Set(region)
     // (fields set later, declared here: one hidden class for the dispatcher's loads, see Vm's constructor)
     this.refFast = null; this.refFastOff = false; this.lockFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
-    this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null;
+    this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null; this.packBase = -1; this.hot = null;
     /** tier 2 (tier2.js, opts.tier2: off by default): its profile window or its installed functions, and its last stats */
     this.t2 = null; this.t2Stats = null;
     /** hot-code experiment (hotcode.js, off by default): its profile window, the window's counts shaping the regions (hotOnly), its last stats */
@@ -156,6 +156,7 @@ export class Jit {
     // (libKernelSet) and the option value they were derived from
     this.libLive = null; this.libFns = null; this.libExports = null; this.libOff = null; this.libSet = null; this.libSetOf = undefined;
     this.clearTables();
+    if (opts.hotPack) this.enableHotPack();
   }
 
   /** Mark a thunk slot as having a WASM fast path (called for every created thunk). */
@@ -628,10 +629,10 @@ export class Jit {
    * come back compiled, in batches (one module each), and are installed by bgInstall() when their code bytes still
    * equal the ones translated.
    */
-  attachBackground(port, cache = null) {
+  attachBackground(port, cache = null, pack = null) {
     this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
-    // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
-    port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
+    // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null; `pack`: the hot pack kept, the same, see hot-pack.js)
+    port.postMessage({ type: 'init', memory: this.mem.memory, cache, pack: this.hot === null ? null : pack, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
     if (this.heat instanceof RangeHeat) port.postMessage({ type: 'heat', pairs: this.heat.pairs() }); // (the heat known so far)
   }
   /** The background translators are gone (the page follows another process, or one of them failed): everything is translated here again. */
@@ -753,9 +754,35 @@ export class Jit {
    * Keep table indexes 0 .. n - 1 for a hot pack's regions (their bodies name them), before anything is translated; false
    * when an index was given out already.
    */
-  reservePack(n) { if (this.nextFn !== 0) return false; while (this.table.length < n) this.table.grow(Math.max(4096, this.table.length)); this.nextFn = n; return true; }
+  reservePack(n) {
+    if (this.regions.length || this.packBase >= 0) return false;
+    this.packBase = this.nextFn;
+    while (this.table.length < this.nextFn + n) this.table.grow(Math.max(4096, this.table.length));
+    this.nextFn += n;
+    return true;
+  }
+  /** The hot pack of this game kept, made and used (hot-pack.js, hot-store.js): called before anything runs. */
+  enableHotPack() { if (this.reservePack(PACK_REGIONS)) this.hot = new HotCounts(); }
+  /**
+   * A new pack asked of the background translator when the one in use holds too little of where the time went (`least`: the
+   * share wanted; `modules`: the process's): the regions seen, the most time first, then the former pack's. `made`: the
+   * entries of the pack made earlier in this session. Returns those of the new one, or null.
+   */
+  makePack(modules, made = null, least = 0.85) {
+    const list = this.hot.list(this.byFn), used = this.pack ? new Set(this.pack.meta.regions.map((r) => this.pack.meta.modules[r.m].base + r.e)) : null;
+    let all = 0, have = 0;
+    for (const [entry, , s] of list) { all += s; if (made?.has(entry) || used?.has(entry)) have += s; }
+    this.hot.held = all > 0 ? have / all : 0;
+    if (!this.bg || !list.length || have >= least * all) return null;
+    const seen = new Set(list.map((x) => x[0])), l = list.slice(0, PACK_REGIONS).map(([entry, fpc]) => [entry, fpc]);
+    for (const r of this.pack?.meta.regions ?? []) { const e = this.pack.meta.modules[r.m].base + r.e; if (!seen.has(e)) l.push([e, r.a]); }
+    this.bg.port.postMessage({ type: 'pack', list: l, modules: modules.map((m) => ({ name: m.name, base: m.base, size: m.size })), fnBase: this.packBase }, 0);
+    return new Set(l.map((x) => x[0]));
+  }
+  /** A time slice ended at `eip` (Vm.sliceEnd): the region there counted. */
+  hotSample(eip) { const f = this.blockMap.fnAt(eip); if (f >= 0) this.hot.sample(f); }
   /** A hot pack compiled (`module`, `meta`: hot-pack.js), its indexes reserved: its regions are installed as their modules load (packStep). */
-  attachPack(module, meta) { this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
+  attachPack(module, meta) { if ((meta.fnBase ?? 0) !== this.packBase || this.pack) return; this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
   /** Install the pack's regions of the modules loaded since the last call (`moduleList`: the process's). */
   packStep(moduleList) {
     const p = this.pack; if (!p || p.mods === moduleList.length) return;
