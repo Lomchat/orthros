@@ -1700,7 +1700,7 @@ export function createServer(opts = {}) {
   };
   // shared snapshots (snapshot-store.js, docs/snapshot.md stage 3): kept with the learned data; their publishing
   // sessions started by this server only when asked (--snapshot-jobs: headless browsers on this machine)
-  const snapshots = opts.learnDir ? new SnapshotStore(path.join(opts.learnDir, 'snapshots')) : null;
+  const snapshots = opts.learnDir ? new SnapshotStore(path.join(opts.learnDir, 'snapshots'), { tighten: !!opts.snapshotTighten }) : null;
   // (an upload the last restart cut: its file of a few hundred MB is nobody's)
   if (snapshots) try { for (const f of fs.readdirSync(snapshots.dir)) if (/^upload-\d+-\d+\.tmp$/.test(f)) fs.rmSync(path.join(snapshots.dir, f), { force: true }); } catch { /* no store yet */ }
   // (the pieces of the snapshots kept before them, made a minute after the start, one at a time: ~20 s of libuv threads each)
@@ -2567,16 +2567,20 @@ export function createServer(opts = {}) {
         snapshots.pieces(m[1], lang, key).then(async (pc) => {
           const i = Number(piece), n = (pc?.offsets.length ?? 1) - 1;
           if (!pc) return send(res, 404, 'none yet');
+          // (?x=1: a page that undoes the transform takes the smaller pieces once made — asked for here when they are not)
+          const tight = url.searchParams.get('x') === '1' ? snapshots.tight(snapshots.base(m[1], lang, key), pc.meta.at) : null;
+          if (!tight) snapshots.tighten(m[1], lang, key);
+          const from = tight ?? pc;
           if (!Number.isInteger(i) || i < 0 || i >= n) return send(res, 416, 'no such piece');
-          const fd = await fs.promises.open(pc.file, 'r'), body = Buffer.alloc(pc.offsets[i + 1] - pc.offsets[i]);
-          try { await fd.read(body, 0, body.length, pc.offsets[i]); } finally { await fd.close(); }
+          const fd = await fs.promises.open(from.file, 'r'), body = Buffer.alloc(from.offsets[i + 1] - from.offsets[i]);
+          try { await fd.read(body, 0, body.length, from.offsets[i]); } finally { await fd.close(); }
           // (every piece's wire bytes, the snapshot's id: the page's choice and its resume — a browser that does not
           // take brotli, plain http in a harness, gets the piece gzipped)
           // (X-Piece-Sum: this piece's CRC-32 of its decoded bytes, checked by the page before it keeps the piece)
-          Object.assign(h, { 'X-Snapshot-Id': f.meta.at, 'X-Piece-Bytes': String(pc.piece), 'X-Piece-Wire': pc.offsets.slice(1).map((o, k) => o - pc.offsets[k]).join(','), 'X-Piece-Sum': String(pc.sums[i] >>> 0) });
+          Object.assign(h, { 'X-Snapshot-Id': f.meta.at, 'X-Piece-Bytes': String(pc.piece), 'X-Piece-Wire': from.offsets.slice(1).map((o, k) => o - from.offsets[k]).join(','), 'X-Piece-Sum': String(pc.sums[i] >>> 0), ...(tight ? { 'X-Piece-Transform': '1' } : {}) });
           if (/\bbr\b/.test(accept)) { h['Content-Encoding'] = 'br'; return reply(body); }
           h['Content-Encoding'] = 'gzip';
-          reply(await snapshots.gzipPiece(pc, i, body));
+          reply(await snapshots.gzipPiece({ file: from.file, meta: pc.meta }, i, body));
         }).catch(() => { if (!res.headersSent) send(res, 500, 'not served'); });
         return;
       }
@@ -2932,7 +2936,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   const mcPacksArg = arg('--minecraft-packs'), minecraftPacksDir = mcPacksArg === 'off' ? null : mcPacksArg ?? (learnDir ? path.join(learnDir, '..', 'minecraft-packs') : null);
   // (--hot-code <dir>: the hot packs browsers leave, default <learn>/../hotcode — off without --learn, or with `off`)
   const hotArg = arg('--hot-code'), hotCodeDir = hotArg === 'off' ? null : hotArg ?? (learnDir ? path.join(learnDir, '..', 'hotcode') : null);
-  const server = createServer({ prewarmSrc: true, hotCodeDir, buildsDir, coverDir, minecraftPacksDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
+  const server = createServer({ prewarmSrc: true, snapshotTighten: true, hotCodeDir, buildsDir, coverDir, minecraftPacksDir, brCacheDir, brCacheBytes, brCacheOptions, manifests: arg('--manifests'), gamesDir: arg('--games-dir'), enginesDir: arg('--engines-dir'), defaultManifest: arg('--default'), telemetryDir, learnDir, accountsDir, mmoDir, profileSeedQuorum: arg('--profile-seed-quorum') ? Number(arg('--profile-seed-quorum')) : undefined, snapshotJobs: args.includes('--snapshot-jobs') || (args.includes('--snapshot-queue') && 'queue'), warmJobs: args.includes('--warm-jobs') ? { ...(arg('--warm-only') ? { only: arg('--warm-only').split(',') } : {}), ...(arg('--warm-delay') ? { delayMs: Number(arg('--warm-delay')) * 1000 } : {}), ...(arg('--warm-every') ? { everyMs: Number(arg('--warm-every')) * 1000 } : {}), ...(arg('--warm-poll') ? { pollMs: Number(arg('--warm-poll')) * 1000 } : {}), ...(arg('--warm-langs') ? { langs: arg('--warm-langs').split(',').filter(Boolean) } : {}) } : false, learnBorrow: !args.includes('--no-learn-borrow'), codeShare: !args.includes('--no-code-share'), homePreload: !args.includes('--no-home-preload'),
     // (--no-content-twins: files identical by content not looked for, /api/twins empty)
     contentTwins: !args.includes('--no-content-twins'),
     // (--admins <name,...>: the accounts of the administration, D170; --open: every game for everyone, no library)

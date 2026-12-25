@@ -235,6 +235,22 @@ kept at 73 s, published at 99 s (318 MB raw, 107 MB gzip, 94 MB brotli), and a n
 610 ms. `tools/snapshot-publish.mjs` prints the session's snapshot lines as they come (a session that ends badly has
 said how far it got) and waits for a post in flight.
 
+### Smaller pieces, made after the publish (2026-12-25)
+
+Most of a machine's bytes are the game's own memory, a large part of it pixels: in RotWK 2.02's 529 MiB machine, 344
+MiB are the system copies of 33 managed X8R8G8B8 textures (the program may lock them again: they stay in the snapshot).
+`src/server/snapshot-tighten.js`, a niced child of the server, makes each snapshot's pieces again in `<key>.brt` (index
+`.brt.idx`): each 64 KiB block in the form that compresses best — as it is, or the four bytes of each 32-bit word taken
+off the word before, apart in planes, green taken off red and blue (`src/shared/snapshot-transform.js`) — then brotli
+quality 10. The page asks with `x=1` and undoes it (`X-Piece-Transform`, ~4 ms of a 4 MiB piece in Node) before it
+checks the piece's sum, which is of the machine's own bytes. The first pieces (quality 5) are served until then, and to
+pages that do not ask. Made after each publish, at a server's start for the snapshots published in the last three days,
+and at the first piece asked of one that has none.
+
+Measured on samples (every 16th / 12th 4 MiB piece): brotli quality 9 alone −3 %, window 16 MiB with 16 MiB pieces
+−1 %, quality 10 alone −13 %; zstd 19 (16 MiB, window 8 MiB) −12 %; byte planes or word deltas over the whole stream
++11 to +39 %.
+
 ### Restoring without copies (2026-11-18)
 
 A restore's bytes never pass through the page. The page hands the worker a **Blob**: its own snapshot's stored file
