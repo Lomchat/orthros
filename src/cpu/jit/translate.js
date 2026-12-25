@@ -962,6 +962,31 @@ function decodedAdd(k, a, insn) {
 }
 
 /**
+ * The bytes a discovery decoded (opts.codeLog), each instruction's read before it is decoded: `same` tells afterwards whether
+ * the guest, running meanwhile on its own thread, still has them — a translation made from that discovery is then one of
+ * the bytes there now (bg-translate.js keeps it under theirs).
+ */
+export class CodeLog {
+  constructor() { this.at = new Uint32Array(4096); this.len = new Uint8Array(4096); this.w = new Uint32Array(4 * 4096); this.n = 0; }
+  reset() { this.n = 0; return this; }
+  /** the 16 bytes at `a`, about to be decoded; done(its length) once they are */
+  read(mem, a) {
+    if (this.n === this.at.length) for (const k of ['at', 'len', 'w']) { const v = new this[k].constructor(2 * this[k].length); v.set(this[k]); this[k] = v; }
+    const o = 4 * this.n, dv = mem.dv, w = this.w; this.at[this.n] = a;
+    if (a + 16 <= mem.size) { w[o] = dv.getUint32(a, true); w[o + 1] = dv.getUint32(a + 4, true); w[o + 2] = dv.getUint32(a + 8, true); w[o + 3] = dv.getUint32(a + 12, true); }
+  }
+  done(len) { this.len[this.n++] = len; }
+  same(mem) {
+    const dv = mem.dv, w = this.w;
+    for (let i = 0; i < this.n; i++) {
+      const a = this.at[i], o = 4 * i; if (a + 16 > mem.size) return false;
+      for (let k = 0, left = this.len[i]; left > 0; k++, left -= 4) if (((dv.getUint32(a + 4 * k, true) ^ w[o + k]) & (left >= 4 ? -1 : (1 << 8 * left) - 1)) !== 0) return false;
+    }
+    return true;
+  }
+}
+
+/**
  * Discover the blocks of a region.
  * @returns {{ blocks: Array<{eip:number, insns:any[], end:number, term:number, index:number}>, byEip: Map<number, any> }}
  */
@@ -975,13 +1000,16 @@ export function discoverRegion(mem, entry, opts) {
   const queue = [entry];
   decodedClear(); // eip -> insn (shared cache within this discovery: decodedSlot)
   let total = 0;
+  const log = opts.codeLog ?? null;
   const MAX_BLOCKS = opts.maxBlocks ?? JIT_DEFAULTS.maxBlocks, MAX_INSNS = opts.maxInsns ?? JIT_DEFAULTS.maxInsns; // (region size limits)
   // (library kernels run inline: the kernels on, opts.libInline, not in tier 2's functions — see libInlineOf)
   const libOn = (opts.libInline ?? JIT_DEFAULTS.libInline) && !opts.t2 ? libKernelDefs(opts.libKernels ?? JIT_DEFAULTS.libKernels) : null;
   const dec = (a) => {
     let k = decodedSlot(a), i = decodedInsns[k];
     if (i === null) {
+      if (log !== null) log.read(mem, a);
       i = decode(mem, a);
+      if (log !== null) log.done(i.next - a);
       if (opts.inlineApi !== false) i.inlineApi = inlineApiOf(mem, i);
       if (libOn !== null && !i.inlineApi) i.libInline = libInlineOf(mem, i, libOn);
       decodedAdd(k, a, i);
