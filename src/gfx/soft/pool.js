@@ -489,6 +489,12 @@ export class TilePool {
     this.passInFlight = true;
   }
 
+  /** No pass in flight, or every helper has left it: waitPass() would not sleep. */
+  passDone() {
+    if (!this.passInFlight) return true;
+    return Atomics.load(this.arena.i32, CTL.DONE_WORKERS) >= this._passExpectedHelpers;
+  }
+
   /**
    * Finish any in-flight async render pass: Thread 0 steals any remaining tiles immediately as
    * worker 0, then sleeps on Atomics.wait (ZERO busy-wait, progress-tracked stall detection).

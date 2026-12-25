@@ -17,6 +17,9 @@ const SAMP = { ADDRESSU: 1, ADDRESSV: 2, ADDRESSW: 3, BORDERCOLOR: 4, MAGFILTER:
 const SAMP_TO_TSS = { [SAMP.ADDRESSU]: TSS.ADDRESSU, [SAMP.ADDRESSV]: TSS.ADDRESSV, [SAMP.ADDRESSW]: TSS.ADDRESSW, [SAMP.BORDERCOLOR]: TSS.BORDERCOLOR, [SAMP.MAGFILTER]: TSS.MAGFILTER, [SAMP.MINFILTER]: TSS.MINFILTER, [SAMP.MIPFILTER]: TSS.MIPFILTER, [SAMP.MIPMAPLODBIAS]: TSS.MIPMAPLODBIAS, [SAMP.MAXMIPLEVEL]: TSS.MAXMIPLEVEL, [SAMP.MAXANISOTROPY]: TSS.MAXANISOTROPY };
 const RS9 = { SCISSORTESTENABLE: 174, SLOPESCALEDEPTHBIAS: 175, TWOSIDEDSTENCILMODE: 185, CCW_STENCILFAIL: 186, CCW_STENCILZFAIL: 187, CCW_STENCILPASS: 188, CCW_STENCILFUNC: 189, BLENDFACTOR: 193, SRGBWRITEENABLE: 194, DEPTHBIAS: 195, SEPARATEALPHABLENDENABLE: 206, SRCBLENDALPHA: 207, DESTBLENDALPHA: 208, BLENDOPALPHA: 209 };
 
+/** Binning time after which idle helpers are given the pass so far (kickIdleHelpers). */
+const EARLY_PASS_MS = 4;
+
 const IDENTITY = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const f32Tmp = new Float32Array(1), u32Tmp = new Uint32Array(f32Tmp.buffer);
 const asFloat = (v) => { u32Tmp[0] = v >>> 0; return f32Tmp[0]; };
@@ -327,6 +330,20 @@ export class SoftDevice {
     P.wroteStencil = false;
     this.lastDrawPsKey = '';
     this.lastDrawPsPtr = 0;
+    this.passStart = performance.now();
+  }
+
+  /**
+   * Hand what is binned so far to the helpers when they are out of work, so they draw it while this thread goes on with
+   * the next draws' vertices: the pass goes on as a second pass on the same target (a scene cut into passes gives the
+   * same bits). Not more often than EARLY_PASS_MS: each cut loads and stores its tiles again.
+   */
+  kickIdleHelpers() {
+    const P = this.pass, pool = this.pool;
+    if (!P.open || !P.hasDraws || this.p1Queue.length || pool.activeThreads <= 1 || !pool.helpers.length) return;
+    if (globalThis.ORTHROS_SOFT_ASYNC_PASS === 0 || globalThis.ORTHROS_SOFT_EARLY_PASS === 0) return;
+    if (performance.now() - this.passStart < (globalThis.ORTHROS_SOFT_EARLY_PASS_MS ?? EARLY_PASS_MS) || !pool.passDone()) return;
+    this.flushPass();
   }
 
   /** Execute all binned triangles for the active pass across the TilePool and reset the pass. */
@@ -1562,6 +1579,7 @@ export class SoftDevice {
       info.vsRec, info.psRec, info.zEnable, info.zWrite, info.stencilEnable, info.rhw, info.flat, uVsPtr,
       () => this.packPSState(info),
     );
+    this.kickIdleHelpers();
     this.stats.frontendMs += Math.max(0, (performance.now() - t0) - (this.stats.rasterMs - rastBefore) - (this.stats.compileMs - cmpBefore));
   }
 
