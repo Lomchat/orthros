@@ -12,7 +12,7 @@ import { PROF_OPS_BASE } from '../src/cpu/jit/translate.js';
 import { CpuState, THREAD_STATES_BASE, EXIT, F, ST } from '../src/cpu/state.js';
 import { Interp } from '../src/cpu/interp.js';
 import '../src/cpu/interp-x87.js';
-import { Jit } from '../src/cpu/jit/jit.js';
+import { Jit, warmConfig } from '../src/cpu/jit/jit.js';
 import { handleMessage } from '../src/cpu/jit/bg-translate.js';
 import { depth } from './depth.js';
 
@@ -292,6 +292,47 @@ test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory wi
       assert.equal(fn(-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, 'L_BLK=-1 returns 0 cleanly');
       for (const bad of [-2, 1, 999]) {
         assert.throws(() => fn(bad, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), /unreachable/, `L_BLK=${bad} must still trap`);
+      }
+    }
+    // 5) Default gating (Chromium + >=4 cores only; cap lower at 4 cores than 8+) and global cap across urgent + consol
+    {
+      const chrUA = 'Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36';
+      const ffUA = 'Mozilla/5.0 Gecko/20100101 Firefox/133.0';
+      const safUA = 'Mozilla/5.0 Version/18.0 Safari/605.1.15';
+      assert.equal(warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 2 }, false).warm, false);
+      assert.equal(warmConfig(undefined, undefined, { userAgent: ffUA, hardwareConcurrency: 8 }, false).warm, false);
+      assert.equal(warmConfig(undefined, undefined, { userAgent: safUA, hardwareConcurrency: 8 }, false).warm, false);
+      assert.equal(warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 8 }, true).warm, false);
+      const c4 = warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 4 }, false);
+      const c8 = warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 8 }, false);
+      assert.equal(c4.warm, true);
+      assert.equal(c8.warm, true);
+      assert.ok(c4.budget < c8.budget, `4-core budget (${c4.budget}) must be lower than 8-core (${c8.budget})`);
+      // Global cap enforced across urgent + consolidated + learned
+      const prevB = globalThis.ORTHROS_JIT_WARM_BUDGET;
+      try {
+        globalThis.ORTHROS_JIT_WARM = 1;
+        globalThis.ORTHROS_JIT_WARM_BUDGET = 2;
+        const m = machine(p.code, regs, true);
+        const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2 });
+        jit.cpu = m.cpu;
+        let wstats = null;
+        const replies = [];
+        const port = { postMessage: (msg) => handleMessage(msg, (rep) => { if (rep.type === 'warm-stats') wstats = rep.warm; else replies.push(rep); }) };
+        jit.attachBackground(port);
+        jit.bgPrewarm([[CODE, null]], true);
+        await new Promise((r) => setTimeout(r, 30));
+        let r, n = 0;
+        for (;;) {
+          r = jit.run({ stopAt: p.end, maxInsns: 13 });
+          for (const rep of replies.splice(0)) jit.bgInstall(rep);
+          if (r !== EXIT.TIMESLICE || ++n > 1e6) break;
+        }
+        port.postMessage({ type: 'warm-stats' });
+        assert.ok((wstats?.warmed ?? 0) <= 2, `global warm cap 2 exceeded: ${JSON.stringify(wstats)}`);
+        port.postMessage({ type: 'stop' });
+      } finally {
+        if (prevB === undefined) delete globalThis.ORTHROS_JIT_WARM_BUDGET; else globalThis.ORTHROS_JIT_WARM_BUDGET = prevB;
       }
     }
   } finally {

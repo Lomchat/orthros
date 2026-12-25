@@ -65,6 +65,23 @@ function overlaps(blocks, lo, hi) {
   return false;
 }
 
+/**
+ * Default off-thread TurboFan pre-warm config: enabled by default only in Chromium with >= 4 logical cores,
+ * with a global per-process cap (learned + urgent + consolidated) scaled by core count (lower at 4 cores than 8+).
+ */
+export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator, isNode = !!(globalThis.process?.versions?.node)) {
+  const envCores = Number(globalThis.ORTHROS_JIT_WARM_CORES ?? globalThis.process?.env?.ORTHROS_JIT_WARM_CORES) || 0;
+  const cores = envCores || (Number(nav?.hardwareConcurrency) || 0);
+  const isChromium = !isNode && typeof nav?.userAgent === 'string' && /Chrom(?:e|ium)\//.test(nav.userAgent);
+  let warm;
+  if (rawWarm === undefined || rawWarm === '') warm = isChromium && cores >= 4;
+  else warm = !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
+  const defaultBudget = cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700;
+  const parsedBudget = Number(rawBudget);
+  const budget = Number.isFinite(parsedBudget) && parsedBudget > 0 ? Math.floor(parsedBudget) : defaultBudget;
+  return { warm, budget };
+}
+
 export class Jit {
   /**
    * @param {import('../memory.js').GuestMemory} mem
@@ -660,12 +677,15 @@ export class Jit {
    */
   attachBackground(port, cache = null, coldPort = null) {
     const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
-    const warm = rawWarm === 1 || rawWarm === '1' || rawWarm === true || rawWarm === 'true' || rawWarm === 'on';
+    const rawBudget = globalThis.ORTHROS_JIT_WARM_BUDGET ?? globalThis.process?.env?.ORTHROS_JIT_WARM_BUDGET;
+    const { warm, budget } = warmConfig(rawWarm, rawBudget);
+    const mainBudget = coldPort ? Math.floor(budget * 0.55) : budget;
+    const coldBudget = coldPort ? Math.max(1, budget - mainBudget) : 0;
     this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: { main: null, cold: null } };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
     const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };
-    port.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_BG, cache, opts: bgOpts });
-    if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_COLD, cache: null, opts: bgOpts });
+    port.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_BG, cache, opts: { ...bgOpts, warmBudget: mainBudget } });
+    if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_COLD, cache: null, opts: { ...bgOpts, warmBudget: coldBudget } });
     if (this.heat instanceof RangeHeat) {
       const pairs = this.heat.pairs();
       port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
