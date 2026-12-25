@@ -148,6 +148,16 @@ export function consumeSignal(obj, thread) {
   }
 }
 
+/**
+ * A thread is parked in a wait on mutex `o` (MX_WAITERS is recomputed from it at a release): its single-object wait's
+ * reason, or the objects of its multiple wait (thread.waitObjs). Parked on other objects does not count: it used to —
+ * any WaitForMultipleObjects in the process kept every mutex it met off the JIT's fast paths for good.
+ */
+export function mutexParked(threads, o) {
+  return threads.some((t) => t.state === TS.BLOCKED
+    && (t.blockReason === 'waitmany' || t.blockReason === 'MsgWait' ? !!t.waitObjs?.includes(o) : o.waitReason !== undefined && t.blockReason === o.waitReason));
+}
+
 /** Resolve a handle for waiting (pseudo handles included). */
 export function waitObject(ctx, h) {
   h >>>= 0;
@@ -589,11 +599,9 @@ export function registerKernel32(api, vm) {
     const o = c.proc.handles.getAs(c.arg(0), 'mutex'); if (!o) return c.fail(E.INVALID_HANDLE);
     if (o.handle === globalThis.ORTHROS_TRACE_HANDLE && (c.thread !== c.proc.threads[0] || o.owner !== c.thread.id)) vm.log('sync', `release 0x${c.arg(0).toString(16)} by t${c.thread.id} from ${c.proc.symbolize(c.retAddr)} owner=t${o.owner} count=${o.count}`);
     if (o.owner !== c.thread.id) { c.proc.syncTrace(`mutex 0x${o.handle.toString(16)} release by t${c.thread.id} REFUSED (owner t${o.owner})`); return c.fail(288); }
-    if (--o.count === 0) { o.owner = 0; signalAll(); if (o.waiters) o.waiters = mutexWaited(); }
+    if (--o.count === 0) { o.owner = 0; signalAll(); if (o.waiters) o.waiters = mutexParked(vm.sched.threads, o); }
     return 1;
   }];
-  /** a thread parked in a wait that may be for a mutex (MX_WAITERS is recomputed from it: conservative) */
-  const mutexWaited = () => vm.sched.threads.some((t) => t.state === TS.BLOCKED && typeof t.blockReason === 'string' && (t.blockReason.startsWith('wait:mutex') || t.blockReason === 'waitmany'));
   K.CreateSemaphoreA = [4, (c) => createNamed(c, c.str(3), () => ({ type: 'semaphore', count: c.sarg(1), max: c.sarg(2) }), c.arg(0))];
   K.CreateSemaphoreW = [4, (c) => createNamed(c, c.wstr(3), () => ({ type: 'semaphore', count: c.sarg(1), max: c.sarg(2) }), c.arg(0))];
   K.OpenSemaphoreA = [3, (c) => openNamed(c, c.str(2), 'semaphore')];
@@ -669,7 +677,9 @@ export function registerKernel32(api, vm) {
       return consumeSignal(objs[i], t) + i;
     };
     if (alertable && t.wakeResult === undefined) apcsDue(t); // (the waitable timers due by now: their APCs queued)
+    t.waitObjs = objs;
     const ok = vm.sched.block(t, () => ready() || (alertable && t.apcQueue.length > 0), ms === INFINITE ? INFINITE : ms, 'waitmany', claim, true);
+    t.waitObjs = null; // (nothing kept alive by a wait that is over: an exited child's process object)
     if (!ok) return WAIT_TIMEOUT;
     if (t.wakeValue === WAIT_IO_COMPLETION) runApcs(c);
     return t.wakeValue;
