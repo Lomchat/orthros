@@ -1538,3 +1538,127 @@ test('Auto thread tuner (2/3/4): emu-bound downscale, render-bound upscale, and 
   assert.equal(fakePool.activeThreads, 3, 'cooldown must block immediate re-step to 4');
   assert.ok(events.some((e) => e.includes('revert')), 'revert must be logged');
 });
+
+test('Review-4 #1 & #6: VS position invariance across lighting/fog/texgen/VS-shaders in EQUAL and Hi-Z LESSEQUAL', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 128, h: 128, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZ | FVF.NORMAL | FVF.DIFFUSE | FVF_TEX1;
+    // Non-trivial tilted world * view * perspective projection (stresses both WVP vs PROJ*(WV*p) and Hi-Z plane slope!)
+    const W = Float32Array.from([
+      0.8660254, 0.25, -0.4330127, 0,
+      -0.3535534, 0.9185587, -0.1767767, 0,
+      0.3535534, 0.3061862, 0.8838835, 0,
+      0.13, -0.07, 2.4, 1,
+    ]);
+    const V = Float32Array.from([
+      0.98, 0.04, -0.19, 0,
+      -0.06, 0.99, -0.11, 0,
+      0.19, 0.12, 0.97, 0,
+      -0.25, 0.18, 1.35, 1,
+    ]);
+    const P = Float32Array.from([
+      1.3, 0, 0, 0,
+      0, 1.3, 0, 0,
+      0, 0, 1.05, 1,
+      0, 0, -0.21, 0,
+    ]);
+    dev.transforms.set(256, W);
+    dev.transforms.set(2, V);
+    dev.transforms.set(3, P);
+    // Dense 8x8 tilted mesh (128 triangles covering thousands of pixels at varied depths/slopes)
+    const grid = 8, stride = 36, nVerts = (grid + 1) * (grid + 1);
+    const vb = new ArrayBuffer(nVerts * stride), vdv = new DataView(vb);
+    for (let gy = 0; gy <= grid; gy++) for (let gx = 0; gx <= grid; gx++) {
+      const idx = gy * (grid + 1) + gx, o = idx * stride;
+      const x = -2.2 + 4.4 * (gx / grid), y = -2.2 + 4.4 * (gy / grid), z = 0.35 * Math.sin(x * 1.7 + y * 1.3);
+      vdv.setFloat32(o, x, true); vdv.setFloat32(o + 4, y, true); vdv.setFloat32(o + 8, z, true);
+      vdv.setFloat32(o + 12, 0, true); vdv.setFloat32(o + 16, 0, true); vdv.setFloat32(o + 20, -1, true);
+      vdv.setUint32(o + 24, 0xffff0000, true); // red
+      vdv.setFloat32(o + 28, gx / grid, true); vdv.setFloat32(o + 32, gy / grid, true);
+    }
+    const idxs = [];
+    for (let gy = 0; gy < grid; gy++) for (let gx = 0; gx < grid; gx++) {
+      const a = gy * (grid + 1) + gx, b = a + 1, c = a + grid + 1, d = c + 1;
+      idxs.push(a, b, d, a, d, c);
+    }
+    const vbMem = allocMem(mem, vb.byteLength); mem.u8.set(new Uint8Array(vb), vbMem);
+    const ibMem = allocMem(mem, idxs.length * 2); new Uint16Array(mem.u8.buffer, ibMem, idxs.length).set(idxs);
+    const vbPtr = dev.regCom({ id: 9801, mem: vbMem, length: vb.byteLength, dirty: true, dirtyRange: false });
+    const ibPtr = dev.regCom({ id: 9802, mem: ibMem, length: idxs.length * 2, fmt: FMT.INDEX16, dirty: true, dirtyRange: false });
+    dev.streams[0] = { vb: vbPtr, offset: 0, stride };
+    dev.indices = { ib: ibPtr, base: 0 };
+    dev.lights.set(0, Float32Array.from([3, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 100, 1, 1, 0, 0, 0, 0]));
+    dev.lightEnabled.add(0);
+
+    const checkPass2 = (label, setupPass2, zFunc = 3) => {
+      // Pass 1: plain FF (no lighting, no fog, no texgen) writing RED + depth
+      dev.vsObj = null; dev.psObj = null;
+      dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 1); dev.rs.set(RS.ZWRITEENABLE, 1); dev.rs.set(RS.ZFUNC, 4);
+      dev.rs.set(RS.LIGHTING, 0); dev.rs.set(RS.FOGENABLE, 0); dev.rs.set(RS.FOGVERTEXMODE, 0);
+      dev.rs.set(RS.TEXTUREFACTOR, 0xffff0000);
+      dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TFACTOR);
+      dev.tss[0].set(TSS.TEXCOORDINDEX, 0); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 0);
+      dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+      dev.stateVersion++; dev.programVersion++; dev.lightVersion++;
+      soft.clear(0, 0, 3, 0xff000000, 1.0, 0);
+      soft.drawIndexedPrimitive(4, 0, nVerts, 0, idxs.length / 3, 0);
+      soft.flushPass(false, true);
+      const p1 = soft.readBackBufferTopDown().px.slice();
+      let litCount = 0;
+      for (let i = 0; i < p1.length; i += 4) if (p1[i] > 200) litCount++;
+      assert.ok(litCount > 2000, `${label}: Pass 1 must cover mesh (${litCount} px)`);
+
+      // Pass 2: GREEN with ZFUNC=EQUAL (3) or LESSEQUAL (4) — MUST reject 0 pixels!
+      dev.rs.set(RS.ZWRITEENABLE, 0); dev.rs.set(RS.ZFUNC, zFunc);
+      dev.rs.set(RS.TEXTUREFACTOR, 0xff00ff00);
+      dev.rs.set(RS.FOGCOLOR, 0xff00ff00);
+      setupPass2();
+      dev.stateVersion++; dev.programVersion++; dev.lightVersion++;
+      soft.drawIndexedPrimitive(4, 0, nVerts, 0, idxs.length / 3, 0);
+      const p2 = soft.readBackBufferTopDown().px;
+      let rejected = 0;
+      for (let i = 0; i < p2.length; i += 4) if (p1[i] > 200 && p2[i + 1] < 200) rejected++;
+      assert.equal(rejected, 0, `${label}: 0 pixels must be rejected in ZFUNC=${zFunc} (got ${rejected}/${litCount})`);
+    };
+
+    checkPass2('FF lighting ON', () => { dev.rs.set(RS.LIGHTING, 1); }, 3);
+    checkPass2('FF vertex fog ON', () => { dev.rs.set(RS.FOGENABLE, 1); dev.rs.set(RS.FOGVERTEXMODE, 3); }, 3);
+    checkPass2('FF CAMERASPACEPOSITION texgen ON', () => { dev.tss[0].set(TSS.TEXCOORDINDEX, 0x20000); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 2); }, 3);
+    checkPass2('FF lighting + fog + texgen ON (EQUAL)', () => {
+      dev.rs.set(RS.LIGHTING, 1); dev.rs.set(RS.FOGENABLE, 1); dev.rs.set(RS.FOGVERTEXMODE, 3);
+      dev.tss[0].set(TSS.TEXCOORDINDEX, 0x20000); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 2);
+    }, 3);
+    checkPass2('FF lighting + fog + texgen ON (Hi-Z LESSEQUAL)', () => {
+      dev.rs.set(RS.LIGHTING, 1); dev.rs.set(RS.FOGENABLE, 1); dev.rs.set(RS.FOGVERTEXMODE, 3);
+      dev.tss[0].set(TSS.TEXCOORDINDEX, 0x20000); dev.tss[0].set(TSS.TEXTURETRANSFORMFLAGS, 2);
+    }, 4);
+
+    // Programmable VS invariance: m4x4 oPos, v0, c0 vs 4x dp4 oPos.{x,y,z,w}, v0, c{0..3}
+    const mul4 = (a, b) => {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      return o;
+    };
+    const wvp = mul4(P, mul4(V, W));
+    // Transpose into rows c0..c3 for m4x4 / dp4
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) dev.vsConst[r * 4 + c] = wvp[c * 4 + r];
+    // vs_2_0: dcl_position v0; m4x4 oPos, v0, c0; end
+    const vsM4 = { code: new Uint32Array([0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000, 0x0000ffff]) };
+    // vs_2_0: dcl_position v0; dp4 oPos.x,v0,c0; dp4 oPos.y,v0,c1; dp4 oPos.z,v0,c2; dp4 oPos.w,v0,c3; end
+    const vsDp4 = { code: new Uint32Array([
+      0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+      0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000,
+      0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001,
+      0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002,
+      0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003,
+      0x0000ffff,
+    ]) };
+    checkPass2('FF Pass 1 -> vs_2_0 m4x4 Pass 2 (EQUAL)', () => { dev.vsObj = vsM4; }, 3);
+    checkPass2('FF Pass 1 -> vs_2_0 4x dp4 Pass 2 (EQUAL)', () => { dev.vsObj = vsDp4; }, 3);
+  } finally {
+    backend.destroy();
+  }
+});

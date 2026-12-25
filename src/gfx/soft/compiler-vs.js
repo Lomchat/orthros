@@ -513,15 +513,16 @@ export function compileFFVertexShader(k, shared) {
           if (aNorm) emitMat3MulVec3Col(c, uPtr, FFU.VIEW, wn, nView);
           else { c.f32x4const(0).set(nView[0]); c.f32x4const(0).set(nView[1]); c.f32x4const(1).set(nView[2]); }
         }
-      } else if (!needViewPos) {
-        // Fast path: 1 single premultiplied World*View*Proj multiply!
-        emitMat4MulVec4(c, uPtr, FFU.WVP, aPos, oPos, false);
       } else {
-        emitMat4MulVec4(c, uPtr, FFU.WV, aPos, posView, false);
-        emitMat4MulVec4(c, uPtr, FFU.PROJ, posView, oPos, true);
-        if (nView) {
-          if (aNorm) emitMat3MulVec3Col(c, uPtr, FFU.NMAT, aNorm, nView);
-          else { c.f32x4const(0).set(nView[0]); c.f32x4const(0).set(nView[1]); c.f32x4const(1).set(nView[2]); }
+        // Position invariance: ALWAYS compute clip-space oPos through the single WVP path so
+        // multi-pass draws (plain vs lighting / vertex fog / texgen) produce bit-identical depth!
+        emitMat4MulVec4(c, uPtr, FFU.WVP, aPos, oPos, false);
+        if (needViewPos) {
+          emitMat4MulVec4(c, uPtr, FFU.WV, aPos, posView, false);
+          if (nView) {
+            if (aNorm) emitMat3MulVec3Col(c, uPtr, FFU.NMAT, aNorm, nView);
+            else { c.f32x4const(0).set(nView[0]); c.f32x4const(0).set(nView[1]); c.f32x4const(1).set(nView[2]); }
+          }
         }
       }
       if (nView && k.normalize) emitNorm3(c, nView, t0);

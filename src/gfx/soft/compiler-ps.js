@@ -877,14 +877,15 @@ export function compilePsPipeline(desc, shared, log = null) {
     c.get(stCanHiZ).get(stFunc).i32(8).eq().and().set(stFastZPass);
   }
 
+  const HIZ_EPS = 1e-5; // Conservative margin so FMA vs non-FMA plane rounding never falsely rejects second passes!
   if (useHiZ) {
     if (desc.stencilEnable) c.get(stCanHiZ).if_();
     if (zLessLike) {
-      c.get(triMinZ).get(1).f32load(TILE_ZMINMAX_OFF);
+      c.get(triMinZ).f32c(HIZ_EPS).f32sub().get(1).f32load(TILE_ZMINMAX_OFF);
       if (desc.zFunc === 2) c.f32ge(); else c.f32gt();
       c.if_(); c.return_(); c.end();
     } else {
-      c.get(triMaxZ).get(1).f32load(TILE_ZMINMAX_OFF + 4);
+      c.get(triMaxZ).f32c(HIZ_EPS).f32add().get(1).f32load(TILE_ZMINMAX_OFF + 4);
       if (desc.zFunc === 5) c.f32le(); else c.f32lt();
       c.if_(); c.return_(); c.end();
     }
@@ -1064,7 +1065,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       c.get(tmpF)
         .get(dzdx).f32c(3.0).f32mul().f32c(0.0).f32min().f32add()
         .get(dzdy).f32c(3.0).f32mul().f32c(0.0).f32min().f32add()
-        .get(triMinZ).f32max()
+        .get(triMinZ).f32max().f32c(HIZ_EPS).f32sub()
         .get(1).get(bIdx).add().f32load(TILE_HIZ_MAX_OFF);
       if (desc.zFunc === 2) c.f32ge(); else c.f32gt();
       c.br_if(skipBlock);
@@ -1072,7 +1073,7 @@ export function compilePsPipeline(desc, shared, log = null) {
       c.get(tmpF)
         .get(dzdx).f32c(3.0).f32mul().f32c(0.0).f32max().f32add()
         .get(dzdy).f32c(3.0).f32mul().f32c(0.0).f32max().f32add()
-        .get(triMaxZ).f32min()
+        .get(triMaxZ).f32min().f32c(HIZ_EPS).f32add()
         .get(1).get(bIdx).add().f32load(TILE_HIZ_MIN_OFF);
       if (desc.zFunc === 5) c.f32le(); else c.f32lt();
       c.br_if(skipBlock);
