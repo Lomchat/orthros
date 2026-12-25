@@ -66,15 +66,16 @@ function overlaps(blocks, lo, hi) {
 }
 
 /**
- * Default off-thread TurboFan pre-warm config: enabled by default only in Chromium with >= 4 logical cores,
- * with a global per-process cap (learned + urgent + consolidated) scaled by core count (lower at 4 cores than 8+).
+ * Off-thread TurboFan pre-warm config: off unless asked (ORTHROS_JIT_WARM=1). It shortens the first minutes' slow frames in
+ * Node (RotWK, 4 cores: 23 -> 5 over 50 ms in 2 min), but not in Chrome (RotWK in play, 4 cores, 2026-12-25: 24.7 fps without,
+ * 24.4 with, the same slow frames; BFME1 without a GPU 15.2 -> 13.6). A global per-process cap (learned + urgent +
+ * consolidated) scaled by core count (lower at 4 cores than 8+).
  */
-export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator, isNode = !!(globalThis.process?.versions?.node)) {
+export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator) {
   const envCores = Number(globalThis.ORTHROS_JIT_WARM_CORES ?? globalThis.process?.env?.ORTHROS_JIT_WARM_CORES) || 0;
   const cores = envCores || (Number(nav?.hardwareConcurrency) || 0);
-  const isChromium = !isNode && typeof nav?.userAgent === 'string' && /Chrom(?:e|ium)\//.test(nav.userAgent);
   let warm;
-  if (rawWarm === undefined || rawWarm === '') warm = isChromium && cores >= 4;
+  if (rawWarm === undefined || rawWarm === '') warm = false;
   else warm = !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
   const defaultBudget = cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700;
   const parsedBudget = Number(rawBudget);

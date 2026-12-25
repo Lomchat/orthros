@@ -294,19 +294,12 @@ test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory wi
         assert.throws(() => fn(bad, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), /unreachable/, `L_BLK=${bad} must still trap`);
       }
     }
-    // 5) Default gating (Chromium + >=4 cores only; cap lower at 4 cores than 8+) and global cap across urgent + consol
+    // 5) Off unless asked (no gain measured in Chrome), a cap lower at 4 cores than 8+, and global across urgent + consolidated
     {
-      const chrUA = 'Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36';
-      const ffUA = 'Mozilla/5.0 Gecko/20100101 Firefox/133.0';
-      const safUA = 'Mozilla/5.0 Version/18.0 Safari/605.1.15';
-      assert.equal(warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 2 }, false).warm, false);
-      assert.equal(warmConfig(undefined, undefined, { userAgent: ffUA, hardwareConcurrency: 8 }, false).warm, false);
-      assert.equal(warmConfig(undefined, undefined, { userAgent: safUA, hardwareConcurrency: 8 }, false).warm, false);
-      assert.equal(warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 8 }, true).warm, false);
-      const c4 = warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 4 }, false);
-      const c8 = warmConfig(undefined, undefined, { userAgent: chrUA, hardwareConcurrency: 8 }, false);
-      assert.equal(c4.warm, true);
-      assert.equal(c8.warm, true);
+      const cores = (n) => ({ hardwareConcurrency: n });
+      assert.equal(warmConfig(undefined, undefined, cores(8)).warm, false);
+      const c4 = warmConfig(1, undefined, cores(4)), c8 = warmConfig('1', undefined, cores(8));
+      assert.ok(c4.warm && c8.warm);
       assert.ok(c4.budget < c8.budget, `4-core budget (${c4.budget}) must be lower than 8-core (${c8.budget})`);
       // Global cap enforced across urgent + consolidated + learned
       const prevB = globalThis.ORTHROS_JIT_WARM_BUDGET;
