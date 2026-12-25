@@ -162,7 +162,7 @@ test('drawIndexedPrimitive uses WEBGL_multi_draw for non-contiguous ranges with 
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 0, 2, 0);
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 20, 3, 0);
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 50, 1, 0);
-  gfx.endScene();
+  gfx.flushBatch();
 
   const md = gl.calls.filter((c) => c[0] === 'multiDraw');
   assert.equal(md.length, 1);

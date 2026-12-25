@@ -568,16 +568,34 @@ export class WebGLDevice {
 
   // ---------------------------------------------------------------- resources
   createTexture() {} createBuffer() {} createSurface() {}
-  /** Flush any pending batch before the guest writes a buffer (in-thread Lock or mirror BUF_DATA/BUF_DIRTY). */
-  lockBuffer(b, flags) { if (!(flags & 0x10) && this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
-  /** Flush any pending batch before the guest writes a surface or texture. */
-  beforeWrite() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
-  surfaceUpdated(s) { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); if (s?.owner) this.texArrPool?.markDirty(s.owner); }
-  surfaceDirty(s) { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); if (s?.owner) this.texArrPool?.markDirty(s.owner); }
-  volumeUpdated() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
+  /** True when the currently open draw batch reads buffer `b` (or pools it in StaticGeoPool). */
+  batchUsesBuf(b) {
+    const B = this.batch;
+    if (!B || !B.kind || B.kind === 2) return false;
+    if (B.kind === 3) {
+      if (this.staticPool?.byBufId.has(b.id) || this.staticPool?.byIbId.has(b.id)) return true;
+      for (let i = 0; i < B.spCount; i++) if (B.spItems[i].ib === b || B.spItems[i].vbId === b.id) return true;
+      return false;
+    }
+    return B.ib === b || B.vb0 === b;
+  }
+  /** Flush any pending batch that reads buffer `b` before the guest writes it (in-thread Lock or mirror BUF_DATA/BUF_DIRTY). */
+  lockBuffer(b, flags) { if (!(flags & 0x10) && b && this.glCtx?.batchDev === this && this.batchUsesBuf(b)) this.flushBatch(); }
+  /** Pending batches never read guest surface memory (GPU textures / render-side copies are already populated). */
+  beforeWrite() {}
+  surfaceUpdated(s) {
+    const o = s?.owner;
+    if (o && this.texArrPool?.byTexId.has(o.id)) {
+      if (this.glCtx?.batchDev === this && this.batch.kind === 3 && this.batch.varN > 0) this.flushBatch();
+      this.texArrPool.markDirty(o);
+    }
+  }
+  surfaceDirty(s) { this.surfaceUpdated(s); }
+  volumeUpdated() {}
   /** A locked range was written: remember the union of dirty bytes so the upload can be partial. */
   bufferUpdated(b, start = 0, size = b.length) {
-    if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
+    const inPool = !!(this.staticPool?.byBufId.has(b.id) || this.staticPool?.byIbId.has(b.id));
+    if (this.glCtx?.batchDev && (inPool || (this.glCtx.batchDev === this && this.batchUsesBuf(b)))) this.glCtx.batchDev.flushBatch();
     this.staticPool?.invalidateBuf(this.gl, b.id, true, b, this);
     const g = this.buffers.get(b.id);
     if (g) { g.sliceValid = false; if (this.staticPool?.noPool.has(b)) g.ibCopy = null; }
@@ -586,6 +604,20 @@ export class WebGLDevice {
     b.dirty = true;
   }
   destroyResource(r) {
+    const levels = r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : []);
+    let hasFbo = false, hasDepth = false;
+    for (const l of levels) if (this.fbos.has(l.id)) { hasFbo = true; break; }
+    if (this.depths.size && levels.length) {
+      for (const d of this.depths.values()) {
+        for (let i = 0; i < levels.length; i++) if (d.id === levels[i].id) { hasDepth = true; break; }
+        if (hasDepth) break;
+      }
+    }
+    if (!this.textures.has(r.id) && !this.buffers.has(r.id) && !hasFbo && !hasDepth
+      && !this.texArrPool?.byTexId.has(r.id) && !this.staticPool?.byBufId.has(r.id) && !this.staticPool?.byIbId.has(r.id)) {
+      if (r.glOwner === this) r.glOwner = null;
+      return;
+    }
     if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl;
     const gs = this.gs;
@@ -601,9 +633,8 @@ export class WebGLDevice {
     }
     if (r.glOwner === this) r.glOwner = null; // (glTexture's record on the resource)
     const b = this.buffers.get(r.id); if (b) { this.dropVaos(r.id); gl.deleteBuffer(b.buf); if (b.sliceBuf) { this.dropVaos(b.sliceId); gl.deleteBuffer(b.sliceBuf); } this.buffers.delete(r.id); }
-    const levels = r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : []);
     for (const l of levels) { const f = this.fbos.get(l.id); if (f) { this.deleteTarget(f); this.fbos.delete(l.id); if (gs.fbo === f.fbo) gs.fbo = null; } }
-    if (this.depths.size) this.dropDepths(levels.map((l) => l.id)); // (a depth surface's storages)
+    if (hasDepth) this.dropDepths(levels.map((l) => l.id)); // (a depth surface's storages)
   }
   /** Release a texture's render-side DXT copy and return its bytes to staging or pooled budget. */
   freeDxtCopy(g) {
@@ -1440,7 +1471,7 @@ export class WebGLDevice {
     if (ver !== this.sigRsV) { this.sigRsV = ver; let h = 0x2545f491; for (const k of RASTER_KEYS) h = Math.imul(h ^ ((t.get(k) ?? -1) | 0), 0x01000193); this.sigRsH = h; }
     return this.sigRsH;
   }
-  endScene() { if (this.glCtx?.batchDev) this.glCtx.batchDev.flushBatch(); }
+  endScene() {}
   present() {
     if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     const gl = this.gl, dev = this.dev;
@@ -1786,6 +1817,9 @@ export class WebGLDevice {
    * shaders with the same translated sources: rebuilt at their next draw).
    */
   dropProgramsOf(sh) {
+    let hit = false;
+    for (const p of this.programs.values()) if (p.shaders.has(sh)) { hit = true; break; }
+    if (!hit) return;
     if (this.glCtx.batchDev) this.glCtx.batchDev.flushBatch();
     this.progBySig?.clear();
     for (const [k, p] of this.programs) {
