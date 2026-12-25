@@ -143,6 +143,7 @@ const learnedRegions = opt('regions') ? JSON.parse(fs.readFileSync(opt('regions'
 // half seconds (default 240, the page's), its machine code kept at the end of a run that used it (hot-store-node.mjs)
 const hotDir = opt('hot-pack') ? path.resolve(opt('hot-pack')) : null, hotEvery = Number(opt('hot-windows') ?? 240);
 const hotTools = hotDir ? await import('./hot-store-node.mjs') : null;
+const hotName = (v) => `${path.basename(target)}${v === vm ? '' : '-child'}`;
 let hotUsed = null, hotTickAt = 0, hotLook = hotEvery, hotMade = null;
 const bgThreads = bgWanted ? await import('node:worker_threads') : null;
 // --hot-eips <from s>:<to s>[:<lo>:<hi>] (with --bg / --cold; lo, hi: a code range in hexadecimal, for the slices ending in it the chain of return
@@ -163,7 +164,7 @@ const attachBg = (v) => {
     w.unref();
   }
   if (hotDir && v.jit.hot === null) v.jit.enableHotPack();
-  v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)), null, hotDir ? { name: `${path.basename(target)}-${v.proc?.exe?.name ?? 'game'}`, dir: hotDir, key: 'bench' } : null);
+  v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)), null, hotDir ? { name: hotName(v), dir: hotDir, key: 'bench' } : null);
   v.jit.coldTier = args.includes('--cold');
   const shards = channels.length, feed = learnedRegions ? new RegionFeed(learnedRegions) : null;
   if (args.includes('--miss-report')) v.jit.learned = [];
@@ -180,11 +181,11 @@ const attachBg = (v) => {
     if (v.jit.coldQueue.length) v.jit.flushCold();
     for (const ch of channels) for (let m; (m = receiveMessageOnPort(ch.port1)); ) {
       const d = m.message;
-      if (d.type === 'pack') { v.jit.attachPack(d.module, d.meta); v.jit.packStep(v.proc.moduleList); hotUsed = { name: `${path.basename(target)}-${v.proc?.exe?.name ?? 'game'}`, module: d.module, jit: v.jit }; console.log(`[hot pack] ${d.meta.regions.length} regions here after ${d.ms.toFixed(0)} ms${d.meta.native ? ` with ${(d.meta.native / 1048576).toFixed(1)} MB of machine code` : ''}, ${v.jit.pack?.installed} in place in ${v.jit.pack?.ms.toFixed(0)} ms`); }
+      if (d.type === 'pack') { v.jit.attachPack(d.module, d.meta); hotUsed = { name: hotName(v), module: d.module, jit: v.jit }; console.log(`[hot pack] ${d.meta.regions.length} regions here after ${d.ms.toFixed(0)} ms${d.meta.native ? ` with ${(d.meta.native / 1048576).toFixed(1)} MB of machine code` : ''}`); }
       else if (d.type === 'pack-made' || d.type === 'pack-error') console.log(`[hot pack] ${JSON.stringify(d)}`);
       else v.jit.bgInstall(d);
     }
-    if (hotDir && v.jit.pack) v.jit.packStep(v.proc.moduleList);
+    if (hotDir && v.jit.pack) v.jit.packStep(v.proc.moduleList, 2);
     if (hotDir && performance.now() - hotTickAt >= 500) {
       hotTickAt = performance.now(); v.jit.hot.tick();
       if (v.jit.hot.windows >= hotLook) { hotLook = v.jit.hot.windows + hotEvery; const made = v.jit.makePack(v.proc.moduleList, hotMade); console.log(`[hot pack] ${(100 * v.jit.hot.held).toFixed(1)} % of the time in code kept${made ? `; ${made.size} regions asked for a new pack` : ''}`); if (made) hotMade = made; }
@@ -341,7 +342,7 @@ const report = (why) => {
     }
   }
   if (hotEips?.in) for (const [k, n] of [...hotEips.from2].sort((x, y) => y[1] - x[1]).slice(0, 24)) console.log(`[hot-eips] ${(100 * n / hotEips.in).toFixed(1).padStart(5)} %  ${k}`);
-  if (hotUsed) { hotUsed.jit.hot.tick(); hotUsed.jit.makePack([], null, 0); console.log(`[hot pack] used: ${hotUsed.jit.pack.installed} regions in place; ${(100 * hotUsed.jit.hot.held).toFixed(1)} % of the time in them; ${(hotTools.keepNative(hotDir, hotUsed.name, hotUsed.module) / 1048576).toFixed(1)} MB of machine code kept`); }
+  if (hotUsed) { hotUsed.jit.hot.tick(); hotUsed.jit.makePack([], null, 0); console.log(`[hot pack] used: ${hotUsed.jit.pack.installed} regions in place in ${hotUsed.jit.pack.ms.toFixed(0)} ms; ${(100 * hotUsed.jit.hot.held).toFixed(1)} % of the time in them; ${(hotTools.keepNative(hotDir, hotUsed.name, hotUsed.module) / 1048576).toFixed(1)} MB of machine code kept`); }
   // --miss-report (with --regions): the entries met before their translation (translated here, or asked by the cold tier), by phase
   if (args.includes('--miss-report') && learnedRegions) {
     const known = new Set(learnedRegions.map(([m, rva]) => `${m}:${rva}`)), by = new Map();

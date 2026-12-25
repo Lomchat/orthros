@@ -549,7 +549,13 @@ export class Jit {
       // (a block at a library kernel's entry — a direct call into it translated with its caller — leaves its hash entry
       // to the kernel: the calls through the hash table run it)
       const lib = this.libKernelsOn();
-      for (let o = 0; o < w.length; o += 3) { const a = w[o], k = w[o + 2]; if (!t2?.owns(a) && (!lib || !this.libKernel(a))) this.hashInsert(a, fnIdx, k); this.blockMap.put(a, fnIdx, k); }
+      // (a block a hot pack's region holds stays there: its machine code is the optimized one kept, hot-pack.js)
+      const p0 = this.pack !== null ? this.packBase : 0, p1 = this.pack !== null && !(fnIdx >= p0 && fnIdx < p0 + PACK_REGIONS) ? p0 + PACK_REGIONS : 0;
+      for (let o = 0; o < w.length; o += 3) {
+        const a = w[o], k = w[o + 2];
+        if (p1 > 0) { const f = this.blockMap.fnAt(a); if (f >= p0 && f < p1) continue; }
+        if (!t2?.owns(a) && (!lib || !this.libKernel(a))) this.hashInsert(a, fnIdx, k); this.blockMap.put(a, fnIdx, k);
+      }
     }
     // mark code pages for SMC detection (and the page before each: a store crossing into a code page, see smcCheck)
     for (const p of region.pages) {
@@ -783,16 +789,21 @@ export class Jit {
   hotSample(eip) { const f = this.blockMap.fnAt(eip); if (f >= 0) this.hot.sample(f); }
   /** A hot pack compiled (`module`, `meta`: hot-pack.js), its indexes reserved: its regions are installed as their modules load (packStep). */
   attachPack(module, meta) { if ((meta.fnBase ?? 0) !== this.packBase || this.pack) return; this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
-  /** Install the pack's regions of the modules loaded since the last call (`moduleList`: the process's). */
-  packStep(moduleList) {
+  /**
+   * Install the pack's regions of the modules loaded (`moduleList`: the process's), the hottest first, for about
+   * `budgetMs` (thousands of them: a part at each call, until none is left for the modules there).
+   */
+  packStep(moduleList, budgetMs = Infinity) {
     const p = this.pack; if (!p || p.mods === moduleList.length) return;
-    p.mods = moduleList.length;
-    const t0 = performance.now(), prev = acct.enter(ACCT.install);
+    const t0 = performance.now(), prev = acct.enter(ACCT.install), loaded = new Map(moduleList.map((m) => [m.name.toLowerCase(), m]));
     try {
-      const items = packItems(this.mem, p.meta, new Map(moduleList.map((m) => [m.name.toLowerCase(), m])), p.done);
-      const n0 = this.stats.regions;
-      this.installItems(p.inst, items, null);
-      p.installed += this.stats.regions - n0;
+      for (;;) {
+        const items = packItems(this.mem, p.meta, loaded, p.done, budgetMs === Infinity ? Infinity : 16), n0 = this.stats.regions;
+        this.installItems(p.inst, items, null);
+        p.installed += this.stats.regions - n0;
+        if (!items.length || budgetMs === Infinity) { p.mods = moduleList.length; break; }
+        if (performance.now() - t0 >= budgetMs) break;
+      }
     } finally { acct.leave(prev); }
     p.ms += performance.now() - t0;
   }

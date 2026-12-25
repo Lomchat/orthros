@@ -554,8 +554,8 @@ function startBackground(v) {
       w.onmessage = (e) => {
         if (e.data?.type === 'batch') { jit.bgInstall(e.data); if (bgTranslator === translator) feedBackground(); }
         else if (e.data?.type === 'pack') {
-          jit.attachPack(e.data.module, e.data.meta); jit.packStep(v.proc.moduleList);
-          log('file', `hot code: ${e.data.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(e.data.ms)} ms, ${jit.pack?.installed ?? 0} in place in ${Math.round(jit.pack?.ms ?? 0)} ms)`);
+          jit.attachPack(e.data.module, e.data.meta);
+          log('file', `hot code: ${e.data.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(e.data.ms)} ms)`);
         } else if (e.data?.type === 'pack-made') log('file', `hot code: ${e.data.regions} regions (${(e.data.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(e.data.ms)} ms ${e.data.error ? `, not kept: ${e.data.error}` : 'and kept for the next visit'}`);
         else if (e.data?.type === 'pack-error') log('warn', `hot code: ${e.data.message}`);
         else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
@@ -861,7 +861,7 @@ function pump() {
   gapEnd();
   if (learnedHeat && vm?.jit && vm.proc && vm.proc.moduleList.length !== heatModules) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
   if (bgTranslator && regionFeed) feedBackground();
-  if (vm?.jit?.pack) vm.jit.packStep(vm.proc.moduleList); // (its regions of modules loaded since)
+  if (vm?.jit?.pack) vm.jit.packStep(vm.proc.moduleList, 6); // (its regions of the modules loaded, a few ms at a time)
   if (pumpEndAt) { const g = performance.now() - pumpEndAt; pumpIdleMs += g; pumpGaps++; if (g > pumpGapMax) pumpGapMax = g; }
   if (Atomics.load(host.ctl, CTL.STOP)) { stop('stopped'); return; }
   // (debugging, --dbg ORTHROS_BG_FIRST=1: the guest waits until the learned regions of the loaded modules are installed —
@@ -1014,7 +1014,7 @@ function hotPackStep(jit) {
   hotLookAt = jit.hot.windows + HOT_WINDOWS;
   const made = jit.makePack(vm.proc.moduleList, hotMade);
   if (made) { hotMade = made; hotMakes++; }
-  log('file', `hot code: ${Math.round(100 * jit.hot.held)} % of the time in code kept${made ? `: ${made.size} regions asked for a new pack` : ''}`);
+  log('file', `hot code: ${Math.round(100 * jit.hot.held)} % of the time in code kept${jit.pack ? ` (${jit.pack.installed} regions in place in ${Math.round(jit.pack.ms)} ms)` : ''}${made ? `: ${made.size} regions asked for a new pack` : ''}`);
 }
 /** the entries the game met before their translation, to the feed */
 function feedMisses(jit) {

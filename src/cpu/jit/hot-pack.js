@@ -109,12 +109,13 @@ export function buildHotPack(mem, list, o) { const b = new PackBuilder(mem, list
 /**
  * The regions of a pack this machine can take now, as a background batch's items (Jit.bgInstallNow): `loaded` maps the
  * loaded modules' lower-case names to { base, size }; `done` (a Uint8Array, one byte per region) marks the regions
- * settled — taken or refused for good — so that a later call, once more modules are loaded, looks at the others only.
+ * settled — taken or refused for good — so that a later call, once more modules are loaded, looks at the others only; at most
+ * `limit` of them this time (their order: the hottest first).
  */
-export function packItems(mem, meta, loaded, done) {
+export function packItems(mem, meta, loaded, done, limit = Infinity) {
   const u8 = mem.u8, items = [];
   const at = meta.modules.map((m) => { const l = loaded.get(m.name); return !l ? 0 : l.base === m.base && l.size === m.size ? 1 : -1; });
-  for (let k = 0; k < meta.regions.length; k++) {
+  for (let k = 0; k < meta.regions.length && items.length < limit; k++) {
     if (done[k]) continue;
     const r = meta.regions[k], where = at[r.m];
     if (where === 0) continue; // (its module is not loaded yet)
