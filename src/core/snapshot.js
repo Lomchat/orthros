@@ -270,6 +270,12 @@ export function encodeGraph(root, reg, problems = null) {
 }
 
 /**
+ * An object of at most this many fields gets its new ones by definition, not assignment: V8 turns an object that gains a
+ * dozen properties by keyed stores into a dictionary — every restored device, surface and thread was one, and each of
+ * their field reads a hash lookup. A larger object is used as a table: a dictionary suits it.
+ */
+const NAMED_FIELDS = 256;
+/**
  * Restore a graph of encodeGraph into the world of `reg` (another Vm's registry): known objects are that Vm's own, their
  * state put in place; the others are created. Returns `{ root, reimpose }`: reimpose() puts the snapshot's contents again
  * into the same objects (undoing what ran since — see vm-snapshot.js, waits rebuilt by re-executing calls).
@@ -320,7 +326,14 @@ export function decodeGraph(graph, reg, vm) {
     else if (s.st) { if (known) o.clear(); for (const x of s.st) o.add(v(x)); }
     else if (s.t && s.b !== undefined && known) { const b = blobs[s.b]; if (b.length !== o.byteLength) throw new SnapshotError(`a ${s.t} of another size`, at('')); new Uint8Array(o.buffer, o.byteOffset, o.byteLength).set(b); }
     else if (s.ab !== undefined && again) new Uint8Array(o).set(blobs[s.ab]);
-    else if (s.p) for (const [k, x] of Object.entries(s.p)) { if (x?.f) code(o[k], at(`.${k}`)); else o[k] = v(x); }
+    else if (s.p) {
+      const entries = Object.entries(s.p), named = entries.length <= NAMED_FIELDS;
+      for (const [k, x] of entries) {
+        if (x?.f) code(o[k], at(`.${k}`));
+        else if (!named || k in o) o[k] = v(x);
+        else Reflect.defineProperty(o, k, { value: v(x), writable: true, enumerable: true, configurable: true });
+      }
+    }
   });
   fill(false);
   for (const [e, o, v] of inits) e.init(o, v);
