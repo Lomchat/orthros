@@ -273,7 +273,7 @@ async function openHotPack(p, reply) {
   const h = hot = { name: p.name, store, key: null }, t0 = performance.now();
   h.key = await translatorKey(p);
   const pack = await store.load(p.name, h.key);
-  if (pack && hot === h) reply({ type: 'pack', module: pack.module, meta: pack.meta, ms: performance.now() - t0 });
+  if (pack && hot === h) reply({ type: 'pack', module: pack.module, meta: pack.meta, kept: pack.kept, ms: performance.now() - t0 });
 }
 /** Work on the pack asked for by `m` ({ list, modules, fnBase }) a step further; true once it is made and on its way to the store. */
 function makePack(m, reply) {
@@ -281,7 +281,7 @@ function makePack(m, reply) {
   const done = b.step(1);
   m.ms = (m.ms ?? 0) + performance.now() - t0;
   if (!done) return false;
-  const h = hot, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, bytes: pack.wasm.length, ms: m.ms };
+  const h = hot, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
   h.store.save(h.name, pack).then(() => reply(told), (e) => reply({ ...told, error: String(e?.message ?? e) }));
   return true;
 }

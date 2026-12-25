@@ -29,7 +29,7 @@ async function machine(store, { key = 'k', code = LOOP, hot = true } = {}) {
   for (const r of replies.splice(0)) if (r.type === 'pack') { jit.attachPack(r.module, r.meta); jit.packStep(MODULES); }
   const run = () => {
     cpu.eip = CODE; cpu.esp = DATA + 0x8000; cpu.esi = DATA; cpu.edi = DATA + 0x1000; cpu.ebx = CW; cpu.eflags = F.RESERVED1 | F.IF; mem.write16(cpu.base + ST.FPU_CW, 0x007f);
-    let r; do { r = jit.run({ maxInsns: 7 }); if (jit.hot) jit.hotSample(cpu.eip); } while (r === EXIT.TIMESLICE);
+    let r; do { r = jit.run({ maxInsns: 7 }); if (jit.hotCounts) jit.hotSample(cpu.eip); } while (r === EXIT.TIMESLICE);
     assert.equal(r, EXIT.HALT);
     return Buffer.from(mem.bytes(DATA + 0x1000, 0x300)).toString('hex') + [cpu.eax, cpu.ecx, cpu.edx, cpu.esp].join();
   };
@@ -40,10 +40,10 @@ test('the code the game spends its time in: counted, packed, and in place at the
   const store = storeOf(), a = await machine(store), want = a.run();
   assert.equal(a.jit.pack, null, 'a first visit');
   for (let i = 0; i < 4; i++) a.run();
-  a.jit.hot.tick();
-  assert.equal(a.jit.hot.windows, 1); assert.ok(a.jit.hot.list(a.jit.byFn).length > 0);
+  a.jit.hotCounts.tick();
+  assert.equal(a.jit.hotCounts.windows, 1); assert.ok(a.jit.hotCounts.list(a.jit.byFn).length > 0);
   const made = a.jit.makePack(MODULES);
-  assert.ok(made?.has(CODE)); await settle();
+  assert.ok(made?.entries.has(CODE)); await settle();
   assert.equal(a.replies[0]?.type, 'pack-made'); assert.equal(a.replies[0].error, undefined);
   assert.equal(a.jit.makePack(MODULES, made), null, 'what was just made holds it');
 
@@ -52,7 +52,7 @@ test('the code the game spends its time in: counted, packed, and in place at the
   assert.equal(b.run(), want);
   assert.ok(b.jit.stats.misses < a.jit.stats.misses, `${b.jit.stats.misses} translations here instead of ${a.jit.stats.misses}`);
   for (let i = 0; i < 4; i++) b.run();
-  b.jit.hot.tick();
+  b.jit.hotCounts.tick();
   assert.equal(b.jit.makePack(MODULES), null, 'the pack holds the time: no other asked for');
 
   // other code at the entry (the conversion constant): its region is refused, the result is the new code's
@@ -60,6 +60,8 @@ test('the code the game spends its time in: counted, packed, and in place at the
   const ref = await machine(storeOf(), { code: patched }), c = await machine(store, { code: patched });
   assert.equal(c.run(), ref.run());
   assert.ok(!(c.jit.byEntry.get(CODE).fnIdx < c.jit.packBase + 4096), 'translated here');
+  for (let i = 0; i < 4; i++) c.run();
+  c.jit.hotCounts.tick(); assert.ok(c.jit.makePack(MODULES), 'and a pack that holds none of the time is made again');
   // another translator's; a machine that had given out indexes already
   assert.equal((await machine(store, { key: 'other' })).jit.pack, null);
   const d = await machine(store, { hot: false }); assert.equal(d.jit.pack, null); assert.equal(d.run(), want);

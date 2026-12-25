@@ -16,7 +16,7 @@
 // before any other (Jit.reservePack).
 import { THUNK_BASE, THUNK_SIZE } from '../memory.js';
 import { FAST_TABLE } from './runtime.js';
-import { translateRegion, buildRegionModule } from './translate.js';
+import { translateRegion, buildRegionModule, discoverRegion } from './translate.js';
 
 /** the format of a pack's metadata */
 export const PACK_VERSION = 1;
@@ -65,8 +65,12 @@ export class HotCounts {
   }
 }
 
+/** the bytes of `blocks`, one after the other */
+function bytesOf(u8, blocks) { let n = 0; for (const b of blocks) n += b.end - b.eip; const out = new Uint8Array(n); let o = 0; for (const b of blocks) { out.set(u8.subarray(b.eip, b.end), o); o += b.end - b.eip; } return out; }
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 /**
- * A pack in the making: `list` ([entry, x87 mode or null], the hottest first) translated a few regions at a time (step), then
+ * A pack in the making: `list` ([entry, x87 mode or null, share of the time], the hottest first) translated a few regions at a time (step), then
  * put in one module (finish). An entry that is a block of a region already in the pack is passed over (entered there
  * through the block hash), as one that does not translate or lies outside `modules` ([{ name, base, size }]). `opts`: the
  * translation options of the machine that will take it (Jit.translateOptsBase without its heat and visit flags); `heat`
@@ -74,33 +78,37 @@ export class HotCounts {
  */
 export class PackBuilder {
   constructor(mem, list, { opts, heat = null, modules, key = '', shared = true, fnBase = 0, maxRegions = PACK_REGIONS, maxBytes = PACK_BYTES }) {
-    Object.assign(this, { mem, list, opts, heat, modules, key, shared, fnBase, maxRegions, maxBytes, i: 0, bytes: 0, codes: [], regions: [], covered: new Set() });
+    Object.assign(this, { mem, list, opts, heat, modules, key, shared, fnBase, maxRegions, maxBytes, i: 0, bytes: 0, took: 0, codes: [], regions: [], covered: new Set() });
   }
   /** `n` entries more; true once there is nothing left to take */
   step(n = Infinity) {
     const { mem, list, modules, codes, regions, covered } = this, modOf = (a) => modules.findIndex((m) => a >= m.base && a < m.base + m.size);
     for (const end = Math.min(list.length, this.i + n); this.i < end; this.i++) {
       if (codes.length >= this.maxRegions || this.bytes >= this.maxBytes) return true;
-      const mode = list[this.i][1], eip = list[this.i][0] >>> 0;
-      if (covered.has(eip)) continue;
+      const mode = list[this.i][1], eip = list[this.i][0] >>> 0, share = list[this.i][2] ?? 0;
+      if (covered.has(eip)) { this.took += share; continue; }
       const mod = modOf(eip); if (mod < 0) continue;
-      let t;
-      try { t = translateRegion(mem, eip, { ...this.opts, heat: this.heat, visit: false, visitSlots: null, fnIdx: this.fnBase + codes.length, fpcAssume: mode ?? null }); } catch { continue; }
+      // (the game runs meanwhile: the bytes read before the translation are to be there after it — a code rewritten under it
+      // would be kept under the new code's hash)
+      const o = { ...this.opts, heat: this.heat, visit: false, visitSlots: null, fnIdx: this.fnBase + codes.length, fpcAssume: mode ?? null };
+      let t, was;
+      try { const found = discoverRegion(mem, eip, o).blocks; was = bytesOf(mem.u8, found); t = translateRegion(mem, eip, o); if (!same(found.flatMap((b) => [b.eip, b.end]), t.blocks.flatMap((b) => [b.eip, b.end])) || !same(was, bytesOf(mem.u8, t.blocks))) continue; } catch { continue; }
       // (a region spanning two modules — a call through a patched import — depends on both bases: left out)
       if (!t.blocks.length || t.blocks.some((b) => modOf(b.eip) !== mod)) continue;
       const base = modules[mod].base, deps = [];
       for (let i = 0; i + 2 < t.deps.length; i += 3) if (t.deps[i + 2] < 0x100) deps.push(t.deps[i + 1] >>> 0, t.deps[i + 2]); // (thunk, fast API id; a library kernel checks itself at run time)
       const blocks = []; for (const b of t.blocks) blocks.push(b.eip - base, b.end - b.eip, b.index);
-      regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(mem.u8, t.blocks.map((b) => [b.eip, b.end])), n: t.stats.native, i: t.stats.fallback });
-      codes.push(t.code); this.bytes += t.code.length;
+      regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(was, [[0, was.length]]), n: t.stats.native, i: t.stats.fallback });
+      codes.push(t.code); this.bytes += t.code.length; this.took += share;
       for (const b of t.blocks) covered.add(b.eip);
     }
     return this.i >= list.length;
   }
-  /** @returns {{ wasm: Uint8Array, meta: object }} */
+  /** (share: the part of the time of `list` it holds — less than all of it when some regions cannot be in a pack, or it is full) @returns {{ wasm: Uint8Array, meta: object }} */
   finish() {
+    let all = 0; for (const x of this.list) all += x[2] ?? 0;
     const wasm = buildRegionModule(this.codes, this.codes.map(() => ''), this.shared);
-    return { wasm, meta: { v: PACK_VERSION, key: this.key, fnBase: this.fnBase, modules: this.modules.map((m) => ({ name: m.name.toLowerCase(), base: m.base, size: m.size })), regions: this.regions } };
+    return { wasm, meta: { v: PACK_VERSION, key: this.key, fnBase: this.fnBase, share: all > 0 ? this.took / all : 1, modules: this.modules.map((m) => ({ name: m.name.toLowerCase(), base: m.base, size: m.size })), regions: this.regions } };
   }
 }
 /** ... all at once (tools) */

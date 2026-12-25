@@ -575,8 +575,8 @@ function startBackground(v) {
         }
         else if (d?.type === 'pack') {
           jit.attachPack(d.module, d.meta);
-          log('file', `hot code: ${d.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(d.ms)} ms)`);
-        } else if (d?.type === 'pack-made') log('file', `hot code: ${d.regions} regions (${(d.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(d.ms)} ms ${d.error ? `, not kept: ${d.error}` : 'and kept for the next visit'}`);
+          log('file', `hot code: ${d.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(d.ms)} ms${d.kept ? ', through the service worker' : ''})`);
+        } else if (d?.type === 'pack-made') { if (hotMade) hotMade.share = d.share; log('file', `hot code: ${d.regions} regions (${(d.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(d.ms)} ms ${d.error ? `, not kept: ${d.error}` : 'and kept for the next visit'}`); }
         else if (d?.type === 'pack-error') log('warn', `hot code: ${d.message}`);
         else if (d?.type === 'cache-error') log('warn', `translated code cache unavailable: ${d.message}`);
         else if (d?.type === 'cache-stats' && jit.bg && d.cache) jit.bgCacheStats(d.cache, i);
@@ -989,7 +989,7 @@ function pump() {
       const dpf = df > 0 ? dd / df : 0;
       vm.jit.bgPhase(!d3d || d3d.frames === 0 ? 0 : dpf >= 120 ? 2 : 1);
     }
-    if (vm.jit?.hot) hotPackStep(vm.jit);
+    if (vm.jit?.hotCounts) hotPackStep(vm.jit);
     pumpStats.runs = pumpStats.sleeps = pumpStats.idles = pumpStats.sleepMs = pumpStats.runMs = 0;
     lastApi = vm.apiCalls; lastSlices = vm.slices; lastFrames = host.framesPresented; host.audioPeak = 0; host.audioMs = 0; host.audioFrames = 0;
     flushProfile();
@@ -1038,16 +1038,16 @@ function feedBackground() {
   }
 }
 /**
- * Each half second: where the time went counted (Jit.hot); every HOT_WINDOWS of them, a pack asked for when neither the one
+ * Each half second: where the time went counted (Jit.hotCounts); every HOT_WINDOWS of them, a pack asked for when neither the one
  * in use nor the last one made here holds enough of it (Jit.makePack).
  */
 function hotPackStep(jit) {
-  jit.hot.tick();
-  if (jit.hot.windows < hotLookAt || hotMakes >= HOT_MAKES || !bgTranslator) return;
-  hotLookAt = jit.hot.windows + HOT_WINDOWS;
+  jit.hotCounts.tick();
+  if (jit.hotCounts.windows < hotLookAt || hotMakes >= HOT_MAKES || !bgTranslator || !vm.d3dDevice?.frames) return; // (a launcher's own code: not worth one)
+  hotLookAt = jit.hotCounts.windows + HOT_WINDOWS;
   const made = jit.makePack(vm.proc.moduleList, hotMade);
   if (made) { hotMade = made; hotMakes++; }
-  log('file', `hot code: ${Math.round(100 * jit.hot.held)} % of the time in code kept${jit.pack ? ` (${jit.pack.installed} regions in place in ${Math.round(jit.pack.ms)} ms)` : ''}${made ? `: ${made.size} regions asked for a new pack` : ''}`);
+  log('file', `hot code: ${Math.round(100 * jit.hotCounts.held)} % of the time in code kept${jit.pack ? ` (${jit.pack.installed} regions in place in ${Math.round(jit.pack.ms)} ms)` : ''}${made ? `: ${made.entries.size} regions asked for a new pack` : ''}`);
 }
 /** the entries the game met before their translation, to the feed */
 function feedMisses(jit) {
