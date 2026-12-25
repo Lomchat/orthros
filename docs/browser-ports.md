@@ -5516,6 +5516,13 @@ right alone.
 - **A section the shared buffer refuses** (`three/globalLegacyBuffer.ts` `addSection`): "offset is out of bounds" once in a tester's
   evening, by water; not found by reading nor by 770,000 random operations at the real sizes. The section then gets a mesh of its
   own instead of being lost, and the page's error record says the figures.
+- **Item frames on FC2M2** (`appViewerWorld.ts` `atItsBlock`; found by a tester, in every release before): a frame's spawn says its
+  block's corner, then Paper says the place of every entity once more to who comes near (`ServerEntity.forceStateResync`), and a
+  frame's is its own centre, against its wall. Drawn from there, every frame was inside its wall with what it held: nothing to see. It is at its
+  block now, whatever is said of it (`BlockAttachedEntity.setPos`). Mojang's server says it once: the private worlds had them.
+- **The first columns of another dimension** (`wasm-mesher/worker/mesherWasm.ts` `writeLightSections`, 0214's): they reach the
+  worker before the page says the new world's height, and from the End to the overworld their light went to the wrong sections, or
+  stopped the column's work with an error. A column's light is written by the column's own height.
 - **F3's "GPU: n%"** (`debugProfiler.ts`): the page times the card too since 0209, one such query at a time; the client's then waited
   for ever on one that had not begun, and the figure stayed at 0 %.
 In the parts themselves: a private world's pause holds every entity (`gameClock.ts` `isEntityFrozen`: an arrow went 71 blocks

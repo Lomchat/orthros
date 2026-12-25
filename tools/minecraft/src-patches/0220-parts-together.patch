@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index ca1dcb7..e1eb5db 100644
+index ca1dcb7..58f1035 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -4419,10 +4419,10 @@ index 0000000000000000000000000000000000000000..f279b5711ace034bde51e983d108afaf
@@ -587,12 +587,12 @@ index ca1dcb7..e1eb5db 100644
 ++      rearing: vehicle => this.rearingOf(vehicle as unknown as SceneEntity)
 ++    })
 +   }
-  
++ 
 +   /** @deprecated Use updateVehiclePassengerPositions */
 +@@ -771,72 +1787,12 @@ export class Entities {
 +     this.updateVehiclePassengerPositions()
 +   }
-+ 
+  
 ++  /**
 ++   * (Orthros) The worn armour moved as the parts it covers (entity/armorLayers.ts followArmorParts): a player's head, body,
 ++   * arms and legs, another model's bones of the same names (a zombie's limbs, an armour stand's pose).
@@ -1556,6 +1556,229 @@ index ca1dcb7..e1eb5db 100644
     }
   
     handleUserClick(button: 'left' | 'right') {
+@@ -53837,7 +54037,7 @@ index 7279410a9f02313545fff06c5a6d2d628d6344c7..784c1eb9feef1bf0d38447f7ba94ac7f
+      expect(second.remaining.size).toBe(0)
+    })
+ diff --git a/src/wasm-mesher/worker/mesherWasm.ownerLightSync.test.ts b/src/wasm-mesher/worker/mesherWasm.ownerLightSync.test.ts
+-index 1c600b352b40ca3ced8e0c58bbe3f45d44229688..6a6cf36d08261cbc20c7f6cf79640dbf3ccd9c66 100644
++index 1c600b352b40ca3ced8e0c58bbe3f45d44229688..f2397ed8faa9483a85577483406008db224fb104 100644
+ --- a/src/wasm-mesher/worker/mesherWasm.ownerLightSync.test.ts
+ +++ b/src/wasm-mesher/worker/mesherWasm.ownerLightSync.test.ts
+ @@ -55,8 +55,8 @@ const send = (data: unknown) => (globalThis.self as unknown as WorkerSelf).onmes
+@@ -53851,8 +54051,30 @@ index 1c600b352b40ca3ced8e0c58bbe3f45d44229688..6a6cf36d08261cbc20c7f6cf79640dbf
+  })
+  
+  function serverColumnJson() {
++@@ -195,4 +195,21 @@ describe('mesher worker JS column light with the client light owner', () => {
++     expect(lightAt(PUBLISHED_POS)).toEqual(expectedLight(INCOMING[PUBLISHED_Y]))
++     expect(lightAt(UNPUBLISHED_POS)).toEqual(expectedLight(INCOMING[UNPUBLISHED_Y]))
++   })
+++
+++  // from the End (0 to 256) to the overworld (-64 to 320): the new land's first columns, and their light, come before the page says its height
+++  it('lights the first column of a taller dimension by its own height', async () => {
+++    send({ type: 'reset' })
+++    send({ type: 'mesherData', config: { version: '1.18.2', worldMinY: 0, worldMaxY: 256, enableLighting: true } })
+++    send({ type: 'setUpdateLightV17', rawPacket: new Uint8Array(1), numSections: 24 })
+++    await vi.waitFor(() => expect(parseUpdateLightV17).toHaveBeenCalledTimes(2))
+++    const Chunk = Chunks('1.18.2') as any
+++    send({ type: 'chunk', x: COLUMN_X, z: COLUMN_Z, chunk: new Chunk({ minY: -64, worldHeight: 384 }).toJson() })
+++    // (the packet's sections 4 and 5 from the bottom)
+++    expect(lightAt(new Vec3(COLUMN_X + 3, 1, COLUMN_Z + 5))).toEqual(expectedLight(INCOMING[PUBLISHED_Y]))
+++    expect(lightAt(new Vec3(COLUMN_X + 3, 17, COLUMN_Z + 5))).toEqual(expectedLight(INCOMING[UNPUBLISHED_Y]))
+++    // (what the worker posts on its next turn)
+++    await new Promise(resolve => {
+++      setTimeout(resolve)
+++    })
+++  })
++ })
+ diff --git a/src/wasm-mesher/worker/mesherWasm.ts b/src/wasm-mesher/worker/mesherWasm.ts
+-index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652847f974d 100644
++index d66762cdbefbebc48f68583f4389922027f0e3ac..7e3e6f1fe8d6d91a26fedcc4c6a3ae70d338cef8 100644
+ --- a/src/wasm-mesher/worker/mesherWasm.ts
+ +++ b/src/wasm-mesher/worker/mesherWasm.ts
+ @@ -9,9 +9,11 @@ import { defaultMesherConfig, type MesherGeometryOutput, SECTION_HEIGHT } from '
+@@ -53915,7 +54137,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+    })
+  }
+  
+-@@ -396,6 +410,44 @@ function resolveUpdateLightV17Entry(
++@@ -396,6 +410,49 @@ function resolveUpdateLightV17Entry(
+    return { blockLight: result.blockLight, skyLight: result.skyLight }
+  }
+  
+@@ -53937,6 +54159,11 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+ +  if (!blockLightSections || !skyLightSections) return false
+ +  const isPlain = (bits: any) => bits == null || (bits.bitsPerValue === 4 && bits.data instanceof Uint32Array && bits.data.length === 512)
+ +  if (!blockLightSections.every(isPlain) || !skyLightSections.every(isPlain)) return false
+++  // (its own height, which its light has too: the first columns of another dimension come before the page says that dimension's)
+++  if (Number.isInteger(col.minY) && col.worldHeight > 0) {
+++    minY = col.minY
+++    maxY = minY + col.worldHeight
+++  }
+ +  const write = (sections: any[], set: 'setBlockLight' | 'setSkyLight', index: number, y: number, levels: Uint8Array) => {
+ +    const from = index * 4096
+ +    if (from >= levels.length) return
+@@ -53960,7 +54187,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+  /** Write cached 1.17 `update_light` arrays into the worker prismarine column. */
+  function syncV17LightToColumn(x: number, z: number, onlySectionWorldYs?: number[]): boolean {
+    if (!world) return false
+-@@ -408,6 +460,7 @@ function syncV17LightToColumn(x: number, z: number, onlySectionWorldYs?: number[
++@@ -408,6 +465,7 @@ function syncV17LightToColumn(x: number, z: number, onlySectionWorldYs?: number[
+    const maxY = config?.worldMaxY ?? 256
+    const { blockLight, skyLight, blockPresent, skyPresent } = entry
+    const onlyYs = onlySectionWorldYs && onlySectionWorldYs.length ? new Set(onlySectionWorldYs) : null
+@@ -53968,7 +54195,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+  
+    for (let y = minY; y < maxY; y++) {
+      const sectionOriginY = Math.floor((y - minY) / CHUNK_SIZE) * CHUNK_SIZE + minY
+-@@ -902,7 +955,7 @@ const meshMultiColumnsFromParsedV16V17 = (
++@@ -902,7 +960,7 @@ const meshMultiColumnsFromParsedV16V17 = (
+        const bm = entry.bitMap >>> 0
+        bitMapLoHi[i * 2] = bm
+        bitMapLoHi[i * 2 + 1] = 0
+@@ -53977,7 +54204,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+        skyLightList.push(light?.skyLight ?? new Uint8Array(0))
+        blockLightList.push(light?.blockLight ?? new Uint8Array(0))
+      }
+-@@ -953,6 +1006,14 @@ const handleMessage = async (data: any) => {
++@@ -953,6 +1011,14 @@ const handleMessage = async (data: any) => {
+      globalVar.loadedData = data.mcData
+    }
+  
+@@ -53992,7 +54219,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+    if (data.config) {
+      config = { ...config, ...data.config }
+      version = config.version || version
+-@@ -994,6 +1055,9 @@ const handleMessage = async (data: any) => {
++@@ -994,6 +1060,9 @@ const handleMessage = async (data: any) => {
+            urgentSections.add(key)
+            meshTickScheduler.kick()
+          } else if (!data.value) urgentSections.delete(key)
+@@ -54002,7 +54229,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+          if (data.value) sentGeometry.noteRequest(key, data.installedGeometryId, data.forceGeometry)
+          else sentGeometry.forget(key)
+        }
+-@@ -1265,6 +1329,8 @@ const handleMessage = async (data: any) => {
++@@ -1265,6 +1334,8 @@ const handleMessage = async (data: any) => {
+          }
+          ownerOwnedLightColumns.add(key)
+          appliedOwnerLightVersion.set(key, publicationVersion)
+@@ -54011,7 +54238,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+          if (typeof data.sessionEpoch === 'number') ownerSessionEpoch = data.sessionEpoch
+        }
+        break
+-@@ -1471,9 +1537,14 @@ async function processColumnTickInner() {
++@@ -1471,9 +1542,14 @@ async function processColumnTickInner() {
+      })
+    }
+  
+@@ -54026,7 +54253,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+      // Mesh only the Y range of the requested sections (the rest of the column data still feeds culling, AO and light at its edges):
+      // a block change asks for one or two sections, and meshing + splitting the whole 384-block column cost 45-105 ms per change on a
+      // Windows RTX 2060 PC (wasm 17-32 ms, post 26-70 ms). A column load asks for every section, so it still meshes the full column.
+-@@ -1582,7 +1653,7 @@ async function processColumnTickInner() {
++@@ -1582,7 +1658,7 @@ async function processColumnTickInner() {
+              )
+              if (wasmResult) columnMeshPath = 'v17_fused'
+            } else if (v16Entry) {
+@@ -54035,7 +54262,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+              const bitMapLoHi = new Uint32Array([v16Entry.bitMap >>> 0, 0])
+              wasmResult = meshColumnFromParsedV16V17(
+                v16Entry.chunkData,
+-@@ -1888,7 +1959,8 @@ async function processColumnTickInner() {
++@@ -1888,7 +1964,8 @@ async function processColumnTickInner() {
+            const signs: Record<string, SignMeta> = {}
+            const heads: Record<string, HeadMeta> = {}
+            const banners: Record<string, BannerMeta> = {}
+@@ -54045,7 +54272,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+            const beOpts = { disableBlockEntityTextures: world.config.disableBlockEntityTextures }
+            const { occludingLookup } = getBlockMeta(version)
+            const visGraph = new VisGraph()
+-@@ -1909,12 +1981,14 @@ async function processColumnTickInner() {
++@@ -1909,12 +1986,14 @@ async function processColumnTickInner() {
+              visibilitySet: packVisibilitySet(visGraph.resolve()),
+              signs,
+              heads,
+@@ -54061,7 +54288,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+          const sectionVisibilitySet = post.payload.visibilitySet as ReturnType<typeof packVisibilitySet>
+  
+          let geometry: MesherGeometryOutput
+-@@ -1958,7 +2032,10 @@ async function processColumnTickInner() {
++@@ -1958,7 +2037,10 @@ async function processColumnTickInner() {
+              // semantics: number of blocks that contributed faces to this
+              // section's geometry.
+              blocksCount: sectionBlocksCount,
+@@ -54073,7 +54300,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+            }
+            if (exported.shaderCubes) {
+              geometry.shaderCubes = {
+-@@ -1995,7 +2072,8 @@ async function processColumnTickInner() {
++@@ -1995,7 +2077,8 @@ async function processColumnTickInner() {
+              geometry.blend?.uvs?.buffer,
+              //@ts-ignore
+              geometry.blend?.indices?.buffer,
+@@ -54083,7 +54310,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+            ].filter(Boolean)
+          } else {
+            geometry = makeEmptyColumnGeometry(sx, sy, sz, sectionHeight, false)
+-@@ -2005,6 +2083,7 @@ async function processColumnTickInner() {
++@@ -2005,6 +2088,7 @@ async function processColumnTickInner() {
+            geometry.signs = signs
+            geometry.heads = heads
+            geometry.banners = banners
+@@ -54091,7 +54318,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+          }
+          const versionMeta = takeGeometryVersionMeta(key, sx, sz, usedLightColumns)
+          const urgentFlag = selectedUrgent.has(key) ? { urgent: true as const } : {}
+-@@ -2013,7 +2092,7 @@ async function processColumnTickInner() {
++@@ -2013,7 +2097,7 @@ async function processColumnTickInner() {
+                key,
+                fingerprintGeometry({
+                  ...geometry,
+@@ -54100,7 +54327,7 @@ index d66762cdbefbebc48f68583f4389922027f0e3ac..b37ab1c2cd5496d415cb182d754b9652
+                })
+              )
+            : null
+-@@ -2109,6 +2188,10 @@ const meshTickScheduler = createMeshTickScheduler(async () => {
++@@ -2109,6 +2193,10 @@ const meshTickScheduler = createMeshTickScheduler(async () => {
+    } catch (err) {
+      console.error('[WASM Mesher] processColumnTick failed:', err)
+    }
+diff --git a/src/appViewerWorld.ts b/src/appViewerWorld.ts
+index a680f0f..bb27825 100644
+--- a/src/appViewerWorld.ts
++++ b/src/appViewerWorld.ts
+@@ -141,14 +141,19 @@ export const connectAppWorldViewToBot = () => {
+     })
+   }
+ 
++  // An item frame is at its block, whatever place is said of it (BlockAttachedEntity.setPos), and drawn from that block's centre: its
++  // spawn says the block's corner, and Paper then says the place of every entity once more to who comes near — a frame's is its own
++  // centre, against its wall, from where it was drawn inside the wall.
++  const atItsBlock = (e: any) => {
++    if (e.name === 'item_frame' || e.name === 'glow_item_frame') e.position.floor().translate(0.5, 0.5, 0.5)
++  }
++
+   const eventListeners = {
+     entitySpawn (e: any) {
+       // (an id dead or dying, back: a new entity — the game reuses a respawned player's id)
+       deadEntities.delete(e.id)
+       if (dyingEntities.delete(e.id)) appViewer.worldView?.emit('entity', { id: e.id, delete: true })
+-      if (e.name === 'item_frame' || e.name === 'glow_item_frame') {
+-        e.position.translate(0.5, 0.5, 0.5)
+-      }
++      atItsBlock(e)
+       emitEntity(e)
+       // (a rider known by its vehicle before it came: its seat is known now)
+       queuePassengerVehicleRefresh(e.vehicle)
+@@ -160,6 +165,7 @@ export const connectAppWorldViewToBot = () => {
+       emitEntity(e)
+     },
+     entityMoved (e: any, eventMetadata: EntityMovedMetadata = {}) {
++      atItsBlock(e)
+       emitEntity(e, 'entityMoved', eventMetadata)
+     },
+     // (moved by the client at its own tick: on its way to where the server has it, or by itself: mineflayer/entityInterpolation.ts,
 diff --git a/src/debugProfiler.ts b/src/debugProfiler.ts
 index 064a333..bd1ef84 100644
 --- a/src/debugProfiler.ts
@@ -1610,6 +1833,42 @@ index 6b4369f..bc86256 100644
    // (Esc closes the game mode switcher, a screen there, without a change: back to the game, as from any screen — no
    // pause, F3 still held or not)
    if (debugScreenState.switcher) {
+diff --git a/src/dragonDeath.test.ts b/src/dragonDeath.test.ts
+index b9957d4..e019971 100644
+--- a/src/dragonDeath.test.ts
++++ b/src/dragonDeath.test.ts
+@@ -44,6 +44,8 @@ const meetDragon = async (version: string) => {
+   const worldView = new EventEmitter()
+   const told: any[] = []
+   worldView.on('entity', data => told.push(data))
++  const moved: any[] = []
++  worldView.on('entityMoved', data => moved.push(data))
+   ;(appViewer as any).worldView = worldView
+   appViewer.onWorldStart!()
+   const options = { state: 'play', version, customPackets: undefined } as any
+@@ -60,6 +62,7 @@ const meetDragon = async (version: string) => {
+   const animations = { vars: {} as Record<string, number>, meta: {}, hints: {}, tick: 0 }
+   return {
+     told,
++    moved,
+     receive,
+     metadata: (values: { health?: number, phase?: number }) => receive('entity_metadata', {
+       entityId: 9, metadata: Object.entries(values).map(([key, value]) => ({ key: keys.indexOf(key), type: key === 'health' ? 'float' : 'int', value })),
+@@ -95,3 +98,14 @@ test("the single player's dragon, whose phase and health are never sent, dies at
+   expect(dying(200)).toBe(200)
+   expect(told.some(data => data.delete)).toBe(false)
+ })
++
++// (Paper says every entity's place again to who comes near: a frame's is then its centre, against its wall, inside which it was drawn)
++test('an item frame is drawn from its block, whatever place the server says of it', async () => {
++  const { moved, receive } = await meetDragon('26.3')
++  receive('spawn_entity', {
++    entityId: 12, objectUUID: '00000000-0000-0000-0000-000000000012', type: (PrismarineRegistry as any)('26.3').entitiesByName.item_frame.id,
++    x: 462, y: 151, z: -391, pitch: 0, yaw: 0, headPitch: 0, objectData: 3, velocity: { x: 0, y: 0, z: 0 },
++  })
++  receive('sync_entity_position', { entityId: 12, positionType: 'linear', x: 462.5, y: 151.5, z: -390.968_75, dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, headYaw: 0, onGround: false })
++  expect(moved.at(-1).pos).toMatchObject({ x: 462.5, y: 151.5, z: -390.5 })
++})
 diff --git a/src/react/GameInteractionOverlay.tsx b/src/react/GameInteractionOverlay.tsx
 index 079a3d7..8c3145c 100644
 --- a/src/react/GameInteractionOverlay.tsx
