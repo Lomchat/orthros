@@ -3,7 +3,7 @@
 // (SwiftShader/llvmpipe) or absent, or forced via ORTHROS_SOFT_RENDER=1.
 // Zero WebGL dependency: presents directly via OffscreenCanvas 2D / ImageBitmap.
 import { FMT, FLOAT_FORMATS, surfacePitch, texChannels } from '../../win32/d3d8.js';
-import { fvfLayout, declLayout, RS, TSS, TOP, TS_WORLD, TS_VIEW, TS_PROJECTION, TS_TEXTURE0, MAX_STAGES, MAX_LIGHTS } from '../d3d8-shaders.js';
+import { fvfLayout, declLayout, RS, TSS, TOP, TA, TS_WORLD, TS_VIEW, TS_PROJECTION, TS_TEXTURE0, MAX_STAGES, MAX_LIGHTS } from '../d3d8-shaders.js';
 import { instanceCount, streamDivisor } from '../d3d9-shaders.js';
 import { ffKeyRegenerable, programRecipe, codeFromText } from '../program-id.js';
 import { SoftArena, PASS, RT_FMT, TILE_SHIFT, LUT_GAMMA, MIN_PAGES } from './arena.js';
@@ -11,7 +11,7 @@ import { SoftResources, isDxt } from './textures.js';
 import { compileFFVertexShader, compileShaderVertexShader, OUT_VERT_BYTES, FFU, SHU } from './compiler-vs.js';
 import { buildGeometryModule, DRAW_PS, SP } from './geometry.js';
 import { compilePsPipeline, extractUniformCmpRegs, getPsUsedSamplers } from './compiler-ps.js';
-import { TilePool, defaultSoftThreads } from './pool.js';
+import { TilePool, SoftThreadTuner, defaultSoftThreads, defaultMaxSoftThreads } from './pool.js';
 
 const SAMP = { ADDRESSU: 1, ADDRESSV: 2, ADDRESSW: 3, BORDERCOLOR: 4, MAGFILTER: 5, MINFILTER: 6, MIPFILTER: 7, MIPMAPLODBIAS: 8, MAXMIPLEVEL: 9, MAXANISOTROPY: 10, SRGBTEXTURE: 11 };
 const SAMP_TO_TSS = { [SAMP.ADDRESSU]: TSS.ADDRESSU, [SAMP.ADDRESSV]: TSS.ADDRESSV, [SAMP.ADDRESSW]: TSS.ADDRESSW, [SAMP.BORDERCOLOR]: TSS.BORDERCOLOR, [SAMP.MAGFILTER]: TSS.MAGFILTER, [SAMP.MINFILTER]: TSS.MINFILTER, [SAMP.MIPFILTER]: TSS.MIPFILTER, [SAMP.MIPMAPLODBIAS]: TSS.MIPMAPLODBIAS, [SAMP.MAXMIPLEVEL]: TSS.MAXMIPLEVEL, [SAMP.MAXANISOTROPY]: TSS.MAXANISOTROPY };
@@ -168,6 +168,12 @@ export class SoftDevice {
       bound: false, ch: 4, tex: null, texPtr: 0, tci: 0, ttff: 0,
     }));
     this._drawInfo = { indexed: false, idxPtr: 0, idxIs32: false, startIdx: 0, baseVertex: 0, streamPtrs: this._ptrs16, streamStrides: this._strides16, vertCountDirect: 0 };
+    // Dual-pass multiplicative terrain fusion queue (e.g. BFME1 Pass 1 opaque ps_1_1 + Pass 2 DESTCOLOR*SRC FF)
+    this.p1Queue = [];
+    this.p1Pool = [];
+    this.p1MatchIdx = 0;
+    this.p1Draining = false;
+    this.fusedDraws = 0;
 
     // Active Deferred Tile Pass state
     this.pass = {
@@ -222,8 +228,16 @@ export class SoftDevice {
     this.log(`d3d-soft: unsupported feature: ${msg}`);
   }
 
+  p1QueueUsesTex(tid) {
+    for (let i = this.p1MatchIdx; i < this.p1Queue.length; i++) {
+      if (this.p1Queue[i].texIds.includes(tid)) return true;
+    }
+    return false;
+  }
+
   // ---- Replayer.attach() wraps prototype glTexture / glBuffer for shared fence acks!
   glTexture(t, protectIds = null) {
+    if (this.p1Queue.length && !this.p1Draining && t.levelsClean !== true && this.p1QueueUsesTex(t.id)) this.drainP1Queue();
     if (t.texJob) t.settleJobs();
     if (this.pool.passInFlight && t.levelsClean !== true && this.inFlightTextures.has(t.id)) this.waitInFlight();
     return this.res.ensureTexture(t, protectIds);
@@ -316,6 +330,7 @@ export class SoftDevice {
 
   /** Execute all binned triangles for the active pass across the TilePool and reset the pass. */
   flushPass(applyGamma = false, sync = false, discardDS = 0) {
+    if (this.p1Queue.length && !this.p1Draining) this.drainP1Queue();
     const P = this.pass;
     if (!P.open) { if (sync) this.waitInFlight(); return; }
     P.open = false;
@@ -381,6 +396,7 @@ export class SoftDevice {
   // Clear (fast L1 clear when full-target, direct rect clear for sub-rects)
   // ================================================================
   clear(n, rects, flags, color, z, stencil) {
+    if (this.p1Queue.length) this.drainP1Queue();
     const dev = this.dev;
     const rtSurf = dev.renderTarget ?? dev.backBuffers[0];
     if (!rtSurf) return;
@@ -625,6 +641,7 @@ export class SoftDevice {
           fn: inst.exports.vs_batch,
           maxVsConst: pre.maxVsConst ?? 256,
           usesConstIB: pre.usesConstIB ?? true,
+          vsOpts: pre.vsOpts ?? null,
           shaders: new Set(L.shader ? [L.shader] : []),
         };
         if (this.programCache) {
@@ -632,19 +649,20 @@ export class SoftDevice {
           if (pre.predicted) this.programCache.predictHits = (this.programCache.predictHits ?? 0) + 1;
         }
       } else {
-        let bytes;
+        let bytes, ffVsOpts = null;
         if (L.code) {
           bytes = compileShaderVertexShader(L.code, L.layout, L.dx9, this.arena.shared, this.log);
         } else {
-          bytes = compileFFVertexShader({
+          ffVsOpts = {
             layout: L.layout, lighting, lights: lightTypes,
             colorVertex: this.rs(RS.COLORVERTEX, 1) !== 0,
             diffuseSrc: this.rs(RS.DIFFUSEMATERIALSOURCE, 1), specularSrc: this.rs(RS.SPECULARMATERIALSOURCE, 2),
             ambientSrc: this.rs(RS.AMBIENTMATERIALSOURCE, 0), emissiveSrc: this.rs(RS.EMISSIVEMATERIALSOURCE, 0),
             specularEnable: specular, localViewer: this.rs(RS.LOCALVIEWER, 1) !== 0, normalize: this.rs(RS.NORMALIZENORMALS, 0) !== 0,
             fogVertex: fog === -1 && !rhw ? vertexMode : 0, rangeFog: this.rs(RS.RANGEFOGENABLE, 0) !== 0,
-            stages: stages.slice(0, stageCount), rhw, blend: this.rs(RS.VERTEXBLEND, 0) ? (L.layout.blend || 1) + 1 : 0,
-          }, this.arena.shared);
+            stages: stages.slice(0, stageCount).map((s) => ({ tci: s.tci, ttff: s.ttff })), rhw, blend: this.rs(RS.VERTEXBLEND, 0) ? (L.layout.blend || 1) + 1 : 0,
+          };
+          bytes = compileFFVertexShader(ffVsOpts, this.arena.shared);
         }
         const mod = new WebAssembly.Module(bytes);
         const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
@@ -652,6 +670,7 @@ export class SoftDevice {
           fn: inst.exports.vs_batch,
           maxVsConst: bytes._maxVsConst ?? 256,
           usesConstIB: bytes._usesConstIB ?? true,
+          vsOpts: ffVsOpts,
           shaders: new Set(L.shader ? [L.shader] : []),
         };
       }
@@ -772,12 +791,24 @@ export class SoftDevice {
         for (let i = 0; i < vo.length; i++) this.arena.i32[(varOffsPtr >> 2) + i] = vo[i];
       }
       psRec = { pipeIdx, varOffs: vo, varOffsPtr, analysis, shaders: new Set(ps ? [ps] : []) };
+      if (ps && analysis.intSM && !analysis.fuseMulCount) {
+        const actStages = stages.slice(0, stageCount);
+        psRec.psDesc = {
+          psCode: ps.code, dx9: dev.api9, stages: actStages.map((s) => ({ ...s, tex: null })), canIntFF: false, canIntSM: true, is2D, anySrgbTex, uSign, texAlias,
+          cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
+          projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
+          specular, flat, alphaTest, fog, rtFmt: tgt.fmt,
+          hasDepth, zEnable, zWrite, zFunc, stencilEnable, twoSidedStencil,
+          blendMode, colorMask, srgbWrite,
+        };
+        psRec.psKey = psKey;
+      }
       this.psCache.set(psKey, psRec);
       this.stats.psCompiled++; this.stats.programs++;
       this.stats.compileMs += performance.now() - tc;
     } else if (ps) psRec.shaders.add(ps);
 
-    const resolved = { L, rhw, lighting, fog, flat, stages, stageCount, ps, vsRec, psRec, zEnable, zWrite, stencilEnable, srcB, dstB, opB, sepA, srcA, dstA, opA, srgbWrite };
+    const resolved = { L, rhw, lighting, fog, flat, stages, stageCount, ps, vsRec, psRec, zEnable, zWrite, stencilEnable, srcB, dstB, opB, sepA, srcA, dstA, opA, srgbWrite, blendMode, colorMask, alphaTest, zFunc, vsKey };
     this.lastResolvedSig = fastSig;
     this.lastResolvedInfo = resolved;
     return resolved;
@@ -1030,50 +1061,329 @@ export class SoftDevice {
   }
 
   // ================================================================
-  // Draw Submission (shared frontend for all 4 D3D draw entry points)
+  // Dual-Pass Multiplicative Terrain Fusion (bit-exact P1 opaque intSM + P2 DESTCOLOR*SRC FF)
   // ================================================================
-  submitDraw(type, primCount, { indexed, idxPtr, idxIs32, startIdx, baseVertex, streamPtrs, streamStrides, vertCountDirect }) {
-    if (primCount <= 0) return;
-    const t0 = performance.now(), rastBefore = this.stats.rasterMs, cmpBefore = this.stats.compileMs;
-    const dev = this.dev;
-    const rtSurf = dev.renderTarget ?? dev.backBuffers[0];
-    if (!rtSurf) return;
-    const isBack = dev.backBuffers.includes(rtSurf);
-    const tgt = this.res.ensureTarget(rtSurf, isBack);
-    const ds = dev.depthTarget ? this.res.ensureDepth(dev.depthTarget) : null;
-
-    // Compute viewport & clip rect BEFORE VS so vs_batch pre-projects with exact identical viewport!
-    const vp = dev.viewport ?? { x: 0, y: 0, w: tgt.w, h: tgt.h, minZ: 0, maxZ: 1 };
-    let clipL = Math.max(0, vp.x | 0), clipT = Math.max(0, vp.y | 0);
-    let clipR = Math.min(tgt.w, (vp.x + vp.w) | 0), clipB = Math.min(tgt.h, (vp.y + vp.h) | 0);
-    if (dev.api9 && this.rs(RS9.SCISSORTESTENABLE, 0) && dev.scissor) {
-      clipL = Math.max(clipL, dev.scissor.l | 0); clipT = Math.max(clipT, dev.scissor.t | 0);
-      clipR = Math.min(clipR, dev.scissor.r | 0); clipB = Math.min(clipB, dev.scissor.b | 0);
+  drainP1Queue() {
+    if (!this.p1Queue.length || this.p1Draining) return;
+    this.p1Draining = true;
+    const queue = this.p1Queue;
+    const start = this.p1MatchIdx;
+    this.p1Queue = [];
+    this.p1MatchIdx = 0;
+    try {
+      for (let i = start; i < queue.length; i++) {
+        const e = queue[i];
+        const A = this.arena; A.views();
+        A.u8.set(e.uVsSnap, this.scratchUniformVS);
+        this.executeRawDraw(
+          e.tgt, e.ds, e.type, e.primCount, e.di, e.vp,
+          e.clipL, e.clipT, e.clipR, e.clipB, e.cull, e.depthBias, e.slopeBias, e.pointSprite,
+          e.vsRec, e.psRec, e.zEnable, e.zWrite, e.stencilEnable, e.rhw, e.flat, this.scratchUniformVS,
+          () => {
+            const ptr = A.allocFrame(e.psLen);
+            if (!ptr) return 0;
+            A.views();
+            A.u8.set(e.psSnap.subarray(0, e.psLen), ptr);
+            // Fix up internal PS_CONST_PTR relative offset inside the snapped DRAW_PS block!
+            if (e.psConstOff > 0) A.i32[(ptr + DRAW_PS.PS_CONST_PTR) >> 2] = ptr + e.psConstOff;
+            for (const tid of e.texIds) this.pass.usedTextures.add(tid);
+            return ptr;
+          },
+        );
+      }
+    } finally {
+      for (let i = 0; i < queue.length; i++) this.p1Pool.push(queue[i]);
+      this.p1Draining = false;
     }
-    if (clipL >= clipR || clipT >= clipB) return;
+  }
 
+  /** Try to queue an opaque P1 terrain draw or fuse a matching P2 multiplicative terrain draw. */
+  tryFuseTerrainDraw(tgt, ds, type, primCount, di, vp, clipL, clipT, clipR, clipB, cull, depthBias, slopeBias, pointSprite, info) {
+    if (this.p1Draining || globalThis.ORTHROS_SOFT_NO_FUSE === 1) return false;
+    const dev = this.dev;
+    // 1. Check if incoming draw matches the next queued P1 entry as a multiplicative P2 pass!
+    if (this.p1Queue.length > this.p1MatchIdx && !info.ps && info.psRec.analysis.intFF && !info.L.code && !info.rhw
+      && info.zEnable && info.zFunc === 4 && !info.stencilEnable && (info.blendMode === 4 || info.blendMode === 5) && !info.srgbWrite
+      && info.alphaTest === 0 && info.fog === 0 && !info.lighting && di.indexed) {
+      let mulCount = 0;
+      const checkAlpha = (info.colorMask & 8) !== 0;
+      for (let i = 0; i < info.stageCount && i < 4; i++) {
+        const s = info.stages[i];
+        if (!s || s.colorOp === TOP.DISABLE) break;
+        const okOp = i === 0
+          ? (s.colorOp === TOP.SELECTARG1 && s.colorArg1 === TA.TEXTURE)
+          : (s.colorOp === TOP.MODULATE && ((s.colorArg1 === TA.TEXTURE && s.colorArg2 === TA.CURRENT) || (s.colorArg1 === TA.CURRENT && s.colorArg2 === TA.TEXTURE)));
+        const okAlpha = !checkAlpha || (i === 0
+          ? (s.alphaOp === TOP.SELECTARG1 && s.alphaArg1 === TA.TEXTURE)
+          : (s.alphaOp === TOP.MODULATE && ((s.alphaArg1 === TA.TEXTURE && s.alphaArg2 === TA.CURRENT) || (s.alphaArg1 === TA.CURRENT && s.alphaArg2 === TA.TEXTURE))));
+        if (!s.bound || s.cube || s.volume || s.projected || s.resultTemp || !okOp || !okAlpha) { mulCount = -1; break; }
+        mulCount++;
+      }
+      if (mulCount >= 1 && mulCount <= 4) {
+        const e = this.p1Queue[this.p1MatchIdx];
+        const w0 = dev.transforms?.get(TS_WORLD) ?? IDENTITY;
+        const vw = dev.transforms?.get(TS_VIEW) ?? IDENTITY;
+        const pr = dev.transforms?.get(TS_PROJECTION) ?? IDENTITY;
+        let same = e.tgt === tgt && e.ds === ds && e.type === type && e.primCount === primCount
+          && e.di.idxPtr === di.idxPtr && e.di.idxIs32 === di.idxIs32 && e.di.startIdx === di.startIdx && e.di.baseVertex === di.baseVertex
+          && e.di.streamPtrs[0] === di.streamPtrs[0] && e.di.streamStrides[0] === di.streamStrides[0]
+          && e.cull === cull && e.colorMask === info.colorMask && e.depthBias === depthBias && e.slopeBias === slopeBias
+          && e.clipL === clipL && e.clipT === clipT && e.clipR === clipR && e.clipB === clipB
+          && e.vp.x === vp.x && e.vp.y === vp.y && e.vp.w === vp.w && e.vp.h === vp.h && e.vp.minZ === vp.minZ && e.vp.maxZ === vp.maxZ
+          && e.fvf === dev.fvf && e.vsRec.vsOpts && e.psRec.psDesc;
+        if (same) {
+          for (let k = 0; k < 16; k++) {
+            if (e.W[k] !== w0[k] || e.V[k] !== vw[k] || e.P[k] !== pr[k]) { same = false; break; }
+          }
+        }
+        if (same) {
+          for (let i = 0; i < mulCount; i++) {
+            const tx = info.stages[i].tex;
+            if (tx && tx.levelsClean !== true && this.p1QueueUsesTex(tx.id)) { same = false; break; }
+            if (tx && this.pass.open && (this.pass.hasDraws || this.pass.clearFlags !== 0) && this.pass.target?.tex?.id === tx.id) { same = false; break; }
+          }
+        }
+        if (same) {
+          this.p1MatchIdx++;
+          // Check if P2 stage 0 has identical UV generation & TEXMAT0 to P1 stage 0 -> alias s4 directly to OV.TEX0 (-2 varyings!)
+          const p1s0 = e.vsRec.vsOpts.stages[0];
+          const p2s0 = info.stages[0];
+          let fuseAlias0 = !!(p1s0 && p2s0 && p1s0.tci === p2s0.tci && p1s0.ttff === p2s0.ttff);
+          if (fuseAlias0 && (p2s0.ttff & 0xff)) {
+            const tm0 = dev.transforms?.get(TS_TEXTURE0) ?? IDENTITY;
+            for (let k = 0; k < 16; k++) {
+              if (e.TM0[k] !== tm0[k]) { fuseAlias0 = false; break; }
+            }
+          }
+          // Compile / fetch fused FF VS (stages 0..3 from P1, stages 4..4+mulCount-1 from P2)
+          let p2StKey = fuseAlias0 ? 'a0:' : '';
+          for (let i = 0; i < mulCount; i++) p2StKey += `${(i === 0 && fuseAlias0) ? 0 : info.stages[i].tci}/${(i === 0 && fuseAlias0) ? 0 : info.stages[i].ttff},`;
+          const fVsKey = `${e.vsKey}|fm:${p2StKey}`;
+          let fVsRec = this.vsCache.get(fVsKey);
+          if (!fVsRec) {
+            const tc = performance.now();
+            const fStages = [];
+            for (let i = 0; i < 4; i++) fStages.push(e.vsRec.vsOpts.stages[i] ?? { tci: i, ttff: 0 });
+            for (let i = 0; i < mulCount; i++) {
+              fStages.push((i === 0 && fuseAlias0) ? { tci: 0, ttff: 0 } : { tci: info.stages[i].tci, ttff: info.stages[i].ttff });
+            }
+            const bytes = compileFFVertexShader({ ...e.vsRec.vsOpts, stages: fStages }, this.arena.shared);
+            const mod = new WebAssembly.Module(bytes);
+            const inst = new WebAssembly.Instance(mod, { env: { mem: this.arena.memory } });
+            fVsRec = { fn: inst.exports.vs_batch, maxVsConst: 256, usesConstIB: false, shaders: new Set() };
+            this.vsCache.set(fVsKey, fVsRec);
+            this.stats.vsCompiled++; this.stats.programs++;
+            this.stats.compileMs += performance.now() - tc;
+          }
+          // Compile / fetch fused PS (P1 intSM + P2 multiplicative stages 4..4+mulCount-1)
+          const fPsKey = `${e.psRec.psKey}|fm${mulCount}${fuseAlias0 ? 'a0' : ''}`;
+          let fPsRec = this.psCache.get(fPsKey);
+          if (!fPsRec) {
+            const tc = performance.now();
+            const compiled = compilePsPipeline({ ...e.psRec.psDesc, fuseMulCount: mulCount, fuseAlias0 }, this.arena.shared, this.log);
+            const pipeIdx = this.pool.registerPipeline(compiled.bytes);
+            const vo = compiled.analysis.varOffs;
+            const varOffsPtr = vo.length ? this.res.mallocOrEvict(vo.length * 4) : 0;
+            if (vo.length && !varOffsPtr) throw new Error('SoftArena OOM allocating fused pipeline varOffs');
+            if (varOffsPtr) {
+              this.arena.views();
+              for (let i = 0; i < vo.length; i++) this.arena.i32[(varOffsPtr >> 2) + i] = vo[i];
+            }
+            fPsRec = { pipeIdx, varOffs: vo, varOffsPtr, analysis: compiled.analysis, shaders: new Set(e.psRec.shaders) };
+            this.psCache.set(fPsKey, fPsRec);
+            this.stats.psCompiled++; this.stats.programs++;
+            this.stats.compileMs += performance.now() - tc;
+          }
+          // Build fused FFU (P1's FFU + P2's TEXMAT0..mulCount-1 placed into TEXMAT4..4+mulCount-1!)
+          const A = this.arena; A.views();
+          A.u8.set(e.uVsSnap, this.scratchUniformVS);
+          const fo = this.scratchUniformVS >> 2;
+          for (let i = fuseAlias0 ? 1 : 0; i < mulCount; i++) {
+            if (info.stages[i].ttff & 0xff) {
+              A.f32.set(dev.transforms?.get(TS_TEXTURE0 + i) ?? IDENTITY, fo + ((FFU.TEXMAT0 + (4 + i) * 64) >> 2));
+            }
+          }
+          // Upload P2 textures BEFORE pass packing (protecting P1's textures too!)
+          const p2Descs = [];
+          const protect = this._drawProtect; protect.clear();
+          for (const tid of e.texIds) protect.add(tid);
+          for (let i = 0; i < mulCount; i++) if (info.stages[i].tex) protect.add(info.stages[i].tex.id);
+          this.p1Draining = true;
+          try {
+            for (let i = 0; i < mulCount; i++) {
+              const tx = info.stages[i].tex;
+              if (this.pass.open && tx.levelsClean !== true && this.pass.usedTextures.has(tx.id)) this.flushPass();
+              p2Descs.push(this.glTexture(tx, protect));
+            }
+            this.executeRawDraw(
+              tgt, ds, type, primCount, e.di, vp,
+              clipL, clipT, clipR, clipB, cull, depthBias, slopeBias, pointSprite,
+              fVsRec, fPsRec, e.zEnable, e.zWrite || info.zWrite, false, false, e.flat, this.scratchUniformVS,
+              () => {
+                const ptr = A.allocFrame(e.psLen);
+                if (!ptr) return 0;
+                A.views();
+                A.u8.set(e.psSnap.subarray(0, e.psLen), ptr);
+                if (e.psConstOff > 0) A.i32[(ptr + DRAW_PS.PS_CONST_PTR) >> 2] = ptr + e.psConstOff;
+                for (const tid of e.texIds) this.pass.usedTextures.add(tid);
+                // Pack P2 stages 0..mulCount-1 into STAGES[4..4+mulCount-1]
+                for (let i = 0; i < mulCount; i++) {
+                  const st = info.stages[i], texRec = p2Descs[i];
+                  this.pass.usedTextures.add(texRec.id);
+                  const so = (ptr + DRAW_PS.STAGES + (4 + i) * 16) >> 2;
+                  let au = 1, av = 1, aw = 1, minF = 1, magF = 1, mipF = 0, maxAniso = 1, minLod = st.tex.lod ?? 0, srgb = 0, lodBias = 0, border = 0;
+                  if (dev.api9) {
+                    const sm = dev.samplers?.[i];
+                    if (sm && sm.size) {
+                      au = (sm.get(1) ?? 1) & 7; av = (sm.get(2) ?? 1) & 7; aw = (sm.get(3) ?? 1) & 7; border = sm.get(4) ?? 0;
+                      magF = (sm.get(5) ?? 1) & 3; minF = (sm.get(6) ?? 1) & 3; mipF = (sm.get(7) ?? 0) & 3;
+                      const lb = sm.get(8); if (lb) lodBias = asFloat(lb);
+                      const ml = sm.get(9); if (ml && (ml >>> 0) > minLod) minLod = ml >>> 0;
+                      if (minF === 3 || magF === 3) maxAniso = Math.max(1, Math.min(16, sm.get(10) ?? 1));
+                      srgb = sm.get(11) ? 1 : 0;
+                    }
+                  } else {
+                    const tm = dev.tss?.[i];
+                    if (tm && tm.size) {
+                      au = (tm.get(TSS.ADDRESSU) ?? 1) & 7; av = (tm.get(TSS.ADDRESSV) ?? 1) & 7; aw = (tm.get(TSS.ADDRESSW) ?? 1) & 7; border = tm.get(TSS.BORDERCOLOR) ?? 0;
+                      magF = (tm.get(TSS.MAGFILTER) ?? 1) & 3; minF = (tm.get(TSS.MINFILTER) ?? 1) & 3; mipF = (tm.get(TSS.MIPFILTER) ?? 0) & 3;
+                      const lb = tm.get(TSS.MIPMAPLODBIAS); if (lb) lodBias = asFloat(lb);
+                      const ml = tm.get(TSS.MAXMIPLEVEL); if (ml && (ml >>> 0) > minLod) minLod = ml >>> 0;
+                      if (minF === 3 || magF === 3) maxAniso = Math.max(1, Math.min(16, tm.get(TSS.MAXANISOTROPY) ?? 1));
+                    }
+                  }
+                  if (minLod > 15) minLod = 15;
+                  const lvl0 = texRec.levels[0];
+                  const singleMipFast = ((texRec.levels.length <= 1 || mipF === 0) && minLod === 0 && maxAniso <= 1 && (minF >= 2) === (magF >= 2)) ? 1 : 0;
+                  const isoLinearTriFast = (!singleMipFast && maxAniso <= 1 && minF >= 2 && magF >= 2 && mipF === 2 && minLod === 0 && texRec.levels.length > 1) ? 1 : 0;
+                  const po2 = ((lvl0.w & (lvl0.w - 1)) === 0 && (lvl0.h & (lvl0.h - 1)) === 0) ? 1 : 0;
+                  const sflags = au | (av << 3) | (aw << 6) | (minF << 9) | (magF << 11) | (mipF << 13) | (maxAniso << 15) | (minLod << 20)
+                    | (srgb << 24) | (singleMipFast << 25) | (po2 << 26) | ((minF >= 2 ? 1 : 0) << 27) | (isoLinearTriFast << 28);
+                  A.i32[so] = texRec.descPtr;
+                  A.i32[so + 1] = sflags;
+                  A.f32[so + 2] = lodBias;
+                  A.i32[so + 3] = border ? (argbToRgbaU32(border) | 0) : 0;
+                }
+                return ptr;
+              },
+            );
+          } finally {
+            this.p1Draining = false;
+          }
+          this.fusedDraws++;
+          if (this.p1MatchIdx >= this.p1Queue.length) {
+            for (let i = 0; i < this.p1Queue.length; i++) this.p1Pool.push(this.p1Queue[i]);
+            this.p1Queue.length = 0; this.p1MatchIdx = 0;
+          }
+          return true;
+        }
+      }
+      // Did not match P2 -> drain remaining unconsumed P1 draws before continuing!
+      this.drainP1Queue();
+    }
+
+    // 2. Check if incoming draw is a P1 opaque intSM terrain candidate to queue!
+    if (this.p1MatchIdx > 0) this.drainP1Queue();
+    const isP1 = di.indexed && primCount > 0 && info.ps && info.psRec.analysis.intSM && !info.L.code && !info.rhw
+      && info.zEnable && info.zWrite && info.zFunc === 4 && !info.stencilEnable && info.blendMode === 0 && !info.srgbWrite
+      && (info.psRec.analysis.usedSamplers & 0xf0) === 0 && info.alphaTest === 0 && info.fog === 0 && !info.lighting
+      && info.vsRec.vsOpts && info.psRec.psDesc && this.p1Queue.length < 256;
+    if (!isP1) {
+      if (this.p1Queue.length) this.drainP1Queue();
+      return false;
+    }
+    if (this.p1Queue.length > 0 && (this.p1Queue[0].tgt !== tgt || this.p1Queue[0].ds !== ds)) this.drainP1Queue();
+
+    // Pre-upload P1 textures BEFORE taking a Frame Arena snapshot (so packPSState cannot drain/flush mid-snapshot!)
+    const usedMask = info.psRec.analysis.usedSamplers ?? 0;
+    const prot = this._drawProtect; prot.clear();
+    for (let m = usedMask; m; m &= m - 1) {
+      const i = 31 - Math.clz32(m & -m);
+      if (info.stages[i]?.bound && info.stages[i].tex) prot.add(info.stages[i].tex.id);
+    }
+    for (let m = usedMask; m; m &= m - 1) {
+      const i = 31 - Math.clz32(m & -m);
+      const st = info.stages[i];
+      if (!st?.bound || !st.tex) continue;
+      const tex = st.tex;
+      if (this.pass.open && (this.pass.hasDraws || this.pass.clearFlags !== 0) && this.pass.target?.tex?.id === tex.id) this.flushPass();
+      else if (this.pass.open && tex.levelsClean !== true && this.pass.usedTextures.has(tex.id)) this.flushPass();
+      this.glTexture(tex, prot);
+    }
+
+    // Snapshot VS uniforms & PS state into a pooled entry (zero per-draw heap allocations!)
     this.beginPass(tgt, ds);
-    const info = this.resolveDrawPipelines(tgt, ds);
-    const psRec = info.psRec;
-
-    // Upload streams & pack VS uniforms once
     const uVsPtr = this.packVSUniforms(info, vp);
+    const A = this.arena; A.views();
+    const savedFramePtr = A.framePtr, savedSlot = A.frameSlot;
+    const savedLastKey = this.lastDrawPsKey, savedLastPtr = this.lastDrawPsPtr;
+    this.lastDrawPsKey = ''; this.lastDrawPsPtr = 0;
+    const psPtr = this.packPSState(info);
+    if (psPtr <= 0 || A.frameSlot !== savedSlot) {
+      this.lastDrawPsKey = savedLastKey; this.lastDrawPsPtr = savedLastPtr;
+      this.drainP1Queue();
+      return false;
+    }
+    A.views();
+    const psBytes = A.framePtr - psPtr;
+    const psConstPtr = A.i32[(psPtr + DRAW_PS.PS_CONST_PTR) >> 2];
+    const psConstOff = psConstPtr ? (psConstPtr - psPtr) : 0;
+    let ent = this.p1Pool.pop();
+    if (!ent) {
+      ent = {
+        di: { indexed: true, idxPtr: 0, idxIs32: false, startIdx: 0, baseVertex: 0, streamPtrs: new Int32Array(16), streamStrides: new Int32Array(16), vertCountDirect: 0 },
+        vp: { x: 0, y: 0, w: 0, h: 0, minZ: 0, maxZ: 1 },
+        W: new Float32Array(16), V: new Float32Array(16), P: new Float32Array(16), TM0: new Float32Array(16),
+        uVsSnap: new Uint8Array(FFU.LIGHTS), psSnap: new Uint8Array(Math.max(DRAW_PS.BYTES + 1024, psBytes)),
+        texIds: [],
+      };
+    }
+    if (ent.psSnap.byteLength < psBytes) ent.psSnap = new Uint8Array(psBytes);
+    ent.uVsSnap.set(A.u8.subarray(uVsPtr, uVsPtr + FFU.LIGHTS));
+    ent.psSnap.set(A.u8.subarray(psPtr, psPtr + psBytes));
+    ent.psLen = psBytes;
+    ent.psConstOff = psConstOff;
+    // Rewind Frame Arena cursor (we didn't commit this draw yet!)
+    A.framePtr = savedFramePtr;
+    this.lastDrawPsKey = savedLastKey; this.lastDrawPsPtr = savedLastPtr;
+    ent.texIds.length = 0;
+    for (let m = usedMask; m; m &= m - 1) {
+      const i = 31 - Math.clz32(m & -m);
+      if (info.stages[i]?.tex) ent.texIds.push(info.stages[i].tex.id);
+    }
+    ent.tgt = tgt; ent.ds = ds; ent.type = type; ent.primCount = primCount;
+    ent.di.idxPtr = di.idxPtr; ent.di.idxIs32 = di.idxIs32; ent.di.startIdx = di.startIdx; ent.di.baseVertex = di.baseVertex;
+    ent.di.streamPtrs.set(di.streamPtrs); ent.di.streamStrides.set(di.streamStrides);
+    ent.vp.x = vp.x; ent.vp.y = vp.y; ent.vp.w = vp.w; ent.vp.h = vp.h; ent.vp.minZ = vp.minZ ?? 0; ent.vp.maxZ = vp.maxZ ?? 1;
+    ent.clipL = clipL; ent.clipT = clipT; ent.clipR = clipR; ent.clipB = clipB;
+    ent.cull = cull; ent.depthBias = depthBias; ent.slopeBias = slopeBias; ent.pointSprite = pointSprite;
+    ent.colorMask = info.colorMask; ent.fvf = dev.fvf; ent.vsKey = info.vsKey;
+    ent.vsRec = info.vsRec; ent.psRec = info.psRec; ent.zEnable = info.zEnable; ent.zWrite = info.zWrite;
+    ent.stencilEnable = false; ent.rhw = false; ent.flat = info.flat;
+    ent.W.set(dev.transforms?.get(TS_WORLD) ?? IDENTITY);
+    ent.V.set(dev.transforms?.get(TS_VIEW) ?? IDENTITY);
+    ent.P.set(dev.transforms?.get(TS_PROJECTION) ?? IDENTITY);
+    ent.TM0.set(dev.transforms?.get(TS_TEXTURE0) ?? IDENTITY);
+    this.p1Queue.push(ent);
+    return true;
+  }
+
+  /** Core VS transform + triangle setup/binning shared by normal, drained, and fused terrain draws. */
+  executeRawDraw(tgt, ds, type, primCount, { indexed, idxPtr, idxIs32, startIdx, baseVertex, streamPtrs, streamStrides, vertCountDirect }, vp, clipL, clipT, clipR, clipB, cull, depthBias, slopeBias, pointSprite, vsRec, psRec, zEnable, zWrite, stencilEnable, rhw, flat, uVsPtr, packStateFn) {
     const A = this.arena; A.views();
     for (let s = 0; s < 16; s++) {
       A.i32[(this.scratchStreamPtrs >> 2) + s] = streamPtrs[s] ?? 0;
       A.i32[(this.scratchStreamStrides >> 2) + s] = streamStrides[s] ?? 0;
     }
 
-    // Transform unique vertices in 4-wide WASM SIMD!
     const totalIndices = this.vertexCount(type, primCount);
     let idxMode = 0, subIdx = 0, useIdxPtr = 0, useIdxStart = 0;
     if (!indexed) {
       const nv = vertCountDirect;
       const outVertPtr = this.ensureScratch(this.scratchVerts, Math.max(4, nv + 3) * OUT_VERT_BYTES);
-      info.vsRec.fn(this.scratchStreamPtrs, this.scratchStreamStrides, 0, 0, 0, startIdx, nv, uVsPtr, outVertPtr);
+      vsRec.fn(this.scratchStreamPtrs, this.scratchStreamStrides, 0, 0, 0, startIdx, nv, uVsPtr, outVertPtr);
       idxMode = 0; subIdx = 0;
     } else {
-      // Scan index buffer in WASM to find [lo, hi]
       this.geom.scan_indices(idxPtr, idxIs32 ? 1 : 0, startIdx, totalIndices, this.scratchScanOut);
       A.views();
       const lo = A.i32[this.scratchScanOut >> 2] >>> 0;
@@ -1081,15 +1391,13 @@ export class SoftDevice {
       const span = hi >= lo ? (hi - lo + 1) : 0;
       if (span <= 0) return;
       if (span <= totalIndices * 2 && span <= 262144) {
-        // Dense mesh (95%+ of indexed draws): shade [baseVertex + lo .. baseVertex + hi] ONCE!
         const outVertPtr = this.ensureScratch(this.scratchVerts, Math.max(4, span + 3) * OUT_VERT_BYTES);
-        info.vsRec.fn(this.scratchStreamPtrs, this.scratchStreamStrides, 0, 0, 0, Math.max(0, (baseVertex | 0) + lo), span, uVsPtr, outVertPtr);
+        vsRec.fn(this.scratchStreamPtrs, this.scratchStreamStrides, 0, 0, 0, Math.max(0, (baseVertex | 0) + lo), span, uVsPtr, outVertPtr);
         idxMode = idxIs32 ? 2 : 1;
         subIdx = lo;
         useIdxPtr = idxPtr;
         useIdxStart = startIdx;
       } else {
-        // Sparse index buffer: compact unique vertex IDs into scratchRemap and remap indices!
         const remap = new Map();
         const unique = [];
         const remappedIdx = new Uint32Array(totalIndices);
@@ -1105,7 +1413,7 @@ export class SoftDevice {
         for (let i = 0; i < unique.length; i++) A.i32[(uniqPtr >> 2) + i] = unique[i];
         A.u32.set(remappedIdx, rIdxPtr >> 2);
         const outVertPtr = this.ensureScratch(this.scratchVerts, Math.max(4, unique.length + 3) * OUT_VERT_BYTES);
-        info.vsRec.fn(this.scratchStreamPtrs, this.scratchStreamStrides, uniqPtr, 3, 0, 0, unique.length, uVsPtr, outVertPtr);
+        vsRec.fn(this.scratchStreamPtrs, this.scratchStreamStrides, uniqPtr, 3, 0, 0, unique.length, uVsPtr, outVertPtr);
         idxMode = 3;
         subIdx = 0;
         useIdxPtr = rIdxPtr;
@@ -1113,28 +1421,22 @@ export class SoftDevice {
       }
     }
 
-    const cull = globalThis.ORTHROS_NO_CULL ? 1 : this.rs(RS.CULLMODE, 3);
-    const depthBias = dev.api9 ? this.rsF(RS9.DEPTHBIAS) : -this.rs(RS.ZBIAS, 0) / 16777216;
-    const slopeBias = dev.api9 ? this.rsF(RS9.SLOPESCALEDEPTHBIAS) : 0;
-    const pointSprite = this.rs(RS.POINTSPRITEENABLE, 0) ? 1 : 0;
-
-    // Bin primitives into 32x32 tiles (loop in case Frame Arena fills mid-draw and triggers a mid-pass flush!)
     let primStart = 0;
     while (primStart < primCount) {
       this.beginPass(tgt, ds);
-      let drawStatePtr = this.packPSState(info);
+      let drawStatePtr = packStateFn();
       if (drawStatePtr <= 0) {
         if (drawStatePtr === 0) this.flushPass();
         this.beginPass(tgt, ds);
-        drawStatePtr = this.packPSState(info);
+        drawStatePtr = packStateFn();
         if (drawStatePtr <= 0) throw new Error('SoftRenderer Frame Arena too small for DrawPSState');
       }
 
       const P = this.pass;
       P.hasDraws = true;
-      if (info.zEnable) P.usedDepth = true;
-      if (info.zWrite) P.wroteDepth = true;
-      if (info.stencilEnable) { P.usedStencil = true; P.wroteStencil = true; }
+      if (zEnable) P.usedDepth = true;
+      if (zWrite) P.wroteDepth = true;
+      if (stencilEnable) { P.usedStencil = true; P.wroteStencil = true; }
 
       A.views();
       const sp = this.scratchSetupParams >> 2, i32 = A.i32, f32 = A.f32;
@@ -1153,9 +1455,9 @@ export class SoftDevice {
       f32[sp + (SP.VP_MINZ >> 2)] = vp.minZ ?? 0; f32[sp + (SP.VP_MAXZ >> 2)] = vp.maxZ ?? 1;
       i32[sp + (SP.CLIP_L >> 2)] = clipL; i32[sp + (SP.CLIP_T >> 2)] = clipT;
       i32[sp + (SP.CLIP_R >> 2)] = clipR; i32[sp + (SP.CLIP_B >> 2)] = clipB;
-      i32[sp + (SP.RHW >> 2)] = info.rhw ? 1 : 0;
+      i32[sp + (SP.RHW >> 2)] = rhw ? 1 : 0;
       i32[sp + (SP.CULL >> 2)] = cull;
-      i32[sp + (SP.FLAT >> 2)] = info.flat ? 1 : 0;
+      i32[sp + (SP.FLAT >> 2)] = flat ? 1 : 0;
       f32[sp + (SP.DEPTH_BIAS >> 2)] = depthBias;
       f32[sp + (SP.SLOPE_BIAS >> 2)] = slopeBias;
       i32[sp + (SP.POINT_SPRITE >> 2)] = pointSprite;
@@ -1182,7 +1484,6 @@ export class SoftDevice {
         if (nextPrim === primStart && startFramePtr <= P.initFramePtr + DRAW_PS.BYTES + 1024) {
           throw new Error(`SoftRenderer Frame Arena too small for single primitive (${A.frameEnd - A.frameBase} B)`);
         }
-        // Frame Arena filled mid-draw -> flush pass and continue from `nextPrim`!
         this.flushPass();
         primStart = nextPrim;
       } else {
@@ -1191,6 +1492,50 @@ export class SoftDevice {
     }
     this.stats.draws++;
     this.frameDraws++;
+  }
+
+  // ================================================================
+  // Draw Submission (shared frontend for all 4 D3D draw entry points)
+  // ================================================================
+  submitDraw(type, primCount, di) {
+    if (primCount <= 0) return;
+    const t0 = performance.now(), rastBefore = this.stats.rasterMs, cmpBefore = this.stats.compileMs;
+    const dev = this.dev;
+    const rtSurf = dev.renderTarget ?? dev.backBuffers[0];
+    if (!rtSurf) return;
+    const isBack = dev.backBuffers.includes(rtSurf);
+    const tgt = this.res.ensureTarget(rtSurf, isBack);
+    const ds = dev.depthTarget ? this.res.ensureDepth(dev.depthTarget) : null;
+
+    // Compute viewport & clip rect BEFORE VS so vs_batch pre-projects with exact identical viewport!
+    const vp = dev.viewport ?? { x: 0, y: 0, w: tgt.w, h: tgt.h, minZ: 0, maxZ: 1 };
+    let clipL = Math.max(0, vp.x | 0), clipT = Math.max(0, vp.y | 0);
+    let clipR = Math.min(tgt.w, (vp.x + vp.w) | 0), clipB = Math.min(tgt.h, (vp.y + vp.h) | 0);
+    if (dev.api9 && this.rs(RS9.SCISSORTESTENABLE, 0) && dev.scissor) {
+      clipL = Math.max(clipL, dev.scissor.l | 0); clipT = Math.max(clipT, dev.scissor.t | 0);
+      clipR = Math.min(clipR, dev.scissor.r | 0); clipB = Math.min(clipB, dev.scissor.b | 0);
+    }
+    if (clipL >= clipR || clipT >= clipB) return;
+
+    const cull = globalThis.ORTHROS_NO_CULL ? 1 : this.rs(RS.CULLMODE, 3);
+    const depthBias = dev.api9 ? this.rsF(RS9.DEPTHBIAS) : -this.rs(RS.ZBIAS, 0) / 16777216;
+    const slopeBias = dev.api9 ? this.rsF(RS9.SLOPESCALEDEPTHBIAS) : 0;
+    const pointSprite = this.rs(RS.POINTSPRITEENABLE, 0) ? 1 : 0;
+
+    const info = this.resolveDrawPipelines(tgt, ds);
+    if (this.tryFuseTerrainDraw(tgt, ds, type, primCount, di, vp, clipL, clipT, clipR, clipB, cull, depthBias, slopeBias, pointSprite, info)) {
+      this.stats.frontendMs += Math.max(0, (performance.now() - t0) - (this.stats.rasterMs - rastBefore) - (this.stats.compileMs - cmpBefore));
+      return;
+    }
+
+    this.beginPass(tgt, ds);
+    const uVsPtr = this.packVSUniforms(info, vp);
+    this.executeRawDraw(
+      tgt, ds, type, primCount, di, vp,
+      clipL, clipT, clipR, clipB, cull, depthBias, slopeBias, pointSprite,
+      info.vsRec, info.psRec, info.zEnable, info.zWrite, info.stencilEnable, info.rhw, info.flat, uVsPtr,
+      () => this.packPSState(info),
+    );
     this.stats.frontendMs += Math.max(0, (performance.now() - t0) - (this.stats.rasterMs - rastBefore) - (this.stats.compileMs - cmpBefore));
   }
 
@@ -1285,6 +1630,7 @@ export class SoftDevice {
   // Present (2D Canvas / ImageBitmap — ZERO WebGL!)
   // ================================================================
   present() {
+    if (this.p1Queue.length) this.drainP1Queue();
     const t0 = performance.now();
     const dev = this.dev;
     const bb = dev.backBuffers[0];
@@ -1410,6 +1756,7 @@ export class SoftDevice {
 
   bufferUpdated(b, start = 0, size = b.length) {
     if (!b) return;
+    if (this.p1Queue.length) this.drainP1Queue();
     const end = Math.min(b.length, start + size);
     if (!b.dirtyRange) { b.dirtyRange = true; b.dirtyLo = start; b.dirtyHi = end; }
     else { if (start < b.dirtyLo) b.dirtyLo = start; if (end > b.dirtyHi) b.dirtyHi = end; }
@@ -1515,6 +1862,7 @@ export class SoftDevice {
   }
 
   copyRects(src, dst, rects, n, points) {
+    if (this.p1Queue.length) this.drainP1Queue();
     if ((src.usage & 1) && !src.mem) this.readbackSurface(src);
     const sb = src.ensureMem(this.dev.proc), db = dst.ensureMem(this.dev.proc);
     const block = isDxt(src.fmt) ? 4 : 1, unit = block === 4 ? (src.fmt === FMT.DXT1 ? 8 : 16) : surfacePitch(src.fmt, 1);
@@ -1534,11 +1882,12 @@ export class SoftDevice {
     return 0;
   }
 
-  setGamma(ramp) { this.waitInFlight(); this.gammaActive = this.res.setGamma(ramp); }
+  setGamma(ramp) { if (this.p1Queue.length) this.drainP1Queue(); this.waitInFlight(); this.gammaActive = this.res.setGamma(ramp); }
   beginScene() { this.frameDraws = 0; }
   endScene() {}
   createTexture() {} createBuffer() {} createSurface() {}
-  surfaceUpdated() {} volumeUpdated() {}
+  surfaceUpdated() { if (this.p1Queue.length) this.drainP1Queue(); }
+  volumeUpdated() { if (this.p1Queue.length) this.drainP1Queue(); }
   setRenderTarget(idx) { if (idx > 0) this.warnOnce(`mrt:${idx}`, `SetRenderTarget(index=${idx}) MRT`); } setTransform() {} setViewport() {} setMaterial() {} setLight() {} lightEnable() {}
   setClipPlane() {} setRenderState() {} setTexture() {} setTextureStageState() {} setSamplerState() {}
   createVertexShader() {} setVertexShader() {} setVertexShaderConstant() {} setStreamSource() {} setIndices() {}
@@ -1636,11 +1985,14 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   if (canvas && !ctx2d) { log('d3d-soft: 2D canvas context unavailable'); return null; }
   const arena = new SoftArena({ shared: opts.shared, initialPages: opts.initialPages, maxPages: opts.maxPages });
   const threads = opts.threads ?? defaultSoftThreads();
-  const pool = new TilePool(arena, { threads, maxThreads: opts.maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
+  const explicitPin = opts.threads !== undefined || Number(globalThis.ORTHROS_SOFT_THREADS) >= 1;
+  const maxThreads = opts.maxThreads ?? (explicitPin ? threads : defaultMaxSoftThreads(threads));
+  const pool = new TilePool(arena, { threads, maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
   await pool.start();
   const geomMod = new WebAssembly.Module(buildGeometryModule(arena.shared));
   const geomInst = new WebAssembly.Instance(geomMod, { env: { mem: arena.memory } });
-  const rendererName = `Orthros Soft (WASM SIMD, ${pool.threads} thread${pool.threads > 1 ? 's' : ''})`;
+  const autoCap = maxThreads > threads ? `..${maxThreads} auto` : '';
+  const rendererName = `Orthros Soft (WASM SIMD, ${pool.activeThreads}${autoCap} thread${pool.maxThreads > 1 ? 's' : ''})`;
   log(`d3d-soft: ready (${rendererName}, shared=${arena.shared})`);
   const vsCache = new Map(), psCache = new Map();
   const precompiledVs = new Map(), precompiledPs = new Map();
@@ -1649,7 +2001,12 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   const devices = new Set();
   const owner = { open: null, inFlight: null };
   let destroyed = false;
-  const MAX_PRECOMPILE_LIVE = 4, MAX_PRECOMPILE_CACHE = 512;
+  const hwCores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  const MAX_PRECOMPILE_LIVE = hwCores <= 4 ? 1 : 4, MAX_PRECOMPILE_CACHE = 512;
+  const autoOff = globalThis.ORTHROS_SOFT_AUTO_THREADS === 0 || globalThis.ORTHROS_SOFT_AUTO_THREADS === false || globalThis.ORTHROS_SOFT_AUTO_THREADS === '0' || globalThis.ORTHROS_SOFT_AUTO_THREADS === 'off';
+  const threadTuner = (!explicitPin && !autoOff && pool.maxThreads > 1)
+    ? new SoftThreadTuner(pool, { minThreads: Math.min(2, pool.maxThreads), maxThreads: pool.maxThreads, log })
+    : null;
   const prewarmJobs = [];
   const programCache = {
     queue: [], ready: new Map(), learned: [], used: [],
@@ -1668,7 +2025,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
       programCache.pending = Math.max(0, programCache.pending - 1);
       programCache.resolved++;
       if (!destroyed && !vsCache.has(vsKey)) {
-        precompiledVs.set(vsKey, { mod, maxVsConst: bytes._maxVsConst ?? 256, usesConstIB: bytes._usesConstIB ?? true, predicted });
+        precompiledVs.set(vsKey, { mod, maxVsConst: bytes._maxVsConst ?? 256, usesConstIB: bytes._usesConstIB ?? true, vsOpts, predicted });
       }
     }).catch(() => { programCache.pending = Math.max(0, programCache.pending - 1); });
     return true;
@@ -1819,11 +2176,13 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
     isSoft: true,
     arena,
     pool,
+    threadTuner,
     device: null,
     devices,
     programCache,
     renderer: rendererName,
     gl: null,
+    tuneThreads(sample) { return threadTuner ? threadTuner.update(sample) : pool.activeThreads; },
     prewarm(budgetMs = 2) { drainPrewarm(budgetMs); },
     afterSlice() { drainPrewarm(1); },
     beforeSlice() {},
