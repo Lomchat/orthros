@@ -223,16 +223,30 @@ export class OpenPredictor {
 
   /** The predictions older than EXPIRE_MS, or passed by EXPIRE_OPENS opens of their run: misses. */
   expire(now) {
-    for (const [k, e] of this.issued) {
-      if (now - e.t < EXPIRE_MS && e.run.n - e.n <= EXPIRE_OPENS) continue;
-      this.issued.delete(k); e.run.out--; e.run.outBytes -= e.bytes; if (!e.here) this.stats.misses++;
-      this.outcome(e.run, false);
+    // (only the oldest can be due — the predictions are kept in issue order, each run's own in its queue `q` —: not every
+    // one looked at, at each of the thousands of opens of a load)
+    for (const [k, e] of this.issued) { if (now - e.t < EXPIRE_MS) break; this.drop(k, e); }
+    for (const s of this.runs.values()) {
+      for (let q = s.q, e; q.length; q.shift()) {
+        // (gone already — opened, or too old —: left the queue; issued again since: its later place is the one that counts)
+        if ((e = this.issued.get(q[0].k)) !== q[0].e) continue;
+        if (s.n - e.n <= EXPIRE_OPENS) break;
+        this.drop(q[0].k, e);
+      }
     }
     for (const [k, r] of this.refPending) { if (now - r.t < REF_MATURE_MS) break; this.refPending.delete(k); r.pair.gone++; }
   }
 
+  /** A prediction not opened in time: a miss. */
+  drop(k, e) {
+    this.issued.delete(k); e.run.out--; e.run.outBytes -= e.bytes; if (!e.here) this.stats.misses++;
+    this.outcome(e.run, false);
+  }
+
   /** A prediction of run `s` was opened (true) or expired (false). */
   outcome(s, hit) { if (!s.res) return; s.res.push(hit); if (s.res.length > RESULTS) s.res.shift(); }
+  /** A walk's prediction: in issued, and in its run's queue (see expire). */
+  issue(k, e) { this.issued.set(k, e); e.run.q.push({ k, e }); }
   /** The tree's files by stem, its extensions. */
   indexStems() {
     this.stems = new Map(); this.exts = new Set();
@@ -315,7 +329,7 @@ export class OpenPredictor {
     const dir = dirOf(path);
     let s = this.runs.get(ext);
     // (a run idle long starts again — the same object: its predictions on their way still count in it)
-    if (!s) this.runs.set(ext, s = { anc: dir, hist: [], hits: [], res: [], window: null, at: [], list: null, n: 0, out: 0, outBytes: 0, t: now });
+    if (!s) this.runs.set(ext, s = { anc: dir, hist: [], hits: [], res: [], window: null, at: [], list: null, n: 0, out: 0, outBytes: 0, t: now, q: [] });
     else if (now - s.t > RUN_IDLE_MS) Object.assign(s, { anc: dir, hist: [], hits: [], res: [], window: null, at: [], list: null });
     else { const a = common(s.anc, dir); s.anc = depth(dir) - depth(a) <= MAX_UP && (a !== '' || dir === '') ? a : dir; }
     s.t = now; s.n++;
@@ -354,8 +368,8 @@ export class OpenPredictor {
         if (!(end > 0) || !this.worth(end, p)) continue;
         const r = this.io.fetch(e.path, end);
         // (here already: nothing fetched — remembered as predicted, not counted on the link)
-        if (r === true) { this.stats.here++; this.issued.set(e.key, { t: now, n: s.n, bytes: 0, run: s, here: true }); s.out++; continue; }
-        this.issued.set(e.key, { t: now, n: s.n, bytes: end, run: s }); s.out++; s.outBytes += end;
+        if (r === true) { this.stats.here++; this.issue(e.key, { t: now, n: s.n, bytes: 0, run: s, here: true }); s.out++; continue; }
+        this.issue(e.key, { t: now, n: s.n, bytes: end, run: s }); s.out++; s.outBytes += end;
         this.stats.files++; this.stats.bytes += end;
       }
     }
