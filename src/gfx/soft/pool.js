@@ -128,6 +128,7 @@ export class TilePool {
     this.degraded = false;
     this.destroyed = false;
     this.waitTimeoutMs = opts.waitTimeoutMs ?? 5000;
+    this.initTimeoutMs = opts.initTimeoutMs ?? Math.max(this.waitTimeoutMs, 5000);
     this.recoverDelayMs = opts.recoverDelayMs ?? 2000;
     this.maxRecoveries = opts.maxRecoveries ?? 3;
     this.recoveries = 0;
@@ -225,7 +226,7 @@ export class TilePool {
             clearTimeout(timer);
             if (err) reject(err); else resolve();
           };
-          const timer = setTimeout(() => finish(new Error(`helper #${i} init timeout`)), this.waitTimeoutMs);
+          const timer = setTimeout(() => finish(new Error(`helper #${i} init timeout`)), this.initTimeoutMs);
           timers.push(timer);
           if (isNodeStyle) {
             const onMsg = (m) => { if (m?.type === 'ready') { w.off?.('message', onMsg); finish(null); } };

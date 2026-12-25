@@ -2019,7 +2019,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   const threads = (opts.autoThreads && !explicitPin && !autoOff && maxThreads > 1) ? Math.min(2, maxThreads) : baseThreads;
   const pool = new TilePool(arena, {
     threads, maxThreads, log,
-    waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs,
+    waitTimeoutMs: opts.waitTimeoutMs, initTimeoutMs: opts.initTimeoutMs, recoverDelayMs: opts.recoverDelayMs,
     maxRecoveries: opts.maxRecoveries, workerFactory: opts.workerFactory,
   });
   await pool.start();
