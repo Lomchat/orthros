@@ -282,6 +282,18 @@ test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory wi
       assert.ok((wstats?.warmed ?? 0) >= 1 && (wstats?.skipped ?? 0) === 0, `OOB-entry region must warm trap-free, got ${JSON.stringify(wstats)}`);
       port.postMessage({ type: 'stop' });
     }
+    // 4) Out-of-range block indices other than -1 (e.g. -2, 999) must still trap with unreachable
+    {
+      const m = machine(Uint8Array.from([0x90, 0xc3]), regs, true);
+      const jit = new Jit(m.mem, m.interp, { smc: true });
+      jit.cpu = m.cpu;
+      const reg = jit.translate(CODE);
+      const fn = jit.table.get(reg.fnIdx);
+      assert.equal(fn(-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, 'L_BLK=-1 returns 0 cleanly');
+      for (const bad of [-2, 1, 999]) {
+        assert.throws(() => fn(bad, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), /unreachable/, `L_BLK=${bad} must still trap`);
+      }
+    }
   } finally {
     if (prev === undefined) delete globalThis.ORTHROS_JIT_WARM; else globalThis.ORTHROS_JIT_WARM = prev;
   }
