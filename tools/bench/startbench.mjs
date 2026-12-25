@@ -456,6 +456,8 @@ if (scenario && args.includes('--queued-hist')) {
 }
 if (scenario && gfx?.link?.streamHash) (scenario.phaseReports ??= []).push((label) => console.log(`[gfxhash] ${label}: ${gfx.link.streamHash()}`));
 // --gc <ms>: with a scenario, this thread's garbage collections per phase and in the frames longer than that ([gc] lines)
+// --hitches <file>[:<ms>]: one JSON line per frame longer than <ms> (50): the phase and second, categories, guest instructions, what the JIT did
+if (scenario && opt('hitches')) { const [f, ms] = opt('hitches').split(':'); fs.rmSync(f, { force: true }); scenario.hitch = { file: f, over: Number(ms ?? 50), at: 0, ins: 0, j: {}, med: undefined }; }
 if (scenario && opt('gc')) scenario.enableGc(Number(opt('gc')), await import('node:v8'));
 // --jit-profile with a scenario: each phase's profile counters (the difference since the previous mark)
 if (scenario && args.includes('--jit-profile') && vm.jit) {
@@ -599,7 +601,24 @@ const onThunk = (v, t, i) => {
 vm.dispatchThunk = (t, i) => onThunk(rootVm, t, i);
 // --child: follow each child process the game starts (a launcher's game: CreateProcess, core/procs.js) — the learned
 // heat, the JIT options and the reports are the newest child's from its start on (its parent keeps running as before)
+// --reads <file>: the first read of each 64 KiB of every game file, one JSON line each ({ ph, at: ms since the start, t: s since the phase began, f, b: piece }) — what a player whose browser lacks it waits for
+const readsOut = opt('reads'), readSeen = new Set(); if (readsOut) fs.rmSync(readsOut, { force: true });
+const watchReads = (v) => {
+  if (!readsOut || v.vfs.__watched) return; v.vfs.__watched = true;
+  const open = v.vfs.open.bind(v.vfs);
+  v.vfs.open = (p, o) => {
+    const f = open(p, o); if (!f?.read || !/^c:\\game/i.test(p)) return f;
+    const read = f.read.bind(f), name = p.toLowerCase().replace(/^c:\\game\\?/, '').replaceAll('\\', '/');
+    f.read = (pos, n, ...r) => {
+      const out = []; for (let b = Math.floor(pos / 65536); b * 65536 < pos + n; b++) { const k = name + '#' + b; if (!readSeen.has(k)) { readSeen.add(k); out.push(b); } }
+      if (out.length) { const ph = scenario?.phase; fs.appendFileSync(readsOut, out.map((b) => JSON.stringify({ ph: ph?.label ?? 'start', at: Math.round(performance.now() - t0), t: Math.round((scenario.now() - (ph?.t ?? 0)) * 10) / 10, f: name, b })).join('\n') + '\n'); }
+      return read(pos, n, ...r);
+    };
+    return f;
+  };
+};
 const followChild = (c) => {
+  watchReads(c);
   vm = c; globalThis.__vm = c; jitSetup(c); packSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
   if (bgWanted && c.jit) attachBg(c); // (its own background translator, fed the learned regions of its modules)
   c.dispatchThunk = (t, i) => onThunk(c, t, i);

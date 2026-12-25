@@ -814,6 +814,9 @@ export function createServer(opts = {}) {
   // (each entry: [path, block, mask (0: unknown), t (ms from its earliest session's first read)], and once a session
   // marked the version playable, flags: bit 0 read before playable in at least half the marking sessions — those of
   // game language `lang` when some of them told it, else all of them)
+  // (ORDER_MAX entries: 8192 until 2026-12-25 — a game of 64 000 loose files was at 8 081, what a new session read in play pushed
+  // others out of the order's end)
+  const ORDER_MAX = 24576;
   const prefetchList = (name, lang = null) => {
     const p = playableOf(name), own = lang && p.by[lang] > 0 ? p.by[lang] : 0, marks = own || p.marks;
     // (a block learned in phases: in the phase of them that usually starts first — learnPhases —, the phases in the
@@ -832,7 +835,7 @@ export function createServer(opts = {}) {
       when.set(k, key);
     }
     const order = (a, b) => { const x = when.get(a[0]), y = when.get(b[0]); return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0) || x[2] - y[2]; };
-    return [...learnedOf(name)].sort(order).slice(0, 8192).map(([k, v]) => {
+    return [...learnedOf(name)].sort(order).slice(0, ORDER_MAX).map(([k, v]) => {
       const w = when.get(k), i = k.lastIndexOf('#'), e = [k.slice(0, i), Number(k.slice(i + 1)), v.mask ?? 0, Math.round(w[0] + w[2])];
       const pre = own ? v.by?.[lang] ?? 0 : v.pre;
       if (marks) e.push((pre && pre * 2 >= marks ? PRE_PLAYABLE : 0) | (v.cpre && p.cmarks && v.cpre * 2 >= p.cmarks ? CONTENT_REAL : 0));
@@ -849,7 +852,7 @@ export function createServer(opts = {}) {
    * blocks BFME II 1.09's sessions had read held 35 %; of BFME II 1.09's own, the blocks of BFME II 1.06's order 34 %.
    * Each borrowed entry: [path, block, mask, t (its own version's time), 0] — never in the launch set (a version none of
    * whose sessions marked it playable borrows nothing: its order has no flags to keep the borrowed ones out), after the
-   * version's own entries (the most learned first, BORROW_MAX at most, the order's 8192 in all), each one's file and
+   * version's own entries (the most learned first, BORROW_MAX at most, ORDER_MAX with them), each one's file and
    * block once (its own entries' first). Made again after BORROW_STALE_MS (the lists learn meanwhile).
    */
   const BORROW_MAX = 4096, BORROW_STALE_MS = opts.borrowStaleMs ?? 60000;
@@ -870,7 +873,7 @@ export function createServer(opts = {}) {
     if (now - fileIds.at >= BORROW_STALE_MS) fileIds = { at: now, memo: new Map(), ids: new Map() };
     const seen = new Set();
     for (const [p, b] of own) { const id = !p.startsWith(LIGHT_DIR + '/') && fileId(name, man, p); if (id) seen.add(`${id}#${b}`); }
-    const room = Math.min(BORROW_MAX, Math.max(0, 8192 - own.length)), found = [];
+    const room = Math.min(BORROW_MAX, Math.max(0, ORDER_MAX - own.length)), found = [];
     for (const [other, om] of manifests) {
       // (a version no session taught, here or before: nothing to lend — its order not loaded for nothing)
       if (other === name || !om || !learned.has(other) && !(learnFile(other) && fs.existsSync(learnFile(other)))) continue;

@@ -67,6 +67,28 @@ const REF_FILE_MAX = 4 << 20, REF_STEM_FILES = 3, REF_MATURE_MS = 60000, REF_MIN
 const REF_SCAN_MAX = 1 << 20;
 const REF_BINARY = new Set(['dds', 'tga', 'png', 'jpg', 'jpeg', 'bmp', 'gif', 'wav', 'mp3', 'ogg', 'bik', 'avi', 'mp4', 'webm', 'big', 'zip', 'rar', '7z', 'dll', 'exe', 'ttf', 'otf', 'pak', 'bsa', 'vpk', 'wad']);
 
+/**
+ * Families (docs/slow-network.md "Files of a family"): the files of one folder named alike up to their last `_` — a unit's
+ * skeleton, its model, its animations, a building's damage states, a voice's lines. A game opens them as it needs them: in play, a
+ * unit seen for the first time is ten of them in one picture, each a round trip the game waits for. When it opens one of a
+ * family, the others are fetched: at once when that one was not here (the game is about to ask for them), else once the link is
+ * idle. Of a family's files, a session of play opened 43 % (Age of the Ring; 62 % at a map's load) — for 73 MB in 16 minutes.
+ * At most FAMILY_FILES of a family, FAMILY_BYTES together, a file of FAMILY_FILE at most; FAMILY_SESSION bytes a session.
+ */
+const FAMILY_FILES = 64, FAMILY_BYTES = 24 << 20, FAMILY_FILE = 4 << 20, FAMILY_SESSION = 1 << 30;
+/** a family's name (what its files share) has this many characters at least */
+const FAMILY_NAME = 4;
+/**
+ * more than FAMILY_LOAD_WAITS files neither here nor of a family on its way opened within FAMILY_LOAD_MS: a load, not a unit coming into view — its own reads
+ * fill the link, a family's others are not what it reads next: they wait for the idle link
+ */
+const FAMILY_LOAD_WAITS = 10, FAMILY_LOAD_MS = 10000;
+/** an idle link: nothing of the game's on it nor waited for since this long (ms); its families then take FAMILY_IDLE_BYTES at a time */
+const FAMILY_QUIET_MS = 600, FAMILY_IDLE_BYTES = 1 << 20, FAMILY_LOOK_MS = 250;
+
+/** On unless ?dbg=ORTHROS_PREDICT_FAMILIES=0 (read at each open). */
+export function familiesOn() { const v = globalThis.ORTHROS_PREDICT_FAMILIES; return v === undefined || v === '' || Number(v) !== 0; }
+
 const isNameByte = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 45;
 const isAlpha = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90);
 /**
@@ -123,7 +145,7 @@ export class OpenPredictor {
     this.lists = new Map();
     /** a folder's `files` -> (extension -> [name, size, …]), made at its first walk (a tree does not change once read) */
     this.byExt = new WeakMap();
-    this.stats = { opens: 0, files: 0, bytes: 0, hits: 0, hitsHere: 0, misses: 0, here: 0, refs: 0, refFiles: 0, refBytes: 0, openFiles: 0, openBytes: 0 };
+    this.stats = { opens: 0, files: 0, bytes: 0, hits: 0, hitsHere: 0, misses: 0, here: 0, refs: 0, refFiles: 0, refBytes: 0, openFiles: 0, openBytes: 0, families: 0, famFiles: 0, famBytes: 0, famHits: 0 };
     /** the files opened: key -> size (see noteBytes) */
     this.sizes = new Map();
     /** references not opened yet: target key -> { pair, t }; pair name -> { made, hit, gone } */
@@ -132,6 +154,64 @@ export class OpenPredictor {
     this.refRun = { n: 0, out: 0, outBytes: 0 };
     /** stem -> [{ path, size }] of the tree, and its extensions (made at the first arrival) */
     this.stems = null; this.exts = null;
+    /** families (see FAMILY_FILES): a folder's node -> (name -> its files [name, size]); those met; the files due, the game's own wait first; bytes on their way, asked in all */
+    this.famIndex = new WeakMap(); this.famMet = new Set(); this.famQ = []; this.famOut = 0; this.famAsked = 0; this.famKeys = new Set(); this.famTimer = null; this.famWaits = [];
+  }
+
+  /** The files of folder `dir` (a tree path) by family. */
+  familiesOf(dir) {
+    let n = this.tree;
+    for (const part of dir === '' ? [] : dir.split('/')) { n = n?.dirs?.[part]; if (!n) return null; }
+    let m = this.famIndex.get(n);
+    if (!m) {
+      this.famIndex.set(n, m = new Map());
+      for (const [name, f] of Object.entries(n.files ?? {})) {
+        const u = name.lastIndexOf('_'); if (u < FAMILY_NAME) continue;
+        const k = name.slice(0, u).toLowerCase(); let l = m.get(k); if (!l) m.set(k, l = []);
+        l.push([name, f.size ?? 0]);
+      }
+    }
+    return m;
+  }
+  /** The game opened `path`: the others of its family due (see FAMILY_FILES); `here`: its bytes were here already. */
+  noteFamily(path, key, here) {
+    const known = this.famKeys.delete(key); if (known) this.stats.famHits++;
+    const t = this.now(), W = this.famWaits;
+    if (!here && !known) { while (W.length && t - W[0] > FAMILY_LOAD_MS) W.shift(); W.push(t); if (W.length > FAMILY_LOAD_WAITS) here = true; }
+    if (!familiesOn() || this.famAsked >= FAMILY_SESSION) return;
+    const dir = dirOf(path), name = path.slice(dir === '' ? 0 : dir.length + 1), u = name.lastIndexOf('_');
+    if (u < FAMILY_NAME) return;
+    const stem = name.slice(0, u).toLowerCase(), id = `${dir}/${stem}`;
+    if (this.famMet.has(id)) return; this.famMet.add(id);
+    const l = this.familiesOf(dir)?.get(stem);
+    if (!l || l.length < 2 || l.length > FAMILY_FILES) return;
+    let bytes = 0; const due = [];
+    for (const [n, size] of l) {
+      const p = dir === '' ? n : `${dir}/${n}`, k = keyOf(p);
+      if (k === key || this.opened.has(k) || !(size > 0) || size > FAMILY_FILE) continue;
+      bytes += size; due.push({ path: p, key: k, size, now: !here });
+    }
+    if (!due.length || bytes > FAMILY_BYTES) return;
+    this.stats.families++;
+    if (here) this.famQ.push(...due); else this.famQ.unshift(...due);
+    this.pumpFamilies();
+  }
+  /** Files of families asked: those the game is about to need within the link's budget, the others while it is idle. */
+  pumpFamilies() {
+    const net = this.io.net;
+    while (this.famQ.length && this.famAsked < FAMILY_SESSION) {
+      const e = this.famQ[0];
+      if (this.opened.has(e.key)) { this.famQ.shift(); continue; }
+      const idle = !net || (net.inflight?.demand ?? 0) === 0 && !net.waiters?.length && this.now() - (net.lastDemandEnd ?? -1e9) >= FAMILY_QUIET_MS;
+      if (!this.linkOk() || this.famOut >= (e.now ? this.byteBudget() : FAMILY_IDLE_BYTES) || !(e.now || idle)) break;
+      this.famQ.shift();
+      const r = this.io.fetch(e.path, e.size);
+      if (r === true) continue;
+      this.famOut += e.size; this.famAsked += e.size; this.famKeys.add(e.key); this.stats.famFiles++; this.stats.famBytes += e.size;
+      const end = () => { this.famOut -= e.size; this.pumpFamilies(); };
+      r.then(end, end);
+    }
+    if (this.famQ.length && this.famTimer === null) { this.famTimer = setTimeout(() => { this.famTimer = null; this.pumpFamilies(); }, FAMILY_LOOK_MS); this.famTimer.unref?.(); }
   }
 
   /** A folder's files by extension (see byExt): the walks of one folder look at each name once. */
@@ -319,10 +399,12 @@ export class OpenPredictor {
     if (size <= REF_FILE_MAX && this.io.peek && predictRefsOn() && !this.io.tracked?.() && !this.io.covered?.(path)) this.io.peek(path, size, (start, bytes) => this.noteBytes(path, start, bytes));
     // (a small file opened, not here: all of it on its way at once — the game reads it whole, piece after piece, each
     // piece a wait of its own otherwise; see openWhole)
+    let here = null;
     if (this.openWhole(size) && this.linkOk()) {
-      const r = this.io.fetch(path, size);
+      const r = this.io.fetch(path, size); here = r === true;
       if (r !== true) { this.stats.openFiles++; this.stats.openBytes += size; }
     }
+    this.noteFamily(path, key, here ?? (this.io.here ? this.io.here(path, size) : true));
     if (!ext) return;
     const issued = this.issued.get(key);
     if (issued) { this.issued.delete(key); issued.run.out--; issued.run.outBytes -= issued.bytes; if (issued.here) this.stats.hitsHere++; else this.stats.hits++; this.outcome(issued.run, true); }

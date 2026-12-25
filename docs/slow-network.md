@@ -1463,7 +1463,7 @@ when no session counted them before playable (counts and masks kept; a session o
 teaches its time again). Block 0 (the header read at the open) and the tail block (the open's ID3 check) stay.
 
 **How long the move lasts.** The server keeps a block's earliest time over every session (`learnRead`: `e.t =
-Math.min(e.t, t)`) and `prefetchList` sorts by that time alone — its count never weighs in (only the 8192 cap). So the
+Math.min(e.t, t)`) and `prefetchList` sorts by that time alone — its count never weighs in (only the cap, `ORDER_MAX`). So the
 move lasts only for blocks the new release no longer reads early: the stations' prefixes (`FLASH.adf`, `VROCK.adf`:
 a station starts at its fixed new-game timer, `NewGameRadioTimers`, so after r4 the prefix before it is not read).
 `Water.mp3` and `City.mp3` are ambiences started at a random position in every new game (`MusicManager.cpp`
@@ -2361,6 +2361,25 @@ regression.
 
 Not measured: the owner's real machine and link, HTTP/2 (the harness origin is HTTP/1.1: four predicted requests at once
 — `WANT_REQUESTS_H1_LOOSE` —, 32 over HTTP/2 in production), BFME 1.08 and Vice City.
+
+## Files of a family, and play learned by playing (2026-12-25)
+
+**The problem.** In play, a file that is not in the browser yet stops the picture for a round trip, and a unit that appears for
+the first time is ten files read one after another. The owner's sessions of Age of the Ring (telemetry of 2026-11-18 and -19, a 1.5-4
+MB/s link, 100-250 ms a request): 20 stops of more than 250 ms in 15 minutes, the longest 2 s, `ioWait` and `late` in all of
+them, while the link carried 10 MB a minute of the 120 it can. The game holds 64 396 files (31 784 sounds, 12 139 models), and
+its archives are not what it waits for: the archive fill (below) does not help it.
+
+**Measured** in Node (`startbench --reads`: the first read of each 64 KiB): of a 16-minute battle's reads in play that the
+learned order did not hold, most are models and textures named alike — `mucorsar_skl`, `mucorsar_idlb`, `mucorsar_runb`.
+
+1. **Families** (`OpenPredictor.noteFamily`, `?dbg=ORTHROS_PREDICT_FAMILIES=0`: off): the files of one folder named alike up to their
+   last `_`. When the game opens one, the others are fetched: at once when that one was not here, else once the link has been
+   idle for 0.6 s, 1 MiB at a time (`FAMILY_*`: at most 64 files and 24 MiB a family, 1 GiB a session). A session opened 43 % of the files
+   of the families it met in play, 62 % at the map's load.
+2. **Play learned by playing** (`tools/ops/learn-play.mjs`): the server's order holds what sessions read; who plays an army or
+   a map nobody played finds nothing of it there. The tool plays scenarios in Node — no browser, no picture, a processor core and a
+   half — and reports the files read from the load on as a player's session does.
 
 ## Batched requests (2026-11-10)
 
