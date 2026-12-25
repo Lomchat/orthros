@@ -98,7 +98,7 @@ function translateSome(b, n = Infinity) {
       // (it.mode: the x87 mode to translate for, Jit.learnedMode; it.fpc: as the entry was learned, reported back)
       const mode = it.mode !== undefined ? it.mode : it.fpc;
       const o = { ...opts, ...over, heat: h, visitSlots, fnIdx: it.fnIdx, fpcAssume: mode };
-      const found = discoverRegion(mem, it.eip, o).blocks;
+      const discovery = discoverRegion(mem, it.eip, o), found = discovery.blocks;
       const before = found.map((b) => ({ eip: b.eip, end: b.end }));
       if (!before.length) continue;
       const snap = snapshot(before);
@@ -122,7 +122,7 @@ function translateSome(b, n = Infinity) {
         continue;
       }
       const te = performance.now();
-      const t = translateRegion(mem, it.eip, o);
+      const t = translateRegion(mem, it.eip, o, discovery);
       emitMs += performance.now() - te;
       if (!sameExtent(before, t.blocks) || !sameBytes(snap, snapshot(t.blocks))) continue; // (the code changed meanwhile)
       r.k = codes.length; r.blocks = t.blocks; r.snap = snap; r.fpc = t.fpcAssume;

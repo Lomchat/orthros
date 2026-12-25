@@ -371,8 +371,18 @@ export class Insn {
     this.ext = 0; // extra byte for misc uses (e.g. ENTER level)
     /** @type {readonly any[] | null} memory operands checked against the null page (nullpage.js nullChecks, cached) */
     this.nchk = null;
+    // (set by the translator's discovery, translate.js: declared here so that every Insn has one shape)
+    this.inlineApi = undefined;
+    this.libInline = undefined;
+    this.jtab = undefined;
   }
 }
+
+/** group opcode forms already met: group spec -> [reg, register form, 66] -> { spec, sse } (see decode) */
+const groupForms = new Map();
+
+/** an operand template's size code at operand size `osz` */
+const sizeOf = (s, osz) => (s >= 0 ? s : s === -1 || s === -5 ? osz : s === -2 ? (osz === 2 ? 2 : 4) : s === -3 ? osz + 2 : osz * 2);
 
 export class DecodeError extends Error {
   constructor(addr, msg) {
@@ -468,10 +478,19 @@ export function decode(mem, addr) {
       }
     }
   } else if (spec[0] === '@') {
+    const modrm = mem.u8[p];
+    let forms = groupForms.get(spec);
+    if (forms === undefined) groupForms.set(spec, (forms = new Array(32).fill(null)));
+    const k = ((modrm & 0x38) >> 1) | (modrm >= 0xc0 ? 2 : 0) | (opsize16 ? 1 : 0);
+    const form = forms[k];
+    if (form !== null) {
+      spec = form.spec;
+      if (form.sse) { opsize16 = false; insn.opsize = 4; }
+    } else {
+    const at = spec, was16 = opsize16;
     const sp = spec.indexOf(' ');
     const gname = sp < 0 ? spec.slice(1) : spec.slice(1, sp);
     const rest = sp < 0 ? '' : spec.slice(sp + 1);
-    const modrm = mem.u8[p];
     const reg = (modrm >> 3) & 7;
     if (gname === 'movlps') {
       spec = modrm < 0xc0 ? 'MOVLPS Vq,Mq' : 'MOVHLPS Vps,Ups';
@@ -504,6 +523,9 @@ export function decode(mem, addr) {
       } else {
         spec = rest ? `${m} ${rest}` : m;
       }
+    }
+    // (kept: the same group bytes give the same string, never rebuilt — a 66 prefix consumed by grp12..14 noted)
+    groupForms.get(at)[k] = { spec, sse: was16 && !opsize16 };
     }
   }
 
@@ -551,45 +573,44 @@ export function decode(mem, addr) {
   }
 
   const osz = insn.opsize;
-  const sizeOf = (s) => (s === -1 ? osz : s === -2 ? (osz === 2 ? 2 : 4) : s === -3 ? osz + 2 : s === -4 ? osz * 2 : s === -5 ? osz : s);
   const ops = insn.ops;
   for (const o of t.ops) {
     switch (o.m) {
-      case 'fixreg': ops.push({ t: OT.REG, size: sizeOf(o.size), r: o.r }); break;
+      case 'fixreg': ops.push({ t: OT.REG, size: sizeOf(o.size, osz), r: o.r }); break;
       case 'const': ops.push({ t: OT.IMM, size: 1, v: o.v }); break;
       case 'st': ops.push({ t: OT.ST, r: 0 }); break;
       case 'sti': ops.push({ t: OT.ST, r: modrm & 7 }); break;
       case 'fixseg': ops.push({ t: OT.SEG, r: o.r }); break;
-      case 'Z': ops.push({ t: OT.REG, size: sizeOf(o.size), r: opc & 7 }); break;
+      case 'Z': ops.push({ t: OT.REG, size: sizeOf(o.size, osz), r: opc & 7 }); break;
       case 'E': case 'M': case 'R': {
-        const size = sizeOf(o.size);
+        const size = sizeOf(o.size, osz);
         if (memOp) {
           if (o.m === 'R') throw new DecodeError(insn.addr, 'register operand required');
-          ops.push({ ...memOp, size });
+          memOp.size = size; ops.push(memOp);
         } else {
           if (o.m === 'M') throw new DecodeError(insn.addr, 'memory operand required');
           ops.push({ t: OT.REG, size, r: rm });
         }
         break;
       }
-      case 'G': ops.push({ t: OT.REG, size: sizeOf(o.size), r: reg }); break;
+      case 'G': ops.push({ t: OT.REG, size: sizeOf(o.size, osz), r: reg }); break;
       case 'S': ops.push({ t: OT.SEG, r: reg }); break;
       case 'C': ops.push({ t: OT.CR, r: reg }); break;
       case 'D': ops.push({ t: OT.DR, r: reg }); break;
       case 'P': ops.push({ t: OT.MM, r: reg }); break;
       case 'V': ops.push({ t: OT.XMM, r: reg }); break;
       case 'Q': case 'N': {
-        if (memOp) { if (o.m === 'N') throw new DecodeError(insn.addr, 'mmx register required'); ops.push({ ...memOp, size: sizeOf(o.size) }); }
+        if (memOp) { if (o.m === 'N') throw new DecodeError(insn.addr, 'mmx register required'); memOp.size = sizeOf(o.size, osz); ops.push(memOp); }
         else ops.push({ t: OT.MM, r: rm });
         break;
       }
       case 'W': case 'U': {
-        if (memOp) { if (o.m === 'U') throw new DecodeError(insn.addr, 'xmm register required'); ops.push({ ...memOp, size: sizeOf(o.size) }); }
+        if (memOp) { if (o.m === 'U') throw new DecodeError(insn.addr, 'xmm register required'); memOp.size = sizeOf(o.size, osz); ops.push(memOp); }
         else ops.push({ t: OT.XMM, r: rm });
         break;
       }
       case 'I': {
-        const size = sizeOf(o.size);
+        const size = sizeOf(o.size, osz);
         let v;
         if (o.size === -5) { v = mem.i8[p]; p += 1; } // Ibs: sign-extended byte
         else if (size === 1) { v = mem.u8[p]; p += 1; }
@@ -601,7 +622,7 @@ export function decode(mem, addr) {
         break;
       }
       case 'J': {
-        const size = sizeOf(o.size);
+        const size = sizeOf(o.size, osz);
         let rel;
         if (size === 1) { rel = mem.i8[p]; p += 1; }
         else if (size === 2) { rel = mem.dv.getInt16(p, true); p += 2; }
@@ -611,7 +632,7 @@ export function decode(mem, addr) {
         break;
       }
       case 'O': {
-        const size = sizeOf(o.size);
+        const size = sizeOf(o.size, osz);
         let disp;
         if (adsize16) { disp = mem.dv.getUint16(p, true); p += 2; } else { disp = mem.dv.getInt32(p, true); p += 4; }
         ops.push({ t: OT.MEM, size, base: -1, index: -1, scale: 1, disp, seg: seg < 0 ? SEG.DS : seg });
@@ -624,8 +645,8 @@ export function decode(mem, addr) {
         ops.push({ t: OT.FAR, seg: sel, v: off });
         break;
       }
-      case 'X': ops.push({ t: OT.MEM, size: sizeOf(o.size), base: 6, index: -1, scale: 1, disp: 0, seg: seg < 0 ? SEG.DS : seg, str: true }); break;
-      case 'Y': ops.push({ t: OT.MEM, size: sizeOf(o.size), base: 7, index: -1, scale: 1, disp: 0, seg: SEG.ES, str: true }); break;
+      case 'X': ops.push({ t: OT.MEM, size: sizeOf(o.size, osz), base: 6, index: -1, scale: 1, disp: 0, seg: seg < 0 ? SEG.DS : seg, str: true }); break;
+      case 'Y': ops.push({ t: OT.MEM, size: sizeOf(o.size, osz), base: 7, index: -1, scale: 1, disp: 0, seg: SEG.ES, str: true }); break;
       default: throw new DecodeError(insn.addr, `unhandled operand method ${o.m}`);
     }
   }
