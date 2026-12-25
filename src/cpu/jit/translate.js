@@ -373,6 +373,25 @@ function nextOverwritesFlags(E, b) {
   return !!next && flagsLiveBefore(next, FL_ALL) === 0;
 }
 /**
+ * The successors the two dataflows below follow, two per block (by b.index): a block index, SUCC_OUTSIDE (a target
+ * outside the region) or SUCC_NONE — none followed (call, return, indirect jump, exit) in the first entry, no second one.
+ */
+const SUCC_NONE = -1, SUCC_OUTSIDE = -2;
+function regionSuccessors(blocks, byEip) {
+  const succ = new Int32Array(2 * blocks.length).fill(SUCC_NONE);
+  const at = (a) => { const t = byEip.get(a); return t ? t.index : SUCC_OUTSIDE; };
+  for (const b of blocks) {
+    const k = 2 * b.index, last = b.insns[b.insns.length - 1];
+    switch (b.term) {
+      case TERM_NONE: succ[k] = at(b.fallthrough); break;
+      case TERM_JCC: case TERM_LOOP: succ[k] = at(last.ops[0].v); succ[k + 1] = at(b.fallthrough); break;
+      case TERM_JMP: if (last.ops[0].t === OT.REL) succ[k] = at(last.ops[0].v); break;
+      default: break;
+    }
+  }
+  return succ;
+}
+/**
  * Flags live at the end of each block of a region (b.flagsOut), from the blocks it jumps to inside the region: the
  * union of what they read before writing it (backward dataflow to the least fixpoint). A successor outside the region
  * or unknown (indirect jumps, returns, calls — the callee or the code after its return may read them — exits) reads
@@ -381,25 +400,17 @@ function nextOverwritesFlags(E, b) {
  * The flags at such a block end are then those a later instruction overwrites before any read: only an exception
  * raised in between (its CONTEXT) could see the difference, as within a block already.
  */
-function regionFlagsLiveness(blocks, byEip) {
-  const succ = blocks.map((b) => {
-    const last = b.insns[b.insns.length - 1];
-    switch (b.term) {
-      case TERM_NONE: return [b.fallthrough];
-      case TERM_JCC: case TERM_LOOP: return [last.ops[0].v, b.fallthrough];
-      case TERM_JMP: return last.ops[0].t === OT.REL ? [last.ops[0].v] : null;
-      default: return null; // call, return, indirect jump, exit
-    }
-  }).map((list) => list && list.map((a) => byEip.get(a) ?? null));
+function regionFlagsLiveness(blocks, byEip, succ = regionSuccessors(blocks, byEip)) {
   const liveIn = new Uint8Array(blocks.length);
   const liveInOf = (b) => { let l = b.flagsOut; for (let i = b.insns.length - 1; i >= 0; i--) l = flagsLiveBefore(b.insns[i], l); return l; };
   for (const b of blocks) b.flagsOut = 0;
   for (let changed = true, rounds = 0; changed && rounds < 64; rounds++) {
     changed = false;
     for (let k = blocks.length - 1; k >= 0; k--) {
-      const b = blocks[k], sl = succ[k];
+      const b = blocks[k], s0 = succ[2 * k], s1 = succ[2 * k + 1];
       let out = 0;
-      if (!sl) out = FL_ALL; else for (const t of sl) out |= t ? liveIn[t.index] : FL_ALL;
+      if (s0 === SUCC_NONE) out = FL_ALL;
+      else { out = s0 >= 0 ? liveIn[s0] : FL_ALL; if (s1 !== SUCC_NONE) out |= s1 >= 0 ? liveIn[s1] : FL_ALL; }
       b.flagsOut = out;
       const li = liveInOf(b);
       if (li !== liveIn[k]) { liveIn[k] = li; changed = true; }
@@ -434,30 +445,23 @@ function lzOpAfter(insn, before, lzaFree = false) {
  * b.lzPred for every block: the lazy op every in-region predecessor leaves (forward dataflow to a fixpoint), or
  * -1 (unknown: no in-region predecessor, predecessors disagreeing, a return site, the region entry).
  */
-function regionLazyPrediction(blocks, byEip, lzaFree = false) {
-  const preds = blocks.map(() => []);
-  for (const b of blocks) {
-    const last = b.insns[b.insns.length - 1];
-    let succ = [];
-    switch (b.term) {
-      case TERM_NONE: succ = [b.fallthrough]; break;
-      case TERM_JCC: case TERM_LOOP: succ = [last.ops[0].v, b.fallthrough]; break;
-      case TERM_JMP: if (last.ops[0].t === OT.REL) succ = [last.ops[0].v]; break;
-      default: break;
-    }
-    for (const a of succ) { const t = byEip.get(a); if (t) preds[t.index].push(b); }
-  }
+function regionLazyPrediction(blocks, byEip, lzaFree = false, succ = regionSuccessors(blocks, byEip)) {
+  const n = blocks.length;
+  // (predecessors as linked lists over the successor entries: first[t] the latest entry leading to block t, next[e])
+  const first = new Int32Array(n).fill(-1), next = new Int32Array(2 * n);
+  for (let e = 0; e < 2 * n; e++) { const t = succ[e]; if (t >= 0) { next[e] = first[t]; first[t] = e; } }
   const UNSET = -2; // (not reached yet: the identity of the meet)
-  const lzIn = new Int32Array(blocks.length).fill(UNSET), lzOut = new Int32Array(blocks.length).fill(UNSET);
-  const outOf = (b, l) => { for (const insn of b.insns) l = lzOpAfter(insn, l, lzaFree); return l; }; // (UNSET kept up to a write)
+  const lzIn = new Int32Array(n).fill(UNSET), lzOut = new Int32Array(n).fill(UNSET);
+  // (a block leaves the op it was entered with — UNSET — or one of its own whatever that was: found in one walk)
+  const sets = new Int32Array(n);
+  for (const b of blocks) { let l = UNSET; for (const insn of b.insns) l = lzOpAfter(insn, l, lzaFree); sets[b.index] = l; }
   for (let changed = true, rounds = 0; changed && rounds < 64; rounds++) {
     changed = false;
-    for (const b of blocks) {
-      const k = b.index;
-      let l = preds[k].length ? UNSET : -1; // (the region entry's own state is not predicted: entered once)
-      for (const p of preds[k]) { const o = lzOut[p.index]; if (o === UNSET) continue; l = l === UNSET || l === o ? o : -1; }
+    for (let k = 0; k < n; k++) {
+      let l = first[k] >= 0 ? UNSET : -1; // (the region entry's own state is not predicted: entered once)
+      for (let e = first[k]; e >= 0; e = next[e]) { const o = lzOut[e >> 1]; if (o === UNSET) continue; l = l === UNSET || l === o ? o : -1; }
       lzIn[k] = l;
-      const o = outOf(b, l);
+      const o = sets[k] !== UNSET ? sets[k] : l;
       if (o !== lzOut[k]) { lzOut[k] = o; changed = true; }
     }
   }
@@ -489,6 +493,7 @@ function regionRetSites(blocks, byEip, outsideSites = true) {
     if (!l.includes(b.fallthrough)) l.push(b.fallthrough);
   }
   const sites = blocks.map(() => null);
+  if (!callers.size && !(outsideSites && outside.length)) return sites; // (no call returns here: nothing to follow)
   const succ = (b) => {
     const last = b.insns[b.insns.length - 1];
     switch (b.term) {
@@ -557,6 +562,9 @@ const NC_STORE_SMC = new Set(['MOV', 'SETCC', 'MOVD', 'MOVQ', 'MOVUPS', 'MOVUPD'
  */
 const NC_RMW_SMC = new Set(['ADD', 'OR', 'ADC', 'SBB', 'AND', 'SUB', 'XOR', 'NOT', 'NEG', 'INC', 'DEC', 'ROL', 'ROR', 'RCL',
   'RCR', 'SHL', 'SHR', 'SAR', 'SHLD', 'SHRD', 'BTS', 'BTR', 'BTC'].map((n) => OP[n]));
+const NO_CHECKS = Object.freeze([]);
+/** only an instruction with a memory operand has any check (nullChecks): most are told apart at once */
+function hasMemOperand(insn) { const ops = insn.ops; for (let j = 0; j < ops.length; j++) if (ops[j].t === OT.MEM) return true; return false; }
 /**
  * The null-page checks of block `insns`: per instruction, null or a list of { k } (one operand: nullChecks entry) and
  * { g } (a group { key, o, lo, hi } of accesses through the same registers, checked as a range at its first access).
@@ -566,7 +574,7 @@ function planNullChecks(insns, smc, mode) {
   const add = (i, x) => { if (plan === null) plan = new Array(insns.length).fill(null); (plan[i] ??= []).push(x); };
   /** @type {Map<number, { key: number, o: any, lo: number, hi: number }> | null} groups */
   for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i], nc = HANDLERS[insn.op] ? insn.nchk || nullChecks(insn) : []; // (no handler: the interpreter checks)
+    const insn = insns[i], nc = HANDLERS[insn.op] && hasMemOperand(insn) ? insn.nchk || nullChecks(insn) : NO_CHECKS; // (no handler: the interpreter checks)
     for (const k of nc) {
       if (!nullCheckApplies(k, mode)) continue;
       // (checked by the store's SMC check, see NC_STORE_SMC)
@@ -1463,8 +1471,9 @@ class Emitter {
     if (this.layout) blocks = layoutBlocks(blocks, byEip, entry);
     this.blocks = blocks;
     this.byEip = byEip;
-    if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip);
-    if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub);
+    const succ = regionSuccessors(blocks, byEip);
+    if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip, succ);
+    if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub, succ);
     /** x87 region: the register stack, tag word and precision control live in locals (L_ST0..) */
     this.usesX87 = blocks.some((b) => b.insns.some(touchesFpu));
     if (!this.usesX87) this.fpcAssume = this.topAssume = null; // (nothing to specialize; L_FPC is not even loaded)
