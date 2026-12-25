@@ -36,6 +36,8 @@ export class ByteWriter {
   f32(v) { this.ensure(4); new DataView(this.buf.buffer).setFloat32(this.len, v, true); this.len += 4; return this; }
   f64(v) { this.ensure(8); new DataView(this.buf.buffer).setFloat64(this.len, v, true); this.len += 8; return this; }
   str(s) { const b = UTF8.encode(s); this.u(b.length); this.bytes(b); return this; }
+  /** empty it (the buffer is kept) */
+  reset() { this.len = 0; return this; }
   /** append another writer's contents prefixed with its length */
   sized(w) { this.u(w.len); this.bytes(w.buf.subarray(0, w.len)); return this; }
   raw(w) { this.bytes(w.buf.subarray(0, w.len)); return this; }
@@ -366,7 +368,7 @@ export class ModuleBuilder {
   memory(min, max) { this.memories.push({ min, max }); return this.memories.length - 1; }
 
   build() {
-    const w = new ByteWriter(1 << 14);
+    const w = built.reset(); // (finish() copies: the one buffer serves every module)
     const section = (id, body) => { w.byte(id); w.sized(body); };
     const hc = this.headerCache;
     if (hc?.bytes) w.bytes(hc.bytes);
@@ -405,20 +407,26 @@ export class ModuleBuilder {
     }
     if (this.exports.length) { const s = new ByteWriter(); s.u(this.exports.length); for (const e of this.exports) s.str(e.name).byte(e.kind).u(e.idx); section(7, s); }
     if (this.funcs.length) {
-      const bodies = this.funcs.map((f) => { const b = new ByteWriter(f.code.len + 64); b.u(f.locals.length); for (const [n, t] of f.locals) b.u(n).byte(t); const at = b.len; b.raw(f.code); b.byte(0x0b); return { b, at }; });
+      // (a body: its locals' runs, its code, the end opcode — written straight into the module, the sizes counted first)
+      const heads = this.funcs.map((f) => { let n = lebLen(f.locals.length); for (const [c] of f.locals) n += lebLen(c) + 1; return n; });
       // branch hints (custom section before the code section): offsets from the start of the body (locals included)
       const hinted = this.funcs.map((f, i) => [i, f.hints]).filter(([, h]) => h && h.length);
       if (hinted.length) {
         const s = new ByteWriter(); s.str('metadata.code.branch_hint'); s.u(hinted.length);
         for (const [i, h] of hinted) {
           s.u(this.importedFuncs + i).u(h.length >> 1);
-          for (let k = 0; k < h.length; k += 2) s.u(bodies[i].at + h[k]).u(1).byte(h[k + 1]);
+          for (let k = 0; k < h.length; k += 2) s.u(heads[i] + h[k]).u(1).byte(h[k + 1]);
         }
         section(0, s);
       }
-      const s = new ByteWriter(bodies.reduce((n, { b }) => n + b.len + 5, 8)); s.u(this.funcs.length);
-      for (const { b } of bodies) s.sized(b);
-      section(10, s);
+      let size = lebLen(this.funcs.length);
+      this.funcs.forEach((f, i) => { const n = heads[i] + f.code.len + 1; size += lebLen(n) + n; });
+      w.byte(10).u(size).u(this.funcs.length);
+      this.funcs.forEach((f, i) => {
+        w.u(heads[i] + f.code.len + 1).u(f.locals.length);
+        for (const [c, t] of f.locals) w.u(c).byte(t);
+        w.raw(f.code).byte(0x0b);
+      });
     }
     // custom "name" section (function names only): profilers and stack traces show them instead of wasm-function[i]
     const named = this.funcs.map((f, i) => [this.importedFuncs + i, f.name]).filter(([, n]) => n);
@@ -430,6 +438,10 @@ export class ModuleBuilder {
     }
   }
 }
+
+const built = new ByteWriter(1 << 16);
+/** bytes of the unsigned LEB128 of `v` */
+const lebLen = (v) => (v < 0x80 ? 1 : v < 0x4000 ? 2 : v < 0x200000 ? 3 : v < 0x10000000 ? 4 : 5);
 
 function limits(s, min, max, shared) {
   if (max === undefined || max === null) { s.byte(0x00).u(min); }
