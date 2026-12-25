@@ -1417,12 +1417,12 @@ export function addUnpackRgba8ToF32(mod) {
   const r = L.v128(), g = L.v128(), b = L.v128(), a = L.v128();
   const inv255 = 1 / 255;
 
-  c.get(0).i32(24).i32x4shr_u().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(a);
+  c.get(0).i32(24).i32x4shr_u().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(a);
 
   c.get(1).eqz().if_();
-    c.get(0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(r);
-    c.get(0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(g);
-    c.get(0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(b);
+    c.get(0).i32x4const(0xff).v128and().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(r);
+    c.get(0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(g);
+    c.get(0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(b);
   c.else_();
     c.f32x4const(0).set(r); c.f32x4const(0).set(g); c.f32x4const(0).set(b);
     for (let lane = 0; lane < 4; lane++) {
@@ -1568,10 +1568,10 @@ export function addSample2dF32(mod, fnPacked, fnUnpack) {
     c.get(0).get(1).get(2).get(3).get(4).call(fnPacked).set(pk);
     c.get(sflags).i32(1 << 24).and().eqz().if_();
       c.f32x4const(inv255).set(tA);
-      c.get(pk).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(tA).f32x4mul()
-        .get(pk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(tA).f32x4mul()
-        .get(pk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(tA).f32x4mul()
-        .get(pk).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(tA).f32x4mul()
+      c.get(pk).i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(tA).f32x4mul()
+        .get(pk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(tA).f32x4mul()
+        .get(pk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(tA).f32x4mul()
+        .get(pk).i32(24).i32x4shr_u().f32x4convert_i32x4_s().get(tA).f32x4mul()
         .return_();
     c.end();
     c.get(pk).i32(1).call(fnUnpack).return_();
