@@ -727,7 +727,7 @@ fetched and stored them twice. Now they are found by content, for every game:
   pass). Only files of 64 KiB or more whose size another file of the catalog has are hashed: first the SHA-256 of the
   size, the first and the last 64 KiB (a file of 128 KiB or less: whole), then, for those sharing that first hash, the
   SHA-256 of the whole file — the identity; two DDS of one size and header are not twins (the test's case: one byte in
-  the middle). One file at a time, `TWIN_RATE` (64 MiB/s) at most, paused while the 1-minute load average is at half
+  the middle). One file at a time, `TWIN_RATE` (64 MiB/s) at most, paused while the cores at work (`src/server/machine-load.js`) are at half
   the cores or more; kept by file version (`dev:ino:size:mtime`) in `<learn>/content-hashes.json` (written every 30 s
   while a pass hashes; a file version no place has any longer forgotten). The first pass 20 s after the start, then
   every 30 minutes — skipped when every tree is the same object as at the last pass (none listed again: no folder
@@ -806,7 +806,7 @@ on the request path. So the server keeps **units** compressed ahead, for every g
   A request that misses goes the dynamic way — zstd-3 if accepted, else **brotli quality 5** if accepted (~14 % fewer
   bytes than gzip-4 for ~+8 ms per MiB), else gzip-4 — and asks for its unit.
 - **Made** by a forked child (`src/server/br-cache-worker.js`) niced to 19, one unit at a time (one core at most),
-  pausing while the 1-minute load average is ≥ 24 or the disk is over 85 % full (it evicts meanwhile). Order: first
+  pausing while half the cores or more are at work (`src/server/machine-load.js`) or the disk is over 85 % full (it evicts meanwhile). Order: first
   the **launch sets** — each manifest's learned order (`/api/prefetch`, its launch set first, then earliest `t` first)
   up to its share of the first half of the budget, pinned (evicted last); the share by the launch set's size when a
   session marked the version (`pinShares`, 2026-10-21: an equal part of 768 MiB each held Morrowind Vanilla+'s ~156 MB
