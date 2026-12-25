@@ -29,7 +29,7 @@ import { RS } from './d3d8-shaders.js';
 
 /** commands a plain frame may hold (absolute setters, target work, the present) */
 const PLAIN = new Uint8Array(OPS.length);
-for (const k of ['TSET', 'TSETS', 'VIEWPORT', 'SCISSOR', 'FVF', 'DECL', 'VS9', 'PS9', 'VS8', 'PS8', 'STREAM', 'STREAM_FREQ', 'INDICES', 'TEXTURE', 'RT', 'VERSION', 'XFORM', 'LIGHT', 'LIGHTS_ON', 'MATERIAL', 'CONST', 'BUF_DATA', 'SURF_MEM', 'SURF_DIRTY', 'BEGIN_SCENE', 'CLEAR', 'DRAW', 'DRAW_INDEXED', 'DRAW_UP', 'DRAW_INDEXED_UP', 'PRESENT']) PLAIN[OP[k]] = 1;
+for (const k of ['TSET', 'TSETS', 'VIEWPORT', 'SCISSOR', 'FVF', 'DECL', 'VS9', 'PS9', 'VS8', 'PS8', 'STREAM', 'STREAM_FREQ', 'INDICES', 'TEXTURE', 'RT', 'VERSION', 'VERSIONS', 'XFORM', 'LIGHT', 'LIGHTS_ON', 'MATERIAL', 'CONST', 'BUF_DATA', 'SURF_MEM', 'SURF_DIRTY', 'BEGIN_SCENE', 'CLEAR', 'DRAW', 'DRAW_INDEXED', 'DRAW_UP', 'DRAW_INDEXED_UP', 'PRESENT']) PLAIN[OP[k]] = 1;
 /** work on the targets: not replayed for a reused frame */
 const WORK = new Uint8Array(OPS.length);
 for (const k of ['BEGIN_SCENE', 'CLEAR', 'DRAW', 'DRAW_INDEXED', 'DRAW_UP', 'DRAW_INDEXED_UP']) WORK[OP[k]] = 1;
@@ -201,13 +201,14 @@ export class StaticFrames {
 
 /**
  * Equal commands (one at `a` in A, one at `b` in B: their header words): the same words, the values of the version
- * counters (VERSION, a transform's slot version) set aside — they only key the backend's caches —, and the frame number.
+ * counters (VERSION, VERSIONS, a transform's slot version) set aside — they only key the backend's caches —, and the frame number.
  */
 function sameCommand(A, a, B, b) {
   const h = A[a];
   if (h !== B[b]) return false;
   const op = h & 0xff, n = h >>> 8;
   if (op === OP.VERSION) return A[a + 1] === B[b + 1];
+  if (op === OP.VERSIONS) return A[a + 2] === B[b + 2]; // (the same counters moved: their values set aside)
   if (op === OP.PRESENT) return true; // (its frame number)
   if (op === OP.SURF_MEM) return A[a + 1] === B[b + 1]; // (the memory a copy on write moved its contents to: compared at SURF_DIRTY)
   if (op === OP.SURF_DIRTY) { for (let i = 3; i <= n; i++) if (A[a + i] !== B[b + i]) return false; return A[a + 1] === B[b + 1]; } // (its generation set aside: its contents compared)

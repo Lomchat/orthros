@@ -25,7 +25,7 @@ test('replay: the per-draw commands read from the ring words equal the decoded g
     for (let i = 0; i < 3000; i++) {
       switch (rnd(15)) {
         case 0: { const n = rnd(5), t = []; for (let k = 0; k < n; k++) t.push(rnd(api9 ? 25 : 9), rnd(200), rnd(0xffffffff) | 0); w.put(OP.TSETS, Int32Array.from(t)); break; }
-        case 1: w.put(OP.VERSION, rnd(VERSION_FIELDS.length), num()); break;
+        case 1: if (rnd(2)) w.put(OP.VERSION, rnd(VERSION_FIELDS.length), num()); else { const mask = rnd(1 << VERSION_FIELDS.length), t = [mask]; for (let b = mask; b !== 0; b &= b - 1) t.push(rnd(0xffffffff) | 0); w.put(OP.VERSIONS, Int32Array.from(t)); } break;
         case 2: w.put(OP.TEXTURE, rnd(8), rnd(50)); break;
         case 3: w.put(OP.STREAM, rnd(4), rnd(50), num(), num()); break;
         case 4: w.put(OP.INDICES, rnd(50), num()); break;
