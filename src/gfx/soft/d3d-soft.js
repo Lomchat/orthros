@@ -79,6 +79,37 @@ function classifyBlend(blendOn, src, dst, op, sep, srcA, dstA, opA) {
 const INT_FF_OPS = new Set([1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 16]); // DISABLE..ADDSMOOTH + BLEND*ALPHA
 const INT_FF_ARGS = new Set([0, 1, 2, 3]); // DIFFUSE, CURRENT, TEXTURE, TFACTOR
 
+/**
+ * A module key's string from the numbers it is made of. A draw whose state changed pushes those numbers (every one the
+ * string is made of), and the string built the first time for them is returned: building it at each such draw and
+ * hashing it in the cache's Map cost more than the rest of the state's resolution.
+ */
+class KeyMemo {
+  constructor() { this.w = new Int32Array(256); this.n = 0; this.h = 0; this.map = new Map(); this.names = new Map(); }
+  start() { this.n = 0; this.h = 0x811c9dc5 | 0; }
+  push(v) {
+    if (this.n === this.w.length) { const w = new Int32Array(2 * this.n); w.set(this.w); this.w = w; } // (any number of lights)
+    this.w[this.n++] = v; this.h = Math.imul(this.h ^ v, 0x01000193);
+  }
+  /** a string that is part of the key (shader hash, layout), as a number */
+  name(s) { let id = this.names.get(s); if (id === undefined) this.names.set(s, (id = this.names.size)); this.push(id); }
+  /** the string of the numbers pushed, or undefined: then `add` it */
+  find() {
+    for (let e = this.map.get(this.h); e; e = e.next) {
+      if (e.words.length !== this.n) continue;
+      let i = 0;
+      while (i < this.n && e.words[i] === this.w[i]) i++;
+      if (i === this.n) return e.key;
+    }
+    return undefined;
+  }
+  add(key) {
+    if (this.map.size >= 4096) this.map.clear();
+    this.map.set(this.h, { words: this.w.slice(0, this.n), key, next: this.map.get(this.h) ?? null });
+    return key;
+  }
+}
+
 /** Hash a Uint32Array of shader bytecode tokens into a compact string key (cached on the array). */
 function hashCode(code) {
   if (code._softHash) return code._softHash;
@@ -204,8 +235,10 @@ export class SoftDevice {
     };
     this.lastDrawPsKey = '';
     this.lastDrawPsPtr = 0;
-    this.lastResolvedSig = '';
     this.lastResolvedInfo = null;
+    /** what the last resolved draw's state was (resolveDrawPipelines): versions, shaders, textures 0..3 */
+    this.sig = new Float64Array(15);
+    this.vsKeys = new KeyMemo(); this.psKeys = new KeyMemo();
     this.inFlightTextures = new Set();
     this._drawProtect = new Set();
     this.warned = new Set();
@@ -538,8 +571,12 @@ export class SoftDevice {
       const sl = Math.min(16, dev.samplers.length);
       for (let i = 0; i < sl; i++) if (dev.samplers[i]?.get(SAMP.SRGBTEXTURE)) srgbMask |= 1 << i;
     }
-    const fastSig = `${dev.stateVersion}|${dev.programVersion}|${dev.lightVersion}|${declOrVs}|${vsId}|${psId}|${uSign}|${srgbMask}|${tgt.fmt}|${ds ? (ds.hasStencil ? 2 : 1) : 0}|${t0},${t1},${t2},${t3}`;
-    if (fastSig === this.lastResolvedSig && this.lastResolvedInfo) {
+    const sig = this.sig;
+    let same = true;
+    const put = (k, v) => { if (sig[k] !== v) { sig[k] = v; same = false; } };
+    put(0, dev.stateVersion); put(1, dev.programVersion); put(2, dev.lightVersion); put(3, declOrVs); put(4, vsId); put(5, psId);
+    put(6, uSign); put(7, srgbMask); put(8, tgt.fmt); put(9, ds ? (ds.hasStencil ? 2 : 1) : 0); put(10, t0); put(11, t1); put(12, t2); put(13, t3);
+    if (same && this.lastResolvedInfo) {
       // Refresh tex objects on cached stages (only stages 4..15 could differ if ps uses them)
       const cached = this.lastResolvedInfo;
       let ok = true;
@@ -549,6 +586,7 @@ export class SoftDevice {
       }
       if (ok) return cached;
     }
+    this.lastResolvedInfo = null; // (the signature is this draw's from here: nothing kept until it is resolved)
 
     const rsMap = dev.rs;
     const rsGet = rsMap ? (s, d = 0) => (rsMap.get(s) ?? d) : (_s, d = 0) => d;
@@ -646,13 +684,30 @@ export class SoftDevice {
       }
       L.layout._softKey = layoutKey;
     }
-    let vsKey;
+    const vk = this.vsKeys;
+    vk.start();
+    vk.name(layoutKey);
     if (L.code) {
-      vsKey = `vs${L.dx9 ? 9 : 8}:${hashCode(L.code)}:${layoutKey}`;
+      vk.push(L.dx9 ? 9 : 8); vk.name(hashCode(L.code));
     } else {
-      let stKey = '';
-      for (let i = 0; i < stageCount; i++) stKey += `${stages[i].tci}/${stages[i].ttff},`;
-      vsKey = `ff:${layoutKey}:${lighting ? 1 : 0}:${lightTypes.join(',')}:${this.rs(RS.COLORVERTEX, 1)}:${this.rs(RS.DIFFUSEMATERIALSOURCE, 1)}:${this.rs(RS.SPECULARMATERIALSOURCE, 2)}:${this.rs(RS.AMBIENTMATERIALSOURCE, 0)}:${this.rs(RS.EMISSIVEMATERIALSOURCE, 0)}:${specular ? 1 : 0}:${this.rs(RS.LOCALVIEWER, 1)}:${this.rs(RS.NORMALIZENORMALS, 0)}:${fog === -1 && !rhw ? vertexMode : 0}:${this.rs(RS.RANGEFOGENABLE, 0)}:${stKey}:${this.rs(RS.VERTEXBLEND, 0)}`;
+      vk.push(0); vk.push(lighting ? 1 : 0); vk.push(lightTypes.length);
+      for (let i = 0; i < lightTypes.length; i++) vk.push(lightTypes[i]);
+      vk.push(this.rs(RS.COLORVERTEX, 1)); vk.push(this.rs(RS.DIFFUSEMATERIALSOURCE, 1)); vk.push(this.rs(RS.SPECULARMATERIALSOURCE, 2));
+      vk.push(this.rs(RS.AMBIENTMATERIALSOURCE, 0)); vk.push(this.rs(RS.EMISSIVEMATERIALSOURCE, 0)); vk.push(specular ? 1 : 0);
+      vk.push(this.rs(RS.LOCALVIEWER, 1)); vk.push(this.rs(RS.NORMALIZENORMALS, 0)); vk.push(fog === -1 && !rhw ? vertexMode : 0);
+      vk.push(this.rs(RS.RANGEFOGENABLE, 0)); vk.push(this.rs(RS.VERTEXBLEND, 0));
+      for (let i = 0; i < stageCount; i++) { vk.push(stages[i].tci); vk.push(stages[i].ttff); }
+    }
+    let vsKey = vk.find();
+    if (vsKey === undefined) {
+      if (L.code) {
+        vsKey = `vs${L.dx9 ? 9 : 8}:${hashCode(L.code)}:${layoutKey}`;
+      } else {
+        let stKey = '';
+        for (let i = 0; i < stageCount; i++) stKey += `${stages[i].tci}/${stages[i].ttff},`;
+        vsKey = `ff:${layoutKey}:${lighting ? 1 : 0}:${lightTypes.join(',')}:${this.rs(RS.COLORVERTEX, 1)}:${this.rs(RS.DIFFUSEMATERIALSOURCE, 1)}:${this.rs(RS.SPECULARMATERIALSOURCE, 2)}:${this.rs(RS.AMBIENTMATERIALSOURCE, 0)}:${this.rs(RS.EMISSIVEMATERIALSOURCE, 0)}:${specular ? 1 : 0}:${this.rs(RS.LOCALVIEWER, 1)}:${this.rs(RS.NORMALIZENORMALS, 0)}:${fog === -1 && !rhw ? vertexMode : 0}:${this.rs(RS.RANGEFOGENABLE, 0)}:${stKey}:${this.rs(RS.VERTEXBLEND, 0)}`;
+      }
+      vk.add(vsKey);
     }
 
     let vsRec = this.vsCache.get(vsKey);
@@ -762,27 +817,50 @@ export class SoftDevice {
       }
     }
 
-    let psCoreKey;
-    if (ps) {
-      let sKey = '';
-      for (let i = 0; i < stageCount; i++) {
-        const s = stages[i];
-        sKey += (s.cube ? 'c' : s.volume ? 'v' : s.projected ? 'p' : 't');
-        if (s.fl) sKey += (s.ch === 4 ? 'f4' : s.ch);
-        else if (s.ch < 4) sKey += s.ch;
-      }
-      psCoreKey = `ps${dev.api9 ? 9 : 8}:${hashCode(ps.code)}:${sKey}:${canIntSM ? 1 : 0}:${anySrgbTex ? 1 : 0}:u${uSign}`;
-    } else {
-      let sKey = '';
-      for (let i = 0; i < stageCount; i++) {
-        const s = stages[i];
-        const fmtTag = s.fl ? (',f' + s.ch) : (s.ch < 4 ? (',' + s.ch) : '');
-        sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},${s.volume ? 1 : 0},${s.projected ? 1 : 0},${s.bound ? 1 : 0}${fmtTag};`;
-      }
-      psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}${anySrgbTex ? ':s1' : ''}`;
-    }
     const is2D = !zEnable && !stencilEnable && fog === 0 && (canIntFF || canIntSM);
-    const psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}${texAlias ? '|ta' + texAlias.join('') : ''}${is2D ? '|2d' : ''}`;
+    const pk = this.psKeys;
+    pk.start();
+    if (ps) {
+      pk.push(dev.api9 ? 9 : 8); pk.name(hashCode(ps.code)); pk.push(canIntSM ? 1 : 0); pk.push(uSign);
+    } else {
+      pk.push(0); pk.push(specular ? 1 : 0); pk.push(canIntFF ? 1 : 0);
+    }
+    pk.push(anySrgbTex ? 1 : 0); pk.push(stageCount);
+    for (let i = 0; i < stageCount; i++) {
+      const s = stages[i];
+      pk.push((s.cube ? 1 : 0) | (s.volume ? 2 : 0) | (s.projected ? 4 : 0) | (s.fl ? 8 : 0) | (ps ? 0 : (s.resultTemp ? 16 : 0) | (s.bound ? 32 : 0)) | (s.ch << 6));
+      if (!ps) {
+        pk.push(s.colorOp); pk.push(s.colorArg1); pk.push(s.colorArg2); pk.push(s.colorArg0);
+        pk.push(s.alphaOp); pk.push(s.alphaArg1); pk.push(s.alphaArg2); pk.push(s.alphaArg0);
+      }
+    }
+    pk.push(fog); pk.push(alphaTest); pk.push(flat ? 1 : 0); pk.push(tgt.fmt); pk.push(zFunc); pk.push(blendMode); pk.push(colorMask);
+    pk.push((hasDepth ? 1 : 0) | (zEnable ? 2 : 0) | (zWrite ? 4 : 0) | (stencilEnable ? 8 : 0) | (twoSidedStencil ? 16 : 0) | (srgbWrite ? 32 : 0) | (is2D ? 64 : 0));
+    if (texAlias) { let a = 0; for (let i = 0; i < 8; i++) a |= texAlias[i] << (3 * i); pk.push(a); } else pk.push(-1);
+    let psKey = pk.find();
+    if (psKey === undefined) {
+      let psCoreKey;
+      if (ps) {
+        let sKey = '';
+        for (let i = 0; i < stageCount; i++) {
+          const s = stages[i];
+          sKey += (s.cube ? 'c' : s.volume ? 'v' : s.projected ? 'p' : 't');
+          if (s.fl) sKey += (s.ch === 4 ? 'f4' : s.ch);
+          else if (s.ch < 4) sKey += s.ch;
+        }
+        psCoreKey = `ps${dev.api9 ? 9 : 8}:${hashCode(ps.code)}:${sKey}:${canIntSM ? 1 : 0}:${anySrgbTex ? 1 : 0}:u${uSign}`;
+      } else {
+        let sKey = '';
+        for (let i = 0; i < stageCount; i++) {
+          const s = stages[i];
+          const fmtTag = s.fl ? (',f' + s.ch) : (s.ch < 4 ? (',' + s.ch) : '');
+          sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},${s.volume ? 1 : 0},${s.projected ? 1 : 0},${s.bound ? 1 : 0}${fmtTag};`;
+        }
+        psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}${anySrgbTex ? ':s1' : ''}`;
+      }
+      psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}${texAlias ? '|ta' + texAlias.join('') : ''}${is2D ? '|2d' : ''}`;
+      pk.add(psKey);
+    }
 
     let psRec = this.psCache.get(psKey);
     if (!psRec) {
@@ -836,7 +914,6 @@ export class SoftDevice {
     } else if (ps) psRec.shaders.add(ps);
 
     const resolved = { L, rhw, lighting, fog, flat, stages, stageCount, ps, vsRec, psRec, zEnable, zWrite, stencilEnable, srcB, dstB, opB, sepA, srcA, dstA, opA, srgbWrite, blendMode, colorMask, alphaTest, zFunc, vsKey };
-    this.lastResolvedSig = fastSig;
     this.lastResolvedInfo = resolved;
     return resolved;
   }
@@ -1766,7 +1843,7 @@ export class SoftDevice {
       this.canvas.height = dev.pp.height;
     }
     this.imgData = null; this.imgBuf = null;
-    this.lastResolvedSig = ''; this.lastResolvedInfo = null;
+    this.lastResolvedInfo = null;
   }
 
   destroy() {
@@ -1812,7 +1889,7 @@ export class SoftDevice {
     for (const [k, r] of this.vsCache) {
       if (r.shaders.delete(sh) && r.shaders.size === 0) {
         this.vsCache.delete(k);
-        for (const d of this.devices ?? [this]) { d.lastResolvedSig = ''; d.lastResolvedInfo = null; }
+        for (const d of this.devices ?? [this]) { d.lastResolvedInfo = null; }
       }
     }
   }
@@ -1826,7 +1903,7 @@ export class SoftDevice {
         this.pool.releasePipeline(r.pipeIdx);
         if (r.varOffsPtr) this.arena.free(r.varOffsPtr, r.varOffs.length * 4);
         this.psCache.delete(k);
-        for (const d of this.devices ?? [this]) { d.lastResolvedSig = ''; d.lastResolvedInfo = null; }
+        for (const d of this.devices ?? [this]) { d.lastResolvedInfo = null; }
       }
     }
   }
