@@ -27,10 +27,10 @@ const run = (j) => new Promise((resolve) => {
     : ['1500', 'node', 'tools/snapshot-publish.mjs', j.name, '--url', server, '--lang', j.lang, '--key', j.key, '--token', j.token, ...(j.mode ? ['--screen', j.mode] : [])];
   const tell = (state) => fetch(`${server}/api/warm-job?token=${j.token}&state=${state}`, { method: 'POST' }).catch(() => {});
   const p = spawn(path.join(root, 'tools/with-browser-slot.sh'), ['sh', '-c', `echo ${STARTED}; exec timeout "$@"`, 'sh', ...a], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
-  tell('waiting'); const waiting = setInterval(() => tell('waiting'), 600e3);
-  const out = (d) => { if (d.includes(STARTED)) { clearInterval(waiting); tell('started'); d = Buffer.from(d.toString().replace(STARTED, 'has a browser')); } for (const l of d.toString().split('\n').filter((x) => x && !(scratch && x.startsWith('[t=')))) log(`${j.name} ${j.lang}: ${l.slice(0, 300)}`); };
+  let state = 'waiting'; tell(state); const beat = setInterval(() => tell(state), 600e3); // (those behind it wait with it)
+  const out = (d) => { if (d.includes(STARTED)) { state = 'running'; tell('started'); d = Buffer.from(d.toString().replace(STARTED, 'has a browser')); } for (const l of d.toString().split('\n').filter((x) => x && !(scratch && x.startsWith('[t=')))) log(`${j.name} ${j.lang}: ${l.slice(0, 300)}`); };
   p.stdout.on('data', out); p.stderr.on('data', out);
-  const end = (code) => { clearInterval(waiting); if (code !== 0) tell('failed'); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); resolve(code); };
+  const end = (code) => { clearInterval(beat); tell('ended'); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); resolve(code); };
   p.on('exit', end); p.on('error', () => end(-1));
 });
 for (;;) {

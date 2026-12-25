@@ -211,8 +211,8 @@ export class SnapshotJobs {
  * The same requests kept in a file for a runner outside this server (tools/snapshot-jobs.mjs): a server that may not
  * start browsers itself — a sandboxed service, with no home nor the shared /tmp of the browser slots — only queues them,
  * each with its token. A request stays two hours (the runner's session posts meanwhile), counted from when that session has
- * its browser (report); the same key is not queued again within `retryMs`, but for a session that failed: `againMs` later,
- * `tries` in all.
+ * its browser (report); the same key is not queued again within `retryMs`, but for one whose session ended without what it was
+ * for: `againMs` later, `tries` in all.
  */
 export class SnapshotQueue {
   constructor(file, { retryMs = 6 * 3600e3, ttlMs = 2 * 3600e3, max = 32, waitMs = 12 * 3600e3, againMs = 15 * 60e3, tries = 3 } = {}) {
@@ -232,7 +232,7 @@ export class SnapshotQueue {
     this.jobs = this.jobs.filter((j) => now - j.at < Math.max(this.ttlMs, this.retryMs)
       && !(this.over(j, now) && j.name === name && j.lang === lang && (j.kind ?? 'publish') === kind && (j.mode ?? '') === mode && j.key !== key));
     const same = this.jobs.find((j) => j.name === name && j.lang === lang && j.key === key && (j.kind ?? 'publish') === kind);
-    if (same) { // (a session that failed — the server restarted under it, a page that crashed — is run again, `tries` times in all)
+    if (same) { // (wanted still once its session is over — the server restarted under it, a page that crashed, nothing published —: run again, `tries` times in all)
       if (!same.ended || now - same.ended < this.againMs || (same.tries ?? 1) >= this.tries) return false;
       Object.assign(same, { token: crypto.randomBytes(16).toString('hex'), at: now, born: now, tries: (same.tries ?? 1) + 1 }); delete same.ended;
       this.save(); return true;
@@ -253,12 +253,14 @@ export class SnapshotQueue {
   pending(j) { const x = this.jobs.find((q) => q.name === j.name && q.lang === j.lang && q.key === j.key && (q.kind ?? 'publish') === (j.kind ?? 'publish')); return !!x && !this.over(x); }
   /**
    * What the runner says of the job of `token` (tools/snapshot-jobs.mjs): 'waiting' for a browser slot — the server is busy —,
-   * with the jobs behind it: their time has not begun (`waitMs` at most); 'started': it begins now; 'failed': nothing more
-   * will come of this session. False: no such job.
+   * 'started': its time begins, 'running': as it goes on, 'ended': nothing more will come of its session, whatever it did (its
+   * goal not reached, it may be wanted again). While one waits or runs, the time of those behind it has not begun (`waitMs`
+   * at most). False: no such job.
    */
   report(token, state, now = Date.now()) {
     const j = this.jobs.find((x) => x.token === token); if (!j) return false;
-    if (state === 'waiting') { for (const x of this.jobs) if (!this.over(x, now) && now - (x.born ?? x.at) < this.waitMs) x.at = now; } else if (state === 'started') j.at = now; else if (state === 'failed') j.ended = now; else return false;
+    if (state === 'waiting' || state === 'running') { for (const x of this.jobs) { x.born ??= x.at; if (!this.over(x, now) && now - x.born < this.waitMs && !(state === 'running' && x === j)) x.at = now; } }
+    else if (state === 'started') j.at = now; else if (state === 'ended') j.ended = now; else return false;
     this.save(); return true;
   }
   job(token, name, lang, key) {
