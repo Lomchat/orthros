@@ -340,7 +340,8 @@ a queued session is (`POST /api/warm-job?token=&state=waiting|started|running|en
 minutes it may take, count from when it has a browser, not from when it asks for one (it waits up to 12 h on a busy server);
 a session that ended without its snapshot — the server restarted under it, a page that crashed — is run again after 15
 minutes, three times in all, then not before 6 h. Before, the 25 minutes included the wait for a slot: on 2026-12-24, the load over the browsers'
-limit all day, every session ended there and none of that day's deploys got its snapshots back. The versions played most come
+limit all day, every session ended there and none of that day's deploys got its snapshots back. The limit itself was wrong there: the
+guard took half the cores the service may use (4, `AllowedCPUs`) for half the machine's, a load of 2 instead of 24 (`nproc --all` now). The versions played most come
 first. While a job runs the server looks every minute (`--warm-poll`, 60 s) instead of every 10: the
 next job starts as soon as the previous one is done (until 2026-11-12 every job took at least one 10-minute look: a
 6-minute publish left the browser idle 4 minutes). `--warm-only a,b` restricts the versions (tests, a first deploy done
