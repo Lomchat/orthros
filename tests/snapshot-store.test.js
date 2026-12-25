@@ -183,6 +183,18 @@ test('a shared snapshot downloaded piece by piece into the store: resumed after 
   } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the transform of the smaller pieces gives the same bytes back, every form, lengths and offsets no multiple of 4', async () => {
+  const T = await import('../src/shared/snapshot-transform.js');
+  const piece = crypto.randomBytes(2 * T.BLOCK + 4093);
+  for (let tag = 0; tag < T.TAGS; tag++) {
+    const t = T.forwardPiece(piece, () => tag);
+    for (const shift of [0, 1]) { // (a Buffer at any offset, as Node's decompression gives)
+      const moved = Buffer.alloc(t.length + 1).subarray(shift, shift + t.length); moved.set(t);
+      assert.ok(piece.equals(T.inversePiece(moved, piece.length)), `tag ${tag}, offset ${shift}`);
+    }
+  }
+});
+
 test('the smaller pieces made in the background: transformed, served to a page that undoes them, the same bytes', async () => {
   const { fetchSharedSnapshot } = await import('../src/web/snapshot-fetch.js');
   const { SNAPSHOT_PIECE: PIECE } = await import('../src/server/snapshot-store.js');
