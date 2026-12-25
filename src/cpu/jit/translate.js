@@ -340,11 +340,16 @@ const FLAGS_FULL = new Set(['ADD', 'SUB', 'CMP', 'AND', 'OR', 'XOR', 'TEST', 'NE
   'FCOMI', 'FCOMIP', 'FUCOMI', 'FUCOMIP', 'UCOMISS', 'UCOMISD', 'COMISS', 'COMISD'].map((n) => OP[n]));
 /** flags read by condition code cc */
 const ccFlags = (cc) => { const b = cc >> 1; return b === 1 ? FL_CF : b === 3 ? FL_ALL : FL_REST; };
+/** FLAGS_NONE / FLAGS_FULL by OP number: 1, 2 (asked many times per instruction of every block: liveness) */
+const FLAGS_CLASS = new Uint8Array(1 + Math.max(...Object.values(OP)));
+for (const op of FLAGS_NONE) FLAGS_CLASS[op] = 1;
+for (const op of FLAGS_FULL) if (FLAGS_CLASS[op] === 0) FLAGS_CLASS[op] = 2;
 /** flags live before `insn` given those live after it */
 function flagsLiveBefore(insn, after) {
   const op = insn.op;
-  if (FLAGS_NONE.has(op)) return after;
-  if (FLAGS_FULL.has(op)) return 0;
+  const k = FLAGS_CLASS[op];
+  if (k === 1) return after;
+  if (k === 2) return 0;
   switch (op) {
     case OP.ADC: case OP.SBB: return FL_CF; // read CF, write all
     case OP.SHL: case OP.SHR: case OP.SAR: return shiftCountConst(insn) > 0 ? 0 : FL_ALL; // a CL count of 0 keeps them
@@ -557,9 +562,9 @@ const NC_RMW_SMC = new Set(['ADD', 'OR', 'ADC', 'SBB', 'AND', 'SUB', 'XOR', 'NOT
  * { g } (a group { key, o, lo, hi } of accesses through the same registers, checked as a range at its first access).
  */
 function planNullChecks(insns, smc, mode) {
-  const plan = new Array(insns.length).fill(null);
-  /** @type {Map<number, { key: number, o: any, lo: number, hi: number }>} */
-  const groups = new Map();
+  let plan = null, groups = null; // (both made at the first check: most blocks have none)
+  const add = (i, x) => { if (plan === null) plan = new Array(insns.length).fill(null); (plan[i] ??= []).push(x); };
+  /** @type {Map<number, { key: number, o: any, lo: number, hi: number }> | null} groups */
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i], nc = HANDLERS[insn.op] ? insn.nchk || nullChecks(insn) : []; // (no handler: the interpreter checks)
     for (const k of nc) {
@@ -568,14 +573,14 @@ function planNullChecks(insns, smc, mode) {
       if (smc && k.writes && (k.write ? NC_STORE_SMC.has(insn.op) : mode === 'writes' && NC_RMW_SMC.has(insn.op)) && !k.o.a16) continue;
       const o = k.o;
       if (!k.str && !o.a16 && (o.base >= 0 || o.index >= 0)) {
-        const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = groups.get(key);
+        const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = (groups ??= new Map()).get(key);
         if (g && Math.max(g.hi, d) - Math.min(g.lo, d) < NC_SPAN) { g.lo = Math.min(g.lo, d); g.hi = Math.max(g.hi, d); continue; }
         const ng = { key, o, lo: d, hi: d };
         groups.set(key, ng);
-        (plan[i] ??= []).push({ g: ng });
-      } else (plan[i] ??= []).push({ k });
+        add(i, { g: ng });
+      } else add(i, { k });
     }
-    if (!groups.size) continue;
+    if (groups === null || !groups.size) continue;
     if (NC_CLOBBER_ALL.has(insn.op)) { groups.clear(); continue; }
     let w = 0;
     for (const o of insn.ops) if (o.t === OT.REG) w |= 1 << (o.size === 1 && o.r >= 4 ? o.r - 4 : o.r);
@@ -620,20 +625,20 @@ function isMovEbpEsp(insn) {
 
 function planSmcGroups(insns, ebpIn = false) {
   /** @type {Map<number, { key: number, base: number, index: number, lo: number, hiEnd: number, lead: any, leadDisp: number, leadBytes: number, n: number, members: Map<any, number>, broken: boolean, done: boolean }>} */
-  const open = new Map(), lead = new Map(), member = new Map();
+  let open = null, lead = null, member = null; // (made at the first store: most blocks have none)
   let ebpStack = ebpIn;
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i], o = insn.ops[0];
-    if (!HANDLERS[insn.op] || insn.inlineApi || insn.libInline) { open.clear(); ebpStack = false; continue; }
+    if (!HANDLERS[insn.op] || insn.inlineApi || insn.libInline) { open?.clear(); ebpStack = false; continue; }
     if (SMC_GROUP_OPS.has(insn.op) && o && o.t === OT.MEM && !o.str && !o.a16 && o.seg !== SEG.FS && o.seg !== SEG.GS &&
       !(o.base === 4 && o.index < 0) && !(ebpStack && o.base === 5 && o.index < 0 && (o.disp | 0) >= -0x4000 && (o.disp | 0) <= 0x4000) &&
       (o.size === 1 || o.size === 2 || o.size === 4 || o.size === 8 || o.size === 16) &&
       insn.ops.find((x) => x.t === OT.MEM) === o) {
-      const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = open.get(key);
+      const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = (open ??= new Map()).get(key);
       if (g && Math.max(g.hiEnd, d + o.size) - Math.min(g.lo, d) <= SMC_GROUP_SPAN) {
         g.lo = Math.min(g.lo, d); g.hiEnd = Math.max(g.hiEnd, d + o.size); g.members.set(insn, o.size); g.n++;
-        if (g.n === 2) lead.set(g.lead, g);
-        member.set(insn, g);
+        if (g.n === 2) (lead ??= new Map()).set(g.lead, g);
+        (member ??= new Map()).set(insn, g);
       } else {
         const ng = { key, base: o.base, index: o.index, lo: d, hiEnd: d + o.size, lead: insn, leadDisp: d, leadBytes: o.size, n: 1, members: new Map(), broken: false, done: false };
         open.set(key, ng);
@@ -641,14 +646,14 @@ function planSmcGroups(insns, ebpIn = false) {
     }
     if (isMovEbpEsp(insn)) ebpStack = true;
     else if (writesEbp(insn)) ebpStack = false;
-    if (!open.size) continue;
+    if (open === null || !open.size) continue;
     if (NC_CLOBBER_ALL.has(insn.op)) { open.clear(); continue; }
     let w = 0;
     for (const x of insn.ops) if (x.t === OT.REG) w |= 1 << (x.size === 1 && x.r >= 4 ? x.r - 4 : x.r);
     if (insn.op === OP.PUSH || insn.op === OP.POP || insn.op === OP.PUSHF || insn.op === OP.POPF) w |= 1 << 4;
     if (w) for (const [key, g] of open) if ((g.base >= 0 && (w >> g.base) & 1) || (g.index >= 0 && (w >> g.index) & 1)) open.delete(key);
   }
-  return lead.size ? { lead, member } : null;
+  return lead !== null ? { lead, member } : null;
 }
 
 // ---- copy and fill loops (opts.loopBulk). A block that branches back to itself while a counter has not reached zero,

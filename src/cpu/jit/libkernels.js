@@ -147,6 +147,11 @@ export const LIB_KERNELS = Object.freeze([
  * of names (an array or a comma-separated string; 'memcmp' or 'msvcr71!memcmp') those named.
  */
 export function libKernelDefs(v) {
+  if (v !== defsOf) { defs = defsFor(v); defsOf = v; } // (asked at every region's discovery, with the same list: kept)
+  return defs;
+}
+let defsOf = null, defs = null;
+function defsFor(v) {
   if (!v) return null;
   if (v === true) return new Set(LIB_KERNELS);
   const names = new Set((Array.isArray(v) ? v : String(v).split(',')).map((s) => String(s).trim()).filter(Boolean));
