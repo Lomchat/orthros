@@ -5,7 +5,7 @@
 // as the in-thread one, and every mirror copy must equal the guest memory at the end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Replayer } from '../src/gfx/d3d-mirror.js';
+import { Replayer, copyRing } from '../src/gfx/d3d-mirror.js';
 import { RenderLink, Recorder } from '../src/gfx/d3d-recorder.js';
 import { WebGLDevice } from '../src/gfx/d3d8-webgl.js';
 import { d3dEnv } from './d3d-random.js';
@@ -200,4 +200,13 @@ test('pending buffer ranges: random writes and reads against a byte map — read
     let k = 0; for (let i = 0; i < LEN; i++) { if (!pending[i]) continue; while (k < p.length && p[k + 1] <= i) k += 2; assert.ok(k < p.length && p[k] <= i, `step ${step}: pending byte ${i} in no range`); }
   }
   assert.equal(link.lazyN, rr.lz.length ? 1 : 0);
+});
+
+test('render worker: the copy out of the shared ring writes the bytes of set(), whatever the alignments and past its staging size', () => {
+  const src = new Uint8Array(new SharedArrayBuffer(1 << 18)).map((_, i) => (i * 31 + (i >> 8)) & 255);
+  for (const [from, len, at] of [[0, 0, 0], [4, 100, 0], [1, 63, 3], [5, 64, 2], [12, 4096, 0], [7, 65529, 9], [4, 65536, 1], [3, 200001, 6], [8, 131072, 16]]) {
+    const a = new Uint8Array(at + len + 16).fill(7), b = a.slice(), view = src.subarray(from, from + len);
+    a.set(view, at); copyRing(b, at, view);
+    assert.deepEqual(b, a, `from ${from}, ${len} bytes at ${at}`);
+  }
 });

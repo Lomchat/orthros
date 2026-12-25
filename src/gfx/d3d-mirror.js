@@ -54,7 +54,7 @@ export class DeviceMirror {
     this.vertexShader = 0; this.pixelShader = 0; this.vertexShaders = new Map(); this.pixelShaders = new Map();
     if (api9) { this.scissor = null; this.fvf = 0; this.vertexDecl = null; this.vsObj = null; this.psObj = null; }
     this.transforms = new Map(); this.transformSlotVersion = new Map();
-    this.transformWords = new Map(); this.constWords = [null, null]; this.lightWords = new Map(); // (word views of the matrices, float constants and lights: Replayer.applyFast)
+    this.transformWords = new Map(); this.constWords = [null, null]; this.constOf = [null, null]; this.lightWords = new Map(); // (word views of the matrices, float constants and lights: Replayer.applyFast)
     for (const f of VERSION_FIELDS) this[f] = 0;
     this.lights = new Map(); this.lightEnabled = new Set(); this.material = new Float32Array(17); this.materialWords = new Int32Array(this.material.buffer);
     this.renderTarget = null; this.depthTarget = null; this.backBuffers = [];
@@ -63,6 +63,31 @@ export class DeviceMirror {
   }
 }
 
+let stage = null;
+/**
+ * dst.set(src, at) for a view of the shared ring. A typed array copies shared memory by words only when source and
+ * destination have the same alignment modulo 8, else byte by byte (16 KiB: 6.8 us against 0.9): a misaligned source goes
+ * through a staging array from its aligned start, and the copy out of it (not shared) is fast at any alignment.
+ */
+export function copyRing(dst, at, src) {
+  const skew = src.byteOffset & 7;
+  if (src.length < 64 || ((src.byteOffset - dst.byteOffset - at) & 7) === 0) { dst.set(src, at); return; }
+  stage ??= new Uint8Array(65536);
+  for (let done = 0, lead = skew; done < src.length; lead = 0) {
+    const n = Math.min(src.length - done, stage.length - lead);
+    stage.set(new Uint8Array(src.buffer, src.byteOffset + done - lead, lead + n));
+    dst.set(stage.subarray(lead, lead + n), at + done);
+    done += n;
+  }
+}
+/** VERSION_FIELDS[k] = v, one store site per field: a keyed store whose name changes at each command is several times slower */
+function setVersion(m, k, v) {
+  switch (k) {
+    case 0: m.stateVersion = v; break; case 1: m.programVersion = v; break; case 2: m.transformVersion = v; break; case 3: m.lightVersion = v; break; case 4: m.viewportVersion = v; break;
+    case 5: m.constVersion = v; break; case 6: m.transformAllVersion = v; break; case 7: m.vsConstVersion = v; break; case 8: m.psConstVersion = v; break;
+    default: m[VERSION_FIELDS[k]] = v;
+  }
+}
 const memOfBytes = (b) => ({ u8: b, read16: (p) => b[p] | (b[p + 1] << 8) });
 const copyBits = (dst, words) => { new Int32Array(dst.buffer, dst.byteOffset, dst.length).set(words); return dst; };
 
@@ -121,8 +146,12 @@ export class Replayer {
     const I = r.I, p = r.p, m = this.cur;
     switch (r.op) {
       case OP.TSETS: { const e = p + 1 + I[p]; for (let i = p + 1; i < e; i += 3) this.table(m, I[i]).set(I[i + 1], I[i + 2] >>> 0); return true; }
-      case OP.VERSION: { const t = I[p + 1]; if (t > 1) return false; m[VERSION_FIELDS[I[p]]] = t === 0 ? I[p + 2] >>> 0 : I[p + 2]; return true; }
+      case OP.VERSION: { const t = I[p + 1]; if (t > 1) return false; setVersion(m, I[p], t === 0 ? I[p + 2] >>> 0 : I[p + 2]); return true; }
       case OP.TEXTURE: m.textures[I[p] >>> 0] = I[p + 1] >>> 0; return true;
+      case OP.FVF: { const t = I[p]; if (t > 1) return false; m.fvf = t === 0 ? I[p + 1] >>> 0 : I[p + 1]; return true; }
+      case OP.DECL: { const id = I[p] >>> 0; m.vertexDecl = id ? this.decls.get(id) ?? null : null; return true; }
+      case OP.VS9: { const id = I[p] >>> 0, s = id ? this.shaders.get(id) ?? null : null; m.vsObj = s; m.vertexShader = s ? s.handle : 0; return true; }
+      case OP.PS9: { const id = I[p] >>> 0, s = id ? this.shaders.get(id) ?? null : null; m.psObj = s; m.pixelShader = s ? s.handle : 0; return true; }
       case OP.STREAM: { // stream, id, stride (n), offset (n): the common uint32 encodings
         if (I[p + 2] !== 0 || (I[p + 4] !== 0 && I[p + 4] !== 3)) return false;
         const s = m.streams[I[p] >>> 0]; s.vb = I[p + 1] >>> 0; s.stride = I[p + 3] >>> 0;
@@ -131,10 +160,10 @@ export class Replayer {
       }
       case OP.INDICES: { const t = I[p + 1]; if (t > 1) return false; m.indices.ib = I[p] >>> 0; m.indices.base = t === 0 ? I[p + 2] >>> 0 : I[p + 2]; return true; }
       case OP.CONST: {
-        const k = I[p] >>> 0, lo = I[p + 1] >>> 0, n = I[p + 2], dst = m[CONST_FIELDS[k]];
+        const k = I[p] >>> 0, lo = I[p + 1] >>> 0, n = I[p + 2], dst = k === 0 ? m.vsConst : k === 1 ? m.psConst : m[CONST_FIELDS[k]];
         if (n < 0) return false;
         if (k < 2) { // (floats as their bits: through the array's word view, kept while the array is the same)
-          let w = m.constWords[k]; if (w === null || w.buffer !== dst.buffer || w.byteOffset !== dst.byteOffset) w = m.constWords[k] = new Int32Array(dst.buffer, dst.byteOffset, dst.length);
+          let w = m.constWords[k]; if (m.constOf[k] !== dst) { m.constOf[k] = dst; w = m.constWords[k] = new Int32Array(dst.buffer, dst.byteOffset, dst.length); }
           for (let i = 0; i < n; i++) w[lo + i] = I[p + 3 + i];
         } else for (let i = 0; i < n; i++) dst[lo + i] = I[p + 3 + i];
         m.gfx?.constTouched?.(k, lo, lo + n);
@@ -263,7 +292,7 @@ export class Replayer {
         const b = this.res.get(a[0]); if (!b) break;
         if (a[2] === 0) g?.lockBuffer?.(b, 0);
         const bytes = a[3], sh = b.shadow ??= new Uint8Array(b.length);
-        sh.set(bytes, a[1]);
+        copyRing(sh, a[1], bytes);
         if (a[2] === 0) { b.dirty = true; g?.bufferUpdated(b, a[1], bytes.length); }
         break;
       }
