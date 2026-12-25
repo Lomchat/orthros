@@ -2074,6 +2074,7 @@ export class WebGLDevice {
       if (!c || c.src !== origC.src || c.seen.length < lim) {
         const fullN = Math.min(P_alt.constLim?.[slot] ?? origC.src.length, origC.src.length);
         const seen = new Uint32Array(fullN);
+        if (fullN > lim) seen.fill(0xffffffff, lim);
         c = altCs[slot] = { src: origC.src, srcU: origC.srcU, seen, log: null, seq: -1 };
         gl.uniform4fv(l0, srcF, 0, lim);
         seen.set(srcU.subarray(0, lim));
@@ -2123,7 +2124,13 @@ export class WebGLDevice {
         const fullN = Math.min(P_tgt.constLim?.[slot] ?? devSrc.length, devSrc.length);
         const seen = new Uint32Array(fullN);
         c = altCs[slot] = { src: devSrc, srcU: new Uint32Array(devSrc.buffer, devSrc.byteOffset, devSrc.length), seen, log: null, seq: -1 };
-        gl.uniform4fv(l0, srcF, 0, lim);
+        if (fullN > lim && fullN <= srcF.length) {
+          srcF.fill(0, lim, fullN);
+          gl.uniform4fv(l0, srcF, 0, fullN);
+        } else {
+          if (fullN > lim) seen.fill(0xffffffff, lim);
+          gl.uniform4fv(l0, srcF, 0, lim);
+        }
         seen.set(srcU.subarray(0, lim));
         continue;
       }
@@ -3562,7 +3569,7 @@ export class WebGLDevice {
     const idxBytes1 = ib.fmt === FMT.INDEX16 ? 2 : 4;
     if (start < 0 || vc <= 0 || (start + vc) * idxBytes1 > ib.length) return false;
     if (B.kind === 1) {
-      if (!sp.canPoolVb(B.vb0, stride) || !sp.canPoolIb(B.ib) || (B.vb0Off % stride) !== 0) return false;
+      if (B.vb0.dirty || B.ib.dirty || !sp.canPoolVb(B.vb0, stride) || !sp.canPoolIb(B.ib) || (B.vb0Off % stride) !== 0) return false;
       for (let k = 0; k < B.n; k++) {
         if (B.counts[k] <= 0 || B.offsets[k] < 0 || B.offsets[k] + B.counts[k] * B.idxBytes > B.ib.length) return false;
       }
@@ -3601,7 +3608,7 @@ export class WebGLDevice {
         anyTexDiff = true;
         if (!allowTa || varN + newN >= 2) return false;
         const tex = this.comImpl(dt[s]), tex0 = B.texObjs[i];
-        if (!tex || !tex0 || (tex.lod ?? 0) !== B.texLod[i]) return false;
+        if (!tex || !tex0 || tex0.levelsClean !== true || tex0.texJob || (tex0.lod ?? 0) !== B.texLod[i] || (tex.lod ?? 0) !== B.texLod[i]) return false;
         const spec0 = ta.specOf(this, tex0), spec1 = ta.specOf(this, tex);
         if (!spec0 || !spec1 || spec0.key !== spec1.key) return false;
         if (newN === 0) { newS0 = s; newKey0 = spec0.key; newT0_0 = tex0; newT1_0 = tex; }
@@ -3735,7 +3742,11 @@ export class WebGLDevice {
     } else if (B.progDeferred) {
       if (B.d0VcSrc !== dev.vsConst) return false;
       origU = B.d0VcU32;
-      curU = dev.vsConstU32 ?? (dev.vsConstU32 = new Uint32Array(dev.vsConst.buffer, dev.vsConst.byteOffset, dev.vsConst.length));
+      let vu = this.vsConstU32;
+      if (!vu || vu.buffer !== dev.vsConst.buffer || vu.byteOffset !== dev.vsConst.byteOffset || vu.length !== dev.vsConst.length) {
+        vu = this.vsConstU32 = new Uint32Array(dev.vsConst.buffer, dev.vsConst.byteOffset, dev.vsConst.length);
+      }
+      curU = vu;
       lim = B.d0VcLim;
     } else {
       const origC = P.cs?.[0];
