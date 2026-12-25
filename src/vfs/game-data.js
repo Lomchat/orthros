@@ -470,6 +470,8 @@ export class PartsBackend {
       // (the order holds the file: its reads are known)
       covered: (path) => this.parts.some((p) => p.files.learned?.paths.has(path)),
       peek: (path, size, fn) => (partOf(this.version, this.name, path) ?? this.own).files.memoryPieces(path, size, fn),
+      // (its first bytes are here: the game does not wait for them)
+      here: (path) => { const f = (partOf(this.version, this.name, path) ?? this.own).files, r = f.lookup(path); return !r?.file || !!f.peekBlockHere(r.path, r.file.size, r.file.mtime ?? 0, 0) || f.pieceHere(r.path, r.file.size, r.file.mtime ?? 0, 0); },
     });
     // (the bytes of its parts' files as they arrive: the names an opened file holds — open-predict.js noteBytes)
     for (const p of this.parts) p.files.arrivals?.add((path, start, bytes) => this.predictor.noteBytes(path, start, bytes));

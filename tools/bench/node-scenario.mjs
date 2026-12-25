@@ -9,7 +9,8 @@
 // the browser worker sets them. Other
 // kinds (shot, profile, capture...) are ignored. Times are real seconds from the start, from the anchor after a wait
 // (or `+t` from the first Direct3D frame), as in the harness.
-import { acct, C as ACCT, FrameStats, N_CATS } from '../../src/core/frame-acct.js';
+import fs from 'node:fs';
+import { acct, C as ACCT, CATS, FrameStats, N_CATS } from '../../src/core/frame-acct.js';
 import { scanCodeOfVk } from '../../src/win32/dinput8.js';
 import { BLOCK_COUNTS_BASE } from '../../src/cpu/memory.js';
 import { refreshApiOpt } from '../../src/core/api-opt.js';
@@ -55,7 +56,20 @@ export class NodeScenario {
       if (this.slowApis) this.slowApiFrame(dt, cats);
       if (this.gc) { const g = this.gc; g.ms += gcMs; g.frames++; if (dt > g.over) { g.slow++; g.slowMs += gcMs; if (gcMs >= 5) g.slowWithGc++; } if (gcMs > g.maxMs) g.maxMs = gcMs; }
     }
+    if (this.hitch) this.hitchFrame(n, cats, gcMs);
     this.lastPresentAt = n;
+  }
+  /** startbench --hitches <file>[:<ms>]: one JSON line per frame longer than <ms> (50): when, what it did (categories, guest instructions, code installed) */
+  hitchFrame(n, cats, gcMs) {
+    const h = this.hitch, vm = this.vm, j = vm?.jit?.stats ?? {}, ins = vm?.guestInsns ?? 0, dt = h.at ? n - h.at : 0, st = {};
+    for (const k in j) if (typeof j[k] === 'number') st[k] = j[k];
+    h.med = h.med === undefined ? dt : h.med + Math.sign(dt - h.med) * 0.2;
+    if (h.at && dt > h.over && h.vm === vm) {
+      const c = {}, dj = {}; for (let i = 0; i < N_CATS; i++) if (cats[i] >= 1) c[CATS[i]] = Math.round(cats[i] * 10) / 10;
+      for (const k in st) { const d = st[k] - (h.j[k] ?? 0); if (d) dj[k] = Math.round(d * 10) / 10; }
+      fs.appendFileSync(h.file, JSON.stringify({ ph: this.phase?.label, t: Math.round((n - (this.phase?.t ?? 0)) / 100) / 10, dt: Math.round(dt), med: Math.round(h.med), M: Math.round((ins - h.ins) / 1e5) / 10, gc: Math.round(gcMs), c, j: dj }) + '\n');
+    }
+    h.at = n; h.ins = ins; h.j = st; h.vm = vm;
   }
   /**
    * startbench --slow-apis <ms>: the APIs' time in the frames longer than that (each API's sampled time in the frame,

@@ -32,6 +32,26 @@ test('opens in no order fetch few files the game does not open', () => {
   assert.ok(r.wasted <= 30, `wasted ${r.wasted}`);
 });
 
+test('the files of a family: at once when the game waits for the first of them, on an idle link otherwise, never twice', async () => {
+  const files = {}; for (const n of ['orcs_skl', 'orcs_skn', 'orcs_runa', 'rock', 'a_b', 'a_c']) files[n + '.w3d'] = { size: 30000 };
+  for (let i = 0; i < 100; i++) files[`voice_${i}.wav`] = { size: 30000 }; // (too many: no family)
+  let t = 10000; const asked = [], here = new Set(), net = { bw: 3e6, rtt: 100, ratio: () => 0.5, thin: () => net.slow, inflight: { demand: 1 }, waiters: [], lastDemandEnd: 0, slow: false };
+  const make = () => new OpenPredictor({ dirs: { art: { dirs: {}, files } }, files: {} }, { now: () => t, net, here: (p) => here.has(p), fetch: (p) => { asked.push(p.slice(4, -4)); return Promise.resolve(true); } });
+  const open = (P, n) => { asked.length = 0; P.noteOpen(`art/${n}`, 30000); };
+  globalThis.ORTHROS_PREDICT_OPEN = 0; // (the file opened itself: another rule's)
+  const P = make(), Q = make();
+  try {
+    open(P, 'orcs_skl.w3d'); assert.deepEqual(asked, ['orcs_skn', 'orcs_runa'], 'the game waits for it');
+    open(P, 'orcs_skn.w3d'); assert.deepEqual(asked, [], 'met already'); assert.equal(P.stats.famHits, 1);
+    open(P, 'voice_1.wav'); assert.deepEqual(asked, []);
+    open(Q, 'rock.w3d'); open(Q, 'a_b.w3d'); assert.deepEqual(asked, [], 'no family, too short a name');
+    here.add('art/orcs_skl.w3d'); open(Q, 'orcs_skl.w3d'); assert.deepEqual(asked, [], 'the link is the game\'s');
+    net.inflight.demand = 0; net.lastDemandEnd = t; Q.pumpFamilies(); assert.deepEqual(asked, [], 'just now');
+    t += 1000; net.slow = true; Q.pumpFamilies(); assert.deepEqual(asked, [], 'a thin link: no guess');
+    net.slow = false; Q.pumpFamilies(); assert.deepEqual(asked, ['orcs_skn', 'orcs_runa'], 'idle');
+  } finally { delete globalThis.ORTHROS_PREDICT_OPEN; clearTimeout(P.famTimer); clearTimeout(Q.famTimer); }
+});
+
 test('a session restored from a snapshot reports the reads served by predicted bytes (the server does not learn w=1)', async () => {
   const size = 3 * CHUNK, urls = [];
   const real = globalThis.fetch;
