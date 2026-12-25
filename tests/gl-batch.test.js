@@ -162,7 +162,7 @@ test('drawIndexedPrimitive uses WEBGL_multi_draw for non-contiguous ranges with 
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 0, 2, 0);
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 20, 3, 0);
   gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 30, 50, 1, 0);
-  gfx.endScene();
+  gfx.flushBatch();
 
   const md = gl.calls.filter((c) => c[0] === 'multiDraw');
   assert.equal(md.length, 1);
@@ -925,4 +925,109 @@ test('DXT staging LRU reserves pooled budget, two-stride VB reclaims old span, a
   const ngl = noopGl();
   assert.equal(typeof ngl.copyBufferSubData, 'function');
   assert.equal(typeof ngl.texStorage3D, 'function');
+});
+
+test('TexArray promotion refuses stale rewritten tex0 (A -> rewrite A -> B flushes A first)', () => {
+  const gl = mockGl({ parallel: true });
+  const u8 = new Uint8Array(0x20000);
+  const mem = { u8, u32: new Uint32Array(u8.buffer), bytes(a, n) { return u8.subarray(a, a + n); } };
+  const { dev } = fakeDevice(mem);
+  const mkTex = (id, addr) => {
+    const t = { id, width: 16, height: 16, fmt: FMT.A8R8G8B8, usage: 0, pool: 1, gen: 1, lod: 0, levelsClean: false };
+    t.levels = [{ id: id + 1000, owner: t, width: 16, height: 16, fmt: FMT.A8R8G8B8, pitch: 64, mem: addr, dirty: true }];
+    return t;
+  };
+  const texA = mkTex(301, 0x4000), texB = mkTex(302, 0x5000);
+  const vb2 = { id: 12, mem: 0x3000, length: 4096, usage: 0, dirty: false, dirtyRange: false };
+  const origImpl = dev.com.implAt;
+  dev.com.implAt = (p) => (p === 102 ? vb2 : p === 301 ? texA : p === 302 ? texB : origImpl(p));
+  dev.tss[0].set(1, 4); dev.tss[0].set(2, 2); dev.tss[0].set(3, 0); // MODULATE TEXTURE * DIFFUSE
+  dev.textures[0] = 301;
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  // Warm TexArray variant so promotion would succeed immediately when tex0 is clean
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  dev.streams[0] = { vb: 102, offset: 0, stride: 12, freq: 1 };
+  dev.textures[0] = 302; dev.stateVersion++;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  gfx.flushBatch();
+  // Now test A -> rewrite A -> B: draw 0 with A, then rewrite A (levelsClean=false), then draw 1 with B
+  dev.streams[0] = { vb: 100, offset: 0, stride: 12, freq: 1 };
+  dev.textures[0] = 301; dev.stateVersion++;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.kind, 1);
+  texA.levels[0].dirty = true; texA.levelsClean = false;
+  gfx.surfaceUpdated(texA.levels[0]);
+  dev.streams[0] = { vb: 102, offset: 0, stride: 12, freq: 1 };
+  dev.textures[0] = 302; dev.stateVersion++;
+  gl.calls.length = 0;
+  gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.notEqual(gfx.batch.kind, 3, 'rewritten tex0 must flush draw 0 before drawing B instead of promoting into TexArray');
+  const drawAt = gl.calls.findIndex((c) => c[0] === 'drawElements');
+  const uploadAt = gl.calls.findIndex((c) => c[0] === 'texImage2D' || c[0] === 'texSubImage2D');
+  assert.ok(drawAt >= 0 && (uploadAt < 0 || drawAt < uploadAt), 'draw 0 emitted with old A before any upload');
+  gfx.flushBatch();
+});
+
+test('auto-instancing refreshes vsConstU32 view after Reset replaces dev.vsConst', () => {
+  const gl = mockGl({ parallel: true });
+  gl.getUniformBlockIndex = (_p, n) => (n === 'UboGlobal' ? 0 : 0xffffffff);
+  gl.getUniformLocation = (_p, name) => ({ name });
+  const u8 = new Uint8Array(0x10000);
+  const mem = { u8, u32: new Uint32Array(u8.buffer), bytes(a, n) { return u8.subarray(a, a + n); } };
+  const { dev } = fakeDevice(mem);
+  // Minimal vs_2_0 writing oPos from c0..c3 so InstVc + progDeferred run on default (non-UboVC) path
+  const vsCode = new Uint32Array([
+    0xfffe0200,
+    0x0200001f, 0x80000000, 0x900f0000, // dcl_position v0
+    0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000, // dp4 oPos.x, v0, c0
+    0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001, // dp4 oPos.y, v0, c1
+    0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002, // dp4 oPos.z, v0, c2
+    0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003, // dp4 oPos.w, v0, c3
+    0x0000ffff,
+  ]);
+  dev.vsObj = { kind: 'vs', code: vsCode, handle: 1, version: 0xfffe0200 };
+  dev.vertexShader = 1;
+  dev.vsConst = new Float32Array(256 * 4);
+  dev.psConst = new Float32Array(32 * 4);
+  const gfx = new WebGLDevice(gl, dev, {});
+  gfx.stats.draws = 100;
+  const setC0 = (x) => { dev.vsConst[0] = x; dev.constVersion++; dev.vsConstVersion++; gfx.constTouched(0, 0, 4); };
+  // 1) Pre-Reset: compile InstVc variant (polled on next frame) and exercise progDeferred once (primes vsConstU32 on old buffer)
+  setC0(1); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  setC0(2); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  gfx.flushBatch();
+  gfx.frame++;
+  setC0(3); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  setC0(4); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.kind, 4, 'pre-Reset instanced batch formed');
+  gfx.flushBatch();
+  setC0(5); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.progDeferred, true, 'pre-Reset progDeferred path exercised');
+  setC0(6); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.kind, 4, 'pre-Reset progDeferred instanced batch formed');
+  gfx.flushBatch();
+  // 2) Simulated Reset with resolution change & fresh dev.vsConst array
+  dev.pp = { width: 640, height: 480, swap: 1, count: 1 };
+  dev.viewport = { x: 0, y: 0, w: 640, h: 480, minZ: 0, maxZ: 1 };
+  dev.viewportVersion++;
+  dev.vsConst = new Float32Array(256 * 4);
+  dev.psConst = new Float32Array(32 * 4);
+  dev.constVersion++; dev.vsConstVersion++; dev.psConstVersion++;
+  gfx.reset(dev);
+  // 3) Post-Reset: two instances with distinct new constants 11 and 22 must NOT read old pre-Reset buffer
+  let sentInst = null;
+  const origU4 = gl.uniform4fv;
+  gl.uniform4fv = (loc, data, off = 0, len = data.length) => {
+    if (loc?.name === 'u_inst[0]') sentInst = Array.from(data.subarray(off, off + len));
+    return origU4(loc, data, off, len);
+  };
+  setC0(11); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.progDeferred, true, 'progDeferred path active after Reset');
+  setC0(22); gfx.drawIndexedPrimitive(PT.TRIANGLELIST, 0, 4, 0, 1, 0);
+  assert.equal(gfx.batch.kind, 4, 'instanced batch formed after Reset');
+  gfx.flushBatch();
+  assert.ok(sentInst, 'u_inst[0] uploaded');
+  assert.equal(sentInst[0], 11, 'instance 0 has post-Reset constant 11');
+  assert.equal(sentInst[16], 22, 'instance 1 has post-Reset constant 22 (not stale pre-Reset vsConst)');
 });
