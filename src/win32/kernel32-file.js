@@ -399,7 +399,11 @@ export function registerKernel32File(api, vm, k) {
     if (!/[*?]/.test(glob)) {
       const st = vm.vfs.stat(full);
       entries = st ? [{ name: glob, size: st.size, isDir: st.isDir, mtime: st.mtime }] : [];
-      if (st) { const real = vm.vfs.readdir(dir)?.find((e) => e.name.toLowerCase() === glob.toLowerCase()); if (real) entries[0].name = real.name; }
+      if (st) { // (the name as listed: asked of the backend, else found in the listing)
+        let real = vm.vfs.childName(dir, glob);
+        if (real === undefined) real = vm.vfs.readdir(dir)?.find((e) => e.name.toLowerCase() === glob.toLowerCase())?.name;
+        if (real) entries[0].name = real;
+      }
     } else {
       const list = vm.vfs.readdir(dir);
       if (!list) { vm.log('file', `find ${full} -> no such directory`); return c.fail(E.PATH_NOT_FOUND) | INVALID_HANDLE; }

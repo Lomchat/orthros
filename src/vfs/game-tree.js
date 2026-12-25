@@ -102,14 +102,18 @@ const folded = new WeakMap();
  */
 function nameIn(entries, p) {
   if (entries === undefined) return undefined;
-  if (entries[p] !== undefined) return p;
+  return entries[p] !== undefined ? p : firstName(entries, p.toLowerCase());
+}
+/** The first of `entries`' names, in the listing's order, whose lowercase form is `low`. */
+function firstName(entries, low) {
+  if (entries === undefined) return undefined;
   let index = folded.get(entries);
   if (index === undefined) {
     index = new Map();
-    for (const n of Object.keys(entries)) { const low = n.toLowerCase(); if (!index.has(low)) index.set(low, n); }
+    for (const n of Object.keys(entries)) { const k = n.toLowerCase(); if (!index.has(k)) index.set(k, n); }
     folded.set(entries, index);
   }
-  return index.get(p.toLowerCase());
+  return index.get(low);
 }
 /**
  * The guest's view of a tree (every runtime's reader of it: HttpBackend, game-data.js PartsBackend): `rel` walked
@@ -150,6 +154,17 @@ export function treeReaddir(tree, rel) {
   for (const n of Object.keys(r.dir.dirs ?? {})) out.push({ name: n, size: 0, isDir: true, mtime: 0 });
   for (const [n, f] of Object.entries(r.dir.files ?? {})) out.push({ name: n, size: f.size, isDir: false, mtime: f.mtime ?? 0 });
   return out;
+}
+
+/**
+ * The name treeReaddir's listing of `rel` gives first for `name`, whatever its case (a directory before a file), or
+ * null: FindFirstFile of one name, without making the listing.
+ */
+export function treeChildName(tree, rel, name) {
+  const r = treeLookup(tree, rel);
+  if (!r || !r.dir) return null;
+  const low = name.toLowerCase();
+  return firstName(r.dir.dirs, low) ?? firstName(r.dir.files, low) ?? null;
 }
 
 /** The file at `rel` in a tree, found without case: { path (its real names), size, mtime, light?, owner?, op? }, or null. */

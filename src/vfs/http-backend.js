@@ -4,7 +4,7 @@
 // bounded LRU cache with read-ahead for sequential access.
 import { acct, C as ACCT } from '../core/frame-acct.js';
 import { NetLink, H1_CONNECTIONS, AHEAD_REQUESTS } from './net-link.js';
-import { LIGHT_DIR, isVideoFile, isLightPicture, treeLookup, treeStat, treeReaddir } from './game-tree.js';
+import { LIGHT_DIR, isVideoFile, isLightPicture, treeLookup, treeStat, treeReaddir, treeChildName } from './game-tree.js';
 import { decodePcm, PCM_MAGIC } from './pcm-codec.js';
 
 export const BLOCK = 1 << 20; // 1 MiB
@@ -368,6 +368,7 @@ export class HttpBackend {
   lookup(rel) { return treeLookup(this.tree, rel); }
   stat(rel) { return treeStat(this.tree, rel); }
   readdir(rel) { return treeReaddir(this.tree, rel); }
+  childName(rel, name) { return treeChildName(this.tree, rel, name); }
   open(rel, opts = {}) {
     const r = this.lookup(rel);
     if (!r || r.dir) return null;
