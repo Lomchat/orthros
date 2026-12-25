@@ -148,6 +148,10 @@ export class Replayer {
       case OP.TSETS: { const e = p + 1 + I[p]; for (let i = p + 1; i < e; i += 3) this.table(m, I[i]).set(I[i + 1], I[i + 2] >>> 0); return true; }
       case OP.VERSION: { const t = I[p + 1]; if (t > 1) return false; setVersion(m, I[p], t === 0 ? I[p + 2] >>> 0 : I[p + 2]); return true; }
       case OP.TEXTURE: m.textures[I[p] >>> 0] = I[p + 1] >>> 0; return true;
+      case OP.FVF: { const t = I[p]; if (t > 1) return false; m.fvf = t === 0 ? I[p + 1] >>> 0 : I[p + 1]; return true; }
+      case OP.DECL: { const id = I[p] >>> 0; m.vertexDecl = id ? this.decls.get(id) ?? null : null; return true; }
+      case OP.VS9: { const id = I[p] >>> 0, s = id ? this.shaders.get(id) ?? null : null; m.vsObj = s; m.vertexShader = s ? s.handle : 0; return true; }
+      case OP.PS9: { const id = I[p] >>> 0, s = id ? this.shaders.get(id) ?? null : null; m.psObj = s; m.pixelShader = s ? s.handle : 0; return true; }
       case OP.STREAM: { // stream, id, stride (n), offset (n): the common uint32 encodings
         if (I[p + 2] !== 0 || (I[p + 4] !== 0 && I[p + 4] !== 3)) return false;
         const s = m.streams[I[p] >>> 0]; s.vb = I[p + 1] >>> 0; s.stride = I[p + 3] >>> 0;

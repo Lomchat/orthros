@@ -21,8 +21,9 @@ test('replay: the per-draw commands read from the ring words equal the decoded g
   for (const api9 of [1, 0]) {
     const words = new Int32Array(1 << 16), w = new RingWriter(words, () => { throw new Error('full'); });
     w.put(OP.DEVICE, 1, api9, 640, 480, 1); w.put(OP.TABLES, 8, api9 ? 16 : 0); w.put(OP.STREAMS, 4); w.put(OP.TEXTURES, 8); w.put(OP.CONSTS, 1024, 128, api9 ? 64 : 0, api9 ? 64 : 0, api9 ? 16 : 0, api9 ? 16 : 0);
+    for (const id of [1, 2]) { w.put(OP.SHADER9, id, id - 1, 100 + id, Int32Array.of(0xfffe0200 | 0, 0xffff)); w.put(OP.DECL_CREATE, id, Uint8Array.of(255, 0, 0, 0, 17, 0, 0, 0)); }
     for (let i = 0; i < 3000; i++) {
-      switch (rnd(11)) {
+      switch (rnd(15)) {
         case 0: { const n = rnd(5), t = []; for (let k = 0; k < n; k++) t.push(rnd(api9 ? 25 : 9), rnd(200), rnd(0xffffffff) | 0); w.put(OP.TSETS, Int32Array.from(t)); break; }
         case 1: w.put(OP.VERSION, rnd(VERSION_FIELDS.length), num()); break;
         case 2: w.put(OP.TEXTURE, rnd(8), rnd(50)); break;
@@ -33,6 +34,10 @@ test('replay: the per-draw commands read from the ring words equal the decoded g
         case 7: w.put(OP.DRAW, rnd(6), rnd(100), rnd(100)); break;
         case 8: w.put(OP.LIGHT, rnd(6), Int32Array.from({ length: rnd(3) ? 26 : rnd(27) }, () => rnd(0xffffffff) | 0)); break;
         case 9: w.put(OP.MATERIAL, Int32Array.from({ length: rnd(3) ? 17 : rnd(18) }, () => rnd(0xffffffff) | 0)); break;
+        case 10: w.put(OP.FVF, num()); break;
+        case 11: w.put(OP.DECL, rnd(4)); break;
+        case 12: w.put(OP.VS9, rnd(4)); break;
+        case 13: w.put(OP.PS9, rnd(4)); break;
         default: w.put(OP.DRAW_INDEXED, rnd(6), rnd(100), rnd(100), rnd(100), rnd(100), num()); break;
       }
       if (rnd(500) === 0) w.put(OP.XFORMS);
@@ -42,7 +47,7 @@ test('replay: the per-draw commands read from the ring words equal the decoded g
     A.run(w.produced); B.run(w.produced);
     const a = A.devices.get(1), b = B.devices.get(1);
     assert.deepEqual(callsA, callsB, 'the same backend calls');
-    for (const f of [...VERSION_FIELDS, 'textures', 'streams', 'indices']) assert.deepEqual(a[f], b[f], f);
+    for (const f of [...VERSION_FIELDS, 'textures', 'streams', 'indices', 'fvf', 'vertexDecl', 'vsObj', 'psObj', 'vertexShader', 'pixelShader']) assert.deepEqual(a[f], b[f], f);
     for (const f of CONST_FIELDS) assert.deepEqual(a[f] && Array.from(a[f]), b[f] && Array.from(b[f]), f);
     const tbl = (m) => [m.rs, ...m.tss, ...(m.samplers ?? [])].map((t) => [...t]);
     assert.deepEqual(tbl(a), tbl(b), 'state tables');
