@@ -259,7 +259,7 @@ export function createServer(opts = {}) {
    * Half-Life, 1.3 MB for Morrowind — 2.9 and 13 s at 100 KB/s; brotli 9: 43 KB for Half-Life), made once per tree.
    */
   const treeEncoded = new Map(); // id -> { json, br, gz }
-  const sendTree = (req, res, id, man) => sendJsonEncoded(req, res, id, gameTreeJson(id, man));
+  const sendTree = (req, res, id, man) => sendJsonEncoded(req, res, id, gameTreeJson(id, man), true);
   /**
    * A JSON answer, brotli or gzip when the browser takes it, each made once per text under `key` (sendTree's), off this
    * thread (Morrowind's tree in brotli held every player 0.1 s): who asks meanwhile waits for the same one. Its ETag is
