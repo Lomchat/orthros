@@ -1,9 +1,9 @@
 #!/bin/bash
 # Run a command that starts a test browser (tools/headless.mjs, Playwright) within the project's resource budget on
 # this shared server (see CLAUDE.md, "Shared server budget"): at most ORTHROS_BROWSERS (default 3) such commands at
-# once for the whole project, and a new one starts only while the 1-minute load average is below ORTHROS_LOAD_MAX
-# (default half the CPU count) and at least ORTHROS_MEM_MIN_GB (default 12) GB of memory are available. Otherwise it
-# waits (every 20 s) for a slot. The command runs in a memory-limited scope (ORTHROS_BROWSER_MEM, default 12G, no swap),
+# once for the whole project, and a new one starts only while fewer than ORTHROS_CORES_MAX cores (default half the machine's)
+# are really at work and at least ORTHROS_MEM_MIN_GB (default 12) GB of memory are available. Otherwise it waits (every
+# 20 s) for a slot. The command runs in a memory-limited scope (ORTHROS_BROWSER_MEM, default 12G, no swap),
 # its CPU capped (ORTHROS_BROWSER_CPU, default 400%: 4 cores, as the server's navig does; low CPU weight):
 # a browser that grows past it (SwiftShader's GPU process grows over long runs) is killed alone instead of the server
 # running out of memory (incident of 2026-10-30: the server froze and rebooted). ORTHROS_BROWSER_MEM=0: no scope.
@@ -12,8 +12,11 @@ set -u
 # (no browser while Orthros' scratch is over its disk budget or the disk is too full: CLAUDE.md "Disk budget")
 "$(dirname "$0")/disk-check.sh" -q || exit 3
 max=${ORTHROS_BROWSERS:-3}
-# (--all: the machine's cores, not those this process may use — the snapshot jobs' service, held to 4 of them, waited for a load under 2)
-loadmax=${ORTHROS_LOAD_MAX:-$(( $(nproc --all) / 2 ))}
+# the cores really at work, over 3 s, a new browser may find (default: half the machine's — `--all`: not those this process may
+# use, the snapshot jobs' service being held to 4). Not the load average: a test browser drawing in software keeps 16 threads
+# waiting for its 4 cores, and three of them made a load of 40 on a machine 70 % idle (owner, 2026-12-25).
+coremax=${ORTHROS_CORES_MAX:-$(( $(nproc --all) / 2 ))}
+busy_cores() { { grep '^cpu ' /proc/stat; sleep 3; grep '^cpu ' /proc/stat; } | awk -v n="$(nproc --all)" '{ t = 0; for (i = 2; i <= 9; i++) t += $i; idle = $5 + $6; if (NR == 1) { t0 = t; i0 = idle } else { d = t - t0; printf "%d", (d > 0 ? n * (d - (idle - i0)) / d + 0.5 : n) } }'; }
 memmin=${ORTHROS_MEM_MIN_GB:-12}
 mem=${ORTHROS_BROWSER_MEM:-12G}
 scope=() pinned=0
@@ -34,8 +37,7 @@ if [ "$mem" != "0" ] && command -v systemd-run >/dev/null && systemd-run --scope
   elif [ -n "$cpus" ]; then scope+=(-p "AllowedCPUs=$cpus"); fi
 fi
 while :; do
-  load=$(cut -d' ' -f1 /proc/loadavg)
-  if awk -v l="$load" -v m="$loadmax" 'BEGIN { exit !(l < m) }' && "$(dirname "$0")/mem-check.sh" -q "$memmin"; then
+  if [ "$(busy_cores)" -lt "$coremax" ] && "$(dirname "$0")/mem-check.sh" -q "$memmin"; then
     for i in $(seq 1 "$max"); do
       run=("${scope[@]}")
       if [ ${#run[@]} -gt 0 ] && [ "$pinned" -gt 0 ]; then
