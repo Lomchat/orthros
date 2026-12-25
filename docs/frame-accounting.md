@@ -237,3 +237,14 @@ samples taken at the WebAssembly → JavaScript boundary of each API call land t
 change was not kept. Fixed: a window still open when its phase ends is closed there (it used to stay open for the
 rest of the run, and the windows after it never started); each window's line gives its guest instructions and frames
 (the early window above: 1 732 frames, 7 066 M instructions).
+
+## What `late` is not, during a start (2026-12-25)
+
+A start spends 6 to 13 s in `late` in Chrome on 4 cores (RotWK 2.02 11.8 ms a frame over ~540 frames, Age of the Ring 16 over 800).
+A processor profile of the emulator's worker over 45 s of RotWK's start (`headless.mjs --profile 5:45`, 30 ms / 100 Mbit/s, one run):
+the run loop 37.0 s, idle 7.3 s, and every other task of the thread 0.95 s in all — `fetch` calls 0.23, garbage collection 0.24,
+the translators' messages 0.17, the audio and page messages 0.06 — in 54 runs over 4 ms, 0.4 s together. Neither the network's
+handling nor the messages are worth moving: what is left is the thread waking later than it asked (its host waits alone, 4.4 ms
+a frame, measured by a counter the same morning), the four cores busy with V8's compilers, the translators and the renderer —
+the likely cause, not proven.
+
