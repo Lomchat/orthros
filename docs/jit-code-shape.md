@@ -2209,8 +2209,11 @@ from a kept machine whose JIT starts empty:
 | seconds 12 to 24: that `rep stos`, share of the baseline code's cycles | 8.9 % | 1.9-2.2 % (0.6 % of the thread) |
 | V8 compiling 600 of the game's regions, CPU: baseline | 978, 1 007 ms | 768, 927 ms |
 | ... optimized | 35.9, 32.8 s | 32.6, 32.2 s |
+| 24 s of play, no perf, three pairs run together: guest ns per instruction, first 12 s | 1.47, 1.63, 1.88 | 1.51, 1.59, 1.73 (−3 %) |
+| ... seconds 12 to 24 | 1.49, 1.52, 1.77 | 1.48, 1.53, 1.75 (0) |
+| ... the process's CPU | 59, 64, 70 s | 56, 61, 67 s (−5 %) |
 
-Frame times do not resolve it on the loaded server (runs of the same build differ by 30 %). Optimized code is the same.
+Optimized code is the same.
 
 ## Measured, not kept
 
