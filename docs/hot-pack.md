@@ -81,5 +81,20 @@ machine code, 15.5 s of processor to optimize):
 Before the last change a learned region installed later took over the blocks it shared with the pack: 56 % of the time in it.
 Blocks a pack's region holds now stay there (`Jit.register`).
 
+In Chrome (BFME1 1.08, the page's bench `bfme1-108-short`, 4 cores, nothing drawn, one profile from visit to visit, 2026-12-25): the
+first visit made its pack two minutes in (2 723 regions, 25.7 MiB, 2.7 s of the translator; 2.0 MiB kept by the server), and
+Chrome its machine code (46.8 MB). The next visits, 5 with the pack and 3 without (`ORTHROS_HOTPACK=0`; both with the
+translated code cache):
+
+| | without | with |
+|---|---|---|
+| a cold start, to the main menu | 33.4, 33.7, 33.7 s | 30.2, 30.5, 30.8, 31.2, 31.5 s |
+| ... the guest's code per frame | 21.4-21.9 ms | 16.8-17.7 ms |
+| the map's load, after 50 s of menus | 11.8, 12.7, 12.7 s | 12.0, 12.2, 12.8, 13.0, 13.0 s |
+| 40 s of play: p99 | 41.7-43.4 ms | 40.0-41.5 ms |
+
+The map's load gains nothing there: 50 s in the menus are enough for the translators and V8 to be ready. The gain in Node above
+is that of a player who starts the map at once (a machine kept at the setup screen).
+
 Tried before (2026-12-24): the pack made on the server from a recorded session and served as a file: the same gain, one more
 job to run at every change of the translator, the same code for every player; the page's own needs neither.
