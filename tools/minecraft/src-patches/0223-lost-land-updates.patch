@@ -1,5 +1,5 @@
 diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
-index dad1cff..1d8a80b 100644
+index dad1cff..39c85a7 100644
 --- a/patches/minecraft-renderer.patch
 +++ b/patches/minecraft-renderer.patch
 @@ -1418,10 +1418,10 @@ index 070dd7dd7e073435bd1057120c2f6b2b10d5ab45..6495f5eb40dded3524db33c4b7fd279e
@@ -4376,18 +4376,19 @@ index dad1cff..1d8a80b 100644
     end: () => void
     biomeUpdate: (data: BiomeUpdateData) => void
     biomeReset: () => void
-@@ -57803,6 +59430,30 @@ index 0000000000000000000000000000000000000000..bb8040d7db4b9745edce579438d81845
+@@ -57803,6 +59430,41 @@ index 0000000000000000000000000000000000000000..bb8040d7db4b9745edce579438d81845
  +    expect(skies.at(-1)?.toString(16)).toBe('b9b9b9')
  +  })
  +})
 +diff --git a/src/worldView/worldView.serverUnload.test.ts b/src/worldView/worldView.serverUnload.test.ts
-+index 29e6b8a7332cb29017412256f17c33134d302407..c21b8675fdd2295cd9b47f2707790e45ea256da0 100644
++index 29e6b8a7332cb29017412256f17c33134d302407..b8be452f02f8de0f8cf51e88d48cebbb9aaa3085 100644
 +--- a/src/worldView/worldView.serverUnload.test.ts
 ++++ b/src/worldView/worldView.serverUnload.test.ts
-+@@ -53,6 +53,19 @@ describe('WorldView.columnUnloadedByServer', () => {
++@@ -53,7 +53,20 @@ describe('WorldView.columnUnloadedByServer', () => {
 +     expect(unloads).toEqual([])
 +   })
 + 
++-  it('unloads at once without the kept ring or for the column the player is in', () => {
 ++  // (Orthros: it was not, past the view distance, nor given again once back in view: its old blocks stayed for good)
 ++  it('a column kept past the view distance is given again when the server sends it', async () => {
 ++    const { view } = createView()
@@ -4401,22 +4402,32 @@ index dad1cff..1d8a80b 100644
 ++    expect(given).toEqual(['144,0'])
 ++  })
 ++
-+   it('unloads at once without the kept ring or for the column the player is in', () => {
+++  it('unloads at once without the kept ring; the column the player is in stays, as those around it (Paper takes all back at a death)', () => {
 +     const off = createView(0)
 +     off.view.loadedChunks['128,0'] = true
++     off.view.columnUnloadedByServer({ x: 128, z: 0 })
++@@ -62,7 +75,7 @@ describe('WorldView.columnUnloadedByServer', () => {
++     const own = createView()
++     own.view.loadedChunks['0,0'] = true
++     own.view.columnUnloadedByServer({ x: 0, z: 0 })
++-    expect(own.unloads).toEqual(['0,0'])
+++    expect(own.unloads).toEqual([])
++   })
++ 
++   it('a forced position update drops every column the server unloaded', async () => {
  diff --git a/src/worldView/worldView.staticBiomeIds.test.ts b/src/worldView/worldView.staticBiomeIds.test.ts
  new file mode 100644
  index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b8571fa3e16
-@@ -57850,7 +59501,7 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
+@@ -57850,7 +59512,7 @@ index 0000000000000000000000000000000000000000..156679b830c8ef665af5bbe507fa1b85
  +  })
  +})
  diff --git a/src/worldView/worldView.ts b/src/worldView/worldView.ts
 -index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433ae61a92a 100644
-+index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..56246afff4d7329eb2f8517ef9125c84450535d7 100644
++index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..62cf61cd758bda1b117af23984ea4765380bbf50 100644
  --- a/src/worldView/worldView.ts
  +++ b/src/worldView/worldView.ts
  @@ -9,9 +9,18 @@
-@@ -57859,7 +59510,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -57859,7 +59521,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
   import TypedEmitter from 'typed-emitter'
  -import type { WorldViewEvents, ChunkPosKey, WorldSizeParams } from './types'
  +import MinecraftData from 'minecraft-data'
@@ -4425,7 +4436,7 @@ index dad1cff..1d8a80b 100644
   import { ColumnLoadQueue, type ColumnPos } from './columnLoadQueue'
   import { sanitizeWorkerEventArgs } from '../lib/workerMessageSanitize'
  +import { isInViewDistance } from '../lib/spiral'
-@@ -57985,7 +59636,30 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -57985,7 +59647,30 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
         this.columnArrived(pos)
         return false
       }
@@ -4457,7 +4468,7 @@ index dad1cff..1d8a80b 100644
         if (column) {
           // the server has it again (`chunkColumnLoad` of a column still drawn comes here through `loadChunk`)
           this.serverUnloadedColumns.delete(key)
-@@ -57995,7 +59669,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -57995,7 +59680,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
           const worldConfig: WorldSizeParams = {
             minY: column.minY ?? 0,
             worldHeight: column.worldHeight ?? 256
@@ -4466,7 +4477,7 @@ index dad1cff..1d8a80b 100644
   
           this.debugChunksInfo[`${pos.x},${pos.z}`] ??= { loads: [] }
           this.debugChunksInfo[`${pos.x},${pos.z}`].loads.push({
-@@ -58004,7 +59678,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -58004,7 +59689,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
             reason,
             time: Date.now()
           })
@@ -4475,7 +4486,7 @@ index dad1cff..1d8a80b 100644
       this.lightRemeshFlush ??= scheduleNextFrame(() => this.flushLightRemesh())
     }
   
-@@ -58013,10 +59687,12 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -58013,10 +59698,12 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
  +   * the page's thread.
  +   */
  +  lightTaker?: (light: ServerLight) => boolean
@@ -4489,12 +4500,27 @@ index dad1cff..1d8a80b 100644
  +  serverLight(light: ServerLight): void {
  +    if (!this.lightTaker?.(light)) this.queueLightRemesh(light.x, light.z)
  +  }
-@@ -58024,19 +59700,33 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -58024,19 +59711,48 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
     /** Drop queued light reloads and cancel the scheduled flush. */
     cancelPendingLightRemesh(): void {
       this.pendingLightRemesh.clear()
 -@@ -552,8 +607,9 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -546,14 +597,21 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -516,11 +567,13 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++    * the renderer keeps showing it, until the player moves farther from it than when it was unloaded. Without this, stepping back and forth
++    * over a chunk border unloaded a whole row of columns at the far edge and faded it in again a moment later, when the server sent it again
++    * (the renderer drops a column at once, so the row blinked). A column sent again is updated in place (`columnArrived`, no fade).
+++   * (Orthros: the player's own column too. Paper takes every column back from a player who died: the ground went from under the death
+++   * screen, where the game's client keeps all it has drawn until its camera leaves.)
++    */
++   columnUnloadedByServer(pos: { x: number; z: number }): void {
++     const key = `${pos.x},${pos.z}`
++     const distance = this.chunkDistanceFromPlayer(pos.x, pos.z)
++-    if (this.keepChunksDistance > 0 && this.loadedChunks[key] && distance > 0 && distance <= this.viewDistance + this.keepChunksDistance) {
+++    if (this.keepChunksDistance > 0 && this.loadedChunks[key] && distance <= this.viewDistance + this.keepChunksDistance) {
++       this.serverUnloadedColumns.set(key, distance)
++       // its data is gone from the world: a queued light reload would find nothing
++       this.pendingLightRemesh.delete(key)
++@@ -546,14 +599,21 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
 +   /**
 +    * Unload a specific chunk.
 +    */
@@ -4522,29 +4548,29 @@ index dad1cff..1d8a80b 100644
   
     /**
 -@@ -582,22 +638,94 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -582,22 +640,94 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -582,22 +642,94 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
     }
   
     lastBiomeId: number | null = null
-@@ -58137,7 +59827,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -58137,7 +59853,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
     lastPosCheck: Vec3 | null = null
   
     /**
 -@@ -605,6 +733,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -605,6 +735,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -605,6 +737,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
      */
     async updatePosition(pos: Vec3, force = false): Promise<void> {
       if (!this.allowPositionUpdate) return
-@@ -58146,7 +59836,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -58146,7 +59862,7 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
       const posFloored = pos.floored()
       if (!force && this.lastPosCheck && this.lastPosCheck.equals(posFloored)) return
       this.lastPosCheck = posFloored
 -@@ -625,9 +755,8 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
-+@@ -625,15 +757,14 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
++@@ -625,15 +759,14 @@ export class WorldView extends (EventEmitter as new () => TypedEmitter<WorldView
           const [x, z] = coords.split(',').map(Number)
           const p = new Vec3(x, 0, z)
           const [chunkX, chunkZ] = chunkPos(p)
-@@ -58158,3 +59848,10 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
+@@ -58158,3 +59874,10 @@ index d8a038c39972cf182c47e3ed3f7cf0c9257e3cb7..b25b4e4b9e7db1cfbbff121c184bb433
             chunksToUnload.push(p)
           }
         }

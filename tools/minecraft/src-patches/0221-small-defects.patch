@@ -1443,6 +1443,20 @@ index 2f0e561..c1eca2a 100644
            }
  
            if (message) {
+diff --git a/src/react/PauseScreen.tsx b/src/react/PauseScreen.tsx
+index 4a16b81..ae75be3 100644
+--- a/src/react/PauseScreen.tsx
++++ b/src/react/PauseScreen.tsx
+@@ -306,7 +306,8 @@ export default () => {
+           {voiceJoining ? 'Joining…' : voiceActive ? 'Leave Voice Chat' : 'Join Voice Chat'}
+         </Button>
+       )}
+-      {(noConnection || appConfig?.alwaysReconnectButton) && (
++      {/* (a private world held by this very menu is silent: its server says nothing until the menu closes) */}
++      {((noConnection && !(serverWorld && !wanOpened)) || appConfig?.alwaysReconnectButton) && (
+         <div className={styles.row}>
+           <Button className="button" style={{ width: appConfig?.reportBugButtonWithReconnect ? '98px' : '204px' }} onClick={reconnectReload}>
+             Reconnect
 diff --git a/src/screenshot.ts b/src/screenshot.ts
 index b728bf5..66a1111 100644
 --- a/src/screenshot.ts

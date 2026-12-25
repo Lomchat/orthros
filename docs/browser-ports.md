@@ -5864,6 +5864,8 @@ graphics card.
 - A light told for a column that waits its turn is kept while the light engine still loads or is switched off; what waited for a column's turn goes when a newer
   copy of it comes; `/fillbiome` keeps the light worked out since the column came; an engine that failed costs a changed block nothing; a mesh refused
   at the moment it is shown is asked for again.
+- **The ground under the death screen** went on FC2M2: Paper takes every column back from a player who died, and the renderer let go of his own (`worldView.ts`
+  `columnUnloadedByServer`), those around it staying. It stays too, until he leaves it.
 
 **The model is kept** in `data/proof/minecraft-2026-12-25/holes/` (outside Git): `model/` (`node build.mjs <renderer folder> <name>`, then `./many.sh <first seed> <plays>
 <processes> <out> --build <name>`; paths at the top of `build.mjs`), `sh/` its 146 shortest plays, `steps2/` the browser scenes. Any change of the land's path: 200 plays before a release,
@@ -5891,6 +5893,9 @@ two minutes on four cores.
 - a box that could scroll and does not is `overflow: hidden` in the copy: laid out before its fonts are there, it kept a scroll bar and wrapped its text (seen with Force Unicode Font).
 
 Compared with the browser's own picture of the same page, r25 drew 7 of the pause menu's 7 texts otherwise and 38 of 38 on the key bindings; now none, with Force Unicode Font too. On a small page run with the client's own `screenshot.ts` and fonts, no pixel of 921,600 differs (r25: 89,953), nor at pixel ratios 0.9, 1.25, 1.5 and 2. From the key to the file (medians of three, software rendering, loaded machine): 4.4 s in play (r25 5.0), 4.9 s in the pause menu (5.1), 5.9 s over an item (7.1).
+
+**The pause menu of a private world** showed a "Reconnect" button 6 seconds in, that came and went every 2 or 3 seconds and pushed "Save and Quit" under the mouse: this
+menu holds the world, whose server then says nothing, and 2 seconds without a packet passed for a lost link. Not while it holds it (`PauseScreen.tsx`).
 
 **The held spyglass** drew nothing: its 3D model is meshed on the blocks atlas, and `item/spyglass_model` is only in the items atlas. The renderer adds it to the blocks atlas, after the others (nothing else moves, still 1024x1024). A resource pack's texture is used when there is one. It is the only item model of the 26.x jar in that case.
 
