@@ -69,6 +69,7 @@ function classifyBlend(blendOn, src, dst, op, sep, srcA, dstA, opA) {
   if (src === 9 && dst === 1) return 5; // DST_COLOR / ZERO
   if (src === 2 && dst === 4) return 6; // ONE / INV_SRC_COLOR (screen blend — all bloom passes!)
   if (src === 10 && dst === 2) return 7; // INV_DEST_COLOR / ONE (screen blend)
+  if (src === 7 && dst === 8) return 9; // DESTALPHA / INVDESTALPHA (BFME1 water bump reflection!)
   return 8;
 }
 
@@ -677,11 +678,13 @@ export class SoftDevice {
     const dstA = sepA ? rsGet(RS9.DESTBLENDALPHA, 1) : dstB;
     const opA = sepA ? rsGet(RS9.BLENDOPALPHA, 1) : opB;
     const blendMode = classifyBlend(blendOn, srcB, dstB, opB, sepA, srcA, dstA, opA);
-    const colorMask = rsGet(RS.COLORWRITEENABLE, 0xf) & 15;
     const srgbWrite = dev.api9 && rsGet(RS9.SRGBWRITEENABLE, 0) !== 0;
+    // ZERO/ONE/ADD with !sepA && !srgbWrite leaves color buffer 100% unchanged (depth/stencil-only pass!)
+    const rawColorMask = rsGet(RS.COLORWRITEENABLE, 0xf) & 15;
+    const colorMask = (blendOn && !sepA && !srgbWrite && srcB === 1 && dstB === 2 && opB === 1) ? 0 : rawColorMask;
 
     // Can this fixed-function pixel pipeline execute 100% in packed u8x16/i16x8 SIMD?
-    let canIntFF = !ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !specular && !anySrgbTex && !anyFloatTex && blendMode <= 7;
+    let canIntFF = !ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !specular && !anySrgbTex && !anyFloatTex && (blendMode <= 7 || blendMode === 9);
     if (canIntFF) {
       for (let i = 0; i < stageCount; i++) {
         const s = stages[i];
@@ -694,7 +697,7 @@ export class SoftDevice {
       }
     }
 
-    const canIntSM = !!ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !anySrgbTex && !anyFloatTex && blendMode <= 7;
+    const canIntSM = !!ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !anySrgbTex && !anyFloatTex && (blendMode <= 7 || blendMode === 9);
 
     // Fixed-function VS texcoord aliasing: stages with ttff===0 and identical TEXCOORDINDEX emit bit-identical UVs!
     // Deduplicating their varyings drops e.g. BFME1 terrain P#1 from 11 -> 7 varyings (unlocks hoistVaryings + tex pairing!).
