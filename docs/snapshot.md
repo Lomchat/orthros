@@ -347,6 +347,23 @@ next job starts as soon as the previous one is done (until 2026-11-12 every job 
 6-minute publish left the browser idle 4 minutes). `--warm-only a,b` restricts the versions (tests, a first deploy done
 step by step).
 
+### Made ahead of a deploy (2026-12-25)
+
+The warm jobs start once the new version is live: for the hour they take, a player of a version whose key changed starts cold.
+`tools/ops/snapshots-ahead.mjs` runs the same sessions before the restart, against a private server (127.0.0.1) of the new
+tree started with a copy of the site's learned data — the same first-launch profiles, the same plan (`Warmer.plan`), so the
+keys the restarted site will compute —, several at once (`snapshot-jobs.mjs --parallel`, each through the browser slot
+guard); `--install` then puts them into the site's store: the running server does not see them (another key), the restarted
+one finds them and has nothing to queue.
+
+```
+node tools/ops/snapshots-ahead.mjs --learn /var/lib/orthros/learn --out /tmp/orthros-scratch/ahead --plan    # what the new tree's keys lack
+node tools/ops/snapshots-ahead.mjs --learn /var/lib/orthros/learn --out /tmp/orthros-scratch/ahead --install # made, then installed
+```
+
+A change that would have cost every player a cold start (`src/core`, `src/win32`…) can so be deployed at any time, half an
+hour after it is ready. What it does not make (another language, a display mode few players use) is made after the restart as before.
+
 ### Languages (2026-11-12)
 
 Until 2026-11-12 the jobs made only the default language (`en`), while the players of BFME 1.08 (all 5 of its playable
