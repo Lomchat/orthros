@@ -54,7 +54,8 @@ import { portProfileDb } from '../vfs/profile-share.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withDefaults } from './manifest.js';
-import { listGameTree, dirsStamp, thisTurn, resolveGameFile, resolveLightFile, DirListings } from './game-files.js';
+import { DirWatch } from './dir-watch.js';
+import { listGameTree, resolveGameFile, resolveLightFile, DirListings } from './game-files.js';
 import { LIGHT_DIR, readLight } from './light-copies.js';
 import { isLightContent } from '../vfs/game-tree.js';
 import { lightCovers } from './light-covers.js';
@@ -210,7 +211,7 @@ export function createServer(opts = {}) {
   const reportSessions = new Map(), reportClients = new Map(); // (session -> time; client network -> { n, until })
   /** A version's manifest, or a shared base's (game-catalog.js baseManifests). */
   const anyManifest = (id) => manifests.get(id) ?? bases.get(id);
-  const trees = new Map(), treeObjs = new Map();
+  const trees = new Map(), treeObjs = new Map(), written = new WeakMap();
   // (the catalog read again — at each /api/manifests: a game added appears —, the trees of the manifests that say the
   // same kept: listing a game's tree is a stat of each of its files, all of them ~0.5 s that held every request)
   const refreshCatalog = () => {
@@ -218,25 +219,30 @@ export function createServer(opts = {}) {
     // (a tree marks the files of the versions it requires and of its shared base by their owner — listGameTree: one of
     // those changed, it too)
     const was = (id) => before.get(id) ?? beforeBases.get(id);
-    const same = (id) => !!anyManifest(id) && JSON.stringify(anyManifest(id)) === JSON.stringify(was(id));
+    // (each manifest object written out once: 18 versions compared several times a request, 5 ms)
+    const text = (m) => { if (!m) return undefined; let t = written.get(m); if (t === undefined) written.set(m, t = JSON.stringify(m)); return t; };
+    const same = (id) => !!anyManifest(id) && text(anyManifest(id)) === text(was(id));
     for (const id of [...treeObjs.keys()]) {
       const m = anyManifest(id);
       if (same(id) && (!m.baseOwner || same(m.baseOwner)) && (m.underlayOwners ?? []).every((o) => same(o.manifest) && (!manifests.get(o.manifest)?.baseOwner || same(manifests.get(o.manifest).baseOwner)))) continue;
-      treeObjs.delete(id); trees.delete(id);
+      forgetTree(id);
     }
   };
+  // (the trees' folders watched: dir-watch.js)
+  const dirWatch = new DirWatch(opts.dirWatch);
+  const forgetTree = (id) => { treeObjs.get(id)?.follow.close(); treeObjs.delete(id); trees.delete(id); };
   // (a game's tree, listed once: again when one of the folders it was listed from changed — a file added, removed or
   // renamed there, a version, a map, an re3 engine release installed, removed or rebuilt while the server runs: its
-  // gamefiles/, whose files /game/ and /gamez/ resolve at each request —; looked at each time, one stat a folder: all
-  // the trees of the library 5.6 ms, against 0.5 s to list them)
+  // gamefiles/, whose files /game/ and /gamez/ resolve at each request —; told by the file system, dir-watch.js)
   const gameTree = (id, man) => {
     const cached = treeObjs.get(id), contentLight = engineContentLight(man);
-    const seen = thisTurn(trees);
-    if (cached && cached.contentLight === contentLight && (seen.has(cached) || dirsStamp(cached.dirs) === cached.stamp)) { seen.set(cached, true); return cached.tree; }
+    if (cached && cached.contentLight === contentLight && !cached.follow.changed()) return cached.tree;
     // (the files of the versions it requires marked with their owner: the browsers store and fetch them under it; its
     // content files' light copies marked when its engine reads them so — engineContentLight)
     const dirs = [], tree = listGameTree(man, dirs, anyManifest, { contentLight });
-    treeObjs.set(id, { tree, dirs, stamp: dirsStamp(dirs), contentLight }); trees.delete(id);
+    const follow = dirWatch.follow(dirs); // (before the old one is let go: the watches they share stay)
+    forgetTree(id);
+    treeObjs.set(id, { tree, follow, contentLight });
     return tree;
   };
   /** A tree's bytes (its files', every folder's), summed once per tree object (a tree listed again is a new one). */
@@ -2295,10 +2301,12 @@ export function createServer(opts = {}) {
         const due = [...manifests].filter(([name, m]) => games === null || games.has(m.gameId ?? name)), out = [];
         const step = () => {
           for (const until = performance.now() + 5; out.length < due.length && performance.now() < until;) out.push(describe(due[out.length]));
-          if (out.length < due.length) return void setImmediate(() => { try { step(); } catch (e) { console.error('/api/manifests:', e); if (!res.headersSent) send(res, 500, 'the games could not be listed'); } });
+          if (out.length < due.length) return void setImmediate(next);
           return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json', ...(access ? { 'Cache-Control': 'private, no-store' } : {}) });
         };
-        return step();
+        const next = () => { try { step(); } catch (e) { console.error('/api/manifests:', e); if (!res.headersSent) send(res, 500, 'the games could not be listed'); } };
+        // (two turns: the file system's word of a change made before this request is read first — dir-watch.js)
+        return void setImmediate(() => setImmediate(next));
       }
       // the administration's page (library.js): its administrators only, the others sent home
       if (p === '/admin') {
@@ -2841,7 +2849,7 @@ export function createServer(opts = {}) {
   server.mmo = mmo;
   const closeServer = server.close.bind(server);
   server.close = (cb) => { mmo.close(); brCache?.close(); return closeServer(cb); };
-  server.on('close', () => { mmo.close(); brCache?.close(); if (launchTurn) clearImmediate(launchTurn); launchTurn = null; launchesDue.clear(); twins?.stop(); clearTimeout(twinTimer); });
+  server.on('close', () => { dirWatch.close(); mmo.close(); brCache?.close(); if (launchTurn) clearImmediate(launchTurn); launchTurn = null; launchesDue.clear(); twins?.stop(); clearTimeout(twinTimer); });
   if (twins) server.on('listening', () => { if (!twinTimer && !twins.running) { twinTimer = setTimeout(twinPass, twinOpts.delayMs ?? 20_000); twinTimer.unref?.(); } });
   server.contentTwins = twins; server.twinPass = () => twins?.update(twinPlaces); // (tests, tools: a pass now, its groups)
   server.brCache = brCache; // (tests: its state, drain)

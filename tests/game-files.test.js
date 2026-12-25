@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { listGameTree, resolveGameFile, dirsStamp, DirListings } from '../src/server/game-files.js';
+import { DirWatch } from '../src/server/dir-watch.js';
 import { OverlayBackend } from '../src/vfs/overlay-backend.js';
 import { createServer } from '../src/server/server.js';
 
@@ -122,4 +123,27 @@ test('a required version\'s file is marked only when it is that version\'s own a
   const tc = listGameTree(c, null, (id) => (id === 'a2' ? { folder: path.join(root, 'H/a') } : null));
   assert.equal(tc.files['arch.bsa'].owner, 'a2', 'a hard link of the owner\'s file: the owner\'s');
   assert.equal(tc.files['copy.bsa'].owner, undefined, 'a copy (another file): the version\'s own');
+});
+
+test('watched folders tell their changes: added, removed, replaced, a folder that appears, without watches, an event missed', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-watch-')), recent = DirListings.RECENT_MS; DirListings.RECENT_MS = 0;
+  t.after(() => { DirListings.RECENT_MS = recent; fs.rmSync(root, { recursive: true, force: true }); });
+  const a = path.join(root, 'a'), b = path.join(a, 'b'), later = path.join(root, 'later'); fs.mkdirSync(b, { recursive: true });
+  const turn = async () => { await new Promise((r) => setImmediate(() => setImmediate(r))); };
+  const tick = () => new Promise((r) => setTimeout(r, 25)); // (a tick of the file system's clock)
+  for (const opts of [{}, { max: 0 }]) {
+    const watch = new DirWatch(opts); t.after(() => watch.close());
+    const changes = [() => fs.writeFileSync(path.join(b, 'f'), '1'), () => fs.renameSync(path.join(b, 'f'), path.join(b, 'g')), () => fs.rmSync(path.join(b, 'g')),
+      () => { fs.rmSync(b, { recursive: true }); fs.mkdirSync(b); }, () => fs.writeFileSync(path.join(b, 'h'), '1'), () => fs.mkdirSync(later)];
+    for (const change of changes) {
+      await tick(); const h = watch.follow([a, b, later]); assert.equal(h.changed(), false, 'nothing yet');
+      await tick(); change(); await turn(); assert.equal(h.changed(), true, `${change} (${JSON.stringify(opts)})`); h.close();
+    }
+    assert.equal(watch.size, 0, 'no watch left');
+    fs.rmSync(later, { recursive: true }); fs.rmSync(path.join(b, 'h'));
+  }
+  // (watches that tell nothing, as an overflowed queue: the verification finds it)
+  const deaf = new DirWatch({ verifyMs: 0, watch: () => ({ on() {}, close() {} }) });
+  await tick(); const h = deaf.follow([a, b]); await tick(); fs.writeFileSync(path.join(b, 'lost'), '1');
+  assert.equal(h.changed(), false); await turn(); assert.equal(h.changed(), true);
 });

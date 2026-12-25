@@ -164,7 +164,7 @@ export function engineFile(enginesDir, release, rel) {
   const seen = thisTurn(engineFile), key = `${enginesDir}\n${release}/${rel}`; let at = seen.get(key);
   if (at !== undefined) return at;
   try {
-    const root = fs.realpathSync(path.join(enginesDir, release)), file = fs.realpathSync(path.join(root, rel));
+    const root = fs.realpathSync.native(path.join(enginesDir, release)), file = fs.realpathSync.native(path.join(root, rel));
     at = file.startsWith(root + path.sep) && fs.statSync(file).isFile() ? file : null;
   } catch { at = null; }
   seen.set(key, at); return at;
