@@ -55,10 +55,13 @@ test('DirListings: a folder listed once, used again while unchanged; a file adde
   assert.equal(resolveGameFile(man, 'DATA/A.BIG', memo), path.join(dir, 'Data', 'A.big'));
   assert.equal(lists, first, 'unchanged folders: not listed again');
   fs.statSync = stat;
-  await new Promise((r) => setTimeout(r, 20)); // (another tick of the file system's clock)
+  // (another tick of the file system's clock, and another turn of the event loop — thisTurn: on a loaded machine the timer
+  // is due before the first turn's end)
+  const later = () => new Promise((r) => setTimeout(() => setImmediate(r), 20));
+  await later();
   fs.writeFileSync(path.join(dir, 'Data', 'b.big'), 'b');
   assert.equal(resolveGameFile(man, 'data/B.big', memo), path.join(dir, 'Data', 'b.big'), 'a file added: found');
-  await new Promise((r) => setTimeout(r, 20));
+  await later();
   fs.renameSync(path.join(dir, 'Data', 'A.big'), path.join(dir, 'Data', 'c.big'));
   assert.equal(resolveGameFile(man, 'data/a.big', memo), null, 'renamed: gone');
   assert.equal(resolveGameFile(man, 'data/c.big', memo), path.join(dir, 'Data', 'c.big'));
