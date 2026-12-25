@@ -3,7 +3,7 @@
 // moved, a range that took a newer release) would make the build no longer the pinned client.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { coveringPatch, lockfileDrift, lockedPatches, overlappingPatches, patchKeyOf, wantedPatches } from '../tools/minecraft/dep-patches.mjs';
+import { coveringPatch, lockfileDrift, lockedPatches, overlappingPatches, patchKeyOf, pinnedBranches, wantedPatches } from '../tools/minecraft/dep-patches.mjs';
 
 const lockfile = (renderer, chatDeps) => `lockfileVersion: '9.0'
 
@@ -60,4 +60,15 @@ test('dependency patches: the patch covering a package is found; two that could 
   assert.deepEqual(overlappingPatches(wanted), []);
   assert.deepEqual(overlappingPatches({ 'flying-squid@0.0.141': 'a', 'flying-squid@0.0.49': 'b' }), []);
   assert.equal(overlappingPatches(wantedPatches({}, ['minecraft-renderer.patch', 'minecraft-renderer@0.1.157.patch'], () => true).wanted).length, 1);
+});
+
+// (2026-12-24: prismarine-world's branch had moved: no dependency patch could change any more, nor the client be built)
+test('dependency patches: a git branch is resolved to the commit the lockfile has, then named again', () => {
+  const [a, b] = ['894aebf903b1ddc4570a8d4e3f2d632abec897a5', 'c4c47c0ffcc6cebcc85a414d73b1795cbfa2c6b9'];
+  const pkg = '{ "x": "github:z/world#next-era", "y": "github:z/phys", "z": "github:z/phys-util#main", "w": "github:z/unknown" }';
+  const lock = `overrides:\n  x: github:z/world#next-era\n  y: github:z/phys\nhttps://codeload.github.com/z/world/tar.gz/${a}\nhttps://codeload.github.com/z/phys/tar.gz/${b}\n`;
+  const pins = pinnedBranches(pkg, lock);
+  assert.equal(pins.pin(pkg), `{ "x": "github:z/world#${a}", "y": "github:z/phys#${b}", "z": "github:z/phys-util#main", "w": "github:z/unknown" }`);
+  assert.equal(pins.unpin(pins.pin(pkg)), pkg);
+  assert.equal(pins.unpin(pins.pin(lock)), lock);
 });

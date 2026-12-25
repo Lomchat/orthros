@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadGameCatalog, defaultGameManifest } from '../src/server/game-catalog.js';
 import { createServer } from '../src/server/server.js';
+import { DirListings } from '../src/server/game-files.js';
 
 function game(root, id, spec) {
   const dir = path.join(root, id);
@@ -44,6 +45,20 @@ test('catalog enforces the manifest and resolves declared game dependencies', (t
   bad.versions[0].requires[0].version = 'missing';
   fs.writeFileSync(file, JSON.stringify(bad));
   assert.throws(() => loadGameCatalog(root), /dépendance introuvable/);
+});
+
+test('the catalog read again — every home does — lists no unchanged folder of a game again', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-games-')), readdir = fs.readdirSync, recent = DirListings.RECENT_MS;
+  t.after(() => { fs.readdirSync = readdir; DirListings.RECENT_MS = recent; fs.rmSync(root, { recursive: true, force: true }); });
+  game(root, 'alpha', { versions: [{ id: 'alpha-1', dir: '1.0', version: '1.0', exe: 'Game.exe' }] });
+  DirListings.RECENT_MS = 0; // (the folders as if old)
+  const memo = new DirListings(), listed = [];
+  fs.readdirSync = (dir, ...a) => { listed.push(path.relative(root, dir)); return readdir(dir, ...a); };
+  loadGameCatalog(root, null, { memo });
+  assert.ok(listed.includes('alpha/base')); listed.length = 0;
+  await new Promise((resolve) => setImmediate(resolve)); // (another request)
+  assert.equal(loadGameCatalog(root, null, { memo }).size, 1);
+  assert.deepEqual(listed, [''], 'the games\' folder alone');
 });
 
 test('catalog accepts only language aliases to installed files', (t) => {

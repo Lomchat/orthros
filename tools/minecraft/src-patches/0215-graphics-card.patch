@@ -1,0 +1,2512 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index f3481a2..7a4d97d 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -144,6 +144,89 @@ index 71846023f6bde62ab1cb80c29f1a148b6088ff22..471aeb05a752a33f1927756af20b522f
+  
+    // Player models
+    fetchPlayerSkins: true,
++diff --git a/src/graphicsBackend/gpuTier.test.ts b/src/graphicsBackend/gpuTier.test.ts
++index da2d025fa413748352ea7062a91c67d80b49a775..5bca32f8899c138f98f60f419c49fe774bf5a42f 100644
++--- a/src/graphicsBackend/gpuTier.test.ts
+++++ b/src/graphicsBackend/gpuTier.test.ts
++@@ -1,6 +1,6 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
++-import { isWeakMobileGpu, weakGpuDefaults } from './gpuTier'
+++import { isDiscreteGpu, isIntegratedGpu, isWeakMobileGpu, weakGpuDefaults } from './gpuTier'
++ 
++ describe('isWeakMobileGpu', () => {
++   it.each([
++@@ -36,6 +36,26 @@ describe('isWeakMobileGpu', () => {
++   })
++ })
++ 
+++// (Orthros) a graphics card taken for a chip would lose its textures' filtering and two chunks
+++describe('integrated chips and graphics cards', () => {
+++  it.each([
+++    ['ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated'],
+++    ['ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)', 'integrated'],
+++    ['ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated'],
+++    ['ANGLE (AMD, AMD Radeon(TM) RX Vega 10 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'integrated'],
+++    ['ANGLE (NVIDIA, NVIDIA GeForce RTX 4050 Laptop GPU (0x000028A1) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'card'],
+++    ['ANGLE (AMD, AMD Radeon RX 6600 (0x000073FF) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'card'],
+++    ['ANGLE (Intel, Intel(R) Arc(TM) A770 Graphics (0x000056A0) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'card'],
+++    ['ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (16GB) (0x000064A0) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'neither'],
+++    ['ANGLE (AMD, AMD Radeon(TM) 780M (0x000015BF) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'neither'],
+++    ['ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)', 'neither'],
+++    ['ANGLE (ARM, Mali-G57, OpenGL ES 3.2)', 'neither'],
+++    ['Google SwiftShader', 'neither']
+++  ])('%s: %s', (renderer, kind) => {
+++    expect(isIntegratedGpu(renderer) ? 'integrated' : isDiscreteGpu(renderer) ? 'card' : 'neither').toBe(kind)
+++  })
+++})
+++
++ describe('weakGpuDefaults', () => {
++   it('turns shadows and color grading off, uses one mesher worker and caps at 60 FPS only for weak GPUs', () => {
++     expect(weakGpuDefaults(true)).toEqual({ sunShadows: 'off', colorGrading: 'off', rendererWorldPerformance: 'low-energy', frameLimit: 60 })
++diff --git a/src/graphicsBackend/gpuTier.ts b/src/graphicsBackend/gpuTier.ts
++index 8ee4eb4d028a5aec63f8fe92740752cc78beb2c8..ba8983734b8bee5f09a1cc5812b11d2de2211e79 100644
++--- a/src/graphicsBackend/gpuTier.ts
+++++ b/src/graphicsBackend/gpuTier.ts
++@@ -14,7 +14,9 @@ export function detectGpuRenderer(): string | undefined {
++   if (typeof document === 'undefined') return undefined
++   try {
++     const canvas = document.createElement('canvas')
++-    const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGLRenderingContext | null
+++    // (Orthros: asked for as the game's own context is, or a computer with two graphics cards would answer for the other)
+++    const attributes = { powerPreference: 'high-performance' }
+++    const gl = (canvas.getContext('webgl2', attributes) ?? canvas.getContext('webgl', attributes)) as WebGLRenderingContext | null
++     if (!gl) return undefined
++     const info = gl.getExtension('WEBGL_debug_renderer_info')
++     cachedRenderer = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '') || null
++@@ -52,6 +54,28 @@ export function isWeakMobileGpu(renderer: string | undefined): boolean {
++   return false
++ }
++ 
+++/**
+++ * (Orthros) A computer's integrated graphics chip, which shares its memory with the processor (Intel's HD, UHD and Iris
+++ * graphics, AMD's Radeon Graphics and Vega in a processor): between the phones above and a graphics card. The game tells
+++ * them alike (GlHeuristics.guessDeviceType: Intel's but Arc is INTEGRATED). The recent large ones (Radeon 680M to 890M,
+++ * Arc in a processor, Apple's) are left out: they draw the full defaults, and Auto resolution covers the rest.
+++ */
+++export function isIntegratedGpu(renderer: string | undefined): boolean {
+++  if (!renderer || isWeakMobileGpu(renderer)) return false
+++  if (/nvidia|geforce|quadro/i.test(renderer)) return false
+++  if (/intel/i.test(renderer)) return !/\barc\b/i.test(renderer)
+++  if (/radeon/i.test(renderer)) return /radeon(\(tm\))?\s+(graphics|(rx\s+)?vega\s+\d+\s+graphics|r[2-7]\s+graphics)/i.test(renderer)
+++  return false
+++}
+++
+++/**
+++ * (Orthros) A graphics card of its own (NVIDIA's, AMD's Radeon RX and Pro, Intel's Arc A and B): the automatic settings
+++ * leave it all, but the resolution where its frames are truly slow.
+++ */
+++export function isDiscreteGpu(renderer: string | undefined): boolean {
+++  return !!renderer && !isIntegratedGpu(renderer) && /nvidia|geforce|quadro|radeon(\(tm\))?\s+(rx|pro)\b|\barc(\(tm\))?\s+[ab]\d{3}/i.test(renderer)
+++}
+++
++ /** Defaults that differ on weak mobile GPUs (only options the player hasn't changed take them). */
++ export function weakGpuDefaults(weak: boolean) {
++   return {
+ diff --git a/src/graphicsBackend/playerState.ts b/src/graphicsBackend/playerState.ts
+ index 00d26a2574810dd39ee925570dbc790f4ec56491..4b5e6f5fad315d73e5d4f89a16ef1d2eb477e1b0 100644
+ --- a/src/graphicsBackend/playerState.ts
+@@ -225,7 +308,7 @@ index d761794b0e5ccd25b50056b8e63f0f4d292e6574..1930439564fe8a76888a6c0951d04436
+        if (typeof value === 'number') continue
+        expect(value === false || value === 'off', `${key}=${String(value)}`).toBe(true)
+ diff --git a/src/graphicsBackend/rendererDefaultOptions.ts b/src/graphicsBackend/rendererDefaultOptions.ts
+-index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88eb647f0e 100644
++index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..b834a94146b2a4ffbc787fd68a83ccdc20e5e011 100644
+ --- a/src/graphicsBackend/rendererDefaultOptions.ts
+ +++ b/src/graphicsBackend/rendererDefaultOptions.ts
+ @@ -62,7 +62,8 @@ export function rendererShaderCubeDebugModeToValue(mode: RendererShaderCubeDebug
+@@ -255,7 +338,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88
+    renderDebug: 'basic' as 'none' | 'basic' | 'advanced',
+    frameLimit: GPU_DEFAULTS.frameLimit,
+    /** canvas pixel ratio: auto = at most 2x and lowered while the GPU can't keep up (phones report 3x) */
+-@@ -116,6 +120,7 @@ export const RENDERER_DEFAULT_OPTIONS = {
++@@ -116,16 +120,19 @@ export const RENDERER_DEFAULT_OPTIONS = {
+    vrPageGameRendering: false as boolean,
+    clipWorldBelowY: undefined as number | undefined,
+    highlightBlockColor: 'auto' as 'auto' | 'blue' | 'classic',
+@@ -263,17 +346,23 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88
+    loadPlayerSkins: true as boolean,
+    renderEars: true as boolean,
+    showHand: true as boolean,
+-@@ -125,7 +130,8 @@ export const RENDERER_DEFAULT_OPTIONS = {
+-   gpuPreference: 'default' as RendererGpuPreference,
+-   /** WebGL preserveDrawingBuffer: keeps the last frame readable so a screenshot (F2) can copy it; off saves GPU work (memory and a copy per frame on tiled GPUs) */
+-   preserveDrawingBuffer: true as boolean,
++   viewBobbing: true as boolean,
++   dayCycleAndLighting: true as boolean,
++   keepChunksDistance: 1,
++-  gpuPreference: 'default' as RendererGpuPreference,
++-  /** WebGL preserveDrawingBuffer: keeps the last frame readable so a screenshot (F2) can copy it; off saves GPU work (memory and a copy per frame on tiled GPUs) */
++-  preserveDrawingBuffer: true as boolean,
+ -  fov: 75
+++  /** (Orthros: asked for, though a browser may not listen: Chrome on Windows draws where Windows' own graphics settings say) */
+++  gpuPreference: 'high-performance' as RendererGpuPreference,
+++  /** WebGL preserveDrawingBuffer: the canvas kept readable after its frame is shown, at the price of a copy of every pixel each frame (Orthros: off, no screenshot needs it) */
+++  preserveDrawingBuffer: false as boolean,
+ +  /** vanilla's field of view (Options > FOV: Normal, 70) */
+ +  fov: 70 as number
+  } as const
+  
+  export type RendererDefaultOptionKey = keyof typeof RENDERER_DEFAULT_OPTIONS
+-@@ -152,13 +158,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
++@@ -152,13 +159,14 @@ export type RendererEffectOptions = Pick<RendererStorageOptions, RendererEffectO
+  export type RendererVisualProfileId = 'vanilla' | 'default' | 'maximum'
+  
+  /**
+@@ -290,7 +379,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88
+      options: {
+        wavingGrass: false,
+        colorGrading: 'off',
+-@@ -168,12 +175,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
++@@ -168,12 +176,13 @@ export const RENDERER_VISUAL_PROFILES: Record<RendererVisualProfileId, { label:
+        antialiasing: 'off',
+        bloom: false,
+        godRays: false,
+@@ -306,7 +395,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88
+      description:
+        GPU_DEFAULTS.sunShadows === 'off'
+          ? 'Cheap effects for this GPU: waving grass (shadows and colour grading cost too much here)'
+-@@ -316,6 +324,12 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++@@ -316,6 +325,12 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
+      max: 200,
+      unit: '%'
+    },
+@@ -319,7 +408,7 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88
+    rendererWorldPerformance: {
+      text: 'World performance',
+      tooltip: 'Background workers for chunk geometry. Recreates mesher workers and reloads chunks.',
+-@@ -466,6 +480,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++@@ -466,6 +481,9 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
+    renderEntities: {
+      text: 'Render entities'
+    },
+@@ -329,6 +418,33 @@ index 2bad39cfe3845f07be1b67aa620bc766bea0daf0..d534df5258906af8ef44d5b24a4c0f88
+    renderDebug: {
+      possibleValues: ['advanced', 'basic', 'none']
+    },
++@@ -476,12 +494,12 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++   autoSmoothness: {
++     text: 'Auto smoothness (experimental)',
++     tooltip:
++-      'Experimental. While the game stutters, caps the frame rate at 60 and lowers the render distance a step (only what is drawn, not the server setting), then raises it back once play stays smooth.'
+++      'Experimental. While the game stutters or stays under 50 FPS, lowers the render distance a step at a time (only what is drawn, not the server setting; for a slow GPU, after the resolution), and caps the frame rate at 60, then raises them back once play stays smooth. A graphics card of its own keeps its distance.'
++   },
++   renderResolution: {
++     text: 'Render resolution',
++     tooltip:
++-      'Pixels drawn per screen point. Auto draws at most 2x and lowers the resolution while the GPU cannot keep 50 FPS, then raises it back. Native uses the full screen density (3x on many phones: about twice the GPU work of 2x).',
+++      'Pixels drawn per screen point. Auto draws at most 2x and lowers the resolution while the GPU cannot keep 50 FPS (never under 1280x720 on a larger window), then raises it back. Native uses the full screen density (3x on many phones: about twice the GPU work of 2x).',
++     possibleValues: [
++       ['auto', 'Auto'],
++       ['native', 'Native'],
++@@ -557,9 +575,8 @@ export const RENDERER_OPTIONS_META: Partial<Record<RendererDefaultOptionKey, Ren
++     text: 'FOV'
++   },
++   preserveDrawingBuffer: {
++-    text: 'Screenshot Buffer (F2)',
++-    tooltip:
++-      'Keeps the last frame so F2 can save a screenshot. Turning it off saves some GPU work, mostly on older GPUs and phones, but F2 then does nothing. Applies after a reload.',
+++    text: 'Keep the drawing buffer',
+++    tooltip: 'Keeps the last frame readable outside its own drawing, at the price of a copy of it each frame. Screenshots (F2) do not need it. Applies after a reload.',
++     requiresRestart: true
++   },
++   gpuPreference: {
+ @@ -600,6 +617,7 @@ export const RENDERER_RENDER_GUI_SECTIONS: ReadonlyArray<{
+        'disableBlockEntityTextures',
+        'showChunkBorders',
+@@ -408,7 +524,7 @@ index 8950e3998e91d27a2c35aaad5f4a91e7d58044dd..7bf81cf153852b45172b5e48b16c6d1f
+    cfg.shaderCubeBlocks = wasmActive
+    cfg.disableMesherConversionCache = !!ctx.isSafari
+ diff --git a/src/graphicsBackend/types.ts b/src/graphicsBackend/types.ts
+-index a66eebab8cf0576c63d750b3e1a724792946d918..08b5bc25eefd94dbc22b491aa6e25f2f541cf94c 100644
++index a66eebab8cf0576c63d750b3e1a724792946d918..d62f3585501fa40d1bb5e2874d429f18ee514824 100644
+ --- a/src/graphicsBackend/types.ts
+ +++ b/src/graphicsBackend/types.ts
+ @@ -20,6 +20,12 @@ export type { CameraMovementMode, UpdateCameraOptions } from '../three/entity/in
+@@ -448,6 +564,18 @@ index a66eebab8cf0576c63d750b3e1a724792946d918..08b5bc25eefd94dbc22b491aa6e25f2f
+    destroy: () => void
+  }
+  
++@@ -150,6 +170,11 @@ export interface GraphicsBackend {
++   startWorld(options: DisplayWorldOptions): Promise<void>
++   disconnect(): void
++   setRendering(rendering: boolean): void
+++  /**
+++   * (Orthros) Draws a frame at once: the canvas can be read back only by the code that runs right after a frame is drawn
+++   * (no preserveDrawingBuffer), and a frame limit leaves some of the display's out. None in the render worker.
+++   */
+++  drawFrame?(): void
++   updateCamera(pos: Vec3 | null, yaw: number, pitch: number, options?: UpdateCameraOptions): void
++   soundSystem?: any
++   backendMethods?: any
+ diff --git a/src/index.ts b/src/index.ts
+ index 4a632deccc6951ebc5c9f290c2762592b6aff92b..cfd6a629512df376e2199118ae09babdd5b4ffce 100644
+ --- a/src/index.ts
+@@ -13140,6 +13268,698 @@ index 1300a82587a92e0e8cf4670d5dc6880ff278534c..034faed3172b285476f1cff9bbcb885e
+ +  // (since 1.20.3 a name is a component: a string is kept as written)
+ +  expect(componentPlainText('{"text":"Shop"}', PrismarineChat, false)).toBe('{"text":"Shop"}')
+  })
++diff --git a/src/three/adaptivePacing.test.ts b/src/three/adaptivePacing.test.ts
++index 41333fb0650cbbfe0b89bec2c243b4b52fc91d10..2152599e2314fa4c6bd8475c40234c2e87efee96 100644
++--- a/src/three/adaptivePacing.test.ts
+++++ b/src/three/adaptivePacing.test.ts
++@@ -1,6 +1,7 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
++ import { AdaptivePacing, type AdaptivePacingChange } from './adaptivePacing'
+++import { AdaptiveResolution } from './adaptiveResolution'
++ 
++ /**
++  * Feeds `seconds` of frames: `fps` regular frames, plus a hitch (a frame of `hitchMs`) every `1 / hitchesPerMin` minutes.
++@@ -134,4 +135,80 @@ describe('AdaptivePacing', () => {
++     expect(changes).toEqual([])
++     expect(pacing.frameCap).toBeUndefined()
++   })
+++
+++  // (Orthros) the two waited for each other: 10 chunks at 25 images a second for ever
+++  describe('slow frames, with Auto resolution', () => {
+++    /** a machine whose frame takes `gpuMs(scale, distance)` on the graphics card and `mainMs` on the main thread */
+++    const machine = (seconds: number, gpuMs: (scale: number, distance: number) => number, mainMs: (distance: number) => number, discreteGpu = false, from?: { pacing: AdaptivePacing; resolution: AdaptiveResolution; now: number }) => {
+++      const state = from ?? { pacing: new AdaptivePacing(), resolution: new AdaptiveResolution(), now: 0 }
+++      const { pacing, resolution } = state
+++      if (!from) pacing.reset(0)
+++      const css = 1536 * 864
+++      const log: string[] = []
+++      const end = state.now + seconds * 1000
+++      while (state.now < end) {
+++        const distance = Math.min(10, pacing.viewDistanceLimit ?? 10)
+++        const main = mainMs(distance)
+++        const gap = Math.max(16.6, gpuMs(resolution.scale, distance), main)
+++        state.now += gap
+++        if (resolution.onFrame(state.now, gap, main, 1.25, css)) log.push(`scale ${resolution.scale.toFixed(2)}`)
+++        const change = pacing.onFrame(state.now, gap, distance, {
+++          mainMs: main,
+++          resolutionCanLower: resolution.canLower(state.now, 1.25, css),
+++          resolutionFull: resolution.scale === 1,
+++          discreteGpu
+++        })
+++        if (change) log.push(`distance ${change.viewDistanceLimit ?? 10}`)
+++      }
+++      return { log, state }
+++    }
+++
+++    it('the resolution goes down first, then the distance; back up in that order once there is room; no flapping', () => {
+++      const heavy = machine(240, (scale, distance) => 20 * scale ** 2 + 4.5 * distance, () => 5)
+++      const firstDistance = heavy.log.findIndex(line => line.startsWith('distance'))
+++      expect(heavy.log.slice(0, firstDistance)).toEqual(['scale 0.85', 'scale 0.72', 'scale 0.67'])
+++      expect(heavy.state.pacing.viewDistanceLimit).toBe(4)
+++      const later = machine(600, () => 12, () => 5, false, heavy.state)
+++      expect(later.log.slice(0, 3)).toEqual(['scale 0.78', 'scale 0.92', 'scale 1.00'])
+++      expect(heavy.state.pacing.viewDistanceLimit).toBeUndefined()
+++      // steady for ten minutes on a scene it cannot quite draw whole: a few tries, further and further apart
+++      const edge = machine(600, (scale, distance) => 24 * scale ** 2 + 0.3 * distance, () => 5)
+++      expect(edge.log.length).toBeLessThan(16)
+++    })
+++
+++    // (under 10 images a second they went on waiting for each other: each frame was a stall to the resolution)
+++    it('a very slow machine too, its frames even or not', () => {
+++      let seed = 7
+++      const noise = () => 0.75 + (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647 / 2
+++      for (const gpuMs of [
+++        (scale: number, distance: number) => 60 * scale ** 2 + 5 * distance,
+++        (scale: number, distance: number) => (50 * scale ** 2 + 4 * distance) * noise()
+++      ]) {
+++        const { log, state } = machine(240, gpuMs, () => 8)
+++        expect(log[0]).toBe('scale 0.85')
+++        expect(state.resolution.scale).toBeCloseTo(0.67, 2)
+++        expect(state.pacing.viewDistanceLimit).toBe(4)
+++      }
+++    })
+++
+++    it('a slow main thread lowers the distance, never the pixels', () => {
+++      const { log } = machine(120, () => 6, distance => 8 + 2.4 * distance)
+++      expect(log.some(line => line.startsWith('scale'))).toBe(false)
+++      expect(log[0]).toBe('distance 9')
+++    })
+++
+++    it('a graphics card keeps its distance and its frame rate, and so does a display of 30 images a second', () => {
+++      expect(machine(120, () => 33.3, () => 5, true).log.some(line => line.startsWith('distance'))).toBe(false)
+++      const pacing = new AdaptivePacing()
+++      pacing.reset(0)
+++      for (let now = 0, i = 0; now < 90_000; i++) {
+++        const gap = i % 400 === 0 ? 120 : 6.9
+++        now += gap
+++        expect(pacing.onFrame(now, gap, 10, { discreteGpu: true })).toBeUndefined()
+++      }
+++      const { state } = machine(600, () => 33.3, () => 5)
+++      expect(state.resolution.scale).toBe(1)
+++      expect(state.pacing.viewDistanceLimit).toBeUndefined()
+++    })
+++  })
++ })
++diff --git a/src/three/adaptivePacing.ts b/src/three/adaptivePacing.ts
++index 4a5fbc47cbf4d0e3523c8c217d659c2a1192a9b6..0120ae31d4a363e84a8a3374b464b96e936c41a6 100644
++--- a/src/three/adaptivePacing.ts
+++++ b/src/three/adaptivePacing.ts
++@@ -8,8 +8,18 @@
++  * Measured on a Mali-G57 phone (replay of a real walk, 60 FPS cap): render distance 3 had ~30 frames over 50 ms per minute, 2 had 2.
++  * What players feel are hitches, not the average frame rate, so every decision is made on hitches per minute.
++  *
+++ * (Orthros) Frames slow one after the other are its business too, once Auto resolution (adaptiveResolution.ts) has done what
+++ * it can: the two waited for each other, and a graphics chip at 25 images a second kept its 10 chunks for ever. In order:
+++ * - the graphics card is the limit: the resolution goes down first; the distance only when it cannot go lower, or does not
+++ *   help, or was chosen by the player;
+++ * - the main thread is: the distance at once, fewer pixels would change nothing;
+++ * - back up, the resolution first, by itself; the distance after it, a step at a time (its frames were slow for the card).
+++ * On a computer's graphics card the frame cap and the hitches' steps are left out: its hitches are the page's, and neither
+++ * 60 images a second nor nine chunks would hide them.
+++ *
++  * Decisions are spaced out: a change reloads columns (which hitches by itself), so nothing is judged for `graceMs` after a change or a
++- * world start. A raise that brings the hitches back is undone and that distance is not tried again for `ceilingHoldMs`.
+++ * world start. A raise that brings the hitches back is undone and that distance is not tried again for `ceilingHoldMs` (Orthros:
+++ * twice as long at each failure). Steps down that do not make slow frames any shorter are undone too.
++  */
++ 
++ export interface AdaptivePacingOptions {
++@@ -37,11 +47,25 @@ export interface AdaptivePacingOptions {
++   ceilingHoldMs?: number
++   /** never lower the render distance below this */
++   minViewDistance?: number
++-  /**
++-   * a median frame slower than this means the GPU is the limit (Auto resolution lowers the pixel ratio for that): the render distance
++-   * is only lowered for hitches on top of healthy frames (chunk meshing, lighting: CPU work)
++-   */
++-  gpuBoundMedianMs?: number
+++  /** (Orthros) nor below this from `farViewDistance` on: at 4 chunks the way ahead is still seen */
+++  minFarViewDistance?: number
+++  farViewDistance?: number
+++  /** a median frame slower than this is slow in itself, not a hitch on top of healthy frames (chunk meshing, lighting: CPU work) */
+++  slowMedianMs?: number
+++}
+++
+++/** (Orthros) what a frame says besides its length, and what may be done about it */
+++export interface PacingFrame {
+++  /** the main thread's work in the frame's time (adaptiveResolution.ts onFrame cpuMs) */
+++  mainMs?: number
+++  /** fewer pixels may still be drawn: slow frames of the graphics card's are not for the distance yet */
+++  resolutionCanLower?: boolean
+++  /** the resolution is at its full size, or not automatic */
+++  resolutionFull?: boolean
+++  /** a computer's graphics card (gpuTier.ts isDiscreteGpu) */
+++  discreteGpu?: boolean
+++  /** the player has a frame limit of his own: the automatic cap would be no cap */
+++  limited?: boolean
++ }
++ 
++ const DEFAULTS: Required<AdaptivePacingOptions> = {
++@@ -57,9 +81,16 @@ const DEFAULTS: Required<AdaptivePacingOptions> = {
++   failedRaiseMs: 45_000,
++   ceilingHoldMs: 5 * 60_000,
++   minViewDistance: 2,
++-  gpuBoundMedianMs: 20
+++  minFarViewDistance: 4,
+++  farViewDistance: 6,
+++  slowMedianMs: 20
++ }
++ 
+++/** (Orthros) steps down for slow frames are kept if they shorten them by this at least, seen after this many */
+++const USEFUL_GAIN = 0.95
+++const FUTILE_STEPS = 3
+++const MAX_BACKOFF = 4
+++
++ export interface AdaptivePacingChange {
++   frameCap: number | undefined
++   viewDistanceLimit: number | undefined
++@@ -76,6 +107,7 @@ export class AdaptivePacing {
++   /** frame end times and gaps, oldest first (only the last `raiseSpanMs` are kept) */
++   private times: number[] = []
++   private gaps: number[] = []
+++  private mains: number[] = []
++   private head = 0
++   private quietUntil = 0
++   private lastEvalAt = 0
++@@ -85,8 +117,17 @@ export class AdaptivePacing {
++   private blockedDistance: number | undefined
++   private blockedUntil = -Infinity
++   private readonly medianScratch: number[] = []
+++  private readonly mainScratch: number[] = []
++   private capReleasedAt = -Infinity
++   private capHoldUntil = -Infinity
+++  /** (Orthros) the distance was last lowered for frames slow by the graphics card */
+++  private loweredForGpu = false
+++  /** (Orthros) the steps down for slow frames under way: the mean frame before the first */
+++  private descent: { meanMs: number; steps: number } | undefined
+++  /** (Orthros) none before this: they were of no help */
+++  private futileUntil = -Infinity
+++  private futileTimes = 0
+++  private failedRaises = 0
++ 
++   constructor(options: AdaptivePacingOptions = {}) {
++     this.opts = { ...DEFAULTS, ...options }
++@@ -98,7 +139,7 @@ export class AdaptivePacing {
++     return {
++       settling: now < this.quietUntil,
++       hitchesPerMin: s.hitchesPerMin,
++-      gpuBound: s.medianMs > this.opts.gpuBoundMedianMs,
+++      gpuBound: s.medianMs > this.opts.slowMedianMs && s.medianMainMs < s.medianMs * 0.5,
++       lowerFrom: this.ceilingDistance
++     }
++   }
++@@ -123,6 +164,11 @@ export class AdaptivePacing {
++     this.lastRaiseAt = -Infinity
++     this.capReleasedAt = -Infinity
++     this.capHoldUntil = -Infinity
+++    this.loweredForGpu = false
+++    this.descent = undefined
+++    this.futileUntil = -Infinity
+++    this.futileTimes = 0
+++    this.failedRaises = 0
++     this.clearFrames()
++     this.quietUntil = now + this.opts.graceMs
++   }
++@@ -131,11 +177,12 @@ export class AdaptivePacing {
++    * One rendered frame. `currentViewDistance`: the render distance the renderer shows now.
++    * Returns the change when something changed.
++    */
++-  onFrame(now: number, gapMs: number, currentViewDistance: number): AdaptivePacingChange | undefined {
+++  onFrame(now: number, gapMs: number, currentViewDistance: number, frame: PacingFrame = {}): AdaptivePacingChange | undefined {
++     // frames during the grace time are the change itself (columns reloading): not counted
++     if (now >= this.quietUntil && gapMs > 0 && gapMs < this.opts.ignoreGapsOverMs) {
++       this.times.push(now)
++       this.gaps.push(gapMs)
+++      this.mains.push(frame.mainMs ?? 0)
++     }
++     // drop frames older than the longest span (compact now and then)
++     const oldest = now - this.opts.raiseSpanMs
++@@ -143,19 +190,20 @@ export class AdaptivePacing {
++     if (this.head > 512) {
++       this.times = this.times.slice(this.head)
++       this.gaps = this.gaps.slice(this.head)
+++      this.mains = this.mains.slice(this.head)
++       this.head = 0
++     }
++     if (now < this.quietUntil || now - this.lastEvalAt < 1000) return undefined
++     this.lastEvalAt = now
++-    return this.evaluate(now, currentViewDistance)
+++    return this.evaluate(now, currentViewDistance, frame)
++   }
++ 
++-  private evaluate(now: number, current: number): AdaptivePacingChange | undefined {
+++  private evaluate(now: number, current: number, frame: PacingFrame): AdaptivePacingChange | undefined {
++     const o = this.opts
++     const lower = this.stats(now, o.lowerSpanMs)
++     const raise = this.stats(now, o.raiseSpanMs)
++ 
++-    if (this.frameCap === undefined && lower.covered && lower.fps > o.capAboveFps && lower.hitchesPerMin >= o.capHitchesPerMin) {
+++    if (!frame.discreteGpu && !frame.limited && this.frameCap === undefined && lower.covered && lower.fps > o.capAboveFps && lower.hitchesPerMin >= o.capHitchesPerMin) {
++       this.frameCap = 60
++       // capped again soon after a release: the release failed, keep the cap for a while
++       if (now - this.capReleasedAt < o.failedRaiseMs) this.capHoldUntil = now + o.ceilingHoldMs
++@@ -169,23 +217,27 @@ export class AdaptivePacing {
++       return this.changed(now, `${raise.hitchesPerMin.toFixed(1)} hitches/min: no cap`)
++     }
++ 
++-    if (lower.covered && lower.hitchesPerMin >= o.lowerHitchesPerMin && lower.medianMs <= o.gpuBoundMedianMs && current > o.minViewDistance) {
++-      const failedRaise = now - this.lastRaiseAt < o.failedRaiseMs
++-      if (failedRaise) {
++-        this.blockedDistance = current
++-        this.blockedUntil = now + o.ceilingHoldMs
++-      }
++-      this.ceilingDistance ??= current
++-      this.viewDistanceLimit = current - 1
++-      return this.changed(
++-        now,
++-        `${lower.hitchesPerMin.toFixed(0)} hitches/min: render distance ${current} -> ${current - 1}${failedRaise ? ' (raise failed)' : ''}`
++-      )
+++    // (the mean too, as in adaptiveResolution.ts: a frame limit on a display it does not divide)
+++    const slow = lower.covered && lower.medianMs > o.slowMedianMs && lower.meanMs > o.slowMedianMs * 0.9
+++    if (slow) {
+++      const change = this.lowerForSlowFrames(now, current, lower, frame)
+++      if (change) return change
+++    } else if (lower.covered) {
+++      this.descent = undefined
+++    }
+++
+++    const minDistance = this.minDistance(current)
+++    if (!frame.discreteGpu && !slow && lower.covered && lower.hitchesPerMin >= o.lowerHitchesPerMin && current > minDistance) {
+++      return this.lower(now, current, current - 1, `${lower.hitchesPerMin.toFixed(0)} hitches/min`)
++     }
++ 
++-    if (this.viewDistanceLimit !== undefined && raise.covered && raise.hitchesPerMin <= o.raiseHitchesPerMin) {
+++    // (frames were slow for the graphics card: the pixels first, then the distance)
+++    const roomToRaise = !this.loweredForGpu || frame.resolutionFull !== false
+++    if (this.viewDistanceLimit !== undefined && raise.covered && raise.hitchesPerMin <= o.raiseHitchesPerMin && raise.medianMs <= o.slowMedianMs && roomToRaise) {
++       const next = this.viewDistanceLimit + 1
++       if (this.blockedDistance !== undefined && next >= this.blockedDistance && now < this.blockedUntil) return undefined
+++      // (the raise before this one held)
+++      if (this.lastRaiseAt > -Infinity && now - this.lastRaiseAt >= o.failedRaiseMs) this.failedRaises = 0
++       this.lastRaiseAt = now
++       this.viewDistanceLimit = this.ceilingDistance !== undefined && next >= this.ceilingDistance ? undefined : next
++       if (this.viewDistanceLimit === undefined) this.ceilingDistance = undefined
++@@ -194,6 +246,46 @@ export class AdaptivePacing {
++     return undefined
++   }
++ 
+++  private minDistance(current: number) {
+++    const o = this.opts
+++    return (this.ceilingDistance ?? current) >= o.farViewDistance ? o.minFarViewDistance : o.minViewDistance
+++  }
+++
+++  /** (Orthros) Slow frames one after the other: whose fault they are, and whether the distance can help. */
+++  private lowerForSlowFrames(now: number, current: number, lower: ReturnType<AdaptivePacing['stats']>, frame: PacingFrame) {
+++    const mainThread = lower.medianMainMs >= lower.medianMs * 0.5
+++    if (!mainThread && (frame.resolutionCanLower !== false || frame.discreteGpu)) return undefined
+++    if (now < this.futileUntil) return undefined
+++    const min = this.minDistance(current)
+++    if (this.descent && this.descent.steps >= (current <= min ? 1 : FUTILE_STEPS) && lower.meanMs > this.descent.meanMs * USEFUL_GAIN) {
+++      this.descent = undefined
+++      this.futileUntil = now + this.opts.ceilingHoldMs * 2 ** Math.min(MAX_BACKOFF, this.futileTimes++)
+++      this.viewDistanceLimit = undefined
+++      this.ceilingDistance = undefined
+++      return this.changed(now, `${lower.meanMs.toFixed(0)} ms a frame whatever the render distance: back to the requested one`)
+++    }
+++    if (current <= min) return undefined
+++    this.descent ??= { meanMs: lower.meanMs, steps: 0 }
+++    this.descent.steps++
+++    // (from far a chunk less changes little: about a seventh at a time; twice that under 20 images a second)
+++    const step = Math.max(1, Math.round(current / 7)) * (lower.medianMs > this.opts.hitchMs ? 2 : 1)
+++    const change = this.lower(now, current, Math.max(min, current - step), `${lower.medianMs.toFixed(0)} ms a frame (${mainThread ? 'main thread' : 'graphics'})`)
+++    this.loweredForGpu = !mainThread
+++    return change
+++  }
+++
+++  private lower(now: number, current: number, next: number, reason: string) {
+++    const failedRaise = now - this.lastRaiseAt < this.opts.failedRaiseMs
+++    if (failedRaise) {
+++      this.blockedDistance = current
+++      this.blockedUntil = now + this.opts.ceilingHoldMs * 2 ** Math.min(MAX_BACKOFF, this.failedRaises++)
+++    }
+++    this.ceilingDistance ??= current
+++    this.viewDistanceLimit = next
+++    this.loweredForGpu = false
+++    return this.changed(now, `${reason}: render distance ${current} -> ${next}${failedRaise ? ' (raise failed)' : ''}`)
+++  }
+++
++   private changed(now: number, reason: string): AdaptivePacingChange {
++     // the next judgement starts from frames after the change settled
++     this.clearFrames()
++@@ -204,6 +296,7 @@ export class AdaptivePacing {
++   private clearFrames() {
++     this.times = []
++     this.gaps = []
+++    this.mains = []
++     this.head = 0
++   }
++ 
++@@ -212,19 +305,27 @@ export class AdaptivePacing {
++     let frames = 0
++     let hitches = 0
++     let first = Infinity
+++    let total = 0
++     const gaps = this.medianScratch
+++    const mains = this.mainScratch
++     gaps.length = 0
+++    mains.length = 0
++     for (let i = this.head; i < this.times.length; i++) {
++       const t = this.times[i]!
++       if (t < from) continue
++       frames++
++       gaps.push(this.gaps[i]!)
+++      mains.push(this.mains[i]!)
+++      total += this.gaps[i]!
++       if (t - this.gaps[i]! < first) first = t - this.gaps[i]!
++       if (this.gaps[i]! > this.opts.hitchMs) hitches++
++     }
++     const seconds = frames > 0 ? (now - first) / 1000 : 0
++     gaps.sort((a, b) => a - b)
+++    mains.sort((a, b) => a - b)
++     return {
+++      meanMs: frames > 0 ? total / frames : 0,
+++      medianMainMs: mains.length > 0 ? mains[mains.length >> 1]! : 0,
++       medianMs: gaps.length > 0 ? gaps[gaps.length >> 1]! : 0,
++       // the span is (almost) fully observed
++       covered: seconds * 1000 >= spanMs * 0.9,
++diff --git a/src/three/adaptiveResolution.test.ts b/src/three/adaptiveResolution.test.ts
++index 883f176e80f4bd4264e2241d21c56da7e3084cea..9231cab071e5cd4777eb040458bf5336a9e3473e 100644
++--- a/src/three/adaptiveResolution.test.ts
+++++ b/src/three/adaptiveResolution.test.ts
++@@ -1,6 +1,6 @@
++ //@ts-nocheck
++ import { describe, expect, it } from 'vitest'
++-import { AdaptiveResolution, WEAK_GPU_START_SCALE } from './adaptiveResolution'
+++import { AdaptiveResolution, WEAK_GPU_START_SCALE, mainThreadMs } from './adaptiveResolution'
++ 
++ /** feeds `seconds` of frames at a fixed interval; returns the scale after each change */
++ const run = (ar: AdaptiveResolution, state: { now: number }, seconds: number, intervalMs: number, cpuMs: number, base = 3) => {
++@@ -77,4 +77,64 @@ describe('AdaptiveResolution', () => {
++     onDensity1.setStartScale(WEAK_GPU_START_SCALE, 1)
++     expect(onDensity1.scale).toBe(1)
++   })
+++
+++  // (Orthros) a 1080p laptop at 100 % had nothing to lower, at 125 % a fifth of its lines
+++  it('goes under a pixel per CSS pixel on a large window, never under 1280x720 pixels', () => {
+++    for (const [width, height, ratio] of [[1920, 1080, 1], [1536, 864, 1.25]] as const) {
+++      const ar = new AdaptiveResolution()
+++      let now = 0
+++      // a graphics card whose time follows the pixels: 60 ms at full size
+++      while (now < 60_000) {
+++        const gap = Math.max(16.6, 60 * ar.scale ** 2)
+++        now += gap
+++        ar.onFrame(now, gap, 4, ratio, width * height)
+++      }
+++      expect(width * height * (ratio * ar.scale) ** 2).toBeCloseTo(1280 * 720, -2)
+++      expect(ar.canLower(now, ratio, width * height)).toBe(false)
+++    }
+++  })
+++
+++  // (Orthros) every frame over 100 ms was a stall: nothing was judged, and the render distance waited for ever
+++  it('judges frames that are all long, and says it cannot while stalls keep it from judging', () => {
+++    const slow = new AdaptiveResolution()
+++    run(slow, { now: 0 }, 10, 140, 8, 2)
+++    expect(slow.scale).toBeLessThan(1)
+++
+++    const stalling = new AdaptiveResolution()
+++    let now = 0
+++    for (let i = 0; now < 40_000; i++) {
+++      const gap = i % 10 === 5 ? 400 : 33.3
+++      now += gap
+++      stalling.onFrame(now, gap, 4, 2)
+++      if (now < 10_000) expect(stalling.canLower(now, 2)).toBe(true)
+++    }
+++    expect(stalling.scale).toBe(1)
+++    expect(stalling.canLower(now, 2)).toBe(false)
+++  })
+++
+++  // (Orthros) 20 ms asked for by a 60 Limit on a 100 Hz display is no slow frame, nor a graphics card's delay the main thread's work
+++  it('tells a slow graphics card from a frame limit and from a busy thread', () => {
+++    const limited = new AdaptiveResolution()
+++    for (let i = 0, now = 0; i < 500; i++) {
+++      const gap = i % 3 ? 20.1 : 9.8
+++      now += gap
+++      limited.onFrame(now, gap, 4, 2)
+++    }
+++    expect(limited.scale).toBe(1)
+++    expect(mainThreadMs(6, 12)).toBe(6)
+++    expect(mainThreadMs(6, 25)).toBe(31)
+++  })
+++
+++  it('goes back up when fewer pixels do not help (30 images a second whatever is drawn), and is left there', () => {
+++    const ar = new AdaptiveResolution()
+++    let now = 0
+++    const changes: number[] = []
+++    while (now < 60_000) {
+++      now += 33.3
+++      if (ar.onFrame(now, 33.3, 4, 1.25, 1536 * 864)) changes.push(ar.scale)
+++    }
+++    expect(ar.scale).toBe(1)
+++    expect(changes).toHaveLength(4)
+++    expect(ar.canLower(now, 1.25, 1536 * 864)).toBe(false)
+++  })
++ })
++diff --git a/src/three/adaptiveResolution.ts b/src/three/adaptiveResolution.ts
++index 769ab257a94c3e8305004e63edc4566d79f97d0a..f5816401560fd5a9f88065e858a9bc329a0805dc 100644
++--- a/src/three/adaptiveResolution.ts
+++++ b/src/three/adaptiveResolution.ts
++@@ -7,19 +7,29 @@
++  *
++  * Every frame gets the rAF interval and the frame's CPU time. Once per window (about a second) it looks at the window:
++  * - struggling: median interval above 20 ms (under 50 FPS) while the CPU work is under half of it, so the GPU is the limit;
++- *   lowering the resolution would not help a CPU bound frame, it would only blur it
+++ *   lowering the resolution would not help a CPU bound frame, it would only blur it. (Orthros: that work is the frame's own
+++ *   and what kept the thread from starting it — a column decoded between two frames is no fault of the graphics card)
++  * - healthy: 90% of the frames inside the 60 Hz budget
++- * - windows with a long stall (chunk meshing, GC, a tab switch) are skipped: they say nothing about the GPU
+++ * - windows with long stalls (chunk meshing, GC, a tab switch) are skipped: they say nothing about the GPU (Orthros: a
+++ *   single one is only left out: exploring, each window had its own, and nothing was ever judged. And a stall is long beside
+++ *   its neighbours: a graphics card that takes 110 ms for every frame has none, that is its pace)
++  * Steps down after one struggling window, steps up after several healthy ones. A step up that struggles at once is undone and
++- * that scale becomes the ceiling for a while, so it does not bounce between two sizes. Changes are spaced out: each one
++- * reallocates the framebuffers.
+++ * that scale becomes the ceiling for a while, so it does not bounce between two sizes (Orthros: twice as long at each
+++ * failure). Changes are spaced out: each one reallocates the framebuffers.
+++ *
+++ * (Orthros) Under one pixel per CSS pixel too, on a screen that has more than 1280x720 of them: a 1080p laptop at 100 % had
+++ * nothing to lower, at 125 % a third of its pixels. Never under 1280x720 pixels in all, the text and the interface being the
+++ * page's, always sharp. And when several steps down change nothing (a display or a browser that shows 30 frames a second
+++ * whatever is drawn, a scene bound by its triangles), the resolution goes back up and is left alone for a while.
++  */
++ 
++ export interface AdaptiveResolutionOptions {
++   /** smallest scale of the base pixel ratio (the result is also kept at or above `minPixelRatio`) */
++   minScale?: number
++-  /** the pixel ratio is never lowered below this (1 = CSS pixels) */
+++  /** the pixel ratio is never lowered below this (1 = CSS pixels), but on a window of more than `minPixels` */
++   minPixelRatio?: number
+++  /** (Orthros) the pixels always drawn on a window that has them */
+++  minPixels?: number
++   /** scale factor per step (applies to the pixel ratio, the pixel count changes by its square) */
++   step?: number
++   /** frames per decision window */
++@@ -28,7 +38,7 @@ export interface AdaptiveResolutionOptions {
++   healthyWindowsToRaise?: number
++   /** ms between two changes */
++   minChangeIntervalMs?: number
++-  /** ms a failed step up stays blocked */
+++  /** ms a failed step up stays blocked (Orthros: at first) */
++   ceilingHoldMs?: number
++ }
++ 
++@@ -42,6 +52,7 @@ export const WEAK_GPU_START_SCALE = 0.6
++ const DEFAULTS: Required<AdaptiveResolutionOptions> = {
++   minScale: 0.4,
++   minPixelRatio: 1,
+++  minPixels: 1280 * 720,
++   step: 0.85,
++   windowFrames: 45,
++   healthyWindowsToRaise: 4,
++@@ -51,6 +62,15 @@ const DEFAULTS: Required<AdaptiveResolutionOptions> = {
++ 
++ /** a frame interval this long is a stall (loading, GC, background tab), not GPU load */
++ const STALL_MS = 100
+++/** (Orthros) … and this many times the window's median */
+++const STALL_RATIO = 2.5
+++/** (Orthros) a hidden page or a paused game: the frames before it are forgotten */
+++const GAP_MS = 3000
+++/** (Orthros) a window ends after this too, once it has this many frames: 45 of a slow machine's are 10 seconds or more */
+++const WINDOW_MS = 3000
+++const WINDOW_MIN_FRAMES = 10
+++/** (Orthros) without a window judged for this long (stalls in each), the render distance waits no more */
+++const JUDGED_WITHIN_MS = 15_000
++ /** under 50 FPS */
++ const STRUGGLING_MEDIAN_MS = 20
++ /** frame budget of 60 Hz plus jitter */
++@@ -58,6 +78,22 @@ const HEALTHY_FRAME_MS = 18
++ /** a step up that struggles within this time is undone */
++ const FAILED_RAISE_MS = 4000
++ 
+++/** (Orthros) a frame's gain under which steps down are no help: judged after this many, or at the floor */
+++const USEFUL_GAIN = 0.95
+++const FUTILE_STEPS = 3
+++/** (Orthros) how often what a failed step up, or steps down of no help, are remembered for doubles */
+++const MAX_BACKOFF = 4
+++
+++/** (Orthros) a display's frame at 60 Hz */
+++const DISPLAY_FRAME_MS = 1000 / 60
+++
+++/**
+++ * (Orthros) The main thread's part of a frame: its own work, and what made it start late after the display asked for it (a
+++ * column decoded, events), counted only when longer than a display's frame. A graphics card that is behind makes the browser
+++ * hand out its frames late as well, by less than that: taken for the main thread's, the distance went down before the pixels.
+++ */
+++export const mainThreadMs = (workMs: number, lateMs: number) => workMs + (lateMs > DISPLAY_FRAME_MS ? lateMs : 0)
+++
++ const percentile = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
++ 
++ export class AdaptiveResolution {
++@@ -72,6 +108,16 @@ export class AdaptiveResolution {
++   private scaleBeforeRaise = 1
++   private ceiling = 1
++   private ceilingUntil = -Infinity
+++  /** (Orthros) the time of this window's frames, and when one was last judged (at first: the first frame) */
+++  private spanMs = 0
+++  private judgedAt: number | undefined
+++  /** (Orthros) steps up that failed in a row, times the steps down were of no help */
+++  private failedRaises = 0
+++  private futileTimes = 0
+++  /** (Orthros) no step down before this: they were of no help */
+++  private futileUntil = -Infinity
+++  /** (Orthros) the steps down under way: the scale and mean frame before the first */
+++  private descent: { scale: number; meanMs: number; steps: number } | undefined
++ 
++   constructor(options: AdaptiveResolutionOptions = {}) {
++     this.opts = { ...DEFAULTS, ...options }
++@@ -82,47 +128,77 @@ export class AdaptiveResolution {
++     this.scale = Math.min(1, Math.max(this.floorFor(basePixelRatio), scale))
++   }
++ 
+++  /** (Orthros) whether fewer pixels may still be drawn, by one who judges: the render distance waits for that (adaptivePacing.ts) */
+++  canLower(now: number, basePixelRatio: number, cssPixels?: number) {
+++    if (this.judgedAt !== undefined && now - this.judgedAt > JUDGED_WITHIN_MS) return false
+++    return now >= this.futileUntil && this.scale > this.floorFor(basePixelRatio, cssPixels)
+++  }
+++
++   reset() {
++     this.scale = 1
++-    this.intervals = []
++-    this.cpu = []
+++    this.clearWindow()
+++    this.judgedAt = undefined
++     this.healthyWindows = 0
++     this.lastChangeAt = -Infinity
++     this.lastRaiseAt = -Infinity
++     this.ceiling = 1
++     this.ceilingUntil = -Infinity
+++    this.failedRaises = 0
+++    this.futileTimes = 0
+++    this.futileUntil = -Infinity
+++    this.descent = undefined
++   }
++ 
++-  /** lowest scale for this base pixel ratio */
++-  private floorFor(basePixelRatio: number) {
++-    return Math.min(1, Math.max(this.opts.minScale, this.opts.minPixelRatio / basePixelRatio))
+++  private clearWindow() {
+++    this.intervals = []
+++    this.cpu = []
+++    this.spanMs = 0
+++  }
+++
+++  /** lowest scale for this base pixel ratio (Orthros: and this many CSS pixels) */
+++  private floorFor(basePixelRatio: number, cssPixels = 0) {
+++    const pixelRatio = cssPixels > this.opts.minPixels ? Math.min(this.opts.minPixelRatio, Math.sqrt(this.opts.minPixels / cssPixels)) : this.opts.minPixelRatio
+++    return Math.min(1, Math.max(this.opts.minScale, pixelRatio / basePixelRatio))
++   }
++ 
++   /**
++    * @param now performance.now()
++    * @param intervalMs time since the previous frame started
++-   * @param cpuMs JS time of this frame (render call included)
+++   * @param cpuMs JS time of this frame (render call included), and what the thread did in its place before it (mainThreadMs)
++    * @param basePixelRatio pixel ratio at full scale (device ratio after the cap)
+++   * @param cssPixels (Orthros) the window's CSS pixels
++    * @returns true when `scale` changed
++    */
++-  onFrame(now: number, intervalMs: number, cpuMs: number, basePixelRatio: number): boolean {
+++  onFrame(now: number, intervalMs: number, cpuMs: number, basePixelRatio: number, cssPixels?: number): boolean {
+++    if (intervalMs >= GAP_MS) {
+++      this.clearWindow()
+++      this.judgedAt = now
+++      return false
+++    }
+++    this.judgedAt ??= now
++     this.intervals.push(intervalMs)
++     this.cpu.push(cpuMs)
++-    if (this.intervals.length < this.opts.windowFrames) return false
+++    this.spanMs += intervalMs
+++    const frames = this.intervals.length
+++    if (frames < this.opts.windowFrames && (frames < WINDOW_MIN_FRAMES || this.spanMs < WINDOW_MS)) return false
++ 
++-    const intervals = this.intervals.sort((a, b) => a - b)
+++    const all = this.intervals.sort((a, b) => a - b)
++     const cpu = this.cpu.sort((a, b) => a - b)
++-    this.intervals = []
++-    this.cpu = []
++-    if (intervals.at(-1)! > STALL_MS) return false
+++    this.clearWindow()
+++    const stallMs = Math.max(STALL_MS, percentile(all, 0.5) * STALL_RATIO)
+++    const intervals = all.filter(interval => interval <= stallMs)
+++    if (all.length - intervals.length > Math.floor(this.opts.windowFrames / 45)) return false
+++    this.judgedAt = now
++ 
+++    const meanMs = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length
++     const medianInterval = percentile(intervals, 0.5)
++     const medianCpu = percentile(cpu, 0.5)
++     const gpuBound = medianCpu < medianInterval * 0.5
++-    const struggling = medianInterval > STRUGGLING_MEDIAN_MS && gpuBound
+++    // (the mean too: a frame limit of 60 on a display of 100 Hz makes two frames of 20 ms for one of 10)
+++    const struggling = medianInterval > STRUGGLING_MEDIAN_MS && meanMs > HEALTHY_FRAME_MS && gpuBound
++     const healthy = percentile(intervals, 0.9) <= HEALTHY_FRAME_MS
++ 
++-    const floor = this.floorFor(basePixelRatio)
+++    const floor = this.floorFor(basePixelRatio, cssPixels)
++     if (now > this.ceilingUntil) this.ceiling = 1
++ 
++     if (struggling) {
++@@ -130,13 +206,24 @@ export class AdaptiveResolution {
++       // a raise that could not hold: go back and keep that size as the ceiling for a while
++       if (now - this.lastRaiseAt < FAILED_RAISE_MS && this.scaleBeforeRaise < this.scale) {
++         this.ceiling = this.scaleBeforeRaise
++-        this.ceilingUntil = now + this.opts.ceilingHoldMs
+++        this.ceilingUntil = now + this.opts.ceilingHoldMs * 2 ** Math.min(MAX_BACKOFF, this.failedRaises++)
++         return this.apply(now, this.scaleBeforeRaise)
++       }
++-      if (now - this.lastChangeAt < this.opts.minChangeIntervalMs || this.scale <= floor) return false
+++      if (now - this.lastChangeAt < this.opts.minChangeIntervalMs || now < this.futileUntil) return false
+++      if (this.descent && this.descent.steps >= (this.scale <= floor ? 1 : FUTILE_STEPS) && meanMs > this.descent.meanMs * USEFUL_GAIN) {
+++        const { scale } = this.descent
+++        this.descent = undefined
+++        this.futileUntil = now + this.opts.ceilingHoldMs * 4 * 2 ** Math.min(MAX_BACKOFF, this.futileTimes++)
+++        return this.apply(now, scale)
+++      }
+++      if (this.scale <= floor) return false
+++      this.descent ??= { scale: this.scale, meanMs, steps: 0 }
+++      this.descent.steps++
++       return this.apply(now, Math.max(floor, this.scale * this.opts.step))
++     }
++ 
+++    // (what was lowered helped)
+++    this.descent = undefined
++     if (!healthy) {
++       this.healthyWindows = 0
++       return false
++@@ -145,6 +232,8 @@ export class AdaptiveResolution {
++     if (this.healthyWindows < this.opts.healthyWindowsToRaise || this.scale >= this.ceiling) return false
++     if (now - this.lastChangeAt < this.opts.minChangeIntervalMs) return false
++     this.healthyWindows = 0
+++    // (the step up before this one held)
+++    if (this.lastRaiseAt >= this.lastChangeAt) this.failedRaises = 0
++     this.scaleBeforeRaise = this.scale
++     this.lastRaiseAt = now
++     return this.apply(now, Math.min(this.ceiling, this.scale / this.opts.step))
+ diff --git a/src/three/appShared.ts b/src/three/appShared.ts
+ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b6b72e783 100644
+ --- a/src/three/appShared.ts
+@@ -13223,6 +14043,273 @@ index 67d0d7d9f20662fbc3273bb350b0ee74c3b4314f..1af349b104abf923ab7726caae0c609b
+        }
+      }
+  
++diff --git a/src/three/atlasFrames.ts b/src/three/atlasFrames.ts
++new file mode 100644
++index 0000000000000000000000000000000000000000..6d1651aa0e4ccf4be84551e21f9ab80a89582814
++--- /dev/null
+++++ b/src/three/atlasFrames.ts
++@@ -0,0 +1,261 @@
+++//@ts-nocheck
+++// (Orthros) Animated sprites drawn into the blocks atlases by the graphics card, as the game does (26.3
+++// SpriteContents.AnimationState.drawToAtlas: each frame of an animation is kept in a texture, and drawn over the
+++// sprite's place in the atlas, level by level, when it changes). A picture an animation shows — a frame, or a step
+++// between two — is uploaded once, the first time it is shown, into a texture that keeps them all; after that a tick
+++// sends the graphics card a list of rectangles and draws them, one call a mip level, however many sprites move.
+++// (blockAnimations.ts sent each of these pictures again at each change, each level a texSubImage2D of its own.)
+++import * as THREE from 'three'
+++
+++const VERTEX = /* glsl */ `
+++precision highp float;
+++precision highp int;
+++in vec3 position;
+++/** the sprite's place in the atlas: x, y, width, height, in texels of the first level */
+++in vec4 a_target;
+++/** its picture's corner in the frames' texture */
+++in vec2 a_source;
+++uniform vec2 u_atlasSize;
+++uniform int u_level;
+++flat out ivec2 v_shift;
+++void main() {
+++  v_shift = (ivec2(a_source) >> u_level) - (ivec2(a_target.xy) >> u_level);
+++  gl_Position = vec4((a_target.xy + position.xy * a_target.zw) / u_atlasSize * 2.0 - 1.0, 0.0, 1.0);
+++}
+++`
+++
+++const FRAGMENT = /* glsl */ `
+++precision highp float;
+++precision highp int;
+++uniform highp sampler2D u_frames;
+++uniform int u_level;
+++flat in ivec2 v_shift;
+++out vec4 color;
+++void main() {
+++  color = texelFetch(u_frames, ivec2(gl_FragCoord.xy) + v_shift, u_level);
+++}
+++`
+++
+++/** The frames' texture is this wide (the atlas' own width at least holds any sprite) */
+++const FRAMES_WIDTH = 1024
+++
+++export type FrameRect = { x: number; y: number; width: number; height: number }
+++/** A picture's levels, the first the sprite's size */
+++export type FrameLevels = ArrayLike<number>[]
+++
+++/** Rows of one sprite size in the frames' texture */
+++type Shelf = { width: number; height: number; y: number; perRow: number; used: number }
+++
+++export class AtlasFrames {
+++  private readonly frames: THREE.DataTexture
+++  private readonly shelves = new Map<string, Shelf>()
+++  private readonly slots = new Map<string, { x: number; y: number }>()
+++  /** the GL texture the pictures were sent to: three makes another, empty, after a lost context */
+++  private glTexture: unknown
+++  private readonly geometry = new THREE.InstancedBufferGeometry()
+++  private readonly material: THREE.RawShaderMaterial
+++  private readonly mesh: THREE.Mesh
+++  private readonly scene = new THREE.Scene()
+++  private readonly camera = new THREE.Camera()
+++  private readonly target: THREE.InstancedBufferAttribute
+++  private readonly source: THREE.InstancedBufferAttribute
+++  /** each atlas' framebuffers, one a level, and the GL texture they were made for */
+++  private readonly attached = new Map<THREE.Texture, { glTexture: WebGLTexture; framebuffers: WebGLFramebuffer[]; targets: THREE.WebGLRenderTarget[] }>()
+++  private readonly scratch = new Map<string, THREE.DataTexture>()
+++  private readonly at = new THREE.Vector2()
+++
+++  /**
+++   * `sprites`: each animated sprite's size and how many pictures it can show; `levels`: the mip levels kept. Undefined where
+++   * the graphics card cannot do it (no WebGL 2, no room for the pictures): they are uploaded at each change then.
+++   */
+++  static create(renderer: THREE.WebGLRenderer, sprites: Array<{ width: number; height: number; pictures: number }>, levels: number): AtlasFrames | undefined {
+++    const gl = renderer.getContext?.()
+++    if (!gl || typeof (gl as WebGL2RenderingContext).texStorage2D !== 'function' || sprites.length === 0) return undefined
+++    const room = new Map<string, { width: number; height: number; pictures: number }>()
+++    for (const { width, height, pictures } of sprites) {
+++      if (width > FRAMES_WIDTH || width < 1 || height < 1) return undefined
+++      const size = room.get(`${width}x${height}`)
+++      if (size) size.pictures += pictures
+++      else room.set(`${width}x${height}`, { width, height, pictures })
+++    }
+++    const shelves: Shelf[] = []
+++    let height = 0
+++    // (the tallest first: each shelf starts on a multiple of its own sprites' height, so their levels fall on whole texels)
+++    for (const size of [...room.values()].sort((a, b) => b.height - a.height)) {
+++      const perRow = Math.floor(FRAMES_WIDTH / size.width)
+++      height = Math.ceil(height / size.height) * size.height
+++      shelves.push({ width: size.width, height: size.height, y: height, perRow, used: 0 })
+++      height += Math.ceil(size.pictures / perRow) * size.height
+++    }
+++    if (height > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return undefined
+++    return new AtlasFrames(shelves, height, levels, sprites.length)
+++  }
+++
+++  private constructor(
+++    shelves: Shelf[],
+++    height: number,
+++    readonly levels: number,
+++    sprites: number
+++  ) {
+++    for (const shelf of shelves) this.shelves.set(`${shelf.width}x${shelf.height}`, shelf)
+++    this.frames = new THREE.DataTexture(null, FRAMES_WIDTH, height)
+++    // (storage alone: the pictures come one by one)
+++    this.frames.mipmaps = Array.from({ length: levels }, (_, level) => ({
+++      data: null,
+++      width: Math.max(1, FRAMES_WIDTH >> level),
+++      height: Math.max(1, height >> level)
+++    })) as any
+++    this.frames.source.dataReady = false
+++    this.frames.minFilter = levels > 1 ? THREE.NearestMipmapNearestFilter : THREE.NearestFilter
+++    this.frames.magFilter = THREE.NearestFilter
+++    this.frames.generateMipmaps = false
+++    this.frames.needsUpdate = true
+++
+++    this.geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], 3))
+++    this.geometry.setIndex([0, 1, 2, 2, 1, 3])
+++    this.target = new THREE.InstancedBufferAttribute(new Float32Array(sprites * 4), 4).setUsage(THREE.DynamicDrawUsage)
+++    this.source = new THREE.InstancedBufferAttribute(new Float32Array(sprites * 2), 2).setUsage(THREE.DynamicDrawUsage)
+++    this.geometry.setAttribute('a_target', this.target)
+++    this.geometry.setAttribute('a_source', this.source)
+++    this.material = new THREE.RawShaderMaterial({
+++      name: 'atlasFrames',
+++      vertexShader: VERTEX,
+++      fragmentShader: FRAGMENT,
+++      glslVersion: THREE.GLSL3,
+++      uniforms: { u_frames: { value: this.frames }, u_atlasSize: { value: new THREE.Vector2() }, u_level: { value: 0 } },
+++      side: THREE.DoubleSide,
+++      blending: THREE.NoBlending,
+++      depthTest: false,
+++      depthWrite: false
+++    })
+++    this.mesh = new THREE.Mesh(this.geometry, this.material)
+++    this.mesh.frustumCulled = false
+++    this.scene.add(this.mesh)
+++  }
+++
+++  /** Whether the graphics card has lost the pictures (its context was): they are sent again, and must all be drawn again. */
+++  lost(renderer: THREE.WebGLRenderer): boolean {
+++    if (this.slots.size === 0 || this.glTextureOf(renderer, this.frames) === this.glTexture) return false
+++    this.slots.clear()
+++    for (const shelf of this.shelves.values()) shelf.used = 0
+++    return true
+++  }
+++
+++  private glTextureOf(renderer: THREE.WebGLRenderer, texture: THREE.Texture) {
+++    return (renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture
+++  }
+++
+++  /** The picture `key` of a sprite, kept in the frames' texture: `make` gives its levels the first time. */
+++  picture(renderer: THREE.WebGLRenderer, key: string, width: number, height: number, make: () => FrameLevels) {
+++    let slot = this.slots.get(key)
+++    if (slot) return slot
+++    const shelf = this.shelves.get(`${width}x${height}`)!
+++    slot = { x: (shelf.used % shelf.perRow) * width, y: shelf.y + Math.floor(shelf.used / shelf.perRow) * height }
+++    shelf.used++
+++    this.slots.set(key, slot)
+++    for (const [level, data] of make().slice(0, this.levels).entries()) {
+++      const scratch = this.scratchOf(Math.max(1, width >> level), Math.max(1, height >> level))
+++      ;(scratch.image.data as Uint8Array).set(data)
+++      this.at.set(slot.x >> level, slot.y >> level)
+++      renderer.copyTextureToTexture(scratch, this.frames, null, this.at, 0, level)
+++    }
+++    this.glTexture = this.glTextureOf(renderer, this.frames)
+++    return slot
+++  }
+++
+++  /** The pictures drawn over their sprites' places, at each level of the atlas. False: the atlas cannot be drawn to. */
+++  draw(renderer: THREE.WebGLRenderer, atlas: THREE.Texture, sprites: Array<{ target: FrameRect; source: { x: number; y: number } }>): boolean {
+++    const attached = this.attach(renderer, atlas)
+++    if (!attached) return false
+++    for (const [i, { target, source }] of sprites.entries()) {
+++      this.target.setXYZW(i, target.x, target.y, target.width, target.height)
+++      this.source.setXY(i, source.x, source.y)
+++    }
+++    for (const attribute of [this.target, this.source]) {
+++      attribute.clearUpdateRanges()
+++      attribute.addUpdateRange(0, sprites.length * attribute.itemSize)
+++      attribute.needsUpdate = true
+++    }
+++    this.geometry.instanceCount = sprites.length
+++    const { u_level: level, u_atlasSize: atlasSize } = this.material.uniforms
+++    atlasSize!.value.set(attached.targets[0]!.width, attached.targets[0]!.height)
+++
+++    const previousTarget = renderer.getRenderTarget()
+++    const previousAutoClear = renderer.autoClear
+++    const previousXr = renderer.xr.enabled
+++    const previousInfoReset = renderer.info.autoReset
+++    // (what is in the atlas stays; the camera is not the headset's)
+++    renderer.autoClear = false
+++    renderer.xr.enabled = false
+++    renderer.info.autoReset = false
+++    try {
+++      for (const [i, target] of attached.targets.entries()) {
+++        level!.value = i
+++        renderer.setRenderTarget(target)
+++        renderer.render(this.scene, this.camera)
+++      }
+++    } finally {
+++      renderer.setRenderTarget(previousTarget)
+++      renderer.autoClear = previousAutoClear
+++      renderer.xr.enabled = previousXr
+++      renderer.info.autoReset = previousInfoReset
+++    }
+++    return true
+++  }
+++
+++  /** Framebuffers on the atlas' own GL texture (three makes one only for a texture of its render targets) */
+++  private attach(renderer: THREE.WebGLRenderer, atlas: THREE.Texture) {
+++    // (uploaded first if it is new or changed: the pictures go over it)
+++    renderer.initTexture(atlas)
+++    const glTexture = this.glTextureOf(renderer, atlas)
+++    if (!glTexture) return undefined
+++    let attached = this.attached.get(atlas)
+++    if (attached?.glTexture === glTexture) return attached
+++    const gl = renderer.getContext() as WebGL2RenderingContext
+++    if (attached) this.detach(gl, atlas)
+++    const { width, height } = atlas.image as { width: number; height: number }
+++    const levels = Math.min(this.levels, Math.max(1, atlas.mipmaps?.length ?? 0))
+++    attached = { glTexture, framebuffers: [], targets: [] }
+++    this.attached.set(atlas, attached)
+++    this.gl = gl
+++    let complete = true
+++    for (let level = 0; level < levels; level++) {
+++      const framebuffer = gl.createFramebuffer()!
+++      renderer.state.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
+++      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glTexture, level)
+++      complete &&= gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
+++      const target = new THREE.WebGLRenderTarget(Math.max(1, width >> level), Math.max(1, height >> level), { depthBuffer: false })
+++      renderer.setRenderTargetFramebuffer(target, framebuffer)
+++      attached.framebuffers.push(framebuffer)
+++      attached.targets.push(target)
+++    }
+++    renderer.state.bindFramebuffer(gl.FRAMEBUFFER, null)
+++    renderer.setRenderTarget(renderer.getRenderTarget())
+++    if (complete) return attached
+++    this.detach(gl, atlas)
+++    return undefined
+++  }
+++
+++  private gl: WebGL2RenderingContext | undefined
+++
+++  private detach(gl: WebGL2RenderingContext, atlas: THREE.Texture) {
+++    // (the render targets own nothing: their framebuffers are deleted here, their textures were never made)
+++    for (const framebuffer of this.attached.get(atlas)?.framebuffers ?? []) gl.deleteFramebuffer(framebuffer)
+++    this.attached.delete(atlas)
+++  }
+++
+++  private scratchOf(width: number, height: number) {
+++    const key = `${width}x${height}`
+++    let texture = this.scratch.get(key)
+++    if (!texture) this.scratch.set(key, (texture = new THREE.DataTexture(new Uint8Array(width * height * 4), width, height)))
+++    return texture
+++  }
+++
+++  dispose() {
+++    for (const atlas of [...this.attached.keys()]) this.detach(this.gl!, atlas)
+++    this.frames.dispose()
+++    this.geometry.dispose()
+++    this.material.dispose()
+++    this.scratch.clear()
+++  }
+++}
+ diff --git a/src/three/bannerItems.ts b/src/three/bannerItems.ts
+ new file mode 100644
+ index 0000000000000000000000000000000000000000..3b645901839a41462e19d4311d6ddb4e2689ac52
+@@ -14047,37 +15134,138 @@ index 6c8c569144c2c5071b9e2e21373524968987ca0a..bf548e0c21769fd90f2b4268017398a5
+ +  group.position.set(position.x + 0.5, position.y, position.z + 0.5)
+    return group
+  }
++diff --git a/src/three/blockAnimations.test.ts b/src/three/blockAnimations.test.ts
++index 44c6fecf27d96636fbde1def0ceaf1ff3ba7961a..e360124aa08863453e4e2af9ce330a9c2b24290e 100644
++--- a/src/three/blockAnimations.test.ts
+++++ b/src/three/blockAnimations.test.ts
++@@ -132,7 +132,6 @@ describe('AnimatedBlockTextures.update', () => {
++     animated.update(renderer, tickMs(2), 'basic')
++     // fast animation at tick 2 shows frame 2 (16px high frames), filled with 20
++     const fast = calls.find(call => call.x === 16)!
++-    expect(fast.region).toEqual([0, 32, 16, 48])
++     expect(fast.firstPixel).toBe(20)
++     expect(fast.src).toBeInstanceOf(THREE.Texture)
++   })
++@@ -177,4 +176,68 @@ describe('AnimatedBlockTextures.update', () => {
++     animated.update(renderer, tickMs(103), 'basic')
++     expect(copiedDst(calls)).toEqual([0, 16, 32])
++   })
+++
+++  // (Orthros) 179 uploads a tick, whatever was on screen: each step between two frames was made and sent again every time
+++  test('with a graphics card, a picture is sent once, with its levels, then drawn: one call a level, whatever moves', () => {
+++    const { atlas, animated: unused, renderer: sender } = setup()
+++    unused.dispose()
+++    const terrain = new THREE.Texture()
+++    terrain.mipmaps = [1, 2, 3] as any
+++    for (const texture of [atlas, terrain]) texture.image = { width: 256, height: 256 } as any
+++    const big = { ...makeEntry('big', { frametime: 2 }, 4, 64), dst: { x: 64, y: 32, width: 32, height: 32 } }
+++    big.frames = new THREE.DataTexture(new Uint8Array(32 * 32 * 4 * 4), 32, 32 * 4)
+++    const animated = new AnimatedBlockTextures(atlas, [makeEntry('fast', { frametime: 1 }, 4, 16), big, makeEntry('blend', { frametime: 8, interpolate: true }, 4, 32)], terrain)
+++    let sent: string[] = []
+++    let drawn: Array<{ level: number; sprites: number[][] }> = []
+++    const properties = new Map<unknown, object>()
+++    let target: unknown = null
+++    const renderer = {
+++      ...sender,
+++      getContext: () => ({
+++        texStorage2D() {}, getParameter: () => 4096, createFramebuffer: () => ({}), deleteFramebuffer() {}, framebufferTexture2D() {}, checkFramebufferStatus: () => 1, FRAMEBUFFER_COMPLETE: 1
+++      }),
+++      properties: { get: (o: unknown) => properties.get(o) ?? properties.set(o, { __webglTexture: {} }).get(o) },
+++      state: { bindFramebuffer() {} },
+++      xr: { enabled: true },
+++      info: { autoReset: true },
+++      autoClear: true,
+++      initTexture() {},
+++      getRenderTarget: () => target,
+++      setRenderTarget: (t: unknown) => { target = t },
+++      setRenderTargetFramebuffer() {},
+++      copyTextureToTexture: (src: THREE.DataTexture, _to: unknown, _region: unknown, at: THREE.Vector2, _from: number, level: number) => {
+++        sent.push(`${src.image.width}x${src.image.height} at ${at.x},${at.y} level ${level}`)
+++      },
+++      render: (scene: THREE.Scene) => {
+++        // (what was in the atlas stays)
+++        expect(renderer.autoClear).toBe(false)
+++        const { geometry, material } = scene.children[0] as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>
+++        const { a_target: to, a_source: from } = geometry.attributes as Record<string, THREE.BufferAttribute>
+++        drawn.push({ level: material.uniforms.u_level!.value, sprites: Array.from({ length: geometry.instanceCount }, (_, i) => [to!.getX(i), to!.getY(i), to!.getZ(i), to!.getW(i), from!.getX(i), from!.getY(i)]) })
+++      }
+++    } as any
+++    animated.update(renderer, tickMs(0), 'smooth')
+++    // (three pictures, three levels each; the plain atlas, then the terrain's three levels)
+++    expect(sent).toHaveLength(9)
+++    expect(drawn.map(call => call.level)).toEqual([0, 0, 1, 2])
+++    expect(drawn[0]!.sprites).toEqual([[16, 0, 16, 16, 0, 32], [64, 32, 32, 32, 0, 0], [32, 0, 16, 16, 16, 32]])
+++    expect([renderer.autoClear, renderer.xr.enabled, renderer.info.autoReset, target]).toEqual([true, true, true, null])
+++    for (let tick = 1; tick < 32; tick++) animated.update(renderer, tickMs(tick), 'smooth')
+++    // no picture twice at the same place, and none again in the next turn
+++    expect(new Set(sent).size).toBe(sent.length)
+++    expect(sent).toHaveLength((4 + 4 + 4 * SMOOTH_STEPS) * 3)
+++    sent = []
+++    drawn = []
+++    for (let tick = 32; tick < 64; tick++) animated.update(renderer, tickMs(tick), 'smooth')
+++    expect(sent).toEqual([])
+++    expect(drawn).toHaveLength(32 * 4)
+++
+++    // the context lost and given back: every texture made again, the pictures' empty. All were drawn transparent from it
+++    drawn = []
+++    properties.clear()
+++    animated.update(renderer, tickMs(63), 'smooth')
+++    expect(sent).toHaveLength(9)
+++    expect(drawn).toHaveLength(4)
+++    expect(drawn[0]!.sprites).toHaveLength(3)
+++  })
++ })
+ diff --git a/src/three/blockAnimations.ts b/src/three/blockAnimations.ts
+-index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f1ef04d4b 100644
++index c48f23c6367b11b5f82fd40030eeae400b373df4..971fda570c98b5c05deaf99597a5c5b2bbd186a4 100644
+ --- a/src/three/blockAnimations.ts
+ +++ b/src/three/blockAnimations.ts
+-@@ -2,6 +2,7 @@
++@@ -2,6 +2,8 @@
+  import * as THREE from 'three'
+  import { AtlasTextureAnimation, TextureAnimationsJson, getAnimationFrameRect, getAnimationStateAt, getTextureAnimation } from 'mc-assets/dist/textureAnimations'
+  import { createCanvas } from '../lib/utils'
+ +import { spriteLevels } from './terrainAtlas'
+++import { AtlasFrames, type FrameLevels } from './atlasFrames'
+  
+  /**
+   * Animated block textures (water, lava, fire, portals, command blocks...).
+-@@ -13,6 +14,8 @@ import { createCanvas } from '../lib/utils'
++@@ -11,8 +13,12 @@ import { createCanvas } from '../lib/utils'
++  *
++  * Why it is cheap:
+   * - work happens only when a game tick (50ms) passes, and a texture is uploaded only when its frame actually changed
+-  * - one upload is a 16x16 (1KB) texSubImage2D from CPU memory, the atlas is never re-uploaded
++- * - one upload is a 16x16 (1KB) texSubImage2D from CPU memory, the atlas is never re-uploaded
+++ * - (Orthros) a picture (a frame, or a step between two) is uploaded once, the first time it shows, and drawn into the
+++ *   atlas by the graphics card after that, as the game does (atlasFrames.ts); where it cannot, one upload is a 16x16 (1KB)
+++ *   texSubImage2D from CPU memory; the atlas is never re-uploaded
+   * - requires `generateMipmaps = false` on the atlas, otherwise three regenerates all mipmaps of the whole atlas on every copy
+ + * - (Orthros) with the game's Mipmap Levels or Texture Filtering, the terrain has an atlas of its own (terrainAtlas.ts): a
+-+ *   frame goes there too, with its mip levels (spriteLevels: once per frame, kept), a few hundred bytes more
+++ *   frame goes there too, with its mip levels (spriteLevels: once per picture, kept), a few hundred bytes more
+   */
+  
+  /** `basic` switches frames, `smooth` also blends frames of `interpolate` animations (like vanilla) */
+-@@ -96,6 +99,8 @@ export type AnimatedEntry = PlannedAnimation & {
++@@ -96,9 +102,21 @@ export type AnimatedEntry = PlannedAnimation & {
+    /** all frames of the animation scaled to the atlas slot size, stacked vertically. Never uploaded to GPU as is */
+    frames: THREE.DataTexture
+    lastKey: number
+-+  /** (Orthros) a shown frame's levels in the terrain's atlas (by its key), made once */
+-+  levelsCache?: Map<number, Uint8ClampedArray[]>
+++  /** (Orthros) the pictures shown by their keys, each with its levels, made once (without AtlasFrames, which keeps them on the graphics card) */
+++  levelsCache?: Map<number, FrameLevels>
+++}
+++
+++/** (Orthros) how many different pictures an animation shows in `smooth` mode: its frames, and the steps between two */
+++export const picturesOf = (animation: AtlasTextureAnimation) => {
+++  const keys = new Set<number>()
+++  for (const [i, { index }] of animation.frames.entries()) {
+++    keys.add(-(index + 1))
+++    const next = animation.frames[(i + 1) % animation.frames.length]!.index
+++    if (animation.interpolate) for (let blend = 1; blend < SMOOTH_STEPS; blend++) keys.add((index * animation.frameCount + next) * SMOOTH_STEPS + blend)
+++  }
+++  return keys.size
+  }
+  
+- const srcRegion = new THREE.Box2()
+-@@ -110,7 +115,9 @@ export class AnimatedBlockTextures {
++-const srcRegion = new THREE.Box2()
++ const dstPosition = new THREE.Vector2()
++ 
++ export class AnimatedBlockTextures {
++@@ -110,7 +128,9 @@ export class AnimatedBlockTextures {
+  
+    constructor(
+      private readonly atlasTexture: THREE.Texture,
+@@ -14088,51 +15276,102 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+    ) {}
+  
+    get animatedCount() {
+-@@ -124,10 +131,11 @@ export class AnimatedBlockTextures {
++@@ -124,36 +144,88 @@ export class AnimatedBlockTextures {
+        return
+      }
+      const tick = Math.floor(nowMs / TICK_MS)
+ -    const atlasChanged = this.atlasTexture.version !== this.syncedAtlasVersion
+ +    const version = this.atlasTexture.version + (this.terrainAtlas?.version ?? 0)
+++    // (Orthros: a context lost and given back makes the atlas from its image again, and the pictures' texture empty)
+++    if (this.pictures?.lost(renderer)) this.syncedAtlasVersion = NaN
+ +    const atlasChanged = version !== this.syncedAtlasVersion
+      if (tick === this.lastTick && !atlasChanged) return
+++    // (Orthros: nothing can be sent nor asked of the graphics card meanwhile)
+++    if (renderer.getContext?.()?.isContextLost?.()) return
+      this.lastTick = tick
+ -    this.syncedAtlasVersion = this.atlasTexture.version
+ +    this.syncedAtlasVersion = version
+      this.applied = true
+  
+      const smooth = mode === 'smooth'
+-@@ -143,17 +151,40 @@ export class AnimatedBlockTextures {
+-         const frameSize = width * height * 4
+-         blendFrames(data, frameIndex * frameSize, data, nextFrameIndex * frameSize, blend, scratch.image.data as Uint8Array)
+-         renderer.copyTextureToTexture(scratch, this.atlasTexture, null, dstPosition)
+-+        this.uploadTerrain(renderer, entry, key, scratch.image.data as Uint8Array, 0)
+-       } else {
+-         srcRegion.min.set(0, frameIndex * height)
+-         srcRegion.max.set(width, (frameIndex + 1) * height)
+-         renderer.copyTextureToTexture(entry.frames, this.atlasTexture, srcRegion, dstPosition)
+-+        this.uploadTerrain(renderer, entry, key, entry.frames.image.data as Uint8Array, frameIndex * width * height * 4)
+++    const changed: Array<{ entry: AnimatedEntry; frame: ReturnType<typeof getAnimationFrameToShow> }> = []
++     for (const entry of this.entries) {
++-      const { frameIndex, nextFrameIndex, blend, key } = getAnimationFrameToShow(entry.animation, tick, smooth)
++-      if (key === entry.lastKey && !atlasChanged) continue
++-      entry.lastKey = key
++-      const { x, y, width, height } = entry.dst
++-      dstPosition.set(x, y)
++-      if (blend) {
++-        const scratch = this.getScratch(width, height)
++-        const data = entry.frames.image.data as Uint8Array
++-        const frameSize = width * height * 4
++-        blendFrames(data, frameIndex * frameSize, data, nextFrameIndex * frameSize, blend, scratch.image.data as Uint8Array)
++-        renderer.copyTextureToTexture(scratch, this.atlasTexture, null, dstPosition)
++-      } else {
++-        srcRegion.min.set(0, frameIndex * height)
++-        srcRegion.max.set(width, (frameIndex + 1) * height)
++-        renderer.copyTextureToTexture(entry.frames, this.atlasTexture, srcRegion, dstPosition)
+++      const frame = getAnimationFrameToShow(entry.animation, tick, smooth)
+++      if (frame.key === entry.lastKey && !atlasChanged) continue
+++      entry.lastKey = frame.key
+++      changed.push({ entry, frame })
+++    }
+++    if (changed.length > 0 && !this.drawPictures(renderer, changed)) {
+++      for (const { entry, frame } of changed) {
+++        entry.levelsCache ??= new Map()
+++        let levels = entry.levelsCache.get(frame.key)
+++        if (!levels) entry.levelsCache.set(frame.key, (levels = this.makeLevels(entry, frame)))
+++        this.upload(renderer, this.atlasTexture, entry, levels.slice(0, 1))
+++        if (this.terrainAtlas) this.upload(renderer, this.terrainAtlas, entry, levels)
+        }
+      }
+    }
+  
+-+  /** (Orthros) the shown frame in the terrain's atlas, at each of its levels (the game regenerates an animated sprite's levels) */
+-+  private uploadTerrain(renderer: THREE.WebGLRenderer, entry: AnimatedEntry, key: number, data: Uint8Array, offset: number) {
+-+    if (!this.terrainAtlas) return
+-+    const { x, y, width, height } = entry.dst
+-+    entry.levelsCache ??= new Map()
+-+    let levels = entry.levelsCache.get(key)
+-+    if (!levels) {
+-+      const level0 = new Uint8ClampedArray(data.subarray(offset, offset + width * height * 4))
+-+      levels = spriteLevels(entry.name, { data: level0, w: width, h: height }, this.terrainAtlas.mipmaps.length - 1).map(level => level.data)
+-+      // (a blended step is seldom shown twice in a row: only the plain frames are kept)
+-+      if (key < 0) entry.levelsCache.set(key, levels)
+++  /** (Orthros) the pictures kept on the graphics card, null where it cannot (atlasFrames.ts) */
+++  private pictures: AtlasFrames | null | undefined
+++
+++  private drawPictures(renderer: THREE.WebGLRenderer, changed: Array<{ entry: AnimatedEntry; frame: ReturnType<typeof getAnimationFrameToShow> }>) {
+++    if (this.pictures === undefined) {
+++      const sprites = this.entries.map(({ dst, animation }) => ({ width: dst.width, height: dst.height, pictures: picturesOf(animation) }))
+++      this.pictures = AtlasFrames.create(renderer, sprites, this.levelCount) ?? null
+ +    }
+-+    for (const [level, levelData] of levels.entries()) {
+++    if (!this.pictures) return false
+++    const drawn = changed.map(({ entry, frame }) => ({
+++      target: entry.dst,
+++      source: this.pictures!.picture(renderer, `${entry.name} ${frame.key}`, entry.dst.width, entry.dst.height, () => this.makeLevels(entry, frame))
+++    }))
+++    if (this.pictures.draw(renderer, this.atlasTexture, drawn) && (!this.terrainAtlas || this.pictures.draw(renderer, this.terrainAtlas, drawn))) return true
+++    this.pictures.dispose()
+++    this.pictures = null
+++    return false
+++  }
+++
+++  /** the mip levels of the terrain's atlas (1: none, or no atlas of its own) */
+++  private get levelCount() {
+++    return Math.max(1, this.terrainAtlas?.mipmaps.length ?? 1)
+++  }
+++
+++  /**
+++   * (Orthros) A picture and its levels, as the game regenerates an animated sprite's. With an atlas of the terrain's own, its
+++   * transparent texels take a colour there (spriteLevels), which the plain atlas, read at its nearest texel, never shows.
+++   */
+++  private makeLevels(entry: AnimatedEntry, { frameIndex, nextFrameIndex, blend }: ReturnType<typeof getAnimationFrameToShow>): FrameLevels {
+++    const { width, height } = entry.dst
+++    const size = width * height * 4
+++    const frames = entry.frames.image.data as Uint8Array
+++    const picture = new Uint8Array(size)
+++    if (blend) blendFrames(frames, frameIndex * size, frames, nextFrameIndex * size, blend, picture)
+++    else picture.set(frames.subarray(frameIndex * size, (frameIndex + 1) * size))
+++    if (!this.terrainAtlas) return [picture]
+++    return spriteLevels(entry.name, { data: new Uint8ClampedArray(picture.buffer), w: width, h: height }, this.levelCount - 1).map(level => level.data)
+++  }
+++
+++  private upload(renderer: THREE.WebGLRenderer, atlas: THREE.Texture, { dst: { x, y, width, height } }: AnimatedEntry, levels: FrameLevels) {
+++    for (const [level, data] of levels.entries()) {
+ +      const scratch = this.getScratch(Math.max(1, width >> level), Math.max(1, height >> level))
+-+      ;(scratch.image.data as Uint8Array).set(levelData)
+++      ;(scratch.image.data as Uint8Array).set(data)
+ +      dstPosition.set(x >> level, y >> level)
+-+      renderer.copyTextureToTexture(scratch, this.terrainAtlas, null, dstPosition, 0, level)
+++      renderer.copyTextureToTexture(scratch, atlas, null, dstPosition, 0, level)
+ +    }
+ +  }
+ +
+@@ -14143,7 +15382,16 @@ index c48f23c6367b11b5f82fd40030eeae400b373df4..8582b7fea8aa7a8eab482b97c3c1330f
+      this.applied = false
+      this.syncedAtlasVersion = NaN
+      for (const entry of this.entries) entry.lastKey = 0
+-@@ -198,8 +229,10 @@ export const createAnimatedBlockTextures = (options: {
++@@ -170,6 +242,8 @@ export class AnimatedBlockTextures {
++   }
++ 
++   dispose() {
+++    this.pictures?.dispose()
+++    this.pictures = undefined
++     for (const entry of this.entries) entry.frames.dispose()
++     for (const texture of this.scratch.values()) texture.dispose()
++     this.scratch.clear()
++@@ -198,8 +272,10 @@ export const createAnimatedBlockTextures = (options: {
+    /** `blocksAnimationsAtlas.png` */
+    framesImage: ImageBitmap
+    skip?: (name: string) => boolean
+@@ -18334,10 +19582,53 @@ index d9acf885cea6cfb2eb8eb75bcdb824f13cafef51..304b5dba3c06485465073ce05fa8214f
+ +  return { positions: positions.slice(0, quads * 12), shades: shades.slice(0, quads * 4), indices }
+  }
+ diff --git a/src/three/documentRenderer.ts b/src/three/documentRenderer.ts
+-index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213dec08e04d 100644
++index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..b7c66e591ba66e387c168cbd027c71d98f6da48e 100644
+ --- a/src/three/documentRenderer.ts
+ +++ b/src/three/documentRenderer.ts
+-@@ -353,8 +353,16 @@ export class DocumentRenderer {
++@@ -20,8 +20,8 @@ import { WorldRendererConfig } from '../graphicsBackend'
++ import { releaseWebGLRenderer } from '../lib/webglLifecycle'
++ import { FrameLimiter } from './frameLimiter'
++ import { AdaptivePacing, type AdaptivePacingChange } from './adaptivePacing'
++-import { AdaptiveResolution, WEAK_GPU_START_SCALE } from './adaptiveResolution'
++-import { isWeakMobileGpu, readGpuRenderer } from '../graphicsBackend/gpuTier'
+++import { AdaptiveResolution, WEAK_GPU_START_SCALE, mainThreadMs } from './adaptiveResolution'
+++import { isDiscreteGpu, isWeakMobileGpu, readGpuRenderer } from '../graphicsBackend/gpuTier'
++ 
++ // ============================================================================
++ // Types (co-located with implementation)
++@@ -255,6 +255,8 @@ export class DocumentRenderer {
++   private readonly adaptiveResolution = new AdaptiveResolution()
++   /** weak mobile GPU: adaptive resolution starts below full (see WEAK_GPU_START_SCALE), applied once the device pixel ratio is known */
++   private pendingStartScale: number | undefined
+++  /** (Orthros) a computer's graphics card: the automatic frame cap and distance leave it alone (adaptivePacing.ts) */
+++  private readonly discreteGpu: boolean = false
++   private externalDevicePixelRatio: number | undefined
++   private pixelRatioDirty = false
++   /** pixel ratio to apply in the next `sizeUpdated` (see `updatePixelRatio`) */
++@@ -296,8 +298,9 @@ export class DocumentRenderer {
++       const gpuPreference = rendererOptions?.gpuPreference ?? 'default'
++       this.renderer = new THREE.WebGLRenderer({
++         canvas: this.canvas as HTMLCanvasElement,
++-        // only screenshots read the canvas back; without it the browser may discard the frame after compositing (cheaper on tiled mobile GPUs)
++-        preserveDrawingBuffer: rendererOptions?.preserveDrawingBuffer ?? true,
+++        // without it the browser hands the frame to the screen instead of a copy of it (every pixel, every frame). (Orthros: screenshots
+++        // read the canvas in the frame that drew it — drawNow —, so nothing needs it kept)
+++        preserveDrawingBuffer: rendererOptions?.preserveDrawingBuffer ?? false,
++         // Plain depth. A logarithmic depth buffer writes gl_FragDepth in every fragment, which turns off early depth rejection and the hidden-surface
++         // removal of tiled mobile GPUs: on a Mali-G57 it cost about 2/3 of the frame rate (7 -> 19 FPS at spawn). Near 0.1 / far 1000 with
++         // 24-bit depth is precise enough for the view distances used (about 2 cm at 200 blocks).
++@@ -310,7 +313,9 @@ export class DocumentRenderer {
++     }
++ 
++     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace
++-    if (isWeakMobileGpu(readGpuRenderer(this.renderer.getContext()))) this.pendingStartScale = WEAK_GPU_START_SCALE
+++    const gpu = readGpuRenderer(this.renderer.getContext())
+++    this.discreteGpu = isDiscreteGpu(gpu)
+++    if (isWeakMobileGpu(gpu)) this.pendingStartScale = WEAK_GPU_START_SCALE
++ 
++     if (!externalCanvas) {
++       this.updatePixelRatio()
++@@ -353,8 +358,16 @@ export class DocumentRenderer {
+      }
+  
+      window.addEventListener('resize', handleResize, { passive: true })
+@@ -18354,7 +19645,51 @@ index 4ae08f208d9f52e3b6ca444946d27b63bf710adc..082e752770a070eca86f2bc9ebd1213d
+    /** pixel ratio at full resolution: the device ratio after the `maxPixelRatio` cap */
+    basePixelRatio(): number {
+      // WebGL1 has issues with high pixel ratio
+-@@ -586,6 +594,7 @@ export class DocumentRenderer {
++@@ -528,16 +541,27 @@ export class DocumentRenderer {
++       // a cap below ~55 paces the frames on purpose (they say nothing about the GPU); a 60 cap (weak GPU default, auto cap) does not
++       const fpsLimit = this.effectiveFpsLimit()
++       const pacedOnPurpose = fpsLimit !== undefined && fpsLimit < 55
+++      // (Orthros) the main thread's part of the frame (columns decoded, events before it too: the graphics card waits meanwhile)
+++      const lateMs = rafTime === undefined || this.config.timeoutRendering ? 0 : Math.min(frameInterval, Math.max(0, frameStart - rafTime))
+++      const mainMs = mainThreadMs(performance.now() - frameStart, lateMs)
+++      const cssPixels = this.currentWidth * this.currentHeight
++       if (this.config.adaptiveResolution && frameInterval > 0 && !pacedOnPurpose && !this.config.timeoutRendering && !pageHidden) {
++-        if (this.adaptiveResolution.onFrame(frameStart, frameInterval, performance.now() - frameStart, this.basePixelRatio())) {
+++        if (this.adaptiveResolution.onFrame(frameStart, frameInterval, mainMs, this.basePixelRatio(), cssPixels)) {
++           this.updatePixelRatio()
++         }
++       }
++-      if (this.config.adaptivePacing && (this.config.fpsLimit || this.config.timeoutRendering || pageHidden)) {
++-        // paced on purpose (background rendering of an unfocused window, the player's limit) or hidden: nothing to judge
+++      if (this.config.adaptivePacing && (pacedOnPurpose || this.config.timeoutRendering || pageHidden)) {
+++        // paced on purpose (background rendering of an unfocused window, a limit under 55) or hidden: nothing to judge
+++        // (Orthros: a Max Framerate of 60 or more is not, as for the resolution: the distance never went down with one)
++         this.pacing.hold(frameStart)
++       } else if (this.config.adaptivePacing && this.pacingViewDistance && frameInterval > 0) {
++-        const change = this.pacing.onFrame(frameStart, frameInterval, this.pacingViewDistance())
+++        const change = this.pacing.onFrame(frameStart, frameInterval, this.pacingViewDistance(), {
+++          mainMs,
+++          resolutionCanLower: this.config.adaptiveResolution === true && this.adaptiveResolution.canLower(frameStart, this.basePixelRatio(), cssPixels),
+++          resolutionFull: !this.config.adaptiveResolution || this.adaptiveResolution.scale === 1,
+++          discreteGpu: this.discreteGpu,
+++          limited: !!this.config.fpsLimit
+++        })
++         if (change) this.onPacingChange?.(change)
++       }
++ 
++@@ -572,6 +596,11 @@ export class DocumentRenderer {
++     this.postRender()
++   }
++ 
+++  /** (Orthros) a frame between two of the loop's, for who reads the canvas (GraphicsBackend.drawFrame) */
+++  drawNow(): void {
+++    if (!this.paused && !this.disconnected) this.frameRender(false)
+++  }
+++
++   setPaused(paused: boolean): void {
++     this.paused = paused
++   }
++@@ -586,6 +615,7 @@ export class DocumentRenderer {
+        clearTimeout(this.timeoutId)
+      }
+      clearInterval(this.fpsInterval)
+@@ -37135,7 +38470,7 @@ index e785649fce4c42ec794c204501cbdf9e8bbf018d..00e5a1be15a3db2acd4de95c798f234e
+      if (isClientLightTraceEnabled()) {
+        recordClientLightTraceGpuSample('gpuUploaded', this.highWatermark, () => ({
+ diff --git a/src/three/graphicsBackendBase.ts b/src/three/graphicsBackendBase.ts
+-index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780615afd98 100644
++index aa9a8c70c38289296baa21010c0f96c6af59c9b6..f0b8e6266051989f1791339c2b718f9ac3785956 100644
+ --- a/src/three/graphicsBackendBase.ts
+ +++ b/src/three/graphicsBackendBase.ts
+ @@ -13,8 +13,10 @@ import type { GraphicsBackend, GraphicsInitOptions, DisplayWorldOptions, UpdateC
+@@ -37428,7 +38763,7 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
+      }
+    }
+  
+-@@ -347,7 +464,14 @@ export const createGraphicsBackendBase = () => {
++@@ -347,9 +464,17 @@ export const createGraphicsBackendBase = () => {
+      startWorld,
+      disconnect,
+      setRendering(rendering) {
+@@ -37443,7 +38778,10 @@ index aa9a8c70c38289296baa21010c0f96c6af59c9b6..e373a9e1350dd43a03042b7d7a37d780
+ +      documentRenderer!.setPaused(!rendering && !loadingBackground)
+        if (worldRenderer) worldRenderer.renderingActive = rendering
+      },
+++    drawFrame: () => documentRenderer?.drawNow(),
+      getMenuBackground: () => menuBackgroundRenderer ?? undefined,
++     getDebugOverlay: () => ({
++       get entitiesString() {
+ diff --git a/src/three/hand.ts b/src/three/hand.ts
+ index 793da3ce09445335532d499a9dd30fdbd72b2553..1629b10531c56ccea2b7db3cec89d8c17f90d311 100644
+ --- a/src/three/hand.ts
+@@ -45486,7 +46824,7 @@ index 0000000000000000000000000000000000000000..25e9e65a0fa7359b44337b8341770efc
+ +  }
+ +}
+ diff --git a/src/three/postProcessing.ts b/src/three/postProcessing.ts
+-index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372178520ab 100644
++index 9eefeb607631140d9019f915153abc3e8c3b46cd..9b18fd0069a46a54a19852077f6812d0b3b97b7d 100644
+ --- a/src/three/postProcessing.ts
+ +++ b/src/three/postProcessing.ts
+ @@ -2,7 +2,10 @@
+@@ -45501,7 +46839,15 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+  import {
+    BLOOM_PREFILTER_FRAGMENT,
+    BLUR_FRAGMENT,
+-@@ -22,6 +25,12 @@ export type PostEffectSettings = {
++@@ -10,6 +13,7 @@ import {
++   FINAL_FRAGMENT,
++   FULLSCREEN_VERTEX,
++   GOD_RAYS_FRAGMENT,
+++  VIGNETTE_FRAGMENT,
++   WORLD_COMPOSITE_FRAGMENT
++ } from './shaders/postEffectsGlsl'
++ 
++@@ -22,6 +26,12 @@ export type PostEffectSettings = {
+    godRays: boolean
+    vignette: boolean
+    motionBlur: boolean
+@@ -45514,7 +46860,7 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+  }
+  
+  export const POST_EFFECTS_OFF: PostEffectSettings = {
+-@@ -43,9 +52,16 @@ export type PostFrameInfo = {
++@@ -43,9 +53,16 @@ export type PostFrameInfo = {
+    sunStrength: number
+    /** Vanilla's max(block light, sky light - night darkening) at the eyes, 0..15, undefined when not known (see vignetteMath.ts). */
+    eyeLight?: number
+@@ -45527,12 +46873,23 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+  }
+  
+ -export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur
+-+export const usesPostProcessing = (s: PostEffectSettings) =>
+-+  s.antialiasing !== 'off' || s.bloom || s.godRays || s.vignette || s.motionBlur || !!s.gameEffects?.length
+++/** The frame must be drawn into a texture first. (Orthros: not for the vignette alone, drawn over it — drawVignette) */
+++export const usesPostProcessing = (s: PostEffectSettings) => s.antialiasing !== 'off' || s.bloom || s.godRays || s.motionBlur || !!s.gameEffects?.length
+  
+  /** Effects of the final pass (whole frame, hand included). */
+  const usesFinalPass = (s: PostEffectSettings) => s.vignette
+-@@ -118,6 +134,8 @@ export class PostProcessing {
++@@ -109,6 +126,10 @@ const MOTION_BLUR_SHUTTER = 0.5
++  * pixel ratio) still land in the right place, and log depth works as on the canvas. Colour management is off and the
++  * output linear, so a target holds exactly what the canvas would.
++  *
+++ * (Orthros) The vignette alone needs none of it: the world, then the hand, go straight to the canvas, and `end` blends the
+++ * vignette over them, as the game does with its interface's (a copy of every pixel of the frame, a target of its size and
+++ * its depth texture less) — or draws nothing in full light, where it darkens nothing.
+++ *
++  * Off: `begin` returns without touching the renderer and every target is released, zero cost.
++  */
++ export class PostProcessing {
++@@ -118,6 +139,8 @@ export class PostProcessing {
+    private bloomHalf?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
+    private bloomQuarter?: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
+    private rays?: THREE.WebGLRenderTarget
+@@ -45541,16 +46898,50 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+    private readonly materials = new Map<string, PassMaterial>()
+    private quad?: FullScreenQuad
+    private settings: PostEffectSettings = POST_EFFECTS_OFF
+-@@ -154,7 +172,7 @@ export class PostProcessing {
++@@ -134,11 +157,15 @@ export class PostProcessing {
++     vec4: new THREE.Vector4()
++   }
++ 
++-  /** True when the frame now renders offscreen: `afterWorld` and `end` must follow. */
+++  /** (Orthros) the vignette is drawn over the canvas at the end of this frame, which has no target */
+++  private vignetteOver = false
+++
+++  /** True when the frame now renders offscreen. `afterWorld` and `end` must follow either way. */
++   begin(renderer: THREE.WebGLRenderer, settings: PostEffectSettings): boolean {
++     this.settings = settings
++     if (!usesPostProcessing(settings) || renderer.xr.isPresenting) {
++-      if (this.scene) this.dispose()
+++      if (this.scene) this.releaseTargets()
+++      this.vignetteOver = settings.vignette && !renderer.xr.isPresenting
++       return false
++     }
++     renderer.getDrawingBufferSize(this.size)
++@@ -146,15 +173,16 @@ export class PostProcessing {
++     this.resize(this.size.x, this.size.y)
++     renderer.setRenderTarget(this.scene!)
++     this.active = true
+++    this.vignetteOver = false
++     this.worldComposited = false
++     return true
++   }
++ 
++   /** After the world pass, before hand / overlays. */
+    afterWorld(renderer: THREE.WebGLRenderer, frame: PostFrameInfo): void {
+-     if (!this.active) return
++-    if (!this.active) return
+      const s = this.settings
+ -    if (s.vignette) this.updateVignette(frame.eyeLight)
+-+    if (s.vignette) this.updateVignette(frame.eyeLight, frame.borderWarning, frame.vignetteHidden, frame.eyeAmbient)
+++    if (s.vignette && (this.active || this.vignetteOver)) this.updateVignette(frame.eyeLight, frame.borderWarning, frame.vignetteHidden, frame.eyeAmbient)
+++    if (!this.active) return
+      const rays = s.godRays && !frame.inWater && frame.sunStrength > 0 ? this.sunScreenPosition(frame) : undefined
+      const blur = s.motionBlur ? this.motionBlurMatrix(frame) : undefined
+      if (!s.bloom && !rays && !blur) return
+-@@ -214,6 +232,13 @@ export class PostProcessing {
++@@ -210,10 +238,19 @@ export class PostProcessing {
++ 
++   /** Grading / vignette / FXAA of the whole frame to the canvas. */
++   end(renderer: THREE.WebGLRenderer): void {
+++    if (this.vignetteOver) this.drawVignette(renderer)
+++    this.vignetteOver = false
++     if (!this.active) return
+      this.active = false
+      const s = this.settings
+      const source = this.worldComposited ? this.world! : this.scene!
+@@ -45564,18 +46955,33 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+      const aa = s.antialiasing === 'fxaa'
+      let input = source
+      if (usesFinalPass(s) || !aa) {
+-@@ -240,6 +265,10 @@ export class PostProcessing {
++@@ -233,6 +270,16 @@ export class PostProcessing {
++   }
++ 
++   dispose(): void {
+++    this.releaseTargets()
+++    this.vignetteMaterial?.dispose()
+++    this.vignetteMaterial = undefined
+++    this.vignetteTexture?.dispose()
+++    this.vignetteTexture = undefined
+++    this.vignetteOver = false
+++  }
+++
+++  /** Every target and pass (the vignette's own material and texture stay: it is still drawn, over the canvas) */
+++  private releaseTargets(): void {
++     for (const target of this.targets()) target.dispose()
++     this.scene = this.world = this.final = this.rays = undefined
++     this.bloomHalf = this.bloomQuarter = undefined
++@@ -240,6 +287,8 @@ export class PostProcessing {
+      this.materials.clear()
+      this.quad?.dispose()
+      this.quad = undefined
+-+    this.vignetteTexture?.dispose()
+-+    this.vignetteTexture = undefined
+ +    this.gameEffects?.dispose()
+ +    this.gameEffects = undefined
+      this.prev = undefined
+      this.active = false
+    }
+-@@ -349,13 +378,20 @@ export class PostProcessing {
++@@ -349,13 +398,28 @@ export class PostProcessing {
+  
+    private vignetteLevel: number | undefined
+    private vignetteAt = 0
+@@ -45595,10 +47001,18 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+      this.vignetteAt = now
+ +    this.vignetteBorder = borderWarning
+ +    this.vignetteHidden = hidden
+++    if (this.vignetteTexture) return
+++    const { texture, promise } = loadThreeJsTextureFromUrlSync(vignettePng)
+++    void promise.catch(err => console.error('[post] vignette.png failed to load', err))
+++    // (its .mcmeta: blur, linear filtering)
+++    texture.minFilter = THREE.LinearFilter
+++    texture.magFilter = THREE.LinearFilter
+++    texture.generateMipmaps = false
+++    this.vignetteTexture = texture
+    }
+  
+    private finalMaterial(): PassMaterial {
+-@@ -363,9 +399,21 @@ export class PostProcessing {
++@@ -363,13 +427,51 @@ export class PostProcessing {
+      const final = this.material('final', FINAL_FRAGMENT, {
+        tSource: { value: null },
+        aspect: { value: 1 },
+@@ -45607,21 +47021,51 @@ index 9eefeb607631140d9019f915153abc3e8c3b46cd..d1e8115b4fb9b387ca5f22beed4b3372
+ +      vignetteColor: { value: new THREE.Vector3() }
+      })
+ -    final.uniforms.vignette!.value = VIGNETTE_MAX_STRENGTH * (this.vignetteLevel ?? 0)
+-+    if (s.vignette && !this.vignetteTexture) {
+-+      const { texture, promise } = loadThreeJsTextureFromUrlSync(vignettePng)
+-+      void promise.catch(err => console.error('[post] vignette.png failed to load', err))
+-+      // (its .mcmeta: blur, linear filtering)
+-+      texture.minFilter = THREE.LinearFilter
+-+      texture.magFilter = THREE.LinearFilter
+-+      texture.generateMipmaps = false
+-+      this.vignetteTexture = texture
+-+    }
+-+    final.uniforms.tVignette!.value = this.vignetteTexture ?? null
+-+    const [r, g, b] = this.vignetteHidden ? [0, 0, 0] : vignetteColor(this.vignetteLevel ?? 0, this.vignetteBorder, this.vignetteRgb)
+-+    ;(final.uniforms.vignetteColor!.value as THREE.Vector3).set(r, g, b)
+++    this.setVignetteUniforms(final)
+      setDefines(final, { VIGNETTE: s.vignette })
+      return final
+    }
++ 
+++  private setVignetteUniforms(material: PassMaterial): void {
+++    material.uniforms.tVignette!.value = this.vignetteTexture ?? null
+++    const [r, g, b] = this.vignetteHidden ? [0, 0, 0] : vignetteColor(this.vignetteLevel ?? 0, this.vignetteBorder, this.vignetteRgb)
+++    ;(material.uniforms.vignetteColor!.value as THREE.Vector3).set(r, g, b)
+++  }
+++
+++  private vignetteMaterial?: PassMaterial
+++
+++  /** (Orthros) The vignette blended over the frame on the canvas, as the game's: dst × (1 - texture × colour). */
+++  private drawVignette(renderer: THREE.WebGLRenderer): void {
+++    if (this.vignetteLevel === undefined) return
+++    // (drawn once whatever it darkens: its shader compiled with the world's others, not in the frame that enters a cave)
+++    const first = !this.vignetteMaterial
+++    if (!this.vignetteMaterial) {
+++      this.vignetteMaterial = createPassMaterial('vignette', VIGNETTE_FRAGMENT, { tVignette: { value: null }, vignetteColor: { value: new THREE.Vector3() } })
+++      Object.assign(this.vignetteMaterial, {
+++        transparent: true,
+++        blending: THREE.CustomBlending,
+++        blendSrc: THREE.ZeroFactor,
+++        blendDst: THREE.OneMinusSrcColorFactor,
+++        blendSrcAlpha: THREE.ZeroFactor,
+++        blendDstAlpha: THREE.OneFactor
+++      })
+++    }
+++    this.setVignetteUniforms(this.vignetteMaterial)
+++    const { x, y, z } = this.vignetteMaterial.uniforms.vignetteColor!.value as THREE.Vector3
+++    // (under half a level of 255 even in white: no pixel would change — full daylight, the interface hidden)
+++    if (!first && Math.max(x, y, z) < 0.5 / 255) return
+++    const previousAutoClear = renderer.autoClear
+++    renderer.autoClear = false
+++    try {
+++      this.drawPass(renderer, this.vignetteMaterial, null)
+++    } finally {
+++      renderer.autoClear = previousAutoClear
+++    }
+++  }
+++
++   private material(key: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>, vertexShader?: string): PassMaterial {
++     let material = this.materials.get(key)
++     if (!material) {
+ diff --git a/src/three/shaders/cubeBlockShader.ts b/src/three/shaders/cubeBlockShader.ts
+ index f0ada5d58d5c914715acc583b224f6144dcee14d..39b42d3e12f71e34eb284069cd930c073d983705 100644
+ --- a/src/three/shaders/cubeBlockShader.ts
+@@ -46197,10 +47641,10 @@ index fcd5d7948e687059af074cacb9424b11d3299b3a..c0ec2bf4373aaecf11a186ab1fd92df4
+ -  }
+ -}
+ diff --git a/src/three/shaders/postEffectsGlsl.ts b/src/three/shaders/postEffectsGlsl.ts
+-index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3dab525c7 100644
++index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..5ead8c3c6d08fe154f734bc1368c36c1206e4b6c 100644
+ --- a/src/three/shaders/postEffectsGlsl.ts
+ +++ b/src/three/shaders/postEffectsGlsl.ts
+-@@ -199,14 +199,16 @@ in vec2 vUv;
++@@ -199,15 +199,33 @@ in vec2 vUv;
+  out vec4 outColor;
+  
+  #ifdef VIGNETTE
+@@ -46220,6 +47664,23 @@ index 953edb0c4a3e4f65a9721b4f7bae2b93220f6204..05045df507d3d43abb331cefef83d0c3
+  #endif
+      outColor = vec4(color, 1.0);
+  }
++ `
+++
+++/**
+++ * (Orthros) The vignette alone, drawn over the frame as the game's (Hud.extractVignette, its pipeline's blend ZERO,
+++ * ONE_MINUS_SRC_COLOR): the frame needs no copy to be darkened.
+++ */
+++export const VIGNETTE_FRAGMENT = /* glsl */ `
+++precision highp float;
+++uniform sampler2D tVignette;
+++uniform vec3 vignetteColor;
+++in vec2 vUv;
+++out vec4 outColor;
+++
+++void main() {
+++    outColor = vec4(texture(tVignette, vUv).rgb * vignetteColor, 1.0);
+++}
+++`
+ diff --git a/src/three/shaders/sectionFadeGlsl.ts b/src/three/shaders/sectionFadeGlsl.ts
+ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa305d9b254 100644
+ --- a/src/three/shaders/sectionFadeGlsl.ts
+@@ -46313,10 +47774,10 @@ index a97b5d4014f7901062c343fcd2a476c3b338703e..69095e04671f95e17e8367410a1cbfa3
+      // behind it (sky, terrain), no colour of its own (fading from the fog colour like vanilla read as white chunks flashing)
+ diff --git a/src/three/shaders/terrainSamplingGlsl.ts b/src/three/shaders/terrainSamplingGlsl.ts
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..52080cd83a613ad211f26b79a5d453e6a432847c
++index 0000000000000000000000000000000000000000..e9672f1e0958a2bb9e462aca9a878f9a6f540f39
+ --- /dev/null
+ +++ b/src/three/shaders/terrainSamplingGlsl.ts
+-@@ -0,0 +1,64 @@
++@@ -0,0 +1,68 @@
+ +//@ts-nocheck
+ +/**
+ + * (Orthros) The game's terrain texture sampling (26.3 shaders/include/texture_sampling.glsl, terrain.fsh), for the
+@@ -46374,11 +47835,15 @@ index 0000000000000000000000000000000000000000..52080cd83a613ad211f26b79a5d453e6
+ +    const vec2 offsets[4] = vec2[](vec2(0.125, 0.375), vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125));
+ +    vec4 low = vec4(0.0);
+ +    vec4 high = vec4(0.0);
+-+    for (int i = 0; i < 4; ++i) {
+-+        low += terrainLevel(atlas, st + offsets[i], tile, pixelSize, mipLevelLow);
+-+        high += terrainLevel(atlas, st + offsets[i], tile, pixelSize, mipLevelHigh);
+++    for (int i = 0; i < 4; ++i) low += terrainLevel(atlas, st + offsets[i], tile, pixelSize, mipLevelLow);
+++    // (exactly on a level the other weighs nothing, and is not read: the ground from about 9 to 15 blocks away, whose
+++    // footprint is long but not wide, and all that is past the last level)
+++    float mipLevelBlend = mipLevelExact - mipLevelLow;
+++    if (mipLevelBlend > 0.0) {
+++        for (int i = 0; i < 4; ++i) high += terrainLevel(atlas, st + offsets[i], tile, pixelSize, mipLevelHigh);
+++        low = mix(low, high, mipLevelBlend);
+ +    }
+-+    return mix(nearestColor, mix(low, high, mipLevelExact - mipLevelLow) * 0.25, blendFactor);
+++    return mix(nearestColor, low * 0.25, blendFactor);
+ +}
+ +`
+ diff --git a/src/three/shaders/tintPalette.ts b/src/three/shaders/tintPalette.ts
+@@ -48645,6 +50110,53 @@ index 84efa6ec91de3ff4c908e61e83285dea470b9d63..a04c11b0c01f88e0eb2d34e15f10e919
+    endFrame()
+    expect(depthPass.geometry).not.toBe(geometry)
+  })
++diff --git a/src/three/tests/postProcessing.test.ts b/src/three/tests/postProcessing.test.ts
++index b68d048e95b36fc1a96741a4b073978f3d441daa..3dc0984b8e82e87f61e0b6b2b118be77a0ae183b 100644
++--- a/src/three/tests/postProcessing.test.ts
+++++ b/src/three/tests/postProcessing.test.ts
++@@ -16,7 +16,8 @@ function fakeRenderer(width = 800, height = 600) {
++     },
++     getRenderTarget: () => target,
++     clearDepth: () => calls.push('clearDepth'),
++-    render: (object: THREE.Object3D) => calls.push(`draw ${((object as THREE.Mesh).material as THREE.Material).name}`)
+++    autoClear: true,
+++    render: (object: THREE.Object3D) => calls.push(`draw ${((object as THREE.Mesh).material as THREE.Material).name}${renderer.autoClear ? '' : ' over'}`)
++   }
++   return { renderer: renderer as unknown as THREE.WebGLRenderer, calls, fake: renderer }
++ }
++@@ -72,6 +73,32 @@ describe('pass sequence', () => {
++     expect(calls).toHaveLength(3)
++   })
++ 
+++  // (Orthros) the whole frame went through a target and a copy for it
+++  it('vignette alone: no target, blended over the canvas (never clearing it), nothing in full light nor with the interface hidden', () => {
+++    const post = new PostProcessing()
+++    const frame = (info: Partial<PostFrameInfo>) => {
+++      const { renderer, calls } = fakeRenderer(1600, 900)
+++      expect(post.begin(renderer, settings({ vignette: true }))).toBe(false)
+++      post.afterWorld(renderer, frameInfo(info))
+++      post.end(renderer)
+++      return calls
+++    }
+++    // (the first frame compiles its shader)
+++    expect(frame({ eyeLight: 15 })).toEqual(['canvas', 'draw vignette over'])
+++    expect(frame({ eyeLight: 15 })).toEqual([])
+++    expect(frame({ eyeLight: 15, borderWarning: 0.5 })).toEqual(['canvas', 'draw vignette over'])
+++    expect(frame({ eyeLight: 15, borderWarning: 0.5, vignetteHidden: true })).toEqual([])
+++    // an effect that needs the frame in a texture, then not any more: the vignette's own picture is kept
+++    const before = (post as any).vignetteTexture
+++    const { renderer, calls } = fakeRenderer(100, 100)
+++    expect(post.begin(renderer, settings({ vignette: true, antialiasing: 'fxaa' }))).toBe(true)
+++    post.end(renderer)
+++    expect(calls).toContain('draw final')
+++    expect(frame({ borderWarning: 1 })).toEqual(['canvas', 'draw vignette over'])
+++    expect((post as any).vignetteTexture).toBe(before)
+++    expect((post as any).scene).toBeUndefined()
+++  })
+++
++   it('vignette + fxaa: final pass into a target, then fxaa', () => {
++     const post = new PostProcessing()
++     const { renderer, calls } = fakeRenderer(100, 100)
+ diff --git a/src/three/tests/sectionFade.test.ts b/src/three/tests/sectionFade.test.ts
+ index 09bcf1338a32512cf0f77b2c83019f78b9a0be66..5418556a240fb9e5f5436848caa45965627f9dca 100644
+ --- a/src/three/tests/sectionFade.test.ts
+@@ -49843,7 +51355,7 @@ index cb16cd53c9f91a9c1e93bd63162cae3d3f208a73..775483b2da9dabb980d8264992ca766f
+  }
+  
+ diff --git a/src/three/worldRendererThree.ts b/src/three/worldRendererThree.ts
+-index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105e922a2c8 100644
++index b073a74e0ebd8226d116219102f90c0f131ef288..0265ac4f75897688df63d241a9d833deb8b46a49 100644
+ --- a/src/three/worldRendererThree.ts
+ +++ b/src/three/worldRendererThree.ts
+ @@ -7,14 +7,17 @@ import * as tweenJs from '@tweenjs/tween.js'
+@@ -51028,7 +52540,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+      if (!didBlendAllAttrUpload && globalLegacyBlendBuffer?.hasPendingIndexUploads()) {
+        globalLegacyBlendBuffer.uploadDirtyIndexRange()
+      }
+-@@ -1546,22 +2081,44 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1546,22 +2081,42 @@ export class WorldRendererThree extends WorldRendererCommon {
+      const postEffects = this.syncPostEffectSettings()
+      this.blockEffects.setBlockEmission(needsBlockEmission(postEffects))
+      this.blockEffects.setColorGrading(this.worldRendererConfig.colorGrading)
+@@ -51036,6 +52548,12 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+ +    this.blockEffects.setImprovedFog(this.worldRendererConfig.improvedFog && versionToNumber(this.version) >= IMPROVED_FOG_SINCE)
+      this.syncSectionFade(start)
+      this.shaderWarmup.update(this.renderer, this.scene, cam, this.material)
++-    if (this.postProcessing.begin(this.renderer, postEffects)) {
++-      this.renderer.render(this.scene, cam)
++-      this.postProcessing.afterWorld(this.renderer, this.updatePostFrameInfo(cam))
++-    } else {
++-      this.renderer.render(this.scene, cam)
++-    }
+ +    // the Nether portal's and Nausea's warp, of the world's projection only (vanilla: not the hand's)
+ +    const distorted =
+ +      !this.renderer.xr.isPresenting &&
+@@ -51046,12 +52564,10 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+ +        this.worldRendererConfig.screenEffectScale ?? 1,
+ +        deltaTime
+ +      )
+-     if (this.postProcessing.begin(this.renderer, postEffects)) {
+-       this.renderer.render(this.scene, cam)
+-       this.postProcessing.afterWorld(this.renderer, this.updatePostFrameInfo(cam))
+-     } else {
+-       this.renderer.render(this.scene, cam)
+-     }
+++    const offscreen = this.postProcessing.begin(this.renderer, postEffects)
+++    this.renderer.render(this.scene, cam)
+++    // (Orthros: the vignette alone draws no target, and still follows the light)
+++    if (offscreen || postEffects.vignette) this.postProcessing.afterWorld(this.renderer, this.updatePostFrameInfo(cam))
+ +    // (the glowing entities' outline with the world's projection: warped with it)
+ +    this.entityOutline.render(this.renderer, this.scene, cam, this.entities.glowingEntities())
+ +    if (distorted) this.screenDistortion.restore(this.camera)
+@@ -51073,7 +52589,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+        this.holdingBlock.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+        this.holdingBlockLeft.render(this.camera, this.renderer, this.ambientLight, this.directionalLight)
+      }
+-@@ -1575,7 +2132,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1575,7 +2130,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+      }
+  
+      this.waypoints.render()
+@@ -51082,7 +52598,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+      this.postProcessing.end(this.renderer)
+  
+      for (const onRender of this.onRender) {
+-@@ -1606,9 +2163,23 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1606,9 +2161,23 @@ export class WorldRendererThree extends WorldRendererCommon {
+      s.godRays = cfg.godRays
+      s.vignette = cfg.vignette
+      s.motionBlur = cfg.motionBlur
+@@ -51106,7 +52622,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+    private updatePostFrameInfo(camera: THREE.PerspectiveCamera): PostFrameInfo {
+      const cfg = this.worldRendererConfig
+      const info = (this.postFrameInfo ??= {
+-@@ -1625,11 +2196,16 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1625,11 +2194,16 @@ export class WorldRendererThree extends WorldRendererCommon {
+      info.cameraWorldPosition.z = this.sceneOrigin.toWorldZ(e[14]!)
+      info.inWater = this.playerStateReactive.inWater
+      sunDirectionFromTime(this.timeOfTheDay, info.sunDirection)
+@@ -51125,7 +52641,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+      }
+      return info
+    }
+-@@ -1644,43 +2220,6 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1644,43 +2218,6 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.blockEffects.updateSectionFade(nowMs)
+    }
+  
+@@ -51169,7 +52685,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+    lightUpdate(chunkX: number, chunkZ: number) {
+      const sectionHeight = this.getSectionHeight()
+      for (let y = this.worldMinYRender; y < this.worldMaxYRender; y += sectionHeight) {
+-@@ -1702,12 +2241,71 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1702,12 +2239,71 @@ export class WorldRendererThree extends WorldRendererCommon {
+      this.chunkMeshManager.updateAllBoxHelpers(value)
+    }
+  
+@@ -51241,7 +52757,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+      this.chunkMeshManager = new ChunkMeshManager(this, this.scene, this.material, this.worldSizeParams.worldHeight, this.viewDistance)
+  
+      // Clean up debug objects
+-@@ -1753,6 +2351,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1753,6 +2349,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+  
+    removeColumn(x, z, opts?: { preserveClientLight?: boolean }) {
+      super.removeColumn(x, z, opts)
+@@ -51249,7 +52765,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+  
+      this.clearPendingSectionUpdatesForChunk(x, z)
+      this.chunkMeshManager.unregisterColumnOcclusionGrid(x, z, this.worldMinYRender, this.worldMaxYRender, this.getSectionHeight())
+-@@ -1786,23 +2385,38 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1786,23 +2383,38 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    worldStop() {
+@@ -51291,7 +52807,7 @@ index b073a74e0ebd8226d116219102f90c0f131ef288..07268d667287af18b0f0a2b2ef269105
+    }
+  
+    shouldObjectVisible(object: THREE.Object3D) {
+-@@ -1832,7 +2446,7 @@ export class WorldRendererThree extends WorldRendererCommon {
++@@ -1832,7 +2444,7 @@ export class WorldRendererThree extends WorldRendererCommon {
+    }
+  
+    handleUserClick(button: 'left' | 'right') {
+diff --git a/src/defaultOptions.ts b/src/defaultOptions.ts
+index 36b6945..ca90c77 100644
+--- a/src/defaultOptions.ts
++++ b/src/defaultOptions.ts
+@@ -2,13 +2,9 @@ import {
+   RENDERER_DEFAULT_OPTIONS,
+   RENDERER_OPTIONS_META
+ } from 'minecraft-renderer/src/graphicsBackend/rendererDefaultOptions'
+-import { detectGpuRenderer, isWeakMobileGpu } from 'minecraft-renderer/src/graphicsBackend/gpuTier'
++import { detectGpuRenderer, isIntegratedGpu, isWeakMobileGpu } from 'minecraft-renderer/src/graphicsBackend/gpuTier'
+ import type { TutorialStep } from './tutorialLogic'
+ 
+-/** iPhone / iPad (an iPad asks for the desktop site and calls itself a Mac, but has a touch screen) */
+-const isIosDevice = typeof navigator !== 'undefined' &&
+-  (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+-
+ /**
+  * Low-end phones (weak mobile GPU, and a weak CPU with it) start at render distance 2. Replay of a real play.mcraft.fun walk on a
+  * Mali-G57 phone (60 FPS cap): render distance 3 had ~30 frames over 50 ms per minute and a hitch in a quarter of all seconds, render
+@@ -16,6 +12,15 @@ const isIosDevice = typeof navigator !== 'undefined' &&
+  */
+ const lowEndDevice = isWeakMobileGpu(detectGpuRenderer())
+ 
++/**
++ * (Orthros) A laptop's integrated chip (Intel Iris Xe, UHD…, gpuTier.ts isIntegratedGpu): the rows of the game's Fast
++ * preset (GraphicsPreset) that weigh on the graphics card's memory, which it shares with the processor, and change the
++ * picture least — Render Distance 8, Texture Filtering None (its mip levels kept: they make each read cheaper), Cloud
++ * Distance 32, Improved Fog off (it blends every pixel of the terrain over the sky). The rest stays Fancy's. As any
++ * default, only where the player has not set the row himself.
++ */
++const integratedGpu = isIntegratedGpu(detectGpuRenderer())
++
+ /** phones and tablets (a touch screen as the main pointer) */
+ const touchDevice = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches
+ 
+@@ -25,10 +30,13 @@ const touchDevice = typeof window !== 'undefined' && !!window.matchMedia?.('(poi
+  * asked): 473 columns (2.0 MiB) for 10, 401 (1.75 MiB) for 8, 117 (0.5 MiB) for 3; the near ones come first whatever the distance.
+  * Phones keep the client's own measured defaults.
+  */
+-const defaultRenderDistance = lowEndDevice ? 2 : touchDevice ? 3 : 10
++const defaultRenderDistance = lowEndDevice ? 2 : touchDevice ? 3 : integratedGpu ? 8 : 10
++
++/** (Orthros) neither a phone nor a tablet: what had 10 chunks by default (graphicsPresets.ts keepChosenGraphics) */
++export const computer = !lowEndDevice && !touchDevice
+ 
+ /** (Orthros) the terrain's textures plain, as before r18, where mip levels and RGSS were never measured: a weak GPU, a phone */
+-const plainTextures = lowEndDevice || touchDevice
++const plainTextures = !computer
+ 
+ export const defaultOptions = {
+   renderDistance: defaultRenderDistance,
+@@ -69,6 +77,8 @@ export const defaultOptions = {
+   // New profiles explicitly start at movement (optionsStorage); returning profiles never get the new tutorial again.
+   tutorialStep: 'none' as TutorialStep,
+   joinedFirstServer: false,
++  /** (Orthros) what the saved settings already went through when a default changed (optionsStorage.ts) */
++  defaultsRevision: 0,
+   // (Orthros) the game's Chat Settings (src/chatDisplay.ts): Chat (Shown, Commands Only, Hidden: sent to the server),
+   // Colors (the § codes of chat lines), Web Links and Prompt on Links, Chat Text Opacity (chatOpacity: 10-100 % of the
+   // text), Text Background Opacity, Chat Text Size (chatScale), Line Spacing (%), Chat Delay (seconds), Width, Focused
+@@ -113,15 +123,15 @@ export const defaultOptions = {
+   /** Entity Distance (entityDistanceScaling, 0.5-5) */
+   entityDistanceScaling: 1,
+   /** Cloud Distance (cloudRange, 2-128 chunks) */
+-  cloudRange: lowEndDevice ? 32 : 64,
++  cloudRange: lowEndDevice || integratedGpu ? 32 : 64,
+   /** Improved Fog (improvedFog, worlds of 26.4 on): the far terrain fades into the sky behind it */
+-  improvedFog: !lowEndDevice,
++  improvedFog: !lowEndDevice && !integratedGpu,
+   /** Clouds: Fast (flat) rather than Fancy, when cloudsRendering */
+   cloudsFast: false,
+   /** See-Through Leaves (cutoutLeaves) */
+   cutoutLeaves: true,
+-  /** Texture Filtering (textureFiltering): None, RGSS (rotated grid supersampling: the game's, its Fancy preset; None where `plainTextures`) or Anisotropic */
+-  textureFiltering: (plainTextures ? 'none' : 'rgss') as 'none' | 'rgss' | 'anisotropic',
++  /** Texture Filtering (textureFiltering): None, RGSS (rotated grid supersampling: the game's, its Fancy preset; None where `plainTextures` or on an integrated chip) or Anisotropic */
++  textureFiltering: (plainTextures || integratedGpu ? 'none' : 'rgss') as 'none' | 'rgss' | 'anisotropic',
+   /** Anisotropic Filtering (maxAnisotropyBit, 1-3: 2x, 4x, 8x) */
+   maxAnisotropyBit: 1,
+   /** Reduce FPS When (inactivityFpsLimit): the window minimized only, or also AFK */
+@@ -200,8 +210,6 @@ export const defaultOptions = {
+   /** vanilla keeps its frame rate when the window loses focus (here: a click on Orthros' header, outside the client's frame); the
+    * player's Max Framerate still applies (the renderer's applyFpsLimit, patched) */
+   backgroundRendering: 'full' as typeof RENDERER_DEFAULT_OPTIONS.backgroundRendering,
+-  /** keeping the frame for screenshots (F2) costs GPU work; iPhones and iPads skip it by default (Render > Advanced: Screenshot Buffer) */
+-  preserveDrawingBuffer: !isIosDevice,
+   enabledResourcepack: null as string | null,
+   /** (Orthros) the player's selected resource packs, as the game's options.txt resourcePacks: `file/<name>`, the lowest first (resourcePack.ts) */
+   resourcePacks: [] as string[],
+diff --git a/src/graphicsPresets.test.ts b/src/graphicsPresets.test.ts
+new file mode 100644
+index 0000000..3593cca
+--- /dev/null
++++ b/src/graphicsPresets.test.ts
+@@ -0,0 +1,27 @@
++import { expect, test } from 'vitest'
++import { keepChosenGraphics } from './graphicsPresets'
++
++// (a default that changes — an integrated chip's — reaches who chose nothing, and nobody else)
++test('the saved settings keep what the player chose when a default changes', () => {
++  const nothing: Record<string, any> = { renderDistance: 10 }
++  keepChosenGraphics(nothing, true)
++  expect(nothing).toEqual({ defaultsRevision: 1 })
++
++  const tenSince: Record<string, any> = { ...nothing, renderDistance: 10 }
++  keepChosenGraphics(tenSince, true)
++  expect(tenSince.renderDistance).toBe(10)
++
++  // a tablet's own default is 3
++  const tablet: Record<string, any> = { renderDistance: 10 }
++  keepChosenGraphics(tablet, false)
++  expect(tablet.renderDistance).toBe(10)
++
++  const six: Record<string, any> = { renderDistance: 6, textureFiltering: 'rgss' }
++  keepChosenGraphics(six, true)
++  expect(six).toEqual({ renderDistance: 6, textureFiltering: 'rgss', defaultsRevision: 1 })
++
++  // Fancy chosen where RGSS was the default: only the rows that differed were saved
++  const fancy: Record<string, any> = { graphicsPreset: 'fancy', renderDistance: 16 }
++  keepChosenGraphics(fancy, true)
++  expect(fancy).toMatchObject({ renderDistance: 16, textureFiltering: 'rgss', cloudRange: 64, improvedFog: true })
++})
+diff --git a/src/graphicsPresets.ts b/src/graphicsPresets.ts
+new file mode 100644
+index 0000000..1da100e
+--- /dev/null
++++ b/src/graphicsPresets.ts
+@@ -0,0 +1,44 @@
++// (Orthros) The rows of the game's graphics presets (videoSettings.ts applies one), and what is kept of the player's own
++// choices when the settings are read (optionsStorage.ts)
++import type { defaultOptions } from './defaultOptions'
++
++export const GRAPHICS_PRESETS = ['fast', 'fancy', 'fabulous', 'custom'] as const
++export type GraphicsPreset = typeof GRAPHICS_PRESETS[number]
++
++type PresetValues = Partial<Record<keyof typeof defaultOptions, unknown>>
++/** GraphicsPreset.apply: the rows each preset sets (not the client's: Chunk Builder, Improved Transparency) */
++export const PRESET_VALUES: Record<Exclude<GraphicsPreset, 'custom'>, PresetValues> = {
++  fast: {
++    biomeBlendRadius: 1, renderDistance: 8, simulationDistance: 6, smoothLighting: false, cloudsRendering: true, cloudsFast: true, particles: 'decreased',
++    mipmapLevels: 2, entityShadows: false, entityDistanceScaling: 0.75, menuBackgroundBlurriness: 2, cloudRange: 32, cutoutLeaves: false, improvedFog: false, weatherRadius: 5,
++    maxAnisotropyBit: 1, textureFiltering: 'none',
++  },
++  fancy: {
++    biomeBlendRadius: 2, renderDistance: 16, simulationDistance: 12, smoothLighting: true, cloudsRendering: true, cloudsFast: false, particles: 'all',
++    mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1, menuBackgroundBlurriness: 5, cloudRange: 64, cutoutLeaves: true, improvedFog: true, weatherRadius: 10,
++    maxAnisotropyBit: 1, textureFiltering: 'rgss',
++  },
++  // (Anisotropic, or RGSS where the device's anisotropy has known issues: here, a browser without anisotropic filtering)
++  fabulous: {
++    biomeBlendRadius: 2, renderDistance: 32, simulationDistance: 12, smoothLighting: true, cloudsRendering: true, cloudsFast: false, particles: 'all',
++    mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1.25, menuBackgroundBlurriness: 5, cloudRange: 128, cutoutLeaves: true, improvedFog: true, weatherRadius: 10,
++    maxAnisotropyBit: 2, textureFiltering: 'anisotropic',
++  },
++}
++
++/**
++ * What the saved settings say of the player's choices, as the defaults change (an integrated chip's, defaultOptions.ts):
++ * - a preset he chose keeps its rows: those that were the defaults then were not saved;
++ * - the default render distance was saved for every player, 10 on a computer: dropped once there, a 10 saved after that is
++ *   his. On a phone or a tablet (their default: 2 or 3) a 10 was always his.
++ */
++export const keepChosenGraphics = (saved: Record<string, any>, computer: boolean) => {
++  const preset = PRESET_VALUES[saved.graphicsPreset as keyof typeof PRESET_VALUES]
++  if (preset) {
++    for (const [row, value] of Object.entries(preset)) if (!(row in saved)) saved[row] = value
++  }
++  if (!saved.defaultsRevision) {
++    if (saved.renderDistance === 10 && computer) delete saved.renderDistance
++    saved.defaultsRevision = 1
++  }
++}
+diff --git a/src/optionsGuiScheme.tsx b/src/optionsGuiScheme.tsx
+index 4a43143..557ac54 100644
+--- a/src/optionsGuiScheme.tsx
++++ b/src/optionsGuiScheme.tsx
+@@ -532,12 +532,6 @@ export const settingsTabs: SettingsTab[] = [
+       { section: 'Debug' },
+       { option: 'disableBlockEntityTextures', text: 'No Block Entity Textures', tooltip: 'Disables rendering of textures for block entities like signs, banners, heads, and maps' },
+       { option: 'rendererPerfDebugOverlay', text: 'Performance Debug' },
+-      {
+-        option: 'preserveDrawingBuffer',
+-        text: 'Screenshot Buffer (F2)',
+-        tooltip: 'Keeps the last frame so F2 can save a screenshot. Turning it off saves some GPU work, mostly on older GPUs and phones, but F2 then does nothing. Applies after a reload.',
+-        requiresRestart: true,
+-      },
+     ],
+   },
+   {
+diff --git a/src/optionsStorage.ts b/src/optionsStorage.ts
+index 179510d..5a41a54 100644
+--- a/src/optionsStorage.ts
++++ b/src/optionsStorage.ts
+@@ -7,8 +7,9 @@ import type { AppConfig } from './appConfig'
+ import { appStorage, hadStoredClientProfile } from './react/appStorageProvider'
+ import { initialTutorialStep } from './tutorialLogic'
+ import { miscUiState } from './globalState'
+-import { defaultOptions } from './defaultOptions'
++import { computer, defaultOptions } from './defaultOptions'
+ import { migrateMouseSensitivity } from './vanillaInput'
++import { keepChosenGraphics } from './graphicsPresets'
+ 
+ const isDev = process.env.NODE_ENV === 'development'
+ const initialAppConfig = process.env?.INLINED_APP_CONFIG as AppConfig ?? {}
+@@ -49,6 +50,7 @@ const PREVIOUS_DEFAULT_TOUCH_POSITIONS = { action: [70, 76], sneak: [84, 76], br
+ const migrateOptions = (options: Partial<AppOptions & Record<string, any>>) => {
+   options.tutorialStep = initialTutorialStep(options.tutorialStep, hadStoredClientProfile)
+   options.joinedFirstServer ??= hadStoredClientProfile
++  keepChosenGraphics(options, computer)
+   // `options` are the saved changes: this used to copy the default layout into them for every player, which froze it (a new default never
+   // reached anyone). A saved layout that is just a default (empty, or the previous default) is dropped, so the current default applies.
+   if (Object.keys(options.touchControlsPositions ?? {}).length === 0 || isDeepEqual(options.touchControlsPositions, PREVIOUS_DEFAULT_TOUCH_POSITIONS)) {
+@@ -71,13 +73,13 @@ const migrateOptions = (options: Partial<AppOptions & Record<string, any>>) => {
+   }
+   if (typeof options.multiplayerRenderDistance === 'number') {
+     const mp = options.multiplayerRenderDistance
+-    options.renderDistance = Math.max(options.renderDistance!, mp)
++    options.renderDistance = Math.max(options.renderDistance ?? 0, mp)
+     delete options.multiplayerRenderDistance
+   }
+ 
+-  // ensure options.renderDistance is finite
++  // ensure options.renderDistance is finite (Orthros: left out of the saved settings, so that the default stays one)
+   if (!Number.isFinite(options.renderDistance!) || (options.renderDistance ?? 0) < 1) {
+-    options.renderDistance = defaultOptions.renderDistance
++    delete options.renderDistance
+   }
+ 
+   // (Orthros) the Cloud Distance once had an Auto, saved as 0 (a short one): the game's default now
+@@ -97,14 +99,17 @@ export type AppOptions = typeof defaultOptions
+ 
+ export const getChangedSettings = () => {
+   return Object.fromEntries(
+-    Object.entries(appStorage.changedSettings).filter(([key, value]) => !isDeepEqual(defaultOptions[key], value))
++    Object.entries(appStorage.changedSettings).filter(([key, value]) => key !== 'defaultsRevision' && !isDeepEqual(defaultOptions[key], value))
+   )
+ }
+ 
++// (Orthros: what was made of the saved settings, graphicsPresets.ts, is no setting: it stays with them)
++const { defaultsRevision, ...savedOptions } = migrateOptions(appStorage.changedSettings)
++
+ export const options: AppOptions = proxy({
+   ...defaultOptions,
+   ...initialAppConfig.defaultSettings,
+-  ...migrateOptions(appStorage.changedSettings),
++  ...savedOptions,
+   ...qsOptions
+ })
+ 
+@@ -115,7 +120,8 @@ export const optionsAtPageLoad: Readonly<AppOptions> = JSON.parse(JSON.stringify
+ 
+ export const resetOptions = () => {
+   Object.assign(options, defaultOptions)
+-  appStorage.changedSettings = {}
++  // (Orthros: a render distance of 10 chosen after this is the player's)
++  appStorage.changedSettings = { defaultsRevision }
+ }
+ 
+ export const resetSelectedOptions = (keys: Iterable<string>) => {
+diff --git a/src/react/OptionsScreens.tsx b/src/react/OptionsScreens.tsx
+index e39a55a..dd4c23b 100644
+--- a/src/react/OptionsScreens.tsx
++++ b/src/react/OptionsScreens.tsx
+@@ -29,7 +29,8 @@ import { goFullscreen } from '../utils'
+ import { appViewer } from '../appViewer'
+ import { audioOutputs, canChooseAudioOutput } from '../sounds/soundMixer'
+ import { CLIENT_SETTINGS_BUTTON, FRAMERATE_UNLIMITED, framerateLimit, setFramerateLimit, squaredPosition, squaredValue } from '../vanillaOptions'
+-import { GRAPHICS_PRESETS, applyGraphicsPreset, guiScaleWheel } from '../videoSettings'
++import { applyGraphicsPreset, guiScaleWheel } from '../videoSettings'
++import { GRAPHICS_PRESETS } from '../graphicsPresets'
+ import { openCreditsAndAttribution } from '../creditsScreens'
+ import { currentServerWorld } from '../orthrosWorlds'
+ import type { MessageFormatPart } from '../chatUtils'
+diff --git a/src/screenshot.ts b/src/screenshot.ts
+index 4850a51..b728bf5 100644
+--- a/src/screenshot.ts
++++ b/src/screenshot.ts
+@@ -3,8 +3,8 @@
+  * over it and any open screen (inventory, chest, chat, pause, a menu) — saved as a PNG named as the game names its
+  * screenshots, and "Saved screenshot as <name>" in chat (screenshot.success, in the game's language).
+  *
+- * The world is the renderer's canvas, copied in the animation frame that drew it (right after the renderer's own
+- * callback, so its drawing buffer is still there without preserveDrawingBuffer). The interface is HTML, so the browser
++ * The world is the renderer's canvas, copied right after a frame drawn for it (GraphicsBackend.drawFrame: its drawing
++ * buffer is still there without preserveDrawingBuffer). The interface is HTML, so the browser
+  * itself draws it over the world: a copy of the page — each element with its computed style, its pictures, canvases
+  * and fonts inlined as data URLs (the page's own files: nothing is asked of another site) — inside an SVG
+  * <foreignObject>, an image a canvas can draw. What the world's canvas covers in the page (painted before it) is hidden
+@@ -281,8 +281,7 @@ const pageRules = async (families: Set<string>) => {
+ 
+ type Frame = { world?: { canvas: HTMLCanvasElement, rect: DOMRect }, root: HTMLElement, copy: Copy }
+ 
+-/** The world and the page copied, in the animation frame after the renderer drew it (its callback runs before this
+- *  one, asked later). */
++/** The world and the page copied, in an animation frame, the world drawn in it. */
+ const captureFrame = async () => new Promise<Frame>((resolve, reject) => {
+   requestAnimationFrame(() => {
+     const sandbox = makeSandbox()
+@@ -294,6 +293,8 @@ const captureFrame = async () => new Promise<Frame>((resolve, reject) => {
+         canvas.width = viewer.width
+         canvas.height = viewer.height
+         try {
++          // (drawn here and now: the browser has taken the canvas' last frame, and Max Framerate may leave this one out)
++          appViewer.backend?.drawFrame?.()
+           canvas.getContext('2d')!.drawImage(viewer, 0, 0)
+           world = { canvas, rect: viewer.getBoundingClientRect() }
+         } catch {
+diff --git a/src/uiLanguageTexts.ts b/src/uiLanguageTexts.ts
+index 2544349..c5a3334 100644
+--- a/src/uiLanguageTexts.ts
++++ b/src/uiLanguageTexts.ts
+@@ -515,8 +515,6 @@ export const ORTHROS_TEXTS: Record<string, Record<string, string>> = {
+     'No Block Entity Textures': 'Sans textures des entités de bloc',
+     'Disables rendering of textures for block entities like signs, banners, heads, and maps': "Désactive les textures des entités de bloc comme les pancartes, bannières, têtes et cartes",
+     'Performance Debug': 'Débogage des performances',
+-    'Screenshot Buffer (F2)': "Tampon de capture d'écran (F2)",
+-    'Keeps the last frame so F2 can save a screenshot. Turning it off saves some GPU work, mostly on older GPUs and phones, but F2 then does nothing. Applies after a reload.': "Garde la dernière image pour que F2 puisse faire une capture d'écran. Le désactiver économise un peu la carte graphique, surtout sur les anciennes et les téléphones, mais F2 ne fait alors plus rien. Appliqué après un rechargement.",
+     'Disable VSync': 'Désactiver la synchro verticale',
+     'How to unlock the frame rate above your screen refresh rate in the browser.': "Comment débloquer les images par seconde au-delà de la fréquence de l'écran dans le navigateur.",
+     'Open Guide': 'Ouvrir le guide',
+diff --git a/src/videoSettings.ts b/src/videoSettings.ts
+index 7512e4c..07c153e 100644
+--- a/src/videoSettings.ts
++++ b/src/videoSettings.ts
+@@ -2,8 +2,9 @@
+ // FramerateLimitTracker, VideoSettingsScreen; their rows: react/OptionsScreens.tsx):
+ //   - Preset (GraphicsPreset): Fast, Fancy and Fabulous! set the Quality & Performance rows to the game's values;
+ //     changing one of those rows makes it Custom (Options.setGraphicsPresetToCustom). The game applies its preset again
+-//     at each start; here the rows keep the values they were saved with (the client's start-up defaults depend on the
+-//     device and its link), so a new player starts at Custom;
++//     at each start; here the rows keep the values they were saved with, those that were the defaults then being the
++//     preset's still (optionsStorage.ts), and as the client's start-up defaults depend on the device and its link, a new
++//     player starts at Custom;
+ //   - Biome Blend, See-Through Leaves: the meshers' config, the world meshed again (LevelExtractor.allChanged);
+ //   - Mipmap Levels, Texture Filtering, Anisotropic Filtering: the blocks atlas made again (minecraft-renderer
+ //     three/terrainAtlas.ts); Entity Distance (entity/entityViewDistance.ts), Cloud Distance and Fast clouds (clouds.ts);
+@@ -16,34 +17,12 @@
+ //     scrolls, as AbstractScrollArea takes the wheel there).
+ import { subscribeKey } from 'valtio/utils'
+ import { options, watchValue } from './optionsStorage'
++import { PRESET_VALUES, type GraphicsPreset } from './graphicsPresets'
+ import { miscUiState } from './globalState'
+ import { maxGuiScale } from './scaleInterface'
+ import { appViewer } from './appViewer'
+ 
+ // ---------------------------------------------------------------- the preset
+-export const GRAPHICS_PRESETS = ['fast', 'fancy', 'fabulous', 'custom'] as const
+-export type GraphicsPreset = typeof GRAPHICS_PRESETS[number]
+-
+-type PresetValues = Partial<Record<keyof typeof options, unknown>>
+-/** GraphicsPreset.apply: the rows each preset sets (not the client's: Chunk Builder, Improved Transparency) */
+-const PRESET_VALUES: Record<Exclude<GraphicsPreset, 'custom'>, PresetValues> = {
+-  fast: {
+-    biomeBlendRadius: 1, renderDistance: 8, simulationDistance: 6, smoothLighting: false, cloudsRendering: true, cloudsFast: true, particles: 'decreased',
+-    mipmapLevels: 2, entityShadows: false, entityDistanceScaling: 0.75, menuBackgroundBlurriness: 2, cloudRange: 32, cutoutLeaves: false, improvedFog: false, weatherRadius: 5,
+-    maxAnisotropyBit: 1, textureFiltering: 'none',
+-  },
+-  fancy: {
+-    biomeBlendRadius: 2, renderDistance: 16, simulationDistance: 12, smoothLighting: true, cloudsRendering: true, cloudsFast: false, particles: 'all',
+-    mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1, menuBackgroundBlurriness: 5, cloudRange: 64, cutoutLeaves: true, improvedFog: true, weatherRadius: 10,
+-    maxAnisotropyBit: 1, textureFiltering: 'rgss',
+-  },
+-  // (Anisotropic, or RGSS where the device's anisotropy has known issues: here, a browser without anisotropic filtering)
+-  fabulous: {
+-    biomeBlendRadius: 2, renderDistance: 32, simulationDistance: 12, smoothLighting: true, cloudsRendering: true, cloudsFast: false, particles: 'all',
+-    mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1.25, menuBackgroundBlurriness: 5, cloudRange: 128, cutoutLeaves: true, improvedFog: true, weatherRadius: 10,
+-    maxAnisotropyBit: 2, textureFiltering: 'anisotropic',
+-  },
+-}
+ /** the rows a preset sets: changing one makes the preset Custom */
+ const PRESET_ROWS = new Set(Object.keys(PRESET_VALUES.fancy))
+ 
+diff --git a/src/worldScreens.ts b/src/worldScreens.ts
+index c54b60c..8b0865f 100644
+--- a/src/worldScreens.ts
++++ b/src/worldScreens.ts
+@@ -274,7 +274,7 @@ const ICON_SIZE = 64
+ 
+ /** The world's picture as the game takes its icon: the centre square of the world's canvas, scaled to 64 × 64, as PNG. */
+ const grabWorldIcon = async () => new Promise<Blob | null>(resolve => {
+-  // (in the animation frame after the renderer's own: its drawing buffer is the frame just drawn — screenshot.ts)
++  // (right after a frame drawn for it: its drawing buffer is there then only — screenshot.ts)
+   requestAnimationFrame(() => {
+     const viewer = document.querySelector('#viewer-canvas')
+     if (!(viewer instanceof HTMLCanvasElement) || !viewer.width || !viewer.height) {
+@@ -289,6 +289,7 @@ const grabWorldIcon = async () => new Promise<Blob | null>(resolve => {
+     ctx.imageSmoothingEnabled = true
+     ctx.imageSmoothingQuality = 'high'
+     try {
++      appViewer.backend?.drawFrame?.()
+       ctx.drawImage(viewer, (viewer.width - side) / 2, (viewer.height - side) / 2, side, side, 0, 0, ICON_SIZE, ICON_SIZE)
+     } catch {
+       resolve(null)

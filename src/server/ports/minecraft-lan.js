@@ -43,16 +43,17 @@ export function lanAddress(host) {
  * world an address names, or null), `mayJoin(req, room)` and `dial(room, name, localAddress)` (a promise of the guest's
  * connection: a socket to the private world's port, or a channel of the browser host's; rejected with the reason the
  * client is told: 'closed', 'full', 'host' — the name of the world's own player).
- * `allowed(req, version)`: the player may play the version (D170 libraries). `worlds`: minecraftWorlds' world(),
+ * `identify(req)`: the named account that asks, `player(req)` a guest one too. `allowed(req, version)`: the player may play the version (D170 libraries). `worlds`: minecraftWorlds' world(),
  * publish() and admit() (the private worlds' manager).
  */
-export function minecraftLan({ getManifest, accept, registry, identify = () => undefined, allowed = () => true, worlds = null,
+export function minecraftLan({ getManifest, accept, registry, identify = () => undefined, player = identify, allowed = () => true, worlds = null,
   maxRooms = 64, maxGuests = 8, rate = 4 * 1024 * 1024, pingMs = 30000, now = () => Date.now(), log = () => {} }) {
   /** @type {Map<string, any>} the open worlds by code */
   const rooms = new Map();
   const mcOf = (version) => { const man = getManifest(version); return man?.runtime === 'minecraft' ? man.minecraft : null; };
   const newCode = () => { let c; do c = Array.from(crypto.randomBytes(6), (b) => CODE_CHARS[b % CODE_CHARS.length]).join(''); while (rooms.has(c)); return c; };
-  const ownerOf = (req, user) => { const who = ownersOf(req, user); return { who, owner: who.account ?? who.guest }; };
+  // (whose names and rooms: the account, a guest's too)
+  const ownerOf = (req) => { const who = ownersOf(req, player(req)); return { who, owner: who.account ?? who.guest }; };
   const close = (room, why) => {
     if (rooms.get(room.code) !== room) return;
     rooms.delete(room.code);
@@ -87,7 +88,7 @@ export function minecraftLan({ getManifest, accept, registry, identify = () => u
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
     const version = decodeURIComponent(m[1]), mc = mcOf(version);
     if (!mc) { send(404, { error: 'none' }); return true; }
-    const user = identify(req), { who, owner } = ownerOf(req, user);
+    const user = identify(req), { who, owner } = ownerOf(req);
     if (!allowed(req, version) || (mc.guests === false && !user)) { send(403, { error: 'library' }); return true; }
     if (req.method === 'GET') {
       const list = [...rooms.values()].filter((r) => r.version === version);
@@ -135,7 +136,7 @@ export function minecraftLan({ getManifest, accept, registry, identify = () => u
   const upgrade = (req, socket, url) => {
     const m = /^\/api\/minecraft\/([^/]+)\/lan\/host$/.exec(url.pathname);
     if (!m) return false;
-    const version = decodeURIComponent(m[1]), mc = mcOf(version), user = identify(req), { who, owner } = ownerOf(req, user);
+    const version = decodeURIComponent(m[1]), mc = mcOf(version), user = identify(req), { who, owner } = ownerOf(req);
     const q = url.searchParams, host = mc ? registry.mine(version, who)[0] : null;
     const clientVersion = q.get('version') ?? '', world = text(q.get('world') ?? '', 64) || 'world', gameMode = q.get('gameMode') ?? 'survival';
     let refused = !mc ? 'none' : !sameOrigin(req) ? 'forbidden' : !allowed(req, version) || (mc.guests === false && !user) ? 'library'

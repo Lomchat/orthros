@@ -1,0 +1,236 @@
+diff --git a/src/gameplay.ts b/src/gameplay.ts
+index 974a360..18afe16 100644
+--- a/src/gameplay.ts
++++ b/src/gameplay.ts
+@@ -1,6 +1,7 @@
+ /* eslint-disable import/order */
+ import * as nbt from 'prismarine-nbt'
+ import { onGameLoaded } from './earlyBotPackets'
++import { watchPlay } from './playStats'
+ // (its connection timings start as the bot is created)
+ import './core/perfStats'
+ import './react/hudBarsState'
+@@ -877,6 +878,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+       maxCatchupTicks: 10,
+     }) as unknown as typeof __type_bot
+     window.bot = bot
++    watchPlay(bot, () => (currentServerWorld() ? 'private' : singleplayer ? 'browser' : /^lan-/.test(connectOptions.server ?? '') ? 'lan' : 'server'))
+     if (connectOptions.viewerWsConnect && viewerConnectorMod) {
+       void viewerConnectorMod.onBotCreatedViewerHandler()
+     }
+diff --git a/src/mineflayer/blockStatePrediction.ts b/src/mineflayer/blockStatePrediction.ts
+index 4cbad6c..07e8e11 100644
+--- a/src/mineflayer/blockStatePrediction.ts
++++ b/src/mineflayer/blockStatePrediction.ts
+@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer'
+ import type { Block } from 'prismarine-block'
+ import { Vec3 } from 'vec3'
+ import { versionToNumber } from 'minecraft-renderer/src/lib/utils'
++import { actionSent, actionsAcknowledged, blockCameBack, blockGone, blockPredicted } from '../playStats'
+ 
+ /**
+  * (Orthros) The blocks the client predicts, as the game's client keeps them (BlockStatePredictionHandler, 26.3; 1.19+):
+@@ -129,10 +130,13 @@ export function installBlockStatePredictions (bot: Bot) {
+   if (next) {
+     b._nextSequence = () => {
+       store.currentSequence = next()
++      actionSent(store.currentSequence)
+       return store.currentSequence
+     }
+   }
+ 
++  // (what the page counts of it: playStats.ts — a block broken leaves air, or the water it stood in)
++  const isGone = (stateId: number) => /air$|^water$/.test((bot.registry as any).blocksByStateId?.[stateId]?.name ?? '')
+   const predict = (point: Vec3, stateId: number) => {
+     const pos = point.floored()
+     const before = bot.world.getBlock(pos) as Block | null
+@@ -140,16 +144,23 @@ export function installBlockStatePredictions (bot: Bot) {
+     if (!before || before.stateId === stateId) return
+     set(pos, stateId)
+     if (acknowledged) store.retain(pos, before.stateId, bot.entity?.position)
++    blockPredicted(isGone(stateId))
+   }
+   b._predictBlockState = predict
+   // (mineflayer's own: the block a finished dig breaks)
+   b._updateBlockState = predict
+-  b._blockStatePredictions = { serverUpdate: (point, stateId) => acknowledged && store.serverUpdate(point, stateId) }
++  b._blockStatePredictions = {
++    serverUpdate (point, stateId) {
++      if (isGone(stateId)) blockGone(key(point))
++      return acknowledged && store.serverUpdate(point, stateId)
++    }
++  }
+ 
+   const roll = (ended: Rollback[]) => {
+     for (const { pos, stateId, playerPos } of ended) {
+       const shown = bot.world.getBlock(pos) as Block | null
+       if (!shown || shown.stateId === stateId) continue
++      blockCameBack(isGone(shown.stateId!), key(pos))
+       set(pos, stateId)
+       if (playerPos && collides(bot, pos, bot.world.getBlock(pos) as Block | null)) bot.entity.position.set(playerPos.x, playerPos.y, playerPos.z)
+     }
+@@ -157,7 +168,9 @@ export function installBlockStatePredictions (bot: Bot) {
+   // (no timer: as the game's client, a prediction lasts until its acknowledgement — every server acknowledges each action,
+   // Space Squid too with Orthros' patch — however long chunks or a stalled page delay it)
+   bot._client.on('acknowledge_player_digging', (packet: { sequenceId?: number }) => {
+-    if (typeof packet.sequenceId === 'number') roll(store.endUpTo(packet.sequenceId))
++    if (typeof packet.sequenceId !== 'number') return
++    actionsAcknowledged(packet.sequenceId)
++    roll(store.endUpTo(packet.sequenceId))
+   })
+   // (a teleport: syncBlockState no longer moves the player back; another level: a new store)
+   bot.on('forcedMove', () => store.onTeleport())
+diff --git a/src/playStats.ts b/src/playStats.ts
+new file mode 100644
+index 0000000..8392c8f
+--- /dev/null
++++ b/src/playStats.ts
+@@ -0,0 +1,148 @@
++// Orthros: how a session plays, for the page around the client (Orthros' src/ports/minecraft/play.js), which sends it
++// beside its frame times (/api/telemetry). Counts and durations only: no name, no place, no text, no address.
++// What a player calls lag has several causes, and each has its own figure here: the network (`rtt`), the server's ticks
++// (`tick`: its time packet comes every 20 of them, 1,000 ms), an action's answer (`ack`: from the action sent to the
++// server's acknowledgement), what the server refused of what was shown at once (`breaks` and `places`: `back` came back,
++// `backThenGone` came back and then went, the server only late), the page's own stalls (`long`: tasks over 50 ms).
++// (no import: the modules that count here run in Node's tests too)
++
++const SAMPLES = 300
++/** the client's page, as its own globals */
++const client = globalThis as any
++const inGame = () => !!client.miscUiState?.gameLoaded
++const hidden = () => !!client.document?.hidden
++/** durations of one kind since the last report: how many, their quantiles (of a sample past 300) and the longest */
++export class Durations {
++  private n = 0
++  private max = 0
++  private sum = 0
++  private readonly sample: number[] = []
++
++  add (ms: number) {
++    this.n++
++    this.sum += ms
++    if (ms > this.max) this.max = ms
++    if (this.sample.length < SAMPLES) this.sample.push(ms)
++    else {
++      const i = Math.floor(Math.random() * this.n)
++      if (i < SAMPLES) this.sample[i] = ms
++    }
++  }
++
++  take () {
++    const { n, max, sum } = this
++    const sorted = this.sample.splice(0).sort((a, b) => a - b)
++    this.n = this.max = this.sum = 0
++    const at = (q: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))])
++    return n ? { n, sum: Math.round(sum), p50: at(0.5), p95: at(0.95), max: Math.round(max) } : null
++  }
++}
++
++const durations = { ack: new Durations(), rtt: new Durations(), tick: new Durations(), long: new Durations() }
++const counts = () => ({ breaks: { n: 0, back: 0, backThenGone: 0 }, places: { n: 0, back: 0 }, corrections: { n: 0, far: 0 }, chunks: 0, joins: 0 })
++let count = counts()
++/** the actions sent, by sequence: when — until the server acknowledges them */
++const sent = new Map<number, number>()
++/** the blocks broken that came back: when, by position — gone after all within 3 s, the server was late, not of another mind */
++const cameBack = new Map<string, number>()
++const LATE_MS = 3000
++
++/** an action numbered for the server's acknowledgement (startPredicting) */
++export const actionSent = (sequence: number) => {
++  sent.set(sequence, performance.now())
++  if (sent.size > 200) sent.delete(sent.keys().next().value!)
++}
++export const actionsAcknowledged = (sequence: number) => {
++  const at = sent.get(sequence)
++  if (at !== undefined) durations.ack.add(performance.now() - at)
++  for (const known of sent.keys()) if (known <= sequence) sent.delete(known)
++}
++/** a block shown at once as the client predicts it: broken, or placed (or changed) */
++export const blockPredicted = (broken: boolean) => { (broken ? count.breaks : count.places).n++ }
++/** …and set back by the server's acknowledgement; `key`: where, kept here only */
++export const blockCameBack = (broken: boolean, key: string) => {
++  if (!broken) {
++    count.places.back++
++    return
++  }
++  count.breaks.back++
++  cameBack.set(key, performance.now())
++  if (cameBack.size > 50) cameBack.delete(cameBack.keys().next().value!)
++}
++/** a block the server says is air */
++export const blockGone = (key: string) => {
++  const at = cameBack.get(key)
++  if (at === undefined) return
++  cameBack.delete(key)
++  if (performance.now() - at < LATE_MS) count.breaks.backThenGone++
++}
++
++let where = () => 'server'
++/**
++ * A connection's own signals: its server's ticks, its round trip, the places the server put the player back to. `kind`:
++ * what is played (a server, a private world)
++ */
++export const watchPlay = (bot: any, kind: () => string) => {
++  const packets = bot._client
++  where = kind
++  count.joins++
++  sent.clear()
++  cameBack.clear()
++  let ticked = 0
++  packets.on('update_time', () => {
++    const now = performance.now()
++    // (a hidden or stalled page reads several at once: not the server's pace)
++    if (ticked && !hidden()) durations.tick.add(now - ticked)
++    ticked = hidden() ? 0 : now
++  })
++  packets.on('map_chunk', () => { count.chunks++ })
++  let before: { x: number, y: number, z: number } | null = null
++  packets.prependListener('position', () => { before = bot.entity?.position ? { ...bot.entity.position } : null })
++  bot.on('forcedMove', () => {
++    const now = bot.entity?.position
++    if (!before || !now || !inGame()) return
++    const far = Math.hypot(now.x - before.x, now.y - before.y, now.z - before.z)
++    // (further: a teleport, a portal, a respawn)
++    if (far > 10) return
++    count.corrections.n++
++    count.corrections.far = Math.max(count.corrections.far, Math.round(far * 100) / 100)
++  })
++  const rtt = setInterval(() => {
++    if (hidden() || !inGame()) return
++    void Promise.resolve(bot.pingServer?.()).then((ms?: number) => { if (ms !== undefined && ms >= 0) durations.rtt.add(ms) }).catch(() => {})
++  }, 5000)
++  bot.once('end', () => clearInterval(rtt))
++}
++
++try {
++  new PerformanceObserver(list => {
++    if (!hidden()) for (const task of list.getEntries()) durations.long.add(task.duration)
++  }).observe({ type: 'longtask' })
++} catch { /* a browser without them */ }
++
++const phase = () => (inGame() ? where() : 'menu')
++const settings = () => {
++  const { renderDistance, simulationDistance, guiScale } = client.options ?? {}
++  const renderer = client.documentRenderer
++  return { renderDistance, simulationDistance, guiScale, resolution: renderer ? Math.round(renderer.resolutionScale * 100) / 100 : undefined, size: renderer ? `${renderer.renderer?.domElement?.width}x${renderer.renderer?.domElement?.height}` : undefined }
++}
++
++const page = {
++  /** the frames the renderer drew, ever */
++  frames: 0,
++  phase,
++  /** what was counted since the last call */
++  take () {
++    const out = { ...count, ...Object.fromEntries(Object.entries(durations).map(([k, v]) => [k, v.take()])), version: client.bot?.version, heapMB: Math.round(((performance as any).memory?.usedJSHeapSize ?? 0) / 1_048_576), settings: settings() }
++    count = counts()
++    return out
++  },
++}
++// (the renderer's frames counted, once per renderer)
++client.beforeRenderFrame?.push(() => {
++  const renderer = client.documentRenderer
++  if (!renderer || renderer.__orthrosFrames || !Array.isArray(renderer.onRender)) return
++  renderer.__orthrosFrames = true
++  renderer.onRender.push(() => { page.frames++ })
++})
++client.orthrosPlayStats = page

@@ -1,0 +1,188 @@
+diff --git a/src/gameplay.ts b/src/gameplay.ts
+index 91d65f9..1af0036 100644
+--- a/src/gameplay.ts
++++ b/src/gameplay.ts
+@@ -21,6 +21,7 @@ import './mineflayer/itemCooldowns'
+ import './appViewerWorld'
+ import { getServerInfo } from './mineflayer/mc-protocol'
+ import { followServerGamePhysics } from './mineflayer/newerServerPhysics'
++import { landReceipts } from './mineflayer/landReceipts'
+ import initCollisionShapes from './getCollisionInteractionShapes'
+ import { Duplex } from 'stream'
+ import fs from 'fs'
+@@ -930,6 +931,7 @@ export async function connectImpl (connectOptions: ConnectOptions) {
+     if (currentServerWorld()) sessionDisposers.push(followServerWorld(bot._client))
+     if (connectOptions.server && !singleplayer && !p2pMultiplayer) {
+       followServerGamePhysics(bot, connectOptions.server)
++      landReceipts(bot._client, () => (globalThis as any).loadedData?.protocol)
+     }
+     // (Orthros: load customChannels only when enabled for this connection or singleplayer localServer)
+     const needCustomChannels = singleplayer || options.customChannels === true || (options.customChannels === 'websocket' && parsedServer.isWebSocket)
+diff --git a/src/mineflayer/landReceipts.test.ts b/src/mineflayer/landReceipts.test.ts
+new file mode 100644
+index 0000000..8d63f44
+--- /dev/null
++++ b/src/mineflayer/landReceipts.test.ts
+@@ -0,0 +1,46 @@
++import MinecraftData from 'minecraft-data'
++import { createSerializer } from 'minecraft-protocol/src/transforms/serializer'
++import { expect, test } from 'vitest'
++import { landTable } from './landReceipts'
++
++// Orthros' gateway (minecraft-land.js) reads each packet's chunk by the kind told here, from the first byte after the
++// packet's number: a version whose packets were said wrongly would have its land taken for another's. Each kind, read as the
++// gateway reads it, against the packet as this version writes it.
++const places: Record<string, (b: Buffer) => number[]> = {
++  land: b => [b.readInt32BE(0), b.readInt32BE(4)],
++  chunk: b => [b.readInt32BE(0), b.readInt32BE(4)],
++  unload: b => [b.readInt32BE(4), b.readInt32BE(0)],
++  unloadXZ: b => [b.readInt32BE(0), b.readInt32BE(4)],
++  block: b => [b.readInt32BE(0) >> 10, Number(BigInt.asIntN(26, b.readBigInt64BE(0) >> 12n) >> 4n)],
++  oldBlock: b => [b.readInt32BE(0) >> 10, Number(BigInt.asIntN(26, b.readBigInt64BE(0)) >> 4n)],
++  section: b => [b.readInt32BE(0) >> 10, Number(BigInt.asIntN(22, b.readBigInt64BE(0) >> 20n))],
++}
++const chunk = [-37, 1203]
++const at = { x: chunk[0] * 16 + 5, y: 70, z: chunk[1] * 16 + 9 }
++
++test.each(['1.12.2', '1.16.5', '1.18.2', '1.20.1', '1.20.4', '1.21.4', '26.1', '26.3', '26.4'])('%s: the land\'s packets, by number, as the gateway reads them', (version) => {
++  const { protocol } = MinecraftData(version) as any
++  const table = landTable(protocol)!
++  expect(table).toBeDefined()
++  expect(table.finish === null).toBe(!protocol.configuration)
++  // (its compression starts with another packet than the one that announces it)
++  expect(table.options).toBe(version === '26.4' ? 6 : null)
++  const serializer = createSerializer({ state: 'play', isServer: true, version, customPackets: {} } as any)
++  const params: Record<string, any> = {
++    unload_chunk: { chunkX: chunk[0], chunkZ: chunk[1] },
++    block_change: { location: at, type: 1 },
++    multi_block_change: { chunkX: chunk[0], chunkZ: chunk[1], chunkCoordinates: { x: chunk[0], y: 4, z: chunk[1] }, notTrustEdges: false, records: [] },
++    block_action: { location: at, byte1: 0, byte2: 0, blockId: 1 },
++  }
++  const { mappings } = protocol.play.toClient.types.packet[1][0].type[1]
++  for (const [name, data] of Object.entries(params)) {
++    const id = Number(Object.keys(mappings).find(k => mappings[k] === name))
++    const bytes: Buffer = serializer.createPacketBuffer({ name, params: data })
++    expect([bytes[0], name, places[table.play[id]](bytes.subarray(1))]).toEqual([id, name, chunk])
++  }
++  // (packed in the chunk's own fields: only its first two are read)
++  const land = Object.keys(mappings).find(k => mappings[k] === 'map_chunk')!
++  expect(table.play[Number(land)]).toBe('land')
++  expect(Object.values(table.play)).toContain(versionHasBatches(protocol) ? 'batch' : 'respawn')
++})
++const versionHasBatches = (protocol: any) => 'packet_chunk_batch_finished' in protocol.play.toClient.types
+diff --git a/src/mineflayer/landReceipts.ts b/src/mineflayer/landReceipts.ts
+new file mode 100644
+index 0000000..21d5824
+--- /dev/null
++++ b/src/mineflayer/landReceipts.ts
+@@ -0,0 +1,110 @@
++/**
++ * (Orthros) What Orthros' gateway needs to let the answers go before the land (its minecraft-land.js, whose messages these
++ * are): a server that sends no chunk batches — Paper whatever the version, the game's before 1.20.2 — sends its chunks
++ * whatever the link carries, and on a slow one each answer waited behind them. Before the connection's first byte, the
++ * packets of this version that say something of the land, by their numbers; then what was received, as it comes. (A
++ * server's chunk batches are paced otherwise: mineflayer's blocks.js, landPace.)
++ */
++
++type Field = { name?: string, type: any }
++
++/** Each packet's kind for the gateway from its first fields, or undefined: said as this version writes it, never guessed */
++const kindOf = (name: string, fields: Field[]): string | undefined => {
++  const starts = (...types: string[]) => types.every((type, i) => fields[i]?.type === type)
++  switch (name) {
++    case 'map_chunk': return starts('i32', 'i32') ? 'land' : undefined
++    case 'update_light': return starts('varint', 'varint') ? 'light' : undefined
++    // (from 1.20.2 on z comes first)
++    case 'unload_chunk': return starts('i32', 'i32') ? (fields[0].name === 'chunkZ' ? 'unload' : 'unloadXZ') : undefined
++    case 'block_change':
++    case 'tile_entity_data':
++    case 'block_action':
++    case 'add_transient_block': return starts('position') ? 'block' : undefined
++    case 'multi_block_change': return starts('i32', 'i32') ? 'chunk' : fields[0]?.type?.[0] === 'bitfield' ? 'section' : undefined
++    case 'chunk_biomes': return 'all'
++    case 'update_view_position': return starts('varint', 'varint') ? 'centre' : undefined
++    case 'login':
++    case 'respawn': return name
++    case 'start_configuration': return 'configuration'
++    case 'chunk_batch_start': return 'batch'
++    case 'bundle_delimiter': return 'bundle'
++    default: return undefined
++  }
++}
++/** Without these known, the order cannot be kept: the land then goes as it comes. */
++const NEEDED = ['map_chunk', 'unload_chunk', 'block_change', 'multi_block_change', 'tile_entity_data', 'block_action', 'respawn', 'login']
++
++/** The table of a version (its minecraft-data's `protocol`), undefined when one of its packets is not as known here */
++export const landTable = (protocol: any) => {
++  const packets = (state: string) => protocol?.[state]?.toClient?.types
++  const numbers = (state: string) => Object.entries(packets(state)?.packet?.[1]?.[0]?.type?.[1]?.mappings ?? {}) as Array<[string, string]>
++  // (before 1.14 a block's place is x, y, z; since, x, z, y)
++  const oldPlace = protocol?.types?.position?.[1]?.[1]?.name === 'y'
++  const play: Record<number, string> = {}
++  const known = new Set<string>()
++  for (const [id, name] of numbers('play')) {
++    const kind = kindOf(name, packets('play')[`packet_${name}`]?.[1] ?? [])
++    if (!kind) continue
++    known.add(name)
++    play[Number(id)] = kind === 'block' && oldPlace ? 'oldBlock' : kind
++  }
++  if (!NEEDED.every(name => known.has(name))) return
++  const numberOf = (state: string, packet: string) => {
++    const id = numbers(state).find(([, name]) => name === packet)?.[0]
++    return id === undefined ? null : Number(id)
++  }
++  return { finish: numberOf('configuration', 'finish_configuration'), options: numberOf('login', 'apply_options'), play }
++}
++
++/** a receipt at most every so often once this many bytes came, a while later for fewer: few messages up, while the gateway knows what is on its way */
++const EVERY_MS = 15
++const BYTES = 2048
++const LAST_MS = 100
++/** messages that come together (a TLS record of 16 KB is read once whole) are one: the wait told is the last one's, the first ones' says nothing */
++const TOGETHER_MS = 3
++
++/** A connection through the gateway (net-browserify's socket, its WebSocket) says its version's packets, then what it receives. */
++export const landReceipts = (client: any, protocol: () => any) => {
++  // (before the login's first bytes: the gateway reads the server's packets from the first)
++  client.prependListener('connect', () => {
++    const ws = client.socket?._ws as WebSocket | undefined
++    const table = ws && landTable(protocol())
++    if (!ws || !table) return
++    const say = (text: string) => { if (ws.readyState === 1) ws.send(text) }
++    say(`land:${JSON.stringify(table)}`)
++    let got = 0
++    let said = 0
++    let saidAt = 0
++    let cameAt = 0
++    let timer: ReturnType<typeof setTimeout> | undefined
++    let dueAt = 0
++    const receipt = () => {
++      clearTimeout(timer)
++      timer = undefined
++      if (said === got) return
++      const now = performance.now()
++      say(`got:${got}:${Math.round(now - cameAt)}`)
++      said = got
++      saidAt = now
++    }
++    const received = ({ data }: MessageEvent) => {
++      if (!(data instanceof ArrayBuffer)) return
++      got += data.byteLength
++      cameAt = performance.now()
++      // (a hidden page's timers come late, its messages do not)
++      if (timer && cameAt - dueAt > EVERY_MS) receipt()
++      const due = cameAt + (got - said < BYTES ? LAST_MS : Math.max(TOGETHER_MS, saidAt + EVERY_MS - cameAt))
++      if (timer && due >= dueAt) return
++      clearTimeout(timer)
++      dueAt = due
++      timer = setTimeout(receipt, due - cameAt)
++    }
++    ws.addEventListener('message', received)
++    const stop = () => {
++      ws.removeEventListener('message', received)
++      clearTimeout(timer)
++    }
++    client.once('chunk_batch_start', stop)
++    client.once('end', stop)
++  })
++}

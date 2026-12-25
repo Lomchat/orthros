@@ -105,23 +105,26 @@ export class SnapshotStore {
     const id = `${base}|${m.at}`;
     this.making ??= new Map();
     if (this.making.has(id)) return this.making.get(id);
+    // (a temporary file of its own: the start's piecesAll and a publish's put may build two `at`s of a key at once)
+    const tmp = `${base}.brp.${process.pid}-${++this.tmpSeq}.tmp`;
     const done = (async () => {
       try {
         const idx = JSON.parse(fs.readFileSync(base + '.brp.json', 'utf8'));
         if (idx.at === m.at && Array.isArray(idx.sums) && fs.statSync(base + '.brp').size === idx.offsets.at(-1)) return { file: base + '.brp', offsets: idx.offsets, sums: idx.sums, piece: idx.piece, bytes: m.bytes, meta: m };
       } catch { /* not made yet */ }
-      // (a temporary file of its own: the start's piecesAll and a publish's put may build two `at`s of a key at once)
-      const tmp = `${base}.brp.${process.pid}-${++this.tmpSeq}.tmp`;
-      const out = fs.createWriteStream(tmp), offsets = [0], sums = [];
-      let pending = Buffer.alloc(0);
       // (`sums`: each piece's CRC-32 of its decoded bytes — the page checks every piece against its index's before keeping it)
-      const put = async (buf) => { sums.push(zlib.crc32(buf)); const c = await brotli(buf); offsets.push(offsets.at(-1) + c.length); if (!out.write(c)) await new Promise((r) => out.once('drain', r)); };
-      for await (const chunk of fs.createReadStream(base + '.br').pipe(zlib.createBrotliDecompress())) {
-        pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-        while (pending.length >= SNAPSHOT_PIECE) { await put(pending.subarray(0, SNAPSHOT_PIECE)); pending = pending.subarray(SNAPSHOT_PIECE); }
-      }
-      if (pending.length) await put(pending);
-      await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+      const offsets = [0], sums = [];
+      const piece = async (buf) => { sums.push(zlib.crc32(buf)); const c = await brotli(buf); offsets.push(offsets.at(-1) + c.length); return c; };
+      // (pipeline: a stream's own error — its `.br` gone since its index was read, a full disk — ends this making, never the
+      // process: unhandled, it brought the whole server down)
+      await pipeline(fs.createReadStream(base + '.br'), zlib.createBrotliDecompress(), async function* (decoded) {
+        let pending = Buffer.alloc(0);
+        for await (const chunk of decoded) {
+          pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+          while (pending.length >= SNAPSHOT_PIECE) { yield await piece(pending.subarray(0, SNAPSHOT_PIECE)); pending = pending.subarray(SNAPSHOT_PIECE); }
+        }
+        if (pending.length) yield await piece(pending);
+      }, fs.createWriteStream(tmp));
       fs.renameSync(tmp, base + '.brp');
       fs.writeFileSync(base + '.brp.json.tmp', JSON.stringify({ at: m.at, piece: SNAPSHOT_PIECE, offsets, sums })); fs.renameSync(base + '.brp.json.tmp', base + '.brp.json');
       return { file: base + '.brp', offsets, sums, piece: SNAPSHOT_PIECE, bytes: m.bytes, meta: m };

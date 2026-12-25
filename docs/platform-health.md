@@ -42,6 +42,28 @@ Left: `/api/manifests` 30 ms idle is now the trees' folder stamps (~12 ms, one s
 release files (~7 ms). The precompressed units' generator (br-cache) had no backlog in production (wanted 0, not
 seeding); its hourly reseed holds the thread ~20 ms.
 
+**2026-12-24, what one visit of the home did to everybody's connections.** The same process carries the Minecraft players' game
+(`src/server/ports/minecraft.js`): what holds its thread holds them all. Each home read the catalog again (`refreshCatalog`, so that an
+added game appears), and that reading looked for the manifests' files with no listing kept: Morrowind's, its mods' and Age of the
+Ring's folders listed each time, 0.7 s of the thread at each home. It now uses the requests' listings (`DirListings`, one stat a
+folder); a folder, a tree or an engine's file is looked at once a turn of the event loop however many versions ask (`thisTurn`); the
+games are described 5 ms a turn; the trees, the pages and the maps' pictures are packed on libuv's threads, one packing for all who
+wait (`compressed`). Two players going through the whole site twice in 75 s, 3 passes alternated, load 63 to 94
+(medians):
+
+| the thread held | before | after |
+|---|---|---|
+| longest, a warm server | 931 ms | 144 ms |
+| by a home's `/api/manifests` (mean of its longest turn) | 736 ms | 68 ms |
+| by `/api/manifest/<id>`, the longest | 95 ms | 13 ms |
+| by `/api/tree/<id>`, the longest | 104 ms | 35 ms |
+| longest, the first visit after a start (every tree listed) | 2825 ms | 675 ms |
+| the catalog read again, CPU | 417 ms | 17 ms |
+
+The 99th percentile of the loop's delay does not move (5.7 and 6.7 ms: these are rare and long). Left: a tree listed for the first time
+(Morrowind: ~0.4 s, in one turn). `buildVersion`'s two `git` calls (15 ms) are not in it: a server with frozen builds, as the
+live one, makes them when it cuts a build only.
+
 ## Long sessions
 
 - Win32 (Node, no rendering): `node tools/bench/startbench.mjs bfme2 --games-dir data/games --cold --input

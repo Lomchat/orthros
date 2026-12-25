@@ -682,13 +682,17 @@ export function createAccountApi(dir, { publicOrigin = DEFAULT_ORIGIN, allowedGa
   }
   api.session = session;
   api.namedSession = namedSession;
+  /** Whether account `id` still exists, a guest's too. */
+  api.exists = (id) => !!db.prepare('SELECT 1 FROM users WHERE id=?').get(id);
   api.library = library;
   /**
    * The accounts merged into another or deleted, for what their players have outside this database (the Minecraft private
-   * worlds: minecraft-worlds.js followAccounts): `next()` the oldest one left, { id, from, into } (null: deleted) —
+   * worlds: minecraft-worlds.js followAccounts; their names: minecraft.js nameRegistry): `all()` those left, `next()` the
+   * oldest one, { id, from, into } (null: deleted) —
    * `done(id)` once it has followed —, `listen(fn)`: called when there is a new one.
    */
   api.gone = {
+    all: () => db.prepare('SELECT from_id "from", into_id "into" FROM gone_accounts ORDER BY id').all(),
     next: () => db.prepare('SELECT id, from_id "from", into_id "into" FROM gone_accounts ORDER BY id LIMIT 1').get(),
     done: (id) => { db.prepare('DELETE FROM gone_accounts WHERE id=?').run(id); },
     listen: (fn) => { onGone = fn; },
