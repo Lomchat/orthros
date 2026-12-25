@@ -1007,17 +1007,19 @@ function emitRoundSse(c, k, fallback, ret, L = KERNEL_LOCALS, x87 = null) {
 }
 
 /**
- * memcpy(dst, src, n) — the C runtime's, a memmove —, its forward path with a 4-aligned destination: push ebp / edi /
- * esi, the overlap test (dst > src and dst < src + n: the backward copy, left to the exact way), n / 4 words by rep movsd
- * (8 and more) or an unrolled table of moves, then n % 4 bytes from a jump table; eax = dst, ecx = 0 after rep movsd or
- * the word count, edx = n % 4, the flags of cmp ecx, 8 or of the unrolled path's add edi. A forward copy reads each
- * byte before anything overwrites it: memory.copy's result. A destination page holding translated code (or watched,
- * or never mapped) takes the exact way, which detects the write.
+ * memcpy(dst, src, n) — the C runtime's, a memmove —, its forward paths: push ebp / edi / esi, the overlap test (dst > src
+ * and dst < src + n: the backward copy, left to the exact way). A destination not 4-aligned: below 4 bytes, the byte moves
+ * alone (ecx = n - 4, edx = 3, the flags of sub ecx, 4); else h = 1..3 bytes up to the alignment, then as below with
+ * n - h. A 4-aligned one: n / 4 words by rep movsd (8 and more, or none) or an unrolled table of moves, then n % 4 bytes
+ * from a jump table; eax = dst, ecx = 0 after rep movsd or the word count, edx = the tail's count, the flags of cmp ecx, 8
+ * or of the unrolled path's add edi. A forward copy reads each byte before anything overwrites it: memory.copy's result.
+ * A destination page holding translated code (or watched, or never mapped) takes the exact way, which detects the write.
  */
 function emitMemcpy(c, fallback) {
   guardStack(c, fallback, 12, 16);
   c.get(P.EFL).i32(0x400).and().br_if(fallback); // (DF set: rep movsd backwards)
-  c.get(L_S).i32load(4).tee(L_B1).i32(3).and().br_if(fallback); // (an unaligned destination: its byte head)
+  c.get(L_S).i32load(4).set(L_B1);
+  c.i32(0).get(L_B1).sub().i32(3).and().set(L_U); // (the head: bytes up to the destination's alignment)
   c.get(L_S).i32load(8).set(L_B2); c.get(L_S).i32load(12).set(L_LEN);
   // the backward copy: dst > src and dst < src + n (mod 2^32, as the code compares)
   c.get(L_B1).get(L_B2).gt_u().get(L_B1).get(L_B2).get(L_LEN).add().lt_u().and().br_if(fallback);
@@ -1037,12 +1039,23 @@ function emitMemcpy(c, fallback) {
   c.get(L_I).i32(1).add().tee(L_I).get(L_B1).get(L_LEN).add().i32(1).sub().i32(12).shr_u().le_u().br_if(pages);
   c.end(); void pages;
   c.end(); void some;
-  // 18 instructions to the alignment test's jne (dst <= src: jbe taken), 20 otherwise; then shr, and, cmp, jb
+  // 14 instructions to the alignment test's jne (dst <= src: jbe taken), 16 otherwise; then 4 (aligned: shr, and, cmp,
+  // jb; unaligned: mov, mov, sub, jb)
   c.i32(18).i32(20).get(L_B1).get(L_B2).le_u().select().set(L_N);
   at(c, 4); c.get(P.EBP).i32store(0); at(c, 8); c.get(P.EDI).i32store(0); at(c, 12); c.get(P.ESI).i32store(0);
   c.get(L_B1).get(L_B2).get(L_LEN).memcopy();
-  c.get(L_LEN).i32(2).shr_u().set(L_J);
-  c.get(L_B1).set(P.EAX); c.get(L_LEN).i32(3).and().set(P.EDX);
+  c.get(L_B1).set(P.EAX);
+  c.get(L_U).i32(0).ne().get(L_LEN).i32(4).lt_u().and();
+  const short = c.if_(); // jmp [table] (n - 4 < 0: the tail's entries) ; n byte moves ; mov eax / pops / leave / ret
+  c.get(L_LEN).i32(4).sub().tee(P.ECX).set(P.LZRES); c.i32(3).set(P.EDX);
+  c.get(L_LEN).set(P.LZA); c.i32(4).set(P.LZB); c.i32((LZ.SUB << 2) | 2).set(P.LZOP);
+  c.get(L_N).i32(6).add().get(L_LEN).i32(1).shl().add().set(L_N);
+  c.else_();
+  // unaligned: and, add, jmp ; and, the h byte moves, shr, add, add, cmp, jb
+  c.get(L_N).get(L_U).i32(1).shl().i32(9).add().i32(0).get(L_U).select().add().set(L_N);
+  c.get(L_LEN).get(L_U).sub().tee(L_LEN).i32(2).shr_u().set(L_J);
+  c.get(L_LEN).i32(3).and().set(P.EDX);
+  c.get(L_B1).get(L_U).add().set(L_B1);
   c.get(L_J).i32(8).ge_u().get(L_J).eqz().or();
   const rep = c.if_(); // rep movsd ; jmp (or the table's entry 0: the jmp) — cmp ecx, 8's flags
   c.i32(0).set(P.ECX); c.get(L_N).i32(2).add().set(L_N);
@@ -1052,4 +1065,5 @@ function emitMemcpy(c, fallback) {
   c.get(L_B1).get(L_J).i32(2).shl().tee(P.LZB).add().set(P.LZRES); c.get(L_B1).set(P.LZA); c.i32((LZ.ADD << 2) | 2).set(P.LZOP);
   c.end(); void rep;
   c.get(L_N).i32(5).add().get(P.EDX).i32(1).shl().add().set(L_N); // (the tail: n % 4 byte moves, mov eax / pops / leave / ret)
+  c.end(); void short;
 }

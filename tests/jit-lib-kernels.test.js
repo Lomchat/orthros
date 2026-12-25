@@ -39,11 +39,11 @@ function memcmpCase() {
   for (let i = n; i < n + 8; i++) buf[o2 + i] = rnd(256); // (past the end: never compared, read by the tail's words)
   return { args: [BUF + o1, BUF + o2, n], buf };
 }
-/** memcpy's arguments and buffer: random bytes, a destination mostly 4-aligned, sometimes overlapping the source */
+/** memcpy's arguments and buffer: random bytes, any destination alignment, short lengths often, sometimes overlapping the source */
 function memcpyCase() {
-  const n = rnd(4) ? rnd(64) : rnd(1200), buf = new Uint8Array(0x1000);
+  const n = rnd(4) ? rnd(64) : rnd(4) ? rnd(1200) : rnd(8), buf = new Uint8Array(0x1000);
   for (let i = 0; i < buf.length; i++) buf[i] = rnd(256);
-  const src = 0x400 + rnd(64), dst = rnd(4) ? (rnd(3) ? 0x900 + 4 * rnd(16) : src - 4 * rnd(4)) : rnd(3) ? src + rnd(8) : 0x901 + rnd(3);
+  const src = 0x400 + rnd(64), dst = rnd(4) ? (rnd(2) ? 0x900 + 4 * rnd(16) : rnd(2) ? 0x901 + rnd(64) : src - rnd(9)) : rnd(3) ? src + rnd(8) : 0x901 + rnd(3);
   return { args: [BUF + dst, BUF + src, n], buf };
 }
 /** an argument: [low word, high word] */
@@ -135,7 +135,7 @@ test('library kernels: floor, ceil, fabs, memcmp, memcpy against the interpreter
         const t = c.top, pushes = def.kind === 'round' ? 2 : 1;
         let free = true; for (let p = 1; p <= pushes; p++) if (c.tw & (1 << ((t - p) & 7))) free = false;
         let path = def.kind === 'memcmp' ? !(c.eflags & 0x400) : finite && free;
-        if (def.kind === 'memcpy') { const [d, s, len] = c.args; path = !(c.eflags & 0x400) && !(d & 3) && !(d > s && d < s + len); }
+        if (def.kind === 'memcpy') { const [d, s, len] = c.args; path = !(c.eflags & 0x400) && !(d > s && d < s + len); }
         if (def.kind === 'round') {
           const lo = c.x[0], dv = new DataView(new ArrayBuffer(8)); dv.setUint32(0, lo, true); dv.setUint32(4, hi, true);
           const x = dv.getFloat64(0, true), r = k.rc === 1 ? Math.floor(x) : Math.ceil(x);
