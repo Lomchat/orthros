@@ -19,6 +19,49 @@ const fourcc = (s) => (s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(
 
 /** A DDS file (parseImage parses it as such; its levels are views of `bytes`, nothing else of it is kept) */
 export const isDdsFile = (bytes) => bytes.length >= 128 && bytes[0] === 0x44 && bytes[1] === 0x44 && bytes[2] === 0x53 && bytes[3] === 0x20;
+/**
+ * The size of a JPEG whose pixels decodeJpeg is certain to give, from its headers: one baseline scan of all of its one
+ * or three components, the tables it names defined, nothing but the end marker after it — a texture's creation then
+ * answers at once and leaves the decoding to the texture helper. Null: decode now (progressive, odd or damaged files:
+ * the decoder may refuse them, and the call must say so).
+ */
+export function jpegDeferrable(b) {
+  const size = isJpeg(b) && b[1] === 0xd8 ? jpegSize(b) : null;
+  if (!size || !size.width || !size.height || size.width * size.height > 1 << 24) return null;
+  const quant = new Set(), dc = new Set(), ac = new Set();
+  let comps = null;
+  for (let pos = 2; pos + 4 <= b.length;) {
+    if (b[pos] !== 0xff) return null;
+    const m = b[pos + 1];
+    if (m === 0xff) { pos++; continue; }
+    const end = pos + 2 + ((b[pos + 2] << 8) | b[pos + 3]);
+    let p = pos + 4;
+    if (end < p || end > b.length) return null;
+    if (m === 0xdb) { while (p < end) { quant.add(b[p] & 15); p += 1 + (b[p] >> 4 ? 128 : 64); } if (p !== end) return null; }
+    else if (m === 0xc4) { while (p + 17 <= end) { (b[p] >> 4 ? ac : dc).add(b[p] & 15); let n = 0; for (let i = 1; i <= 16; i++) n += b[p + i]; p += 17 + n; } if (p !== end) return null; }
+    else if (m === 0xc0 || m === 0xc1) {
+      const nc = b[p + 5];
+      if (comps || (nc !== 1 && nc !== 3) || end - p !== 6 + 3 * nc) return null;
+      comps = [];
+      for (let q = p + 6; q < end; q += 3) { const h = b[q + 1] >> 4, v = b[q + 1] & 15; if (h < 1 || h > 4 || v < 1 || v > 4) return null; comps.push({ id: b[q], tq: b[q + 2] }); }
+    } else if (m === 0xda) {
+      if (!comps || b[p] !== comps.length || end - p !== 4 + 2 * comps.length || comps.some((c) => !quant.has(c.tq))) return null;
+      const seen = new Set();
+      for (let i = 0; i < comps.length; i++) { const id = b[p + 1 + 2 * i], t = b[p + 2 + 2 * i]; if (!comps.some((c) => c.id === id) || !dc.has(t >> 4) || !ac.has(t & 15)) return null; seen.add(id); }
+      if (seen.size !== comps.length) return null;
+      // (the entropy-coded data: its end is the next marker other than a stuffed byte or a restart)
+      for (let q = b.indexOf(0xff, end); q >= 0 && q + 1 < b.length; q = b.indexOf(0xff, q + 1)) { const n = b[q + 1]; if (n !== 0 && !(n >= 0xd0 && n <= 0xd7)) return n === 0xd9 ? size : null; }
+      return size;
+    } else if (m < 0xc0 || (m >= 0xc2 && m <= 0xdc)) return null;
+    pos = end;
+  }
+  return null;
+}
+/** A texture file's description with its pixels left to decode (`jpeg`, no images) when that is safe, else parsed. */
+export function parseImageForTexture(bytes) {
+  const s = jpegDeferrable(bytes);
+  return s ? { width: s.width, height: s.height, depth: 1, mips: 1, fmt: FMT.X8R8G8B8, infoFmt: FMT.X8R8G8B8, fileFormat: IFF.JPG, kind: 'tex', images: null, jpeg: bytes } : parseImage(bytes);
+}
 /** Parse an image file; null when the data is not a supported image. */
 export function parseImage(bytes) {
   if (isDdsFile(bytes)) return parseDds(bytes);

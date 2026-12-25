@@ -460,3 +460,13 @@ browser slots' default 4-core cap for the jobs, one run each):
   network as without lists). With the click a few seconds after the menu nothing could be fetched before the load;
   why the read-ahead does not follow this load on a 1.25 MB/s link is not found yet (docs/slow-network.md "A load of
   loose files"). Not measured: a player who stays in the menu before the click, repeated runs.
+
+### Restored objects and V8's dictionary mode (2026-12-25)
+
+`decodeGraph` gave the restored objects their fields by keyed stores (`o[k] = v`): past some twenty of them V8 turns the object into
+a dictionary, and every later read of a field is a hash lookup. After a restore the Direct3D device (78 fields), every surface,
+effect, thread and the process were dictionaries for the whole session — a cold start's were not. Objects of 16 to 256 new
+fields get them by `Reflect.defineProperty` now (`KEYED_FIELDS`, `NAMED_FIELDS`), which keeps them fast. In play from kept
+machines (Node, before and after at once, ms per frame): the deferred queue's drain and the thread's processor time, Age of
+the Ring 21.6 → 9.0 and 35.7 → 31.0, again 24.3 → 11.9 and 43 → 35; RotWK 11.0 → 7.4 and 26.0 → 22.7; BFME II 8.2 → 5.7 and
+25.6 → 23.7; the restore itself 26-67 ms longer. Profiles taken from kept machines before that day show the slow objects.

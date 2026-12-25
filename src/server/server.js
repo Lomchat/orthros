@@ -41,7 +41,7 @@ import crypto from 'node:crypto';
 import { BLOCK as LEARN_BLOCK, CHUNK as LEARN_CHUNK, unitOf, HttpBackend } from '../vfs/http-backend.js';
 import { launchSummary, launchSet, entryPieces, contentLight, PRE_PLAYABLE, CONTENT_REAL, RELOAD_EXPORT, CONTENT_EXPORT } from '../vfs/launch-set.js';
 import { createBrCache } from './br-cache.js';
-import { moduleGraph, withPreloads } from './module-graph.js';
+import { moduleGraph, withPreloads, withEngineModules } from './module-graph.js';
 import { PERF_MAX_BYTES, sanitizePerfRecord } from '../shared/perf-record.js';
 import { sanitizeGlOverrides } from '../gfx/gl-overrides.js';
 import { CAPTURE_POST_MAX_BYTES, sanitizeFlickerRecord } from '../shared/flicker-record.js';
@@ -531,7 +531,7 @@ export function createServer(opts = {}) {
     let pg = builtPages.get(k);
     if (!pg) {
       const file = path.join(b.dir, rel), isHome = rel === 'src/web/index.html' && opts.homePreload !== false;
-      const g = isHome ? moduleGraph(b.dir, file) : null, text = g ? withPreloads(b.dir, g.text, g.level) : fs.readFileSync(file, 'utf8');
+      const g = isHome ? moduleGraph(b.dir, file) : null, text = g ? withEngineModules(b.dir, withPreloads(b.dir, g.text, g.level), g.level) : fs.readFileSync(file, 'utf8');
       builtPages.set(k, pg = pageBody(pageInBuild(text, b.id), Date.parse(b.at) || 0));
       if (builtPages.size > 32) builtPages.delete(builtPages.keys().next().value);
     }

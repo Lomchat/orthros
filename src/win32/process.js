@@ -76,6 +76,7 @@ export class Thread {
     this.blockedApi = '';
     this.blockedFrom = 0;
     this.waitReason = undefined; // (a wait on this thread's handle: kernel32.js waitOne)
+    this.waitObjs = null; // (the objects of its multiple wait, MsgWait's included: kernel32.js mutexParked)
   }
 
   /** Re-executing an API call after a parked wait (handlers skip side effects done before blocking). Lives in the

@@ -1252,7 +1252,9 @@ export function registerUser32(api, vm) {
       return wm().hasMessage(t, 0, 0, 0) ? WAIT_OBJECT_0 + n : WAIT_IO_COMPLETION; // (a message; else the APCs)
     };
     if (alertable && t.wakeResult === undefined) userApcsDue(vm, t); // (the waitable timers due by now: their APCs queued)
+    t.waitObjs = objs; // (kernel32.js mutexParked)
     const ok = vm.sched.block(t, ready, ms === INFINITE ? INFINITE : ms, 'MsgWait', claim, true);
+    t.waitObjs = null;
     if (!ok) return WAIT_TIMEOUT;
     if (t.wakeValue === WAIT_IO_COMPLETION) runUserApcs(vm, t);
     return t.wakeValue;

@@ -93,6 +93,28 @@ export function languageFiles(files, overlays = {}, known = []) {
   return [...out, ...translated.values()];
 }
 
+// snapshot: cache (a directory's names by their lowercase form, made from the tree)
+const folded = new WeakMap();
+/**
+ * The name `p` of a tree directory's `entries` (its files, or its dirs), found without case: `p` itself when there, else
+ * the first in the listing's order that differs only by case; undefined when none. Indexed at the first other case (a
+ * directory of 31 000 files was walked at every lookup: 5 ms each): a tree's names do not change once it is read.
+ */
+function nameIn(entries, p) {
+  if (entries === undefined) return undefined;
+  return entries[p] !== undefined ? p : firstName(entries, p.toLowerCase());
+}
+/** The first of `entries`' names, in the listing's order, whose lowercase form is `low`. */
+function firstName(entries, low) {
+  if (entries === undefined) return undefined;
+  let index = folded.get(entries);
+  if (index === undefined) {
+    index = new Map();
+    for (const n of Object.keys(entries)) { const k = n.toLowerCase(); if (!index.has(k)) index.set(k, n); }
+    folded.set(entries, index);
+  }
+  return index.get(low);
+}
 /**
  * The guest's view of a tree (every runtime's reader of it: HttpBackend, game-data.js PartsBackend): `rel` walked
  * without case — a directory before a file of the same name, either separator, empty parts skipped —: { file, name,
@@ -109,13 +131,12 @@ export function treeLookup(tree, rel) {
   let node = tree; const realParts = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i], last = i === parts.length - 1;
-    const dirs = node.dirs ?? {}, files = node.files ?? {};
-    let hit = dirs[p] !== undefined ? p : Object.keys(dirs).find((n) => n.toLowerCase() === p.toLowerCase());
-    if (hit !== undefined) { node = dirs[hit]; realParts.push(hit); continue; }
+    let hit = nameIn(node.dirs, p);
+    if (hit !== undefined) { node = node.dirs[hit]; realParts.push(hit); continue; }
     if (!last) return null;
-    hit = files[p] !== undefined ? p : Object.keys(files).find((n) => n.toLowerCase() === p.toLowerCase());
+    hit = nameIn(node.files, p);
     if (hit === undefined) return null;
-    return { file: files[hit], name: hit, path: [...realParts, hit].join('/') };
+    return { file: node.files[hit], name: hit, path: [...realParts, hit].join('/') };
   }
   return { dir: node, name: realParts[realParts.length - 1] ?? '', path: realParts.join('/') };
 }
@@ -135,18 +156,29 @@ export function treeReaddir(tree, rel) {
   return out;
 }
 
+/**
+ * The name treeReaddir's listing of `rel` gives first for `name`, whatever its case (a directory before a file), or
+ * null: FindFirstFile of one name, without making the listing.
+ */
+export function treeChildName(tree, rel, name) {
+  const r = treeLookup(tree, rel);
+  if (!r || !r.dir) return null;
+  const low = name.toLowerCase();
+  return firstName(r.dir.dirs, low) ?? firstName(r.dir.files, low) ?? null;
+}
+
 /** The file at `rel` in a tree, found without case: { path (its real names), size, mtime, light?, owner?, op? }, or null. */
 export function treeFile(tree, rel) {
   let node = tree;
   const parts = rel.split('/').filter(Boolean), real = [];
   for (let i = 0; i < parts.length; i++) {
-    const p = parts[i], low = p.toLowerCase();
+    const p = parts[i];
     if (i < parts.length - 1) {
-      const name = node.dirs?.[p] !== undefined ? p : Object.keys(node.dirs ?? {}).find((n) => n.toLowerCase() === low);
+      const name = nameIn(node.dirs, p);
       if (name === undefined) return null;
       node = node.dirs[name]; real.push(name); continue;
     }
-    const name = node.files?.[p] !== undefined ? p : Object.keys(node.files ?? {}).find((n) => n.toLowerCase() === low);
+    const name = nameIn(node.files, p);
     if (name === undefined) return null;
     const f = node.files[name];
     return { path: [...real, name].join('/'), size: f.size, mtime: f.mtime ?? 0, ...(f.light ? { light: f.light } : {}), ...(f.owner ? { owner: f.owner } : {}), ...(f.op ? { op: f.op } : {}) };

@@ -173,6 +173,9 @@ function missingFeature() {
 async function main() {
   const missing = missingFeature();
   if (missing) { $('menu').classList.add('hidden'); showStatus(TEXT.cannotRun, missing, null, true); return; }
+  // (the home's games asked beside the config, not after it: a round trip less before the library is drawn. Not for a
+  // game, a bench or an invitation, whose code must be entered first)
+  if (!['manifest', 'bench', 'benchsuite', 'code'].some((k) => params.has(k))) gamesAsked = fetch('/api/manifests').catch(() => null);
   const config = await fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   state.telemetry = !!config.telemetry && !headless;
   state.version = config.version ?? null; // (the served build: telemetry is read with it)
@@ -215,7 +218,7 @@ async function startBench(name, manifest) {
 }
 
 /** The home screen (home.js): the game list, one card per manifest; started games hand over to start(). */
-let home = null;
+let home = null, gamesAsked = null;
 async function showMenu() {
   let last = null; try { last = localStorage.getItem('orthros.last'); } catch { /* no storage */ }
   // an invitation link (/?code=…, D170-D173): the code entered before the home is drawn — a visitor without an account
@@ -233,13 +236,26 @@ async function showMenu() {
   const load = async () => {
     home.setLoading();
     try {
-      const res = await fetch('/api/manifests'); if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const asked = gamesAsked; gamesAsked = null; // (an answer is read once: another load meanwhile asks again)
+      const res = (await asked) ?? await fetch('/api/manifests'); if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const all = await res.json();
       home.setGames(all.filter((g) => !g.hidden || params.has('all')), last);
     } catch (e) { home.setError(String(e.message ?? e), load); }
   };
   await load();
   if (invited) home.invited(invited);
+}
+
+/**
+ * A Win32 game's workers' modules asked at once (module-graph.js withEngineModules: a frozen build's home names them):
+ * in the browser's cache when the workers import them, not found level by level.
+ */
+function preloadEngine() {
+  const el = $('engineModules');
+  if (!el) return;
+  const root = new URL('../../', import.meta.url);
+  for (const p of JSON.parse(el.textContent)) fetch(new URL(p, root)).then((r) => r.arrayBuffer()).catch(() => {});
+  el.remove();
 }
 
 async function start(name, language = null) {
@@ -256,10 +272,14 @@ async function start(name, language = null) {
   if (local) state.telemetry = false;
   // (the sources of the build this page runs: a snapshot of its own machine's — docs/builds.md)
   const sourcesReq = snapshotsOn() && !local ? fetch(withBuild('/api/snapshot-sources')).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+  // (the tree asked beside the manifest, not after it: dropped for a port, whose page reads its own)
+  const treeCtl = new AbortController();
+  const treeReq = local ? Promise.resolve(local.tree) : fetch(`/api/tree/${name}`, { signal: treeCtl.signal }).then((r) => r.json());
+  treeReq.catch(() => {});
   const manifest = local ? local.manifest : await (await fetch(`/api/manifest/${name}`)).json();
   // (the player's profile: the game's, shared by its versions unless this one keeps its own — docs/profiles.md)
   state.gameManifest = manifest; state.profileKey = profileKeyOf(manifest) ?? name;
-  if (manifest.launchUrl && !local) { const portUrl = new URL(manifest.languageLaunchUrls?.[language] ?? manifest.launchUrl, location.href); if (language) portUrl.searchParams.set('gameLang', language); location.href = portUrl.href; return; } // (a browser port: its own page, docs/browser-ports.md)
+  if (manifest.launchUrl && !local) { const portUrl = new URL(manifest.languageLaunchUrls?.[language] ?? manifest.launchUrl, location.href); if (language) portUrl.searchParams.set('gameLang', language); treeCtl.abort(); location.href = portUrl.href; return; } // (a browser port: its own page, docs/browser-ports.md)
   const options = manifest.languages ?? [];
   if (!options.includes(language)) {
     try { language = localStorage.getItem('orthros.gameLanguage.' + (manifest.gameId ?? name)); } catch { language = null; }
@@ -267,7 +287,7 @@ async function start(name, language = null) {
   if (!options.includes(language)) language = options.includes('en') ? 'en' : options[0] ?? null;
   state.gameLanguage = language;
   if (!headless) { const u = new URL(location.href); u.searchParams.delete('menu'); u.searchParams.delete('tags'); u.searchParams.set('manifest', name); if (language) u.searchParams.set('gameLang', language); history.replaceState(null, '', u.toString()); } // (a reload keeps the selected version and language)
-  const treeReq = local ? Promise.resolve(local.tree) : fetch(`/api/tree/${name}`).then((r) => r.json());
+  preloadEngine();
   home?.destroy(); home = null; $('stage').classList.remove('hidden');
   state.title = manifest.name ?? name;
   // (headless: no header nor loading screen — the harness reads the stats, and screenshots the frame alone)

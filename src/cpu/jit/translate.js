@@ -340,11 +340,16 @@ const FLAGS_FULL = new Set(['ADD', 'SUB', 'CMP', 'AND', 'OR', 'XOR', 'TEST', 'NE
   'FCOMI', 'FCOMIP', 'FUCOMI', 'FUCOMIP', 'UCOMISS', 'UCOMISD', 'COMISS', 'COMISD'].map((n) => OP[n]));
 /** flags read by condition code cc */
 const ccFlags = (cc) => { const b = cc >> 1; return b === 1 ? FL_CF : b === 3 ? FL_ALL : FL_REST; };
+/** FLAGS_NONE / FLAGS_FULL by OP number: 1, 2 (asked many times per instruction of every block: liveness) */
+const FLAGS_CLASS = new Uint8Array(1 + Math.max(...Object.values(OP)));
+for (const op of FLAGS_NONE) FLAGS_CLASS[op] = 1;
+for (const op of FLAGS_FULL) if (FLAGS_CLASS[op] === 0) FLAGS_CLASS[op] = 2;
 /** flags live before `insn` given those live after it */
 function flagsLiveBefore(insn, after) {
   const op = insn.op;
-  if (FLAGS_NONE.has(op)) return after;
-  if (FLAGS_FULL.has(op)) return 0;
+  const k = FLAGS_CLASS[op];
+  if (k === 1) return after;
+  if (k === 2) return 0;
   switch (op) {
     case OP.ADC: case OP.SBB: return FL_CF; // read CF, write all
     case OP.SHL: case OP.SHR: case OP.SAR: return shiftCountConst(insn) > 0 ? 0 : FL_ALL; // a CL count of 0 keeps them
@@ -368,6 +373,25 @@ function nextOverwritesFlags(E, b) {
   return !!next && flagsLiveBefore(next, FL_ALL) === 0;
 }
 /**
+ * The successors the two dataflows below follow, two per block (by b.index): a block index, SUCC_OUTSIDE (a target
+ * outside the region) or SUCC_NONE — none followed (call, return, indirect jump, exit) in the first entry, no second one.
+ */
+const SUCC_NONE = -1, SUCC_OUTSIDE = -2;
+function regionSuccessors(blocks, byEip) {
+  const succ = new Int32Array(2 * blocks.length).fill(SUCC_NONE);
+  const at = (a) => { const t = byEip.get(a); return t ? t.index : SUCC_OUTSIDE; };
+  for (const b of blocks) {
+    const k = 2 * b.index, last = b.insns[b.insns.length - 1];
+    switch (b.term) {
+      case TERM_NONE: succ[k] = at(b.fallthrough); break;
+      case TERM_JCC: case TERM_LOOP: succ[k] = at(last.ops[0].v); succ[k + 1] = at(b.fallthrough); break;
+      case TERM_JMP: if (last.ops[0].t === OT.REL) succ[k] = at(last.ops[0].v); break;
+      default: break;
+    }
+  }
+  return succ;
+}
+/**
  * Flags live at the end of each block of a region (b.flagsOut), from the blocks it jumps to inside the region: the
  * union of what they read before writing it (backward dataflow to the least fixpoint). A successor outside the region
  * or unknown (indirect jumps, returns, calls — the callee or the code after its return may read them — exits) reads
@@ -376,25 +400,17 @@ function nextOverwritesFlags(E, b) {
  * The flags at such a block end are then those a later instruction overwrites before any read: only an exception
  * raised in between (its CONTEXT) could see the difference, as within a block already.
  */
-function regionFlagsLiveness(blocks, byEip) {
-  const succ = blocks.map((b) => {
-    const last = b.insns[b.insns.length - 1];
-    switch (b.term) {
-      case TERM_NONE: return [b.fallthrough];
-      case TERM_JCC: case TERM_LOOP: return [last.ops[0].v, b.fallthrough];
-      case TERM_JMP: return last.ops[0].t === OT.REL ? [last.ops[0].v] : null;
-      default: return null; // call, return, indirect jump, exit
-    }
-  }).map((list) => list && list.map((a) => byEip.get(a) ?? null));
+function regionFlagsLiveness(blocks, byEip, succ = regionSuccessors(blocks, byEip)) {
   const liveIn = new Uint8Array(blocks.length);
   const liveInOf = (b) => { let l = b.flagsOut; for (let i = b.insns.length - 1; i >= 0; i--) l = flagsLiveBefore(b.insns[i], l); return l; };
   for (const b of blocks) b.flagsOut = 0;
   for (let changed = true, rounds = 0; changed && rounds < 64; rounds++) {
     changed = false;
     for (let k = blocks.length - 1; k >= 0; k--) {
-      const b = blocks[k], sl = succ[k];
+      const b = blocks[k], s0 = succ[2 * k], s1 = succ[2 * k + 1];
       let out = 0;
-      if (!sl) out = FL_ALL; else for (const t of sl) out |= t ? liveIn[t.index] : FL_ALL;
+      if (s0 === SUCC_NONE) out = FL_ALL;
+      else { out = s0 >= 0 ? liveIn[s0] : FL_ALL; if (s1 !== SUCC_NONE) out |= s1 >= 0 ? liveIn[s1] : FL_ALL; }
       b.flagsOut = out;
       const li = liveInOf(b);
       if (li !== liveIn[k]) { liveIn[k] = li; changed = true; }
@@ -429,30 +445,23 @@ function lzOpAfter(insn, before, lzaFree = false) {
  * b.lzPred for every block: the lazy op every in-region predecessor leaves (forward dataflow to a fixpoint), or
  * -1 (unknown: no in-region predecessor, predecessors disagreeing, a return site, the region entry).
  */
-function regionLazyPrediction(blocks, byEip, lzaFree = false) {
-  const preds = blocks.map(() => []);
-  for (const b of blocks) {
-    const last = b.insns[b.insns.length - 1];
-    let succ = [];
-    switch (b.term) {
-      case TERM_NONE: succ = [b.fallthrough]; break;
-      case TERM_JCC: case TERM_LOOP: succ = [last.ops[0].v, b.fallthrough]; break;
-      case TERM_JMP: if (last.ops[0].t === OT.REL) succ = [last.ops[0].v]; break;
-      default: break;
-    }
-    for (const a of succ) { const t = byEip.get(a); if (t) preds[t.index].push(b); }
-  }
+function regionLazyPrediction(blocks, byEip, lzaFree = false, succ = regionSuccessors(blocks, byEip)) {
+  const n = blocks.length;
+  // (predecessors as linked lists over the successor entries: first[t] the latest entry leading to block t, next[e])
+  const first = new Int32Array(n).fill(-1), next = new Int32Array(2 * n);
+  for (let e = 0; e < 2 * n; e++) { const t = succ[e]; if (t >= 0) { next[e] = first[t]; first[t] = e; } }
   const UNSET = -2; // (not reached yet: the identity of the meet)
-  const lzIn = new Int32Array(blocks.length).fill(UNSET), lzOut = new Int32Array(blocks.length).fill(UNSET);
-  const outOf = (b, l) => { for (const insn of b.insns) l = lzOpAfter(insn, l, lzaFree); return l; }; // (UNSET kept up to a write)
+  const lzIn = new Int32Array(n).fill(UNSET), lzOut = new Int32Array(n).fill(UNSET);
+  // (a block leaves the op it was entered with — UNSET — or one of its own whatever that was: found in one walk)
+  const sets = new Int32Array(n);
+  for (const b of blocks) { let l = UNSET; for (const insn of b.insns) l = lzOpAfter(insn, l, lzaFree); sets[b.index] = l; }
   for (let changed = true, rounds = 0; changed && rounds < 64; rounds++) {
     changed = false;
-    for (const b of blocks) {
-      const k = b.index;
-      let l = preds[k].length ? UNSET : -1; // (the region entry's own state is not predicted: entered once)
-      for (const p of preds[k]) { const o = lzOut[p.index]; if (o === UNSET) continue; l = l === UNSET || l === o ? o : -1; }
+    for (let k = 0; k < n; k++) {
+      let l = first[k] >= 0 ? UNSET : -1; // (the region entry's own state is not predicted: entered once)
+      for (let e = first[k]; e >= 0; e = next[e]) { const o = lzOut[e >> 1]; if (o === UNSET) continue; l = l === UNSET || l === o ? o : -1; }
       lzIn[k] = l;
-      const o = outOf(b, l);
+      const o = sets[k] !== UNSET ? sets[k] : l;
       if (o !== lzOut[k]) { lzOut[k] = o; changed = true; }
     }
   }
@@ -484,6 +493,7 @@ function regionRetSites(blocks, byEip, outsideSites = true) {
     if (!l.includes(b.fallthrough)) l.push(b.fallthrough);
   }
   const sites = blocks.map(() => null);
+  if (!callers.size && !(outsideSites && outside.length)) return sites; // (no call returns here: nothing to follow)
   const succ = (b) => {
     const last = b.insns[b.insns.length - 1];
     switch (b.term) {
@@ -552,30 +562,33 @@ const NC_STORE_SMC = new Set(['MOV', 'SETCC', 'MOVD', 'MOVQ', 'MOVUPS', 'MOVUPD'
  */
 const NC_RMW_SMC = new Set(['ADD', 'OR', 'ADC', 'SBB', 'AND', 'SUB', 'XOR', 'NOT', 'NEG', 'INC', 'DEC', 'ROL', 'ROR', 'RCL',
   'RCR', 'SHL', 'SHR', 'SAR', 'SHLD', 'SHRD', 'BTS', 'BTR', 'BTC'].map((n) => OP[n]));
+const NO_CHECKS = Object.freeze([]);
+/** only an instruction with a memory operand has any check (nullChecks): most are told apart at once */
+function hasMemOperand(insn) { const ops = insn.ops; for (let j = 0; j < ops.length; j++) if (ops[j].t === OT.MEM) return true; return false; }
 /**
  * The null-page checks of block `insns`: per instruction, null or a list of { k } (one operand: nullChecks entry) and
  * { g } (a group { key, o, lo, hi } of accesses through the same registers, checked as a range at its first access).
  */
 function planNullChecks(insns, smc, mode) {
-  const plan = new Array(insns.length).fill(null);
-  /** @type {Map<number, { key: number, o: any, lo: number, hi: number }>} */
-  const groups = new Map();
+  let plan = null, groups = null; // (both made at the first check: most blocks have none)
+  const add = (i, x) => { if (plan === null) plan = new Array(insns.length).fill(null); (plan[i] ??= []).push(x); };
+  /** @type {Map<number, { key: number, o: any, lo: number, hi: number }> | null} groups */
   for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i], nc = HANDLERS[insn.op] ? insn.nchk || nullChecks(insn) : []; // (no handler: the interpreter checks)
+    const insn = insns[i], nc = HANDLERS[insn.op] && hasMemOperand(insn) ? insn.nchk || nullChecks(insn) : NO_CHECKS; // (no handler: the interpreter checks)
     for (const k of nc) {
       if (!nullCheckApplies(k, mode)) continue;
       // (checked by the store's SMC check, see NC_STORE_SMC)
       if (smc && k.writes && (k.write ? NC_STORE_SMC.has(insn.op) : mode === 'writes' && NC_RMW_SMC.has(insn.op)) && !k.o.a16) continue;
       const o = k.o;
       if (!k.str && !o.a16 && (o.base >= 0 || o.index >= 0)) {
-        const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = groups.get(key);
+        const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = (groups ??= new Map()).get(key);
         if (g && Math.max(g.hi, d) - Math.min(g.lo, d) < NC_SPAN) { g.lo = Math.min(g.lo, d); g.hi = Math.max(g.hi, d); continue; }
         const ng = { key, o, lo: d, hi: d };
         groups.set(key, ng);
-        (plan[i] ??= []).push({ g: ng });
-      } else (plan[i] ??= []).push({ k });
+        add(i, { g: ng });
+      } else add(i, { k });
     }
-    if (!groups.size) continue;
+    if (groups === null || !groups.size) continue;
     if (NC_CLOBBER_ALL.has(insn.op)) { groups.clear(); continue; }
     let w = 0;
     for (const o of insn.ops) if (o.t === OT.REG) w |= 1 << (o.size === 1 && o.r >= 4 ? o.r - 4 : o.r);
@@ -620,20 +633,20 @@ function isMovEbpEsp(insn) {
 
 function planSmcGroups(insns, ebpIn = false) {
   /** @type {Map<number, { key: number, base: number, index: number, lo: number, hiEnd: number, lead: any, leadDisp: number, leadBytes: number, n: number, members: Map<any, number>, broken: boolean, done: boolean }>} */
-  const open = new Map(), lead = new Map(), member = new Map();
+  let open = null, lead = null, member = null; // (made at the first store: most blocks have none)
   let ebpStack = ebpIn;
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i], o = insn.ops[0];
-    if (!HANDLERS[insn.op] || insn.inlineApi || insn.libInline) { open.clear(); ebpStack = false; continue; }
+    if (!HANDLERS[insn.op] || insn.inlineApi || insn.libInline) { open?.clear(); ebpStack = false; continue; }
     if (SMC_GROUP_OPS.has(insn.op) && o && o.t === OT.MEM && !o.str && !o.a16 && o.seg !== SEG.FS && o.seg !== SEG.GS &&
       !(o.base === 4 && o.index < 0) && !(ebpStack && o.base === 5 && o.index < 0 && (o.disp | 0) >= -0x4000 && (o.disp | 0) <= 0x4000) &&
       (o.size === 1 || o.size === 2 || o.size === 4 || o.size === 8 || o.size === 16) &&
       insn.ops.find((x) => x.t === OT.MEM) === o) {
-      const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = open.get(key);
+      const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = (open ??= new Map()).get(key);
       if (g && Math.max(g.hiEnd, d + o.size) - Math.min(g.lo, d) <= SMC_GROUP_SPAN) {
         g.lo = Math.min(g.lo, d); g.hiEnd = Math.max(g.hiEnd, d + o.size); g.members.set(insn, o.size); g.n++;
-        if (g.n === 2) lead.set(g.lead, g);
-        member.set(insn, g);
+        if (g.n === 2) (lead ??= new Map()).set(g.lead, g);
+        (member ??= new Map()).set(insn, g);
       } else {
         const ng = { key, base: o.base, index: o.index, lo: d, hiEnd: d + o.size, lead: insn, leadDisp: d, leadBytes: o.size, n: 1, members: new Map(), broken: false, done: false };
         open.set(key, ng);
@@ -641,14 +654,14 @@ function planSmcGroups(insns, ebpIn = false) {
     }
     if (isMovEbpEsp(insn)) ebpStack = true;
     else if (writesEbp(insn)) ebpStack = false;
-    if (!open.size) continue;
+    if (open === null || !open.size) continue;
     if (NC_CLOBBER_ALL.has(insn.op)) { open.clear(); continue; }
     let w = 0;
     for (const x of insn.ops) if (x.t === OT.REG) w |= 1 << (x.size === 1 && x.r >= 4 ? x.r - 4 : x.r);
     if (insn.op === OP.PUSH || insn.op === OP.POP || insn.op === OP.PUSHF || insn.op === OP.POPF) w |= 1 << 4;
     if (w) for (const [key, g] of open) if ((g.base >= 0 && (w >> g.base) & 1) || (g.index >= 0 && (w >> g.index) & 1)) open.delete(key);
   }
-  return lead.size ? { lead, member } : null;
+  return lead !== null ? { lead, member } : null;
 }
 
 // ---- copy and fill loops (opts.loopBulk). A block that branches back to itself while a counter has not reached zero,
@@ -929,6 +942,50 @@ function planUnits(blocks, byEip, nest) {
   return { top: build(0, n - 1, []), blockUnit, pathOf };
 }
 
+// discoverRegion's decoded instructions by address: one open-addressing table kept from a discovery to the next (a Map
+// per region was grown and rehashed from empty every time). Scratch only: emptied at the next discovery's start.
+let decodedKeys = new Int32Array(1 << 12), decodedInsns = new Array(1 << 12).fill(null), decodedUsed = [];
+const decodedClear = () => { for (let n = 0; n < decodedUsed.length; n++) decodedInsns[decodedUsed[n]] = null; decodedUsed.length = 0; };
+/** the slot of address `a`: its instruction's, else the empty one where it goes */
+function decodedSlot(a) {
+  const mask = decodedInsns.length - 1;
+  let k = (Math.imul(a, 0x9e3779b1) >>> 16) & mask;
+  while (decodedInsns[k] !== null && decodedKeys[k] !== (a | 0)) k = (k + 1) & mask;
+  return k;
+}
+function decodedAdd(k, a, insn) {
+  decodedKeys[k] = a; decodedInsns[k] = insn; decodedUsed.push(k);
+  if (2 * decodedUsed.length < decodedInsns.length) return;
+  const old = decodedUsed.map((j) => decodedInsns[j]);
+  decodedKeys = new Int32Array(2 * decodedKeys.length); decodedInsns = new Array(decodedKeys.length).fill(null); decodedUsed = [];
+  for (const i of old) decodedAdd(decodedSlot(i.addr), i.addr, i);
+}
+
+/**
+ * The bytes a discovery decoded (opts.codeLog), each instruction's read before it is decoded: `same` tells afterwards whether
+ * the guest, running meanwhile on its own thread, still has them — a translation made from that discovery is then one of
+ * the bytes there now (bg-translate.js keeps it under theirs).
+ */
+export class CodeLog {
+  constructor() { this.at = new Uint32Array(4096); this.len = new Uint8Array(4096); this.w = new Uint32Array(4 * 4096); this.n = 0; }
+  reset() { this.n = 0; return this; }
+  /** the 16 bytes at `a`, about to be decoded; done(its length) once they are */
+  read(mem, a) {
+    if (this.n === this.at.length) for (const k of ['at', 'len', 'w']) { const v = new this[k].constructor(2 * this[k].length); v.set(this[k]); this[k] = v; }
+    const o = 4 * this.n, dv = mem.dv, w = this.w; this.at[this.n] = a;
+    if (a + 16 <= mem.size) { w[o] = dv.getUint32(a, true); w[o + 1] = dv.getUint32(a + 4, true); w[o + 2] = dv.getUint32(a + 8, true); w[o + 3] = dv.getUint32(a + 12, true); }
+  }
+  done(len) { this.len[this.n++] = len; }
+  same(mem) {
+    const dv = mem.dv, w = this.w;
+    for (let i = 0; i < this.n; i++) {
+      const a = this.at[i], o = 4 * i; if (a + 16 > mem.size) return false;
+      for (let k = 0, left = this.len[i]; left > 0; k++, left -= 4) if (((dv.getUint32(a + 4 * k, true) ^ w[o + k]) & (left >= 4 ? -1 : (1 << 8 * left) - 1)) !== 0) return false;
+    }
+    return true;
+  }
+}
+
 /**
  * Discover the blocks of a region.
  * @returns {{ blocks: Array<{eip:number, insns:any[], end:number, term:number, index:number}>, byEip: Map<number, any> }}
@@ -941,18 +998,21 @@ export function discoverRegion(mem, entry, opts) {
   const isBoundary = (a) => (boundaries && boundaries.has(a)) || (a >= THUNK_BASE && a < THUNK_END) || (ranges !== null && ranges.some(([lo, hi]) => a >= lo && a < hi));
   const leaders = new Set([entry]);
   const queue = [entry];
-  const decoded = new Map(); // eip -> insn (shared cache within this translation)
+  decodedClear(); // eip -> insn (shared cache within this discovery: decodedSlot)
   let total = 0;
+  const log = opts.codeLog ?? null;
   const MAX_BLOCKS = opts.maxBlocks ?? JIT_DEFAULTS.maxBlocks, MAX_INSNS = opts.maxInsns ?? JIT_DEFAULTS.maxInsns; // (region size limits)
   // (library kernels run inline: the kernels on, opts.libInline, not in tier 2's functions — see libInlineOf)
   const libOn = (opts.libInline ?? JIT_DEFAULTS.libInline) && !opts.t2 ? libKernelDefs(opts.libKernels ?? JIT_DEFAULTS.libKernels) : null;
   const dec = (a) => {
-    let i = decoded.get(a);
-    if (!i) {
+    let k = decodedSlot(a), i = decodedInsns[k];
+    if (i === null) {
+      if (log !== null) log.read(mem, a);
       i = decode(mem, a);
+      if (log !== null) log.done(i.next - a);
       if (opts.inlineApi !== false) i.inlineApi = inlineApiOf(mem, i);
       if (libOn !== null && !i.inlineApi) i.libInline = libInlineOf(mem, i, libOn);
-      decoded.set(a, i);
+      decodedAdd(k, a, i);
     }
     return i;
   };
@@ -1066,10 +1126,11 @@ export function patchVisitSlots(code, sites) {
 
 /**
  * Emit a complete region module. Returns { bytes, blocks } where blocks[i] = { eip, index }.
+ * `found`: the caller's own discoverRegion(mem, entry, opts) just done, not translated from yet (not done twice).
  */
-export function translateRegion(mem, entry, opts = {}) {
+export function translateRegion(mem, entry, opts = {}, found = null) {
   const em = new Emitter(mem, opts);
-  return em.run(entry);
+  return em.run(entry, found);
 }
 
 // ---- x87 entry shifts. Inside a block the x87 handlers only move a static shift (Emitter.stShift); where the block
@@ -1429,8 +1490,8 @@ class Emitter {
     this.f32Mask = this.f32RawMask = this.g24Mask = this.rngMask = 0; // (per block, see emitBlock)
   }
 
-  run(entry) {
-    let { blocks, byEip, limited } = discoverRegion(this.mem, entry, this.opts);
+  run(entry, found = null) {
+    let { blocks, byEip, limited } = found ?? discoverRegion(this.mem, entry, this.opts);
     this.limited = limited; // (measurement: see siteProf)
     if (!blocks.length) throw new Error(`no code at ${entry.toString(16)}`);
     this.discovered = blocks; // (address order)
@@ -1438,8 +1499,9 @@ class Emitter {
     if (this.layout) blocks = layoutBlocks(blocks, byEip, entry);
     this.blocks = blocks;
     this.byEip = byEip;
-    if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip);
-    if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub);
+    const succ = regionSuccessors(blocks, byEip);
+    if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip, succ);
+    if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub, succ);
     /** x87 region: the register stack, tag word and precision control live in locals (L_ST0..) */
     this.usesX87 = blocks.some((b) => b.insns.some(touchesFpu));
     if (!this.usesX87) this.fpcAssume = this.topAssume = null; // (nothing to specialize; L_FPC is not even loaded)

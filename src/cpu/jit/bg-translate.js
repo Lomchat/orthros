@@ -11,7 +11,7 @@ import { GuestMemory, JIT_WARM_STATE_BG } from '../memory.js';
 import { ST } from '../state.js';
 import { ModuleBuilder, Code, T } from './wasm.js';
 import { buildRuntime, supportsReturnCall, MATH_KERNELS, REGION_PARAMS, REGION_RESULTS } from './runtime.js';
-import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS, X87_MODE_TOP } from './translate.js';
+import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS, X87_MODE_TOP, CodeLog } from './translate.js';
 import { CodeCache, inlineDeps, hashText, moduleClosureText, openOpfsStore } from './code-cache.js';
 import { RangeHeat } from './heat.js';
 import { PackBuilder } from './hot-pack.js';
@@ -84,6 +84,7 @@ function relocateVisits(list, h) {
   return { patch, visits: visits.length ? visits : undefined };
 }
 
+const codeLog = new CodeLog();
 /** Translate `b`'s items (batch: { items, over, i: the next one, codes, names, out, hits, emitMs }), up to `n` of them now; true once all are. */
 function translateSome(b, n = Infinity) {
   const { items, over, codes, names, out } = b;
@@ -98,10 +99,11 @@ function translateSome(b, n = Infinity) {
       // (it.mode: the x87 mode to translate for, Jit.learnedMode; it.fpc: as the entry was learned, reported back)
       const mode = it.mode !== undefined ? it.mode : it.fpc;
       const o = { ...opts, ...over, heat: h, visitSlots, fnIdx: it.fnIdx, fpcAssume: mode };
-      const found = discoverRegion(mem, it.eip, o).blocks;
+      const discovery = discoverRegion(mem, it.eip, { ...o, codeLog: codeLog.reset() }), found = discovery.blocks;
       const before = found.map((b) => ({ eip: b.eip, end: b.end }));
       if (!before.length) continue;
       const snap = snapshot(before);
+      if (!codeLog.same(mem)) continue; // (decoded from other bytes: the code changed meanwhile)
       // (in-session options, Jit.switchOpts: neither looked up nor kept — the cache's key holds the session's options)
       const useCache = cache && !over;
       const deps = useCache ? inlineDeps(found) : null;
@@ -122,7 +124,7 @@ function translateSome(b, n = Infinity) {
         continue;
       }
       const te = performance.now();
-      const t = translateRegion(mem, it.eip, o);
+      const t = translateRegion(mem, it.eip, o, discovery);
       emitMs += performance.now() - te;
       if (!sameExtent(before, t.blocks) || !sameBytes(snap, snapshot(t.blocks))) continue; // (the code changed meanwhile)
       r.k = codes.length; r.blocks = t.blocks; r.snap = snap; r.fpc = t.fpcAssume;

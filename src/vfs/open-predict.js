@@ -121,6 +121,8 @@ export class OpenPredictor {
     this.opened = new Set();
     /** (folder, extension) -> { list: [{ path, key, size }], index: Map(key -> i) } | null */
     this.lists = new Map();
+    /** a folder's `files` -> (extension -> [name, size, …]), made at its first walk (a tree does not change once read) */
+    this.byExt = new WeakMap();
     this.stats = { opens: 0, files: 0, bytes: 0, hits: 0, hitsHere: 0, misses: 0, here: 0, refs: 0, refFiles: 0, refBytes: 0, openFiles: 0, openBytes: 0 };
     /** the files opened: key -> size (see noteBytes) */
     this.sizes = new Map();
@@ -130,6 +132,17 @@ export class OpenPredictor {
     this.refRun = { n: 0, out: 0, outBytes: 0 };
     /** stem -> [{ path, size }] of the tree, and its extensions (made at the first arrival) */
     this.stems = null; this.exts = null;
+  }
+
+  /** A folder's files by extension (see byExt): the walks of one folder look at each name once. */
+  filesByExt(files) {
+    if (!files) return null;
+    let m = this.byExt.get(files);
+    if (m === undefined) {
+      this.byExt.set(files, m = new Map());
+      for (const [name, f] of Object.entries(files)) { const e = extOf(name); let l = m.get(e); if (l === undefined) m.set(e, l = []); l.push(name, f.size ?? 0); }
+    }
+    return m;
   }
 
   /** The files of extension `ext` under folder `dir` (a tree path), in key order — null when too many. */
@@ -142,7 +155,8 @@ export class OpenPredictor {
     if (node) {
       const walk = (n, prefix) => {
         if (list === null) return;
-        for (const [name, f] of Object.entries(n.files ?? {})) if (extOf(name) === ext) { list.push({ path: prefix + name, key: '', size: f.size ?? 0 }); if (list.length > MAX_CANDIDATES) { list = null; return; } }
+        const same = this.filesByExt(n.files)?.get(ext);
+        if (same) for (let i = 0; i < same.length; i += 2) { list.push({ path: prefix + same[i], key: '', size: same[i + 1] }); if (list.length > MAX_CANDIDATES) { list = null; return; } }
         for (const [name, d] of Object.entries(n.dirs ?? {})) if (!name.startsWith('.')) walk(d, prefix + name + '/');
       };
       walk(node, dir ? dir + '/' : '');
@@ -151,11 +165,23 @@ export class OpenPredictor {
     if (list && list.length) {
       for (const e of list) e.key = keyOf(e.path);
       list.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      v = { list, index: new Map(list.map((e, i) => [e.key, i])) };
+      v = { list, index: new Map(list.map((e, i) => [e.key, i])), jump: new Int32Array(list.length) };
     }
     this.lists.set(k, v);
     if (this.lists.size > LISTS_KEPT) this.lists.delete(this.lists.keys().next().value);
     return v;
+  }
+
+  /**
+   * The first place from `k` on of list `C` whose file was not opened (C.list.length: none). A file opened stays so: the
+   * run of opened files skipped is remembered (C.jump), not looked at again at each open of a walk (hundreds of files).
+   */
+  unopened(C, k) {
+    const { list, jump } = C, n = list.length;
+    let j = k;
+    while (j < n && this.opened.has(list[j].key)) j = jump[j] > j ? jump[j] : j + 1;
+    if (j > k) jump[k] = j;
+    return j;
   }
 
   /** bytes of file a run's predictions not opened yet may hold now */
@@ -305,7 +331,7 @@ export class OpenPredictor {
     if (s.list !== C) { s.list = C; s.at = []; }
     s.at = s.at.filter((x) => x !== i); s.at.push(i); if (s.at.length > ANCHORS) s.at.shift();
     s.window = new Set();
-    for (const a of s.at) for (let k = a + 1, n = 0; k < C.list.length && n < WINDOW; k++) if (!this.opened.has(C.list[k].key)) { s.window.add(C.list[k].key); n++; }
+    for (const a of s.at) for (let k = this.unopened(C, a + 1), n = 0; k < C.list.length && n < WINDOW; k = this.unopened(C, k + 1), n++) s.window.add(C.list[k].key);
     const shadow = s.hist.filter(Boolean).length;
     if (shadow < EVIDENCE) return;
     // (its predictions missed lately: none until every open of its last HISTORY lands in a window again)
@@ -320,8 +346,8 @@ export class OpenPredictor {
     for (let n = 0, idle = 0; idle < next.length && n < SCAN_MAX && s.out < most && s.outBytes < budget;) {
       idle = 0;
       for (let j = 0; j < next.length && s.out < most && s.outBytes < budget; j++) {
-        let k = next[j];
-        while (k < C.list.length && (this.opened.has(C.list[k].key) || this.issued.has(C.list[k].key))) k++;
+        let k = this.unopened(C, next[j]);
+        while (k < C.list.length && this.issued.has(C.list[k].key)) k = this.unopened(C, k + 1);
         if (k >= C.list.length || k - (s.at[s.at.length - 1 - j] ?? 0) > SCAN_MAX) { idle++; continue; }
         next[j] = k + 1; n++;
         const e = C.list[k], end = e.size <= WHOLE_MAX ? e.size : HEAD_BYTES;
