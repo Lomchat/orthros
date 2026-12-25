@@ -5696,6 +5696,213 @@ ends both versions' connection). No error in the page.
 Limits: nothing was measured on a real graphics card nor over the owner's link. The packets themselves are still read in the page's thread (0.4 ms a chunk), several in one task when they come in one
 message. An option that meshes the whole world again hands over all its columns in one go (0.15 ms each).
 
+### New land, nearest first
+
+After a far teleport, or in flight over new land, the land beside the player came last: in r25 a neighbouring column was first drawn after 26 s, columns three chunks away after 2 s, and some neighbours were still missing after 45 s. `src-patches/0222-new-land-nearest-first.patch` (r26) changes minecraft-renderer, the client and mineflayer.
+
+What was wrong:
+- **Everything was urgent.** A column with one "urgent" section was meshed first, unsorted and unlimited. The mark was meant for the player's own edits, but every block the server changed had it, and new land gets thousands (water running, leaves, gravel).
+- **A column stayed hidden while it changed.** It was shown only once none of its 24 sections had a request left, and every farther column waited for it. Where water ran, the ground under the player, meshed after 1.6 s, showed after 87.
+- **What a hidden column had meshed again showed alone**, in the air: up to 70 columns at once had only some of their sections drawn.
+- **A first mesh crossed by a light publication was thrown away.** Each neighbour that arrived cost one more mesh of the whole column, and two in three came out the same.
+- **Most of a mesh was JavaScript** (about 80 %): the block registry built again for each section, each block and light level asked for one by one, and a column that had changed converted block by block for every mesh beside it.
+- **With two meshers, light went to one.** A column's published light reached its own mesher only; the other took the missing sections for daylight, and caves were lit along the chunks' edges.
+- **On 1.16.x, another chunk's blocks.** Chunk packets were kept under chunk coordinates where the mesher looks for block coordinates: once chunk 16,0 had come, the column at blocks 16,0 was drawn with its blocks.
+- **The graphics card was given a frame's worth a picture**, 15,000 cube faces and 5,000 other quads, however long the picture took, in the order of their places in the buffers. At a few pictures a second land drawn sooner had its trunks without their leaves and its plants without their ground, and what the player dug waited behind it.
+
+What it does now:
+- **One order, for the meshers, for what the page shows and for what the card gets** (`mesher-shared/columnTurn.ts`): nearest first. Beyond three chunks, what the camera sees comes before what is behind it, as the game compiles only visible sections (`LevelExtractor`). Nothing the picture shows is taken for behind: the camera may be anywhere in its chunk, 4 blocks behind the eyes in third person, and have turned by up to 2 degrees since the meshers were told, which is when the game takes its view again. `ColumnQueue` (`mesherWasmColumnTickSelect.ts`) chooses as `SectionTaskDynamicQueue` does: a drawn column passes before a farther new one, twice in a row at most. A new column waits a moment for the eight around it: not at all for the camera's own, 100 ms within two chunks, else 250 ms after the last one, 1 s in all. The game waits until they are there; here the land shows first.
+- **The player's own change goes before everything.** `isOwnBlockChange` (`blockStatePrediction.ts`) is true while the client predicts a block or takes it back (the game's update flag 8, which the server's packets do not have). It follows the change to the mesher, which makes those sections alone. A server's change within two chunks is installed ahead of the land; at the mesher it takes its turn, which is the nearest.
+- **A column shows whole**, at its first mesh: once each of its sections had one and the card has all of them — cubes, other blocks and what is seen through —, as the game shows a section (`RenderSection.checkSectionMesh`). Later meshes replace it. Where nothing is drawn yet, a mesh with older light is shown and the right one follows. A block the player places still waits for its light. The columns that wait to be shown are looked at once a picture (`ChunkMeshManager.uploadSections`), and what is meshed again in one of them waits with it.
+- **The card gets as much in a second whatever the number of pictures** (`three/uploadRanges.ts`): 5,000 quads and 15,000 faces for each sixtieth of a second since the last picture, a second's worth at most; the sections whose turn comes first, then the places of what is gone, only to be cleared. A section meshed again is drawn in the picture that sends its mesh; it was in the next one. (This replaces what "The buffers' uploads" says among the pistons.)
+- **Only the sections that need a neighbour are made again.** Each notes the absent columns it would have read (`World.noteLacked`, `AbsentNeighbors`) and is made again once, 600 ms after the last of them, 2 s at most. The page sends one request per section per turn, and none for a column that is not there.
+- **A mesher takes less than half the time.** Registry and states are kept, sections are read whole, and the next column starts on the worker's next turn instead of the next 50 ms poll.
+- **Light goes to the meshers of the columns beside too**, and the world's height is told before anything else of that world.
+- **1.16.x chunk packets are no longer handed over**: the columns are read as those of older versions.
+- **A slow picture is not a slow link** (`landPace`, `threadWatch`, mineflayer's `blocks.js`): a picture drawn without a graphics card holds the page for half a second, and the ping read after it looked late, so a private world's server was asked for as little as a tenth of a chunk a tick. An answer now counts as late only if it surely was, by more than a picture lasts.
+
+Recorded arrivals of real servers replayed in Node with the real workers, r25 and r26 at the same moment, the player digging and a server's blocks changing meanwhile, median of three places (two for the last column), on a machine at a load of 31 to 48, busy with other heavy work (on a calm night, before the last changes, both took between half and four fifths of these times). A column counts once it shows and is all on the card; the last of each ring, after a teleport:
+
+| | private world 26.4, new | generated | FC2M2's copy, new | generated |
+|---|---|---|---|---|
+| view, meshers | 8 chunks, 1 | 8, 1 | 10, 2 | 10, 2 |
+| the player's column | 110.7 → 1.4 s | 40.9 → 0.9 | 37.4 → 1.5 | 34.2 → 0.9 |
+| the eight around | 123.3 → 4.3 s | 45.0 → 3.1 | 86.0 → 3.8 | 51.4 → 2.7 |
+| at 2 chunks | 123.3 → 8.0 s | 49.5 → 6.0 | 131.1 → 7.4 | 56.0 → 4.5 |
+| at 3 chunks, half of them | 123.3 → 11.5 s | 54.1 → 9.4 | 131.1 → 11.3 | 57.4 → 6.6 |
+| at 3 chunks, all (the last are behind the camera) | 123.3 → 34.4 s | 61.9 → 26.4 | 131.1 → 39.5 | 59.4 → 21.4 |
+| mesher's CPU a column | 471 → 188 ms | 372 → 153 | 649 → 254 | 387 → 161 |
+| page's CPU a column, what goes to the card counted | 24.5 → 15.8 ms | 14.2 → 10.0 | 31.5 → 22.0 | 15.5 → 11.9 |
+| meshes a section (without the clicks) | 1.02 → 1.04 | 1.03 → 1.02 | 1.10 → 1.19 | 1.02 → 1.04 |
+| a dig while it loads, median / 95 % | 260 / 315 → 136 / 234 ms | 275 / 1041 → 122 / 210 | 934 / 7882 → 135 / 281 | 246 / 761 → 101 / 223 |
+| a server's door at 1 chunk, the same | 528 / 1688 → 151 / 332 ms | 296 / 762 → 139 / 207 | 354 / 883 → 180 / 722 | 270 / 686 → 103 / 374 |
+
+At rest a dig shows in 69 to 85 ms (129 to 183 before) and a door in 58 to 103 (154 to 194). In flight at 10.9 blocks a second, the 25 nearest columns are all drawn, all the time, on a calm machine: 4 to 5 of them before, none at worst.
+
+What a level camera shows, wherever it stands in its chunk and turned by what the meshers have not been told: whole after 12.7 and 15.0 s in a private world (67 and 91 in r25), 8.9 and 18.5 on FC2M2's copy (46 and 105), no column more than 0.9 s later than those as near.
+
+What r25 and r26 installed, played again to their own buffers by a clock, as on a machine three times faster: in r25, up to 17 to 70 columns at once had only a part of their sections drawn, 236 to 1,244 column-seconds an arrival at 60 pictures a second and more at 3; none in r26, at 60, 30, 20, 10 or 3. A block the player changes is on the card in the picture its mesh came for; at 3 pictures a second it was up to 2.7 to 3 s late in r25 (95 %).
+
+A mesher's time for a column, 25 recorded columns of each version, two passes: 26.4 157 → 76 ms, 26.3 142 → 65, 26.1 134 → 63, 1.21.4 125 → 58, 1.20.4 126 → 58, 1.16.5 77 → 53, 1.12.2 62 → 43; for one changed block 47 → 30 ms on 26.4, 29 to 32 → 12 to 15 on the others. The geometry is the same, section by section, before and after 250 random changes, in three Nethers too.
+
+In Chromium (SwiftShader, 4 chunks, one mesher, one run a place), new land on FC2M2's copy, whole on the screen: the eight neighbours after 3.8 and 1.8 s (34.0 and 25.2 before), three chunks away after 12.1 and 7.5 s (34.0 and 25.2). In a private world: 4.4 and 4.6 s for the neighbours, where r25 took 23.0 s at one place and showed nothing in 40 s at the other. In a generated jungle at 6 chunks and 2 to 3 pictures a second every column that showed was whole, the last at three chunks after 33 s, the last at four after 38 s. What the card held of the sections drawn was read back in 63 pictures while land came and blocks changed: 360,000 cube faces and 2.9 million other quads, none different from the page's own.
+
+Limits:
+- The number of meshes a section did not go down at these speeds: land drawn a minute earlier is meshed again when the server changes it. With land 3 and 6 times slower it goes from 1.71 to 1.58 and from 1.87 to 1.72. On FC2M2's new land about one mesh in ten more follows a light publication, most of them coming out the same. It rises more in older versions on new land: 1.73 to 2.06 on 1.16.5, 1.84 to 2.17 on 1.12.2, 1.12 to 1.22 on 1.20.4, for less of the mesher's time all the same.
+- While nearer land waits, a server's change three chunks away can take longer than before: 95 % within 1.7 s on a private world's new land (0.7 to 9.4 by place) and 5.8 s on FC2M2's (1.4 to 14), where r25 took 0.2 to 0.7 s for the few clicks it allowed. Its median stays between 0.1 and 0.3 s.
+- The last columns three chunks away, behind the camera, come after all it sees: turned round, it has them at once in its order.
+- Without a graphics card, land drawn sooner makes each picture longer, and the page then reads one to three columns a picture: a private world's far columns can arrive later than in r25. On a link of 85 KB/s with pictures of 350 ms, an answer's 95 % goes from 0.8 to 1.0 s in the pace's model.
+- Nothing was measured on a real graphics card nor over the owner's link. 26.1, 1.21.4, 1.20.4 and 1.12.2 were compared by their geometry and joined once in Chromium, not played. Pistons were played again in Chromium once a new mesh showed a picture sooner: the block they move is in every picture.
+
+### The ground that was missing, and the other updates of the land that were lost
+
+`src-patches/0223-lost-land-updates.patch` (r26: minecraft-renderer, prismarine-chunk, mineflayer, and what the client tells the renderer of a column in
+`src/appViewerWorld.ts` and `src/lighting/blocksChangedUnheard.ts`). The play tests of r24 and r25 had one picture each that nobody could bring back: a stone room under
+the ground, a torch set on its floor from afar, a jump into it, and the sky in place of two sections of that floor for more than 12 s, until another block changed there.
+
+**What it was: a number that changed by itself.** A section is drawn when the walk from the camera reaches it (`SectionOcclusionGraph`, the game's), and the walk
+crosses a section by its set: which of its faces see each other. The section of the air over the floor had the set of the rock under it, so the walk never went
+down. A mesher works a set out from the 4,096 blocks and keeps it for the times the section is meshed again for its light alone
+(`mesherWasmTopologyPostCache.ts`). It was right when it was kept and was another section's when it was read again, in the same object, which nothing writes to. A set was
+a number of 36 bits; past 30 a number is a thing of its own in Chrome's memory. In Chrome 153 (the tests' browser), once a mesher had been left alone for some 40 s, every
+set it kept from its next turn became the last one's: that several objects then share one such number is what the figures say, not something read in the engine. The torch asks two
+sections at once, the one over the floor and the floor's: the first had the second's.
+
+**A set is 21 bits now** (`mesher-shared/visibilitySet.ts`: the matrix of the six faces is its own mirror), a small integer, which is kept in the object itself. The walk is
+cheaper for it: 6.7 → 4.9 ms over a view distance of 8 (7.1 → 6.0 on a busier machine), the same sections kept (Node, one core). The mesher alone in an empty page, 12 of them left
+40 to 46 s, then asked two or three sections of a column (three runs of each, alternated): 22, 18 and 24 reads of a wrong set on r25, none now. Chrome 156, 158 and 159 have none with
+r25's mesher either (one run each): as far as that tells, the tests' browser has this fault and the players' recent ones have not. Few lines that imitate it do not bring it back, nor
+does Node 24 (V8 13.6). Whatever else a mesher keeps with a large or a fractional number in it can be hit the same way there; nothing visible was found but the sets.
+
+**The Nether and the End, empty.** r25 has it on every computer with a graphics chip, which has two meshers (`gpuTier.ts`: one is for weak phones and for the tests' software
+drawing). A mesher learnt a dimension's heights with the first section it was asked for. The other one, asked for nothing yet, was told the light of the player's own column, laid it
+out by the heights of the dimension left (24 sections for 16) and failed every mesh beside that column, for ever: four columns never finished, some 40 of the 49 behind them hidden,
+1,280 meshes asked in 10 s. A light published says the heights it is for; a kept light of other heights is dropped, and never written past the world it is laid over.
+
+**What is told of a column before its turn.** A server tells a change of blocks to all, but the light it makes to those alone who have that column at the edge of what they were
+sent (`ChunkHolder.broadcastChanges`, read in the 26.4 server): the game's client works it out, with an engine that has every column the client has. The renderer's engine had those
+drawn alone. A torch set in a column that waited for its turn lit nothing; one near the edge of the view lit its own column and stopped in a straight line at the next, for good; and the
+light the server did tell for such a column was lost, the meshers reading its packet, older. Now, as in the game, before anything is told of a column the engine has it, and
+those around it, whether they are drawn or not (`WorldRendererCommon.lightAround`; from the first column of a world on, whose heights the engine takes from it), and it keeps it as
+long as the client has it; a column comes to the meshers with the light the engine has (`tellColumnLight`). That mends F3+A too, and each option that makes the land again: they gave
+the columns back with the light they had come with, and all that had been lit since went dark. The light a server tells waits one tick for the blocks told with it: said first, it
+stopped a lamp's light at the border, or left a few cells of air one level too dark.
+
+**The other updates that were lost**, whatever the browser, found with a model of the whole path (below). Each left a hole, old blocks, a wrong shade or a wrong light for good:
+
+| what was lost | when | now |
+| --- | --- | --- |
+| a mesher's answer to what was asked before a column's unload was taken for one asked since: the column never finished, hidden with all those behind it, at times the camera's own | F3+A and the video options that rebuild the land, another dimension, a column that leaves and comes back | every message about a column says its life as the renderer counts them (`columnLife`); an answer of another life is dropped |
+| meshers started later counted the lives from their own start: every mesh of a column that had come back before was refused | another number of meshers (the video option) once columns had been unloaded | one count, the renderer's |
+| a column's data went at once, its unload with the next batch: a column that came back at once was dropped by the meshers | the same, on a fast link | the batch goes before it |
+| a column sent again without an unload kept what was found of its old blocks: its sets (nothing seen through a hole dug so), signs and heads | a plugin that rewrites chunks (FastAsyncWorldEdit, `refreshChunk`), 1.12's `/fill` past 64 blocks | forgotten as it comes |
+| … and the light published for its old blocks, on the walls of the columns beside | the same, with two meshers | the light it comes with |
+| … sent again while it waited its 200 ms with the renderer, both copies were added: the light engine took the first and thought it had the second | the same, as the land comes | one copy, the last |
+| … what the engine still had to say of the first was written into the second, before 1.14 in the client's own world too; and a section the second left out kept the light of what was there, the dark of a hill that went | the same | left out, as for a column that went; the old one taken from the engine first |
+| a column kept a little past the view distance and sent again there was not given to the renderer, nor once back in view: its old blocks stayed | the same just past the view's edge; an option that changes the meshers | given as long as it is kept |
+| such a column, not meshed yet, held back the corners of the view, farther than it: hidden until the player moved | a view distance lowered, a jump | the columns in view alone hold others back |
+| the light engine still published the light of a column that had just gone: it lit the walls beside the column that came there next, or no mesh there was ever new enough | another dimension, F3+A right after a jump | left out, by the engine's worker and by the page |
+| a mesher told the light of some sections of a column took the others for open sky: a cave lit as by day along a chunk's border | a torch near the border, with two meshers (40 of 40 plays of the tester's room on r25, none now) | the light its column came with |
+| … and one that made none of the sections a light changed was not told it: a column that came beside later, and was its own to mesh, had the light of before along the border | a torch at the edge of what is drawn, with two meshers | the meshers of the columns beside are told (the land part's lines, the same) |
+| the light of the blocks changed between a column's coming and the renderer's | a join, while its files are fetched | worked out as the column is drawn (`blocksChangedUnheard.ts`) |
+| a block changed in the top layer of a section did not ask for the sections above and beside at once: the shade it casts on their lowest blocks stayed, or never came | building or digging along a chunk's border, one layer in sixteen | every section a block touches, as the game (`LevelExtractor.setBlockDirty`) |
+| a column that waited its turn (200 ms) shared its lists of block states with the living world: a block of a state new to its section, set meanwhile, was drawn as the first of the list | building while the land comes | copied |
+| the culling was not done again when the view got wider with the camera still, nor the sections skipped as too far asked when only the distance grew | the spyglass put away, the end of a run, the window made larger, the view distance raised | both |
+| what a frame had to send the graphics card was forgotten if that frame failed before it was drawn | an error in a frame | sent with the next |
+| before 1.18 a column leaves out its sections without blocks: one emptied since stayed drawn, and in the client's own world — walked on — when the column came without an unload | a plugin that empties a section, a tree's top cut while its column is out of the server's view | emptied, as the game's clients do (`LevelChunk.replaceWithPacketData` in 1.16.5, the same in 1.12.2), in prismarine-chunk and on the screen, whether the page shows a mesh of it, waits for one or has one on its way |
+
+**The End's void, before 1.17.** A chunk without any section unloads its column in 1.8 alone; from 1.9 to 1.16.5 it is a column of void, which the game's clients take as any other
+(read in 1.12.2's and 1.16.5's). mineflayer dropped it, and with it each block set there since. On the shared server's copy (Paper 26.3 and Via), 157 of the 166 to 195 chunks around a
+player in the End's void are sent so to a 1.12.2 or a 1.16.5 client: on r25 the floor built under him was not there, he hung in the air and was kicked for flying; he stands on it now.
+
+**A guard.** A section whose mesh is refused eight times in a row, the same being required of each — or that is answered without one — is asked for no more: it counts as finished with
+what it shows, and an error says what was refused (`ClientLightCoordinator.isRefusedForGood`; the first three of a session, kept with its records). A mesher that failed on one column hid
+20 of the 24 others on r25.
+
+**The model** runs the renderer's own code in Node: the meshers with their WebAssembly, the light engine, `WorldView`, `WorldRendererThree` and its buffers, each worker a
+thread of a simulated clock, a server that sends 26.3's packets — or 1.12.2's, or 1.16.5's — and tells light as the game does, an array for the graphics card. A play comes from a
+seed: blocks changed by one and by hundreds, jumps, columns that leave, come back or are rewritten, view distances, dimensions, F3+A, meshers added, two of them unless the seed says
+otherwise; once all is quiet every section is compared with a fresh mesher's (blocks, shade, light, set), the light with the server's, what is drawn with a walk done from nothing;
+nothing may still wait, and no mesher may have failed. A play that fails is cut to its shortest; each fault it showed is a test of its own in the renderer's or the client's.
+Plays that end with a fault, the same ones on each source:
+
+| | r25 | now |
+| --- | --- | --- |
+| 26.3, 200 of the ordinary mix | 65 | 0 |
+| 26.3, 200 with more dimensions, F3+A, columns rewritten and sent again | 97 | 0 |
+| 26.3, 160 where blocks change as a world comes, one column a tick, two meshers | 32 | 0 (one more stops at the model's own graphics card, given 25 times fewer faces a picture than the client's; right with as many) |
+| 1.12.2 and 1.16.5, 60 each, sections that lose their last blocks | 28 and 18 | 0 and 0 |
+| 1.12.2 and 1.16.5, 60 each, columns that lose every block, then built in | 1 and 11, of 20 each | 0 and 0 |
+
+Two hundred fresh games of the first two mixes, and 1.12.2's and 1.16.5's ordinary mix (40 each): none. The same series on this patch merged with the land's: none either.
+The walk itself is right: 20,000 cameras in small closed rooms, half of them at a section's edge, 120 million rays, and none of the 120,011 sections they saw left out (the
+game's rule, but for its extra ray past three sections, which only hides more).
+
+**How the cause was found**: not by the model, whose Node has another engine (250 plays of the tester's steps, no hole), but by the tester's whole session played again on r25 with
+the renderer's state read at the end: one set wrong out of 2,160. Then a mesher that looks at what it keeps, and that mesher alone in an empty page.
+
+**In a browser** (Chromium 153, software drawing): the tester's room, jumped into three times, its floor whole, and 2,160 sections without a wrong set, with the first version of this patch
+and one mesher; arrivals in the Nether and the End with two meshers, whole five times out of five, with that version and the land's together. What was added since — a column told of before its
+turn, the sections emptied before 1.18, the void — has been played in the model and, for the void, against a Paper server from Node, not in a browser.
+
+Cost (Node, processor time, three plays of 40 steps that change blocks all along near the edge of a view of 2 chunks, thirteen passes alternated, medians, the machine at a load of
+24 to 34). With two meshers: the page's thread 1,195 → 1,241 ms (an earlier series: 1,302 → 1,384), the meshers 13.0 → 12.7 s, the light engine 238 → 242 ms. With one: 1,173 → 1,135 ms,
+11.8 → 12.3 s, 243 → 241 ms. A column given to the engine before its turn takes the page 0.8 ms (1.3 at 95 %), as at its turn, and its light told to two meshers 0.4 ms more; the look at the
+columns around, for each block that changes, 1 µs. Download: 652.4 → 652.1 KB before the title screen, 1,808.2 → 1,810.5 KB more for a join.
+
+Limits: the model plays 26.3, 1.12.2 and 1.16.5; what is said of the versions between is from the code and from tests. From 1.14 to 1.16.5 this client has no light engine (no tables): a
+change inside the view stays unlit until its column comes again, as before ("On real servers it is as it was", above; with an engine, what that section says of an `update_light` is now the
+paragraph on a column's turn). Before 1.14 a section emptied whole under a roof has the engine's light when its column comes again, but a column that comes the first time still has open sky in the
+sections it leaves out, as on r25. The light, the shade and the water's height at the very corner of a column, which the column across that corner decides, are the land part's
+(`AbsentNeighbors`, the eight columns around): with the corners compared as well, 31 plays of 100 end with one on this patch alone, none on the two together. Nothing was measured on a real
+graphics card.
+
+**After the last look** (six mends on the assembled renderer and one in the client):
+- **The land of each place the player died at stayed in memory** in a private world: Mojang's server takes no chunk back from a dead player
+  (`PlayerChunkSender.dropChunk`), and the light engine, which now keeps what the client keeps, took 97 MB more at each death (8 chunks). The client lets
+  go of the columns too far from the centre the server says, as the game's (`ClientChunkCache.Storage.inRange`): `src/mineflayer/plugins/serverState.ts`.
+- A light told for a column that waits its turn is kept while the light engine still loads or is switched off; what waited for a column's turn goes when a newer
+  copy of it comes; `/fillbiome` keeps the light worked out since the column came; an engine that failed costs a changed block nothing; a mesh refused
+  at the moment it is shown is asked for again.
+- **The ground under the death screen** went on FC2M2: Paper takes every column back from a player who died, and the renderer let go of his own (`worldView.ts`
+  `columnUnloadedByServer`), those around it staying. It stays too, until he leaves it.
+
+**The model is kept** in `data/proof/minecraft-2026-12-25/holes/` (outside Git): `model/` (`node build.mjs <renderer folder> <name>`, then `./many.sh <first seed> <plays>
+<processes> <out> --build <name>`; paths at the top of `build.mjs`), `sh/` its 146 shortest plays, `steps2/` the browser scenes. Any change of the land's path: 200 plays before a release,
+two minutes on four cores.
+
+### Small things the testers saw (r26)
+
+`src-patches/0221-small-defects.patch`.
+
+**Crawling.** Under a one-block ceiling the player moved at walking speed. The movement simulation read its pose back from the entity's metadata, in a shape mineflayer never stores, so every tick started STANDING and `isMovingSlowly` never saw the crawl. The pose a tick ends with is now kept for the next one (`bot.entity.simulationPose`, as `Player.updatePlayerPose`). The server's pose is read only for sleeping, which only the server knows. FC2M2's copy: 4.32 blocks/s before, 1.30 after, box 0.6, eyes 0.4; the same in a private world (26.4), on 1.21.4 and on 1.16.5. A sleeper's box is 0.2 (was 1.8). Walk, sneak, riptide and boat are as before. A swim goes on up to the surface (r25 ended it 1.4 blocks below: the eyes were read at a standing player's height). 1.12.2 computes no pose, as before.
+
+**A sprint goes on.** With the pose kept, an old rule of the simulation came to life: moving slowly ended a sprint. For one tick after an elytra landing, or out of the water by the side, the pose is still the glide's or the swim's, so a sprint started by a tap of the key was over there (5.61 → 4.32 blocks/s). In the game that rule is 1.21.4's alone (`LocalPlayer.shouldStopSprinting`; read in the clients 1.16.5, 1.20.4, 1.21.4, 1.21.5, 1.21.11, 26.1.2, 26.3 and 26.4). It now applies to 1.21.4 only, whole: there a glide and an item in use end the sprint too. On the other versions a sprint goes on through a landing, the water's edge, a crawl and a crouch. So on 26.x a player who crouches while running keeps running, at 1.68 blocks/s; r25 stopped him (1.30). Measured on 26.3 and 26.4: 5.61 after the landing, no `stop_sprinting` sent there, no correction from the server.
+
+**Sneak in creative flight** goes down as fast forward as before (`LocalPlayer.aiStep`: no crouch in flight). The simulation counted it as a crouch: 5.3 blocks ahead in 40 ticks instead of 16.4, in every release before.
+
+**"§" and control characters.** The chat opened an English dialog, and books took "§". As the game's `EditBox` and `MultilineTextField` (`StringUtil.filterText`), every input and textarea now drops them from what is typed, pasted or dropped (`src/textInputFilter.ts`, under `chatVanillaRestrictions`): chat, books, anvil, signs, command blocks. What a field already holds stays. A message that still carries one is cleaned silently. Text areas keep newlines and tabs. A composition (IME) cannot be cancelled.
+
+**Another player's crumbs.** Only the own player's eating made fragments. The particle tick now does what every client of the game does for every living entity (`LivingEntity.updatingUsingItem`, `Consumable.emitParticlesAndSounds`): 5 item particles every 4 ticks after the first 21.875 % of the time, from its living flags and held item. No sound (the server sends it). What a use gives off is one table for the own player and the others (`getUseItemSnapshot`, `src/mineflayer/useItemAction.ts`): a drink makes none, the honey bottle too although the data lists it among the foods, nor does a stack whose consumable component has no particles (`makes_particles` in the protocol's data). 0 particles before, 30 to 35 an apple now. No mob of 26.3 or 26.4 eats this way: the wandering trader drinks. An enchanted golden apple and a crossbow wear another item's picture: their fragments, never drawn, are that one's.
+
+**F2 pictures.** "Menu du jeu" went onto two lines, and labels, buttons, chat lines and tooltips were cut or overlapped. The picture was drawn in another font. The page's text uses the game's font, whose faces `gameFont.ts` adds by script, and the copy of the page only took the `@font-face` rules of the style sheets: the old Mojangles, whose space, f, k, l and brackets have other widths. `loadedFontRules()` (gameFont.ts) now gives the copy the faces the page has loaded, their files asked for at once. The copy's other differences went with it:
+
+- a tooltip was bright purple: Chrome lists `-webkit-border-image` among the computed properties, and set back it fills the box;
+- each slider had the browser's own round thumb, and an empty search field the browser's placeholder: the `::-webkit-…` rules and the `::placeholder` style are copied;
+- under a menu the interface stayed sharp, and in play the crosshair was white instead of inverting the world. Where something of the copy mixes with the world (`backdrop-filter`, `mix-blend-mode`), that part of the world is now a picture inside the copy, and the browser mixes them itself (`worldInCopy`). "The game's keys" above says a backdrop filter is applied to the world under it: no longer;
+- a box that could scroll and does not is `overflow: hidden` in the copy: laid out before its fonts are there, it kept a scroll bar and wrapped its text (seen with Force Unicode Font).
+
+Compared with the browser's own picture of the same page, r25 drew 7 of the pause menu's 7 texts otherwise and 38 of 38 on the key bindings; now none, with Force Unicode Font too. On a small page run with the client's own `screenshot.ts` and fonts, no pixel of 921,600 differs (r25: 89,953), nor at pixel ratios 0.9, 1.25, 1.5 and 2. From the key to the file (medians of three, software rendering, loaded machine): 4.4 s in play (r25 5.0), 4.9 s in the pause menu (5.1), 5.9 s over an item (7.1).
+
+**The pause menu of a private world** showed a "Reconnect" button 6 seconds in, that came and went every 2 or 3 seconds and pushed "Save and Quit" under the mouse: this
+menu holds the world, whose server then says nothing, and 2 seconds without a packet passed for a lost link. Not while it holds it (`PauseScreen.tsx`).
+
+**The held spyglass** drew nothing: its 3D model is meshed on the blocks atlas, and `item/spyglass_model` is only in the items atlas. The renderer adds it to the blocks atlas, after the others (nothing else moves, still 1024x1024). A resource pack's texture is used when there is one. It is the only item model of the 26.x jar in that case.
+
+**Anisotropic filtering** drew thin lines between far blocks: the card's anisotropic samples went into the neighbouring sprites, the atlas having no padding (the game's `Stitcher` pads). The shader now takes up to 2, 4 or 8 reads along the footprint's long axis, each kept inside its sprite, and the sampler's anisotropy is no longer set. None and RGSS are unchanged. The extra reads cost nothing to those who do not choose Anisotropic; their cost on a real graphics card is not measured.
+
+Limits: checked in a browser on 26.3 (FC2M2's copy), 26.4 (a private world), 1.21.4 and 1.16.5 with software rendering, not on Windows nor with a graphics card. Under a blurred menu an F2 picture encodes the whole world at once on the page's thread: not measured in a large window.
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
@@ -7526,7 +7733,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   in chat: the screen as shown — the world copied in the animation frame after the renderer drew it, the interface drawn
   over it by the browser from a copy of the page in an SVG `<foreignObject>` (each element's computed style, its
   pictures, canvases and fonts inlined as data URLs: this site's files only; what the world's canvas covers in the page,
-  by its paint order, hidden; a backdrop filter applied to the world under it; the interface's own WebGL canvases, the
+  by its paint order, hidden; a backdrop filter mixed by the browser with the world under it (r26: that part of the world is a picture inside the copy); the interface's own WebGL canvases, the
   player in the inventory, keep their last frame to be read) —, named as the game names them (`yyyy-MM-dd_HH.mm.ss.png`,
   `_2`… within a second), downloaded, and the game's `screenshot.success` in chat ("Saved screenshot as …", in the
   client's language table). It saved the world alone, not in a screen, under a name of the browser's locale, silently.
