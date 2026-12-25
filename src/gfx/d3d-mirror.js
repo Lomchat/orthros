@@ -54,7 +54,7 @@ export class DeviceMirror {
     this.vertexShader = 0; this.pixelShader = 0; this.vertexShaders = new Map(); this.pixelShaders = new Map();
     if (api9) { this.scissor = null; this.fvf = 0; this.vertexDecl = null; this.vsObj = null; this.psObj = null; }
     this.transforms = new Map(); this.transformSlotVersion = new Map();
-    this.transformWords = new Map(); this.constWords = [null, null]; this.lightWords = new Map(); // (word views of the matrices, float constants and lights: Replayer.applyFast)
+    this.transformWords = new Map(); this.constWords = [null, null]; this.constOf = [null, null]; this.lightWords = new Map(); // (word views of the matrices, float constants and lights: Replayer.applyFast)
     for (const f of VERSION_FIELDS) this[f] = 0;
     this.lights = new Map(); this.lightEnabled = new Set(); this.material = new Float32Array(17); this.materialWords = new Int32Array(this.material.buffer);
     this.renderTarget = null; this.depthTarget = null; this.backBuffers = [];
@@ -160,10 +160,10 @@ export class Replayer {
       }
       case OP.INDICES: { const t = I[p + 1]; if (t > 1) return false; m.indices.ib = I[p] >>> 0; m.indices.base = t === 0 ? I[p + 2] >>> 0 : I[p + 2]; return true; }
       case OP.CONST: {
-        const k = I[p] >>> 0, lo = I[p + 1] >>> 0, n = I[p + 2], dst = m[CONST_FIELDS[k]];
+        const k = I[p] >>> 0, lo = I[p + 1] >>> 0, n = I[p + 2], dst = k === 0 ? m.vsConst : k === 1 ? m.psConst : m[CONST_FIELDS[k]];
         if (n < 0) return false;
         if (k < 2) { // (floats as their bits: through the array's word view, kept while the array is the same)
-          let w = m.constWords[k]; if (w === null || w.buffer !== dst.buffer || w.byteOffset !== dst.byteOffset) w = m.constWords[k] = new Int32Array(dst.buffer, dst.byteOffset, dst.length);
+          let w = m.constWords[k]; if (m.constOf[k] !== dst) { m.constOf[k] = dst; w = m.constWords[k] = new Int32Array(dst.buffer, dst.byteOffset, dst.length); }
           for (let i = 0; i < n; i++) w[lo + i] = I[p + 3 + i];
         } else for (let i = 0; i < n; i++) dst[lo + i] = I[p + 3 + i];
         m.gfx?.constTouched?.(k, lo, lo + n);
