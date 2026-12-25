@@ -273,7 +273,24 @@ async function openHotPack(p, reply) {
   const h = hot = { name: p.name, store, key: null }, t0 = performance.now();
   h.key = await translatorKey(p);
   const pack = await store.load(p.name, h.key);
-  if (pack && hot === h) reply({ type: 'pack', module: pack.module, meta: pack.meta, from: pack.from, ms: performance.now() - t0 });
+  if (!pack || hot !== h) return;
+  reply({ type: 'pack', module: pack.module, meta: pack.meta, from: pack.from, ms: performance.now() - t0 });
+  if (pack.from !== 'copy') return;
+  const n = h.made ?? 0; // (without its machine code: finished once the game has started, for the next visit)
+  setTimeout(async () => { try { const b = hot === h && (h.made ?? 0) === n && await pack.bytes(); if (b) await finishPack(h, n, pack.sha, new Uint8Array(b), pack.meta, reply); } catch { /* next time */ } }, FINISH_MS).unref?.();
+}
+/** a pack read without its machine code is finished this long after the start */
+const FINISH_MS = 180_000;
+/**
+ * The pack `sha` left on the server and its machine code written by the browser, so that the next visit starts with it
+ * (hot-store.js, warmPack). `n`: the packs made in this session (h.made) when it began — another one ends this. Its address, or null.
+ */
+async function finishPack(h, n, sha, wasm, meta, reply) {
+  const on = () => hot === h && (h.made ?? 0) === n && mem !== null, url = h.store.leave ? await h.store.leave(h.name, sha, wasm) : null;
+  if (!url || !on()) return url;
+  if (opts.packWarm ?? JIT_DEFAULTS.packWarm) { const w = await warmPack(wasm, meta, { open: () => h.store.open(url), on }); if (!on()) return url; reply({ type: 'pack-warm', regions: w.regions, ms: w.ms }); }
+  await h.store.finished(h.name, sha, url);
+  return url;
 }
 /** Work on the pack asked for by `m` ({ list, modules, fnBase }) a step further; true once it is made and on its way to the store. */
 function makePack(m, reply) {
@@ -282,36 +299,37 @@ function makePack(m, reply) {
   m.ms = (m.ms ?? 0) + performance.now() - t0;
   if (!done) return false;
   const h = hot, n = h.made = (h.made ?? 0) + 1, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
-  h.store.save(h.name, pack).then(async (url) => {
-    reply({ ...told, url });
-    const on = () => hot === h && h.made === n && mem !== null; // (not once another pack is made)
-    if (!url || !h.store.open || !(opts.packWarm ?? JIT_DEFAULTS.packWarm) || !on()) return;
-    const warm = await warmPack(await h.store.open(url), pack.meta, { on });
-    if (on()) reply({ type: 'pack-warm', ...warm });
-  }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
+  h.store.save(h.name, pack).then((sha) => { reply(told); return finishPack(h, n, sha, pack.wasm, pack.meta, reply); }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
   return true;
 }
 /** pause after each region warmed (ms): V8's optimizing compiler, ~10 ms a region, takes about a quarter of one core */
 const PACK_WARM_GAP = 40;
+/** the regions left for the module V8 writes the code of, the pause before it (ms): V8 done with the others */
+const PACK_WARM_LAST = 3, PACK_WARM_SETTLE = 4000;
 /**
- * The functions of a pack kept for the next visits run here, on this worker's state page (warmFunc below), until V8 has
- * optimized them, the hottest first, one at a time while the game plays: V8 writes that code beside the module as it
- * goes (hot-store.js), and the next visit starts with it instead of making it. `on()`: whether to go on. Kept
- * referenced a few seconds after the last one (V8's own write comes ~2 s after the code).
+ * The functions of a pack run here, on this worker's state page (warmFunc below), until V8 has optimized them, one at a time
+ * while the game plays. V8 writes the machine code of a module compiled from the HTTP cache (`open()`) beside it, all of it
+ * again for each MiB more, a pack of 25 MiB leaving 436 MB behind, where Chrome keeps ~450 for all games. So all but the last
+ * regions are optimized in a module of the same bytes compiled from memory, of which it writes nothing; then the kept
+ * one is opened — the same machine code, V8 having one copy of a module's — and its last regions make V8 write it all, once.
+ * `on()`: whether to go on. (V8's write comes ~2 s after the code: the modules are kept referenced until then.)
  */
-export function warmPack(module, meta, { on = () => true, gap = PACK_WARM_GAP } = {}) {
-  const env = getWarmEnv(mem.memory), inst = new WebAssembly.Instance(module, env.imports); let k = 0, ms = 0;
-  return new Promise((done) => {
-    const wait = (f, t) => { setTimeout(f, t).unref?.(); };
-    const step = () => {
-      if (!on() || k >= (meta.warm ?? meta.regions.length)) { wait(() => done({ regions: k, ms, module }), on() ? 5000 : 0); return; }
-      if (performance.now() - lastBatchAt < 200) { wait(step, 100); return; } // (the game's own regions first)
+export async function warmPack(wasm, meta, { open = null, on = () => true, gap = PACK_WARM_GAP } = {}) {
+  const env = getWarmEnv(mem.memory), all = meta.regions.length, pause = (t) => new Promise((r) => { setTimeout(r, t).unref?.(); }); let k = 0, ms = 0;
+  const run = async (module, to) => {
+    const { exports } = new WebAssembly.Instance(module, env.imports);
+    while (k < to && on()) {
+      if (performance.now() - lastBatchAt < 200) { await pause(100); continue; } // (the game's own regions first)
       const t0 = performance.now(), r = meta.regions[k];
-      warmFunc(env, inst.exports['r' + k], r.s, r.f); k++;
-      ms += performance.now() - t0; wait(step, gap);
-    };
-    step();
-  });
+      warmFunc(env, exports['r' + k], r.s, r.f); k++;
+      ms += performance.now() - t0; await pause(gap);
+    }
+  };
+  const own = new WebAssembly.Module(wasm); let module = own;
+  await run(own, open ? Math.max(0, all - PACK_WARM_LAST) : all);
+  if (on()) await pause(PACK_WARM_SETTLE);
+  if (open && on()) { module = await open(); await run(module, all); if (on()) await pause(2 * PACK_WARM_SETTLE); }
+  return { regions: k, ms, module, own };
 }
 
 /**
