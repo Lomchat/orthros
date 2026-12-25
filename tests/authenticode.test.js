@@ -90,11 +90,13 @@ test('signed PE files verify; unsigned and tampered ones do not', () => {
 });
 
 test('a signature by another key than the certificate\'s fails', () => {
-  const { file } = sign(makePe(), 'sha256');
-  const other = sign(makePe(), 'sha256');
+  const end = (f) => { let e = f.length; while (f[e - 1] === 0) e--; return e; };
+  // (found from the file's end past the zero padding: signed again when the digest ends with a zero of its own, 1 in 256)
+  const signed = () => { for (;;) { const f = sign(makePe(), 'sha256').file, e = end(f); if (f[e - 131] === 4 && f[e - 130] === 0x81 && f[e - 129] === 0x80) return f; } };
+  const file = signed(), other = { file: signed() };
   // the encrypted digest (the signer info's last 128 bytes, 1024-bit keys) replaced by the other key's: the image and
   // attribute digests still match, the RSA signature no longer verifies with the certificate's key
-  const a = Buffer.from(file), b = other.file, end = (f) => { let e = f.length; while (f[e - 1] === 0) e--; return e; };
+  const a = Buffer.from(file), b = other.file;
   a.set(b.subarray(end(b) - 128, end(b)), end(a) - 128);
   assert.equal(verifyAuthenticode(new Uint8Array(a)).why, 'signature does not verify');
 });

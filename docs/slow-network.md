@@ -2818,3 +2818,18 @@ interleaved; AotR: Escape ×6, `waitframe:14,30` (menu), MY CAPTAINS, `waitframe
 The predicted opens alone (the `predict-fix` branch, same harness, one first visit): menu 310 s, Create-a-Hero 200 s —
 the merge loses nothing there. 85 KB/s (live learned files, 600 s, merged only): first frame at 591 s, 1 114 batches,
 38 MB sent, no error.
+
+## Small answers never make a link thin (2026-12-25)
+
+During Age of the Ring's cold start on a simulated 100 Mbit/s, 30 ms link the estimate fell from 6 MB/s to 0.37-2.5 MB/s
+(seconds 45-90, machine load deciding how far): thousands of files of a few KB, whose "transfer" time is the server's and
+the game thread's, which hears of an answer late. Below 384 KB/s that is a thin link: no speculative blocks, no batches.
+Now a sample takes the estimate below `THIN_BPS` only when the link set its pace: at least half of the window's bytes in
+answers whose own transfer lasted 100 ms or more (`LIMITED_MS`, `LIMITED_SHARE`). Simulated link with a client hearing of
+answers 20-60 ms late, 100 Mbit/s, small files one at a time: 226-305 KB/s (thin) before, 384 after. Every other simulated
+case (8 and 0.68 Mbit/s, large files, a drop from 100 to 0.68 Mbit/s) is unchanged, as is the replay of a browser start.
+
+Tried and not kept (commit "Link estimate: small answers may raise it, not lower it"): the same rule for every lower
+sample. It holds the estimate far better (100 Mbit/s: 9 MB/s instead of 0.9-2.4), but in two browser pairs of Age of the
+Ring's start the game reached its frames later (3rd frame at 85 and 101 s against 73 and 78; machine loaded unevenly, so
+not proven either way): on that start the "medium" policies may serve better than the "fast" ones.

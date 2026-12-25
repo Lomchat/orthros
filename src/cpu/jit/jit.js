@@ -1,6 +1,6 @@
 // JIT executor: translates regions on demand, keeps the funcref table + hash table used by the
 // WASM dispatcher, and exposes the same run() interface as the interpreter.
-import { EXIT, ST, CpuState } from '../state.js';
+import { EXIT, ST, F, SEG, CpuState } from '../state.js';
 import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NEXT, SMC_NULL, JIT_ALT_BASE, JIT_ALT_SLOTS, JIT_WARM_STATE } from '../memory.js';
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
@@ -34,12 +34,21 @@ const COLD_LIMIT_ASKED = 16000;
 /** decodes the cold tier keeps (~0.4 KB each): code runs there until its translation comes, seldom again */
 const COLD_DECODES = 0x6000;
 const COLD_CONTINUE = -1, COLD_TRANSLATE = -2;
-/** instructions the cold tier never interprets (memory written outside their operands, or rare): translated */
+/** instructions the cold tier never interprets (memory written outside their operands, or rare): translated — but
+ * MOVS and STOS (32-bit addresses, no FS/GS segment), checked over the whole range they access (Jit.coldString) */
 const COLD_NEVER = new Uint8Array(Object.keys(OP).length);
 for (const k of ['MOVS', 'STOS', 'CMPS', 'SCAS', 'LODS', 'INS', 'OUTS', 'FXSAVE', 'FXRSTOR', 'FLDENV', 'FNSTENV', 'FRSTOR', 'FNSAVE', 'MASKMOVQ', 'MASKMOVDQU', 'ENTER', 'SYSENTER', 'INT', 'INT3', 'INTO', 'IRET', 'CALLF', 'JMPF', 'RETF', 'HLT', 'UD2', 'INVALID']) if (OP[k] !== undefined) COLD_NEVER[OP[k]] = 1;
 /** instructions writing below ESP (at most 32 bytes: PUSHA) */
+const COLD_STRINGS = new Set([OP.MOVS, OP.STOS]);
+/** a REP MOVS / STOS of more bytes is translated (nothing bounds what one instruction moves otherwise) */
+const COLD_REP_MAX = 1 << 24;
 const COLD_PUSHES = new Uint8Array(Object.keys(OP).length);
 for (const k of ['PUSH', 'PUSHA', 'PUSHF', 'CALL']) if (OP[k] !== undefined) COLD_PUSHES[OP[k]] = 1;
+/** instructions that only read their first operand when it is memory (any other: taken as writing it) */
+const COLD_READS = new Uint8Array(Object.keys(OP).length);
+for (const k of ['CMP', 'TEST', 'JMP', 'CALL', 'PUSH', 'MUL', 'IMUL', 'DIV', 'IDIV', 'FLD', 'FILD', 'FLDCW', 'FADD', 'FMUL', 'FSUB', 'FSUBR', 'FDIV', 'FDIVR', 'FCOM', 'FCOMP', 'FIADD', 'FIMUL', 'FISUB', 'FISUBR', 'FIDIV', 'FIDIVR', 'FICOM', 'FICOMP', 'LDMXCSR']) if (OP[k] !== undefined) COLD_READS[OP[k]] = 1;
+/** instructions whose memory operand is an address only: nothing accessed */
+const COLD_NO_ACCESS = new Set([OP.LEA, OP.NOP, OP.PREFETCH]);
 const COLD_BITSTRING = new Set([OP.BT, OP.BTS, OP.BTR, OP.BTC]);
 /** addresses the SMC map covers (one byte per 4 KiB page, 0x80000 pages) */
 const SMC_MAP_LIMIT = 0x80000000;
@@ -1147,7 +1156,7 @@ export class Jit {
    * translated, up to COLD_LIMIT instructions per entry (the time of one translation); an entry that reaches the limit
    * (a loop, code called often) is translated here as before. The interpreter is exact; what it would not do exactly
    * here is left to translation: an instruction writing a page that holds translated code (no SMC exit from the
-   * interpreter — its operands' and the stack's pages are checked before each one), string and state-saving
+   * interpreter — the pages it writes, operands and stack, are checked before each one; reads are free), string and state-saving
    * instructions (memory beyond their operands), bit strings. A decode the interpreter cached is checked against the
    * bytes it was decoded from (code rewritten where nothing is translated). Returns COLD_CONTINUE (dispatch on),
    * COLD_TRANSLATE (translate cpu.eip here) or an exit code.
@@ -1172,7 +1181,8 @@ export class Jit {
       if (d === null || !this.coldMay(d)) break;
       const insn = d.insn;
       cpu.exit = EXIT.NONE;
-      s = interp.stepDecoded(insn); k++;
+      if (d.str && insn.rep) { this.coldRep(insn); s = EXIT.NONE; } else s = interp.stepDecoded(insn);
+      k++;
       if (s !== EXIT.NONE) break;
       const e = cpu.eip >>> 0, op = insn.op;
       // (where a call comes back to is in the caller's region)
@@ -1237,7 +1247,7 @@ export class Jit {
   coldSame(d, a) { if (d.gen !== this.coldGen) return false; const u8 = this.mem.u8, r = this.coldRaw, at = d.raw, n = d.insn.next - a; for (let i = 0; i < n; i++) if (u8[a + i] !== r[at + i]) return false; return true; }
   /**
    * The cold tier's own decode at `a` (not the interpreter's cache), checked against the bytes it was made from or redone:
-   * { insn, raw: those bytes' place in coldRaw (16 each), never: not for the cold tier, mem: its memory operands (null: none), push, next: the decode of
+   * { insn, raw: those bytes' place in coldRaw (16 each), never: not for the cold tier, mem: the memory operands it accesses (null: none), wr: bit i set when it writes mem[i], push, next: the decode of
    * the instruction after it, once met }; null when undecodable (the translation path reports it).
    */
   coldDecode(a) {
@@ -1251,22 +1261,79 @@ export class Jit {
     if (d === undefined && decodes.size >= COLD_DECODES) { decodes.clear(); this.coldGen++; } // (bounded: decoded again; the decodes before, still linked to each other, no longer stand: their places in coldRaw are others')
     const op = insn.op, mem = insn.ops.filter((o) => o.t === OT.MEM), raw = d === undefined ? decodes.size * 16 : d.raw;
     this.coldRaw.set(this.mem.u8.subarray(a, insn.next), raw);
-    const never = !!COLD_NEVER[op] || (mem.length > 0 && COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM);
+    const str = COLD_STRINGS.has(op) && insn.adsize !== 2 && !insn.ops.some((o) => o.seg === SEG.FS || o.seg === SEG.GS);
+    const never = (!str && !!COLD_NEVER[op]) || (mem.length > 0 && COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM);
     // (code rewritten: the same decode redone in place — the one before may be linked to it)
-    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, push: false, next: null, gen: this.coldGen });
-    d.insn = insn; d.never = never; d.mem = mem.length ? mem : null; d.push = !!COLD_PUSHES[op]; d.next = null;
+    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, wr: 0, push: false, next: null, str: false, gen: this.coldGen });
+    d.str = str;
+    let wr = 0;
+    mem.forEach((o, i) => { if (o !== insn.ops[0] ? op === OP.XCHG || op === OP.XADD : !COLD_READS[op]) wr |= 1 << i; });
+    d.insn = insn; d.never = never; d.mem = mem.length && !COLD_NO_ACCESS.has(op) ? mem : null; d.wr = wr; d.push = !!COLD_PUSHES[op]; d.next = null;
     return d;
   }
-  /** may the instruction of decode `d` be interpreted now: no store into a page of translated code, nothing outside the map (a fault, reported by translated code) */
+  /** may the instruction of decode `d` be interpreted now: no store into a page of translated code, nothing accessed outside the map (a fault, reported by translated code) */
   coldMay(d) {
     if (d.never) return false;
+    if (d.str) return this.coldString(d.insn);
     const u8 = this.mem.u8, map = SMC_MAP_BASE, bits = SMC_CODE | SMC_WATCH;
-    if (d.mem !== null) for (const o of d.mem) {
-      const ea = this.interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
-      if (end >= SMC_MAP_LIMIT || end < ea || ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits)) return false;
+    if (d.mem !== null) for (let i = 0; i < d.mem.length; i++) {
+      const o = d.mem[i], ea = this.interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
+      if (end >= SMC_MAP_LIMIT || end < ea || ((d.wr >>> i) & 1 && ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits))) return false;
     }
     if (d.push) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return false; }
     return true;
+  }
+  /**
+   * May the MOVS / STOS `insn`, with or without REP, be run now: every page it reads or writes is ordinary memory (no
+   * translated code, no watch, inside [NULL_PAGE_END, the user space's end)) and, repeated, it goes forward (DF clear)
+   * over ranges that do not overlap the way that makes a copy replicate what it has written. Else: translated.
+   */
+  coldString(insn) {
+    const cpu = this.cpu, size = insn.ops[0].size, movs = insn.op === OP.MOVS;
+    let bytes = size;
+    if (insn.rep) {
+      const count = cpu.ecx >>> 0;
+      if (count === 0) return true; // (nothing accessed)
+      if (cpu.eflags & F.DF) return false;
+      bytes = count * size;
+      if (bytes > COLD_REP_MAX) return false;
+    }
+    const dst = cpu.edi >>> 0;
+    if (!this.coldPlain(dst, bytes)) return false;
+    if (!movs) return true;
+    const src = cpu.esi >>> 0, ahead = (dst - src) >>> 0;
+    return this.coldPlain(src, bytes) && !(insn.rep && ahead !== 0 && ahead < bytes);
+  }
+  /** is [a, a + bytes) ordinary memory (see coldString)? */
+  coldPlain(a, bytes) {
+    const end = a + bytes;
+    if (a < NULL_PAGE_END || end > JIT_HASH_BASE) return false;
+    const u8 = this.mem.u8;
+    for (let p = a >>> 12, last = (end - 1) >>> 12; p <= last; p++) if (u8[SMC_MAP_BASE + p] & (SMC_CODE | SMC_WATCH)) return false;
+    return true;
+  }
+  /** REP MOVS / STOS over ranges coldString accepted, at once: the element loop's memory and registers, one instruction */
+  coldRep(insn) {
+    const cpu = this.cpu, u8 = this.mem.u8, size = insn.ops[0].size, count = cpu.ecx >>> 0, bytes = count * size;
+    if (count !== 0) {
+      const dst = cpu.edi >>> 0;
+      if (insn.op === OP.MOVS) {
+        const src = cpu.esi >>> 0;
+        u8.copyWithin(dst, src, src + bytes);
+        cpu.esi = (src + bytes) >>> 0;
+      } else {
+        const v = cpu.eax >>> 0, low = v & 0xff;
+        if (size === 1 || (size === 2 ? (v & 0xffff) === low * 0x101 : v === low * 0x1010101 >>> 0)) u8.fill(low, dst, dst + bytes);
+        else {
+          for (let i = 0; i < size; i++) u8[dst + i] = v >>> (8 * i);
+          for (let done = size; done < bytes; done *= 2) u8.copyWithin(dst + done, dst, dst + Math.min(done, bytes - done));
+        }
+      }
+      cpu.edi = (dst + bytes) >>> 0;
+      cpu.ecx = 0;
+    }
+    cpu.eip = insn.next;
+    this.stats.coldReps = (this.stats.coldReps ?? 0) + 1;
   }
   /** Between two slices: the cold tier's entries sent; true while answers to them are due (the event loop is to run soon). */
   coldDue() { if (this.bg === null) return false; if (this.coldQueue.length > 0) this.flushCold(); return this.bg.urgent > 0; }
