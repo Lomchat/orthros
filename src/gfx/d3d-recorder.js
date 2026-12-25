@@ -88,7 +88,7 @@ export class RenderLink {
     if (this.failed) return;
     const w = this.w;
     if (this.replayer) { if (urgent) this.drain(w.produced); return; }
-    if (this.published !== w.produced) { this.published = w.produced; Atomics.store(this.ctl, CTL.HEAD, w.produced % TWO32 | 0); }
+    if (this.published !== w.produced) { this.published = w.produced; Atomics.store(this.ctl, CTL.HEAD, w.produced | 0); }
     if ((urgent || this.drawsSinceNotify >= 32 || w.produced - this.notifiedAt > 16384) && this.notifiedAt !== w.produced && this.wakeWorker()) { this.notifiedAt = w.produced; this.drawsSinceNotify = 0; }
     if (this.deferred.length) this.releaseDeferred();
   }
@@ -853,7 +853,7 @@ export class Recorder {
     L.lastWorkEnd = pos;
     if (L.ctl === null) return;
     if (++L.drawsSinceNotify >= 32) L.publish();
-    else { L.published = pos; Atomics.store(L.ctl, CTL.HEAD, pos % TWO32 | 0); }
+    else { L.published = pos; Atomics.store(L.ctl, CTL.HEAD, pos | 0); } // (its low 32 bits: ToInt32 takes them, without a float modulo per draw once past 2^31)
   }
   beginScene() { if (this.link.failed) return; this.sel(); this.w.c0(OP.BEGIN_SCENE); }
   clear(n, rects, flags, color, z, stencil) {
