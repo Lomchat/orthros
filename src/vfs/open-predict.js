@@ -78,6 +78,11 @@ const REF_BINARY = new Set(['dds', 'tga', 'png', 'jpg', 'jpeg', 'bmp', 'gif', 'w
 const FAMILY_FILES = 64, FAMILY_BYTES = 24 << 20, FAMILY_FILE = 4 << 20, FAMILY_SESSION = 1 << 30;
 /** a family's name (what its files share) has this many characters at least */
 const FAMILY_NAME = 4;
+/**
+ * more than FAMILY_LOAD_WAITS files not here opened within FAMILY_LOAD_MS: a load, not a unit coming into view — its own reads
+ * fill the link, a family's others are not what it reads next: they wait for the idle link
+ */
+const FAMILY_LOAD_WAITS = 24, FAMILY_LOAD_MS = 10000;
 /** an idle link: nothing of the game's on it nor waited for since this long (ms); its families then take FAMILY_IDLE_BYTES at a time */
 const FAMILY_QUIET_MS = 600, FAMILY_IDLE_BYTES = 1 << 20, FAMILY_LOOK_MS = 250;
 
@@ -150,7 +155,7 @@ export class OpenPredictor {
     /** stem -> [{ path, size }] of the tree, and its extensions (made at the first arrival) */
     this.stems = null; this.exts = null;
     /** families (see FAMILY_FILES): a folder's node -> (name -> its files [name, size]); those met; the files due, the game's own wait first; bytes on their way, asked in all */
-    this.famIndex = new WeakMap(); this.famMet = new Set(); this.famQ = []; this.famOut = 0; this.famAsked = 0; this.famKeys = new Set(); this.famTimer = null;
+    this.famIndex = new WeakMap(); this.famMet = new Set(); this.famQ = []; this.famOut = 0; this.famAsked = 0; this.famKeys = new Set(); this.famTimer = null; this.famWaits = [];
   }
 
   /** The files of folder `dir` (a tree path) by family. */
@@ -171,6 +176,8 @@ export class OpenPredictor {
   /** The game opened `path`: the others of its family due (see FAMILY_FILES); `here`: its bytes were here already. */
   noteFamily(path, key, here) {
     if (this.famKeys.delete(key)) this.stats.famHits++;
+    const t = this.now(), W = this.famWaits;
+    if (!here) { while (W.length && t - W[0] > FAMILY_LOAD_MS) W.shift(); W.push(t); if (W.length > FAMILY_LOAD_WAITS) here = true; }
     if (!familiesOn() || this.famAsked >= FAMILY_SESSION) return;
     const dir = dirOf(path), name = path.slice(dir === '' ? 0 : dir.length + 1), u = name.lastIndexOf('_');
     if (u < FAMILY_NAME) return;
