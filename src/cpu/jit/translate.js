@@ -482,7 +482,7 @@ function regionLazyPrediction(blocks, byEip, lzaFree = false, succ = regionSucce
  * before, and comparing more sites would give the same results.
  * @returns {Array<number[] | null>} per block index
  */
-function regionRetSites(blocks, byEip, outsideSites = true) {
+function retSiteWalk(blocks, byEip) {
   const callers = new Map(); // callee entry block -> return sites of its calls
   const outside = []; // return sites of calls to callees outside the region
   for (const b of blocks) {
@@ -492,27 +492,34 @@ function regionRetSites(blocks, byEip, outsideSites = true) {
     let l = callers.get(t); if (!l) callers.set(t, l = []);
     if (!l.includes(b.fallthrough)) l.push(b.fallthrough);
   }
-  const sites = blocks.map(() => null);
-  if (!callers.size && !(outsideSites && outside.length)) return sites; // (no call returns here: nothing to follow)
-  const succ = (b) => {
-    const last = b.insns[b.insns.length - 1];
-    switch (b.term) {
-      case TERM_NONE: case TERM_CALL: return [b.fallthrough];
-      case TERM_JCC: case TERM_LOOP: return [last.ops[0].v, b.fallthrough];
-      case TERM_JMP: return [last.ops[0].v];
-      case TERM_INDIRECT: return jtabTargets(b); // (a jump table's cases: the function goes on there)
-      default: return [];
-    }
-  };
+  const found = new Map(); // block ending a callee -> the return sites of the calls reaching it
+  if (!callers.size) return { found, outside };
   const returns = (b) => { const l = b.insns[b.insns.length - 1]; return b.term === TERM_RET || (b.term === TERM_INDIRECT && (l.inlineApi || l.libInline) && l.op === OP.JMP); };
+  // (b.index: still the address order, this walk's before any layout; `seen`: the walk a block was last met in)
+  const seen = new Int32Array(blocks.length), stack = [];
+  let walk = 0;
+  const visit = (a) => { const t = byEip.get(a); if (t !== undefined && seen[t.index] !== walk) { seen[t.index] = walk; stack.push(t); } };
   for (const [entry, rs] of callers) {
-    const seen = new Set([entry]), stack = [entry];
+    walk++; seen[entry.index] = walk; stack.push(entry);
     while (stack.length) {
       const b = stack.pop();
-      if (returns(b)) { const l = (sites[b.index] ??= []); for (const r of rs) if (!l.includes(r)) l.push(r); continue; }
-      for (const a of succ(b)) { const t = byEip.get(a); if (t && !seen.has(t)) { seen.add(t); stack.push(t); } }
+      if (returns(b)) { let l = found.get(b); if (l === undefined) found.set(b, l = []); for (const r of rs) if (!l.includes(r)) l.push(r); continue; }
+      switch (b.term) {
+        case TERM_NONE: case TERM_CALL: visit(b.fallthrough); break;
+        case TERM_JCC: case TERM_LOOP: visit(b.insns[b.insns.length - 1].ops[0].v); visit(b.fallthrough); break;
+        case TERM_JMP: visit(b.insns[b.insns.length - 1].ops[0].v); break;
+        case TERM_INDIRECT: for (const a of jtabTargets(b)) visit(a); break; // (a jump table's cases: the function goes on there)
+      }
     }
   }
+  return { found, outside };
+}
+/** retSiteWalk's sites for the blocks in their present order (the limit on comparisons goes by it) */
+function regionRetSites(blocks, { found, outside }, outsideSites = true) {
+  const sites = blocks.map(() => null);
+  if (!found.size && !(outsideSites && outside.length)) return sites; // (no call returns here: nothing to follow)
+  for (const [b, l] of found) sites[b.index] = l.slice();
+  const returns = (b) => { const l = b.insns[b.insns.length - 1]; return b.term === TERM_RET || (b.term === TERM_INDIRECT && (l.inlineApi || l.libInline) && l.op === OP.JMP); };
   // the RETs no in-region callee reaches (the region entry's function, a function the region was entered in the
   // middle of) may return to a call of a callee outside the region: a recursive function whose entry is another
   // region's (every level returns to the recursive call's site, in this region) — as the old region-wide list did
@@ -564,7 +571,8 @@ const NC_RMW_SMC = new Set(['ADD', 'OR', 'ADC', 'SBB', 'AND', 'SUB', 'XOR', 'NOT
   'RCR', 'SHL', 'SHR', 'SAR', 'SHLD', 'SHRD', 'BTS', 'BTR', 'BTC'].map((n) => OP[n]));
 const NO_CHECKS = Object.freeze([]);
 /** only an instruction with a memory operand has any check (nullChecks): most are told apart at once */
-function hasMemOperand(insn) { const ops = insn.ops; for (let j = 0; j < ops.length; j++) if (ops[j].t === OT.MEM) return true; return false; }
+function hasMemOperand(insn) { return firstMemOperand(insn) !== null; }
+function firstMemOperand(insn) { const ops = insn.ops; for (let j = 0; j < ops.length; j++) if (ops[j].t === OT.MEM) return ops[j]; return null; }
 /**
  * The null-page checks of block `insns`: per instruction, null or a list of { k } (one operand: nullChecks entry) and
  * { g } (a group { key, o, lo, hi } of accesses through the same registers, checked as a range at its first access).
@@ -575,7 +583,8 @@ function planNullChecks(insns, smc, mode) {
   /** @type {Map<number, { key: number, o: any, lo: number, hi: number }> | null} groups */
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i], nc = HANDLERS[insn.op] && hasMemOperand(insn) ? insn.nchk || nullChecks(insn) : NO_CHECKS; // (no handler: the interpreter checks)
-    for (const k of nc) {
+    for (let j = 0; j < nc.length; j++) { // (indexed: the lists are frozen or not by instruction, for-of over them is slow)
+      const k = nc[j];
       if (!nullCheckApplies(k, mode)) continue;
       // (checked by the store's SMC check, see NC_STORE_SMC)
       if (smc && k.writes && (k.write ? NC_STORE_SMC.has(insn.op) : mode === 'writes' && NC_RMW_SMC.has(insn.op)) && !k.o.a16) continue;
@@ -591,7 +600,7 @@ function planNullChecks(insns, smc, mode) {
     if (groups === null || !groups.size) continue;
     if (NC_CLOBBER_ALL.has(insn.op)) { groups.clear(); continue; }
     let w = 0;
-    for (const o of insn.ops) if (o.t === OT.REG) w |= 1 << (o.size === 1 && o.r >= 4 ? o.r - 4 : o.r);
+    for (let ops = insn.ops, j = 0; j < ops.length; j++) { const o = ops[j]; if (o.t === OT.REG) w |= 1 << (o.size === 1 && o.r >= 4 ? o.r - 4 : o.r); }
     if (insn.op === OP.PUSH || insn.op === OP.POP || insn.op === OP.PUSHF || insn.op === OP.POPF) w |= 1 << 4;
     if (w) for (const [key, g] of groups) if ((g.o.base >= 0 && (w >> g.o.base) & 1) || (g.o.index >= 0 && (w >> g.o.index) & 1)) groups.delete(key);
   }
@@ -641,7 +650,7 @@ function planSmcGroups(insns, ebpIn = false) {
     if (SMC_GROUP_OPS.has(insn.op) && o && o.t === OT.MEM && !o.str && !o.a16 && o.seg !== SEG.FS && o.seg !== SEG.GS &&
       !(o.base === 4 && o.index < 0) && !(ebpStack && o.base === 5 && o.index < 0 && (o.disp | 0) >= -0x4000 && (o.disp | 0) <= 0x4000) &&
       (o.size === 1 || o.size === 2 || o.size === 4 || o.size === 8 || o.size === 16) &&
-      insn.ops.find((x) => x.t === OT.MEM) === o) {
+      firstMemOperand(insn) === o) {
       const key = (o.base + 1) + 9 * (o.index + 1) + 81 * o.scale, d = o.disp | 0, g = (open ??= new Map()).get(key);
       if (g && Math.max(g.hiEnd, d + o.size) - Math.min(g.lo, d) <= SMC_GROUP_SPAN) {
         g.lo = Math.min(g.lo, d); g.hiEnd = Math.max(g.hiEnd, d + o.size); g.members.set(insn, o.size); g.n++;
@@ -657,7 +666,7 @@ function planSmcGroups(insns, ebpIn = false) {
     if (open === null || !open.size) continue;
     if (NC_CLOBBER_ALL.has(insn.op)) { open.clear(); continue; }
     let w = 0;
-    for (const x of insn.ops) if (x.t === OT.REG) w |= 1 << (x.size === 1 && x.r >= 4 ? x.r - 4 : x.r);
+    for (let ops = insn.ops, j = 0; j < ops.length; j++) { const x = ops[j]; if (x.t === OT.REG) w |= 1 << (x.size === 1 && x.r >= 4 ? x.r - 4 : x.r); }
     if (insn.op === OP.PUSH || insn.op === OP.POP || insn.op === OP.PUSHF || insn.op === OP.POPF) w |= 1 << 4;
     if (w) for (const [key, g] of open) if ((g.base >= 0 && (w >> g.base) & 1) || (g.index >= 0 && (w >> g.index) & 1)) open.delete(key);
   }
@@ -863,8 +872,8 @@ function branchTarget(insn) {
  * the order changes: every transfer is emitted as before (direct when forward, through the dispatch otherwise).
  * Returns the blocks with their new indices.
  */
-function layoutBlocks(blocks, byEip, entry) {
-  const retSites = regionRetSites(blocks, byEip);
+function layoutBlocks(blocks, byEip, entry, walk) {
+  const retSites = regionRetSites(blocks, walk);
   const succ = (b) => {
     const last = b.insns[b.insns.length - 1];
     switch (b.term) {
@@ -1041,8 +1050,8 @@ export function discoverRegion(mem, entry, opts) {
   const limited = globalThis.ORTHROS_SITE_PROF ? new Set() : null;
   const jtabs = !!(opts.jumpTables ?? JIT_DEFAULTS.jumpTables);
   // pass 1: find leaders
-  while (queue.length && leaders.size <= MAX_BLOCKS && total < MAX_INSNS * 2) {
-    let a = queue.shift();
+  for (let head = 0; head < queue.length && leaders.size <= MAX_BLOCKS && total < MAX_INSNS * 2;) {
+    let a = queue[head++]; // (a cursor: shift() moved the whole queue each time)
     for (let n = 0; n < MAX_INSNS; n++) {
       if (isBoundary(a)) break;
       let insn;
@@ -1066,7 +1075,7 @@ export function discoverRegion(mem, entry, opts) {
     }
   }
   // pass 2: decode blocks up to the next leader / terminator
-  const sorted = [...leaders].sort((x, y) => x - y);
+  const sorted = Float64Array.from(leaders).sort(); // (a typed array sorts by value, without a comparator)
   const blocks = [];
   const byEip = new Map();
   let count = 0;
@@ -1433,6 +1442,7 @@ class Emitter {
     this.ifcvt = opts.ifcvt ?? JIT_DEFAULTS.ifcvt; // (see ifcvtPlan: true, 'all' or false)
     this.spec = 0; // emitting an if-converted arm: its loads read address 0 unless the arm is the path taken (see loadMem)
     this.ncPlan = null; // null-page checks of the block being emitted (planNullChecks)
+    this.flagsBuf = new Uint8Array(64); // (flagsAfter's)
     this.smcGroup = (opts.smcGroup ?? JIT_DEFAULTS.smcGroup) && this.smc && !opts.t2; // (see planSmcGroups)
     this.smcEbp = (opts.smcEbp ?? JIT_DEFAULTS.smcEbp) && this.smc; // (skip SMC checks on proven stack-frame [ebp+disp] stores)
     this.ebpStack = false;
@@ -1498,14 +1508,31 @@ class Emitter {
     if (!blocks.length) throw new Error(`no code at ${entry.toString(16)}`);
     this.discovered = blocks; // (address order)
     this.layout = this.opts.layout ?? JIT_DEFAULTS.layout;
-    if (this.layout) blocks = layoutBlocks(blocks, byEip, entry);
+    const retWalk = retSiteWalk(blocks, byEip);
+    if (this.layout) blocks = layoutBlocks(blocks, byEip, entry, retWalk);
     this.blocks = blocks;
     this.byEip = byEip;
     const succ = regionSuccessors(blocks, byEip);
     if (this.opts.flagsAcrossBlocks !== false) regionFlagsLiveness(blocks, byEip, succ);
     if (this.opts.lazyPredict !== false) regionLazyPrediction(blocks, byEip, this.lzaSub, succ);
     /** x87 region: the register stack, tag word and precision control live in locals (L_ST0..) */
-    this.usesX87 = blocks.some((b) => b.insns.some(touchesFpu));
+    // (one pass over the instructions: does the region touch the x87 stack, which XMM registers, the FS base — an
+    // FS-segment operand, or an API run inline: its TEB fields)
+    let usesX87 = false, usesFs = false, xmmMask = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const insns = blocks[i].insns;
+      for (let j = 0; j < insns.length; j++) {
+        const insn = insns[j], ops = insn.ops;
+        if (insn.inlineApi || insn.seg === SEG.FS) usesFs = true;
+        if (FPU_OPS.has(insn.op)) usesX87 = true;
+        for (let k = 0; k < ops.length; k++) {
+          const o = ops[k];
+          if (o.t === OT.XMM) xmmMask |= 1 << (o.r & 7); else if (o.t === OT.MM) usesX87 = true;
+          if (o.seg === SEG.FS) usesFs = true;
+        }
+      }
+    }
+    this.usesX87 = usesX87;
     if (!this.usesX87) this.fpcAssume = this.topAssume = null; // (nothing to specialize; L_FPC is not even loaded)
     this.x87EntryIdx = byEip.get(entry)?.index ?? 0; // (see x87EntryTop)
     if (this.usesX87 && this.opts.x87EntryShifts !== false) this.x87Plan = x87EntryPlan(blocks, byEip, this.x87EntryIdx);
@@ -1534,13 +1561,12 @@ class Emitter {
     // block is written at exits, chains and around interpreter fallbacks): scalar SSE results no longer go through
     // memory, where an 8-byte store followed by a 16-byte load of the same register defeats store forwarding.
     // Registers only reached implicitly (FXSAVE/FXRSTOR, interpreter fallbacks) stay in the state block.
-    this.xmmMask = 0;
-    for (const b of blocks) for (const insn of b.insns) for (const o of insn.ops) if (o.t === OT.XMM) this.xmmMask |= 1 << (o.r & 7);
+    this.xmmMask = xmmMask;
     const c = this.c;
     // registers/flags arrive as parameters; only the x87 TOP cache is loaded from the state block
     // (plus the whole x87 stack in x87 regions)
     // the FS base (TEB) only in regions reading it: an FS-segment operand, an API run inline (its TEB fields)
-    this.usesFs = blocks.some((b) => b.insns.some((i) => i.inlineApi || i.seg === SEG.FS || i.ops.some((o) => o.seg === SEG.FS)));
+    this.usesFs = usesFs;
     if (this.usesFs) c.get(L_STATE).i32load(ST.FS_BASE).set(L_FS);
     if (this.usesX87 && this.x87Live) c.track(L_ST0, 8); // (which stack locals the body touches: x87LiveSites)
     // (the truncation mask of translate-x87.js pushCut24, built once: TurboFan keeps it in a register or a spill slot
@@ -1596,7 +1622,7 @@ class Emitter {
     // per RET block, the return sites of the region's direct calls it may return to: a RET to one of them stays in the
     // region (see HANDLERS[OP.RET])
     // (a tier-2 function: its calls to other functions are WASM calls, a RET never returns to their sites locally)
-    this.retSitesOf = regionRetSites(blocks, byEip, !this.t2);
+    this.retSitesOf = regionRetSites(blocks, retWalk, !this.t2);
     // top level: the region's dispatcher (entries, unstructured edges) routes a block to its top-level unit
     this.emitUnits(top, () => this.dispatchAmong(top, 0, blocks.length - 1, null, def));
     c.end(); // def (L_BLK = -1 is the compileHere/warmFunc probe: return 0 cleanly; any other out-of-range block traps)
@@ -2969,7 +2995,9 @@ class Emitter {
     this.lzPredUntil = 0;
     if (this.lzPred >= 0) while (this.lzPredUntil < b.insns.length && LZ_KEEP.has(b.insns[this.lzPredUntil].op)) this.lzPredUntil++;
     // flags live after each instruction of the block
-    const live = (this.flagsAfter = new Uint8Array(b.insns.length));
+    // (one buffer for every block: an array each was a twentieth of emitBlock; an if-converted arm has its own)
+    if (b.insns.length > this.flagsBuf.length) this.flagsBuf = new Uint8Array(2 * b.insns.length);
+    const live = (this.flagsAfter = this.flagsBuf);
     for (let i = b.insns.length - 1, l = b.flagsOut ?? FL_ALL; i >= 0; i--) { live[i] = l; l = flagsLiveBefore(b.insns[i], l); }
     /** x87 mode (cw & 0xf00) known at this point of the emission, or null (L_FPC tested at run time) */
     this.fpcStatic = this.fpcAssume; // (entries and in-region transfers are checked: see fpuModeGuard)
