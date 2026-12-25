@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "decode", "dxt1", "dxt3", "dxt5", "rowX8R8G8B8", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, packWarm: true, leanLocals: true, firstProbe: true, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "decode", "dxt1", "dxt3", "dxt5", "rowX8R8G8B8", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, packWarm: true, leanLocals: true, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -1837,9 +1837,7 @@ class Emitter {
     for (let p = 0; p < HASH_PROBES; p++) {
       c.get(home); if (p) c.i32(p).add().i32((1 << JIT_HASH_BITS) - 1).and();
       c.i32(HASH_ENTRY).mul().tee(L_TA);
-      c.i32load(JIT_HASH_BASE).get(L_TV).eq();
-      if (p === 0 && (this.opts.firstProbe ?? JIT_DEFAULTS.firstProbe)) c.hint(true); // (the others out of the exit's way: 96 % of the chains land on the first)
-      c.br_if(found);
+      c.i32load(JIT_HASH_BASE).get(L_TV).eq().br_if(found);
     }
     why(3);
     c.br(noChain);

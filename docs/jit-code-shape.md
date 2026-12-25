@@ -2195,27 +2195,35 @@ sample falls on an instruction of a region.
   ret`, 7.7 %), a getter, an epilogue. Each is two transitions for two instructions. Running the simplest from the exit tail (a word of
   the hash entry is free for it) would save about one chain in ten: ~2 % of the regions' cycles at best. Not built.
 
-**`leanLocals` (on).** What the baseline code spent its time on was its prologue: every region declared the translator's 102 locals,
-used or not, and V8's baseline compiler gives each a stack slot and zeroes them all at every entry (`rep stos` of about a kilobyte:
-40 % of its micro-operations). Regions use about ten. Code.compactLocals renumbers the ones a body names, in place. chain-bench
-`--liftoff-only`, ns per call/return, two alternated runs: int 181, 196 → 101, 89; x87 226, 216 → 133, 132. Optimized code is the
-same. Compiling 600 of the game's regions: baseline 978, 1 007 → 768, 927 ms of CPU, optimized 35.9, 32.8 → 32.6, 32.2 s.
+**`leanLocals` (on).** 40 % of the baseline code's micro-operations were in its prologue: every region declared the translator's 102
+locals, used or not, and V8's baseline compiler gives each a stack slot and zeroes them all at every entry (`rep stos` of about a
+kilobyte). Regions use about ten. Code.compactLocals renumbers the ones a body names, in place. The same guest work in both arms,
+from a kept machine whose JIT starts empty:
 
-**`firstProbe` (on).** In the 60 hottest regions the blocks that never ran lie between those that do for twice their size; the one such
-stretch every region has is in the exit: the probes of the hash table after the first (111 bytes, two cache lines) stood between
-the first and the code it leads to. Hinted (the first lands), they go out of the way and the exit runs straight on. The same 2 421 M
-guest instructions of play, three runs without and two with, `node --perf-prof`, the regions' optimized code per 1 000 guest
-instructions: instruction-cache fills from L2 179, 186, 185 → 172, 169 (−7 %), from beyond 48, 45, 48 → 48, 47; cycles against those of the
-JavaScript run beside them, the same in every arm (the machine's load moved both by up to 40 %): 1.33, 1.36, 1.29 → 1.23, 1.27 (−6 %).
-Thread CPU of 12 s of play without perf, started together: `leanLocals` off 11.3, 8.8, 9.4 s, both on 8.5, 7.9, 7.0 s.
-chain-bench, everything cached: the same (22.7 ns). The attempt of 2026-10 (`coldChain`, below) hinted this and the unchained
-path, and compared sessions whose spread hid it.
+| | without | with |
+|---|---|---|
+| chain-bench `--liftoff-only`, ns per call/return, two alternated runs: int | 181, 196 | 101, 89 |
+| ... x87 | 226, 216 | 133, 132 |
+| first 10 s of play: that `rep stos`, share of the baseline code's cycles | 10.8 % | 2.6 % |
+| ... baseline code, cycles per guest instruction | 2.18 | 2.04 (−7 %: 1.2 % of the thread) |
+| seconds 12 to 24: that `rep stos`, share of the baseline code's cycles | 8.9 % | 1.9-2.2 % (0.6 % of the thread) |
+| V8 compiling 600 of the game's regions, CPU: baseline | 978, 1 007 ms | 768, 927 ms |
+| ... optimized | 35.9, 32.8 s | 32.6, 32.2 s |
 
-**Tried on the way, left out**: the issued-state filter of the runtime module (ftDefer: 6 % of the emulator thread in Age of the Ring)
-comparing a light's or a matrix's words four at a time: its instructions −7 %, about 0.5 % of the thread; runtime.js is part of the
-snapshots' key, so not for that alone.
+Frame times do not resolve it on the loaded server (runs of the same build differ by 30 %). Optimized code is the same.
 
 ## Measured, not kept
+
+- The hash table's probes after the first hinted out of the exit's way (2026-12-25): 96.5 % of the chains land on the first, and the other
+  three (111 bytes, two cache lines) stand between it and the code it leads to, the one cold stretch every region has inside a hot
+  path. Age of the Ring, the same 2 421 M guest instructions, pairs run together: instruction-cache fills from L2 in the regions
+  179 → 169 (a pair that also differs by `leanLocals`) and 185 → 172 per 1 000 guest instructions, but thread CPU of 12 s of play over four pairs 7.6, 7.6, 6.0,
+  6.7 → 8.0, 8.0, 6.6, 6.1 s (+3 %), the regions' cycles +3 and +4 %. As `coldChain` below: fewer fills, not fewer cycles.
+- The dispatcher's loop as a block (`dispatchBlock`) on the same work, one run: host instructions per guest instruction in the regions 5.54,
+  the same as without (5.49-5.69).
+- The issued-state filter of the runtime module (ftDefer: 6 % of the emulator thread in Age of the Ring) comparing a light's or a
+  matrix's words four at a time (2026-12-25): its comparison loops −30 % of their cycles, about 0.5 % of the thread; not for that
+  alone, runtime.js being part of the snapshots' key.
 
 - Region parameters reordered so that the budget rides in a register and the state block's address (the same for
   every region of a thread) on the stack (2026-10-22: block, budget, the 8 registers, state, EFLAGS, the lazy values):
@@ -2255,7 +2263,7 @@ snapshots' key, so not for that alone.
   instruction RotWK +6.8 %, BFME2 +10 %.
 - Region entry at its first block by a compare instead of the br_table (`entryFast`) and the chained exit's probes
   after the first and its non-chained path hinted out of line (`coldChain`): RotWK −1 %, BFME2 +2.8 %, within the
-  noise. (The first of the two is on since 2026-12-25, measured on identical work: `firstProbe`, above.)
+  noise.
 
 - Heat by time windows (visit flags re-armed every 10 s; a successor cold when it ran in fewer than a quarter of the
   windows its branch ran in): worse than "never ran" (RotWK Node in-session: +4 % vs −7 %, and translation storms).
