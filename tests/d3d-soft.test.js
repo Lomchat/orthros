@@ -1422,3 +1422,77 @@ test('Counter-review #3-#6: helper recovery & thread scaling, shared pipeIdx rec
     bSmall.destroy();
   }
 });
+
+test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black shroud skip & UV0 alias)', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const runScene = async (noFuse) => {
+    globalThis.ORTHROS_SOFT_NO_FUSE = noFuse ? 1 : 0;
+    const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+    try {
+      const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+      const soft = backend.createDevice(dev);
+      dev.fvf = FVF.XYZ | FVF.DIFFUSE | FVF_TEX1;
+      dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 1); dev.rs.set(RS.ZWRITEENABLE, 1); dev.rs.set(RS.ZFUNC, 4);
+      dev.rs.set(RS.LIGHTING, 0); dev.rs.set(RS.COLORWRITEENABLE, 7);
+      // 3D quad covering full 32x32 viewport (z = 0.5)
+      const vb = new ArrayBuffer(4 * 24), vdv = new DataView(vb);
+      const pts = [[-1, 1, 0, 0], [1, 1, 1, 0], [1, -1, 1, 1], [-1, -1, 0, 1]];
+      for (let i = 0; i < 4; i++) {
+        const o = i * 24;
+        vdv.setFloat32(o, pts[i][0], true); vdv.setFloat32(o + 4, pts[i][1], true); vdv.setFloat32(o + 8, 0.5, true);
+        vdv.setUint32(o + 12, 0xffffffff, true);
+        vdv.setFloat32(o + 16, pts[i][2], true); vdv.setFloat32(o + 20, pts[i][3], true);
+      }
+      const vbMem = allocMem(mem, vb.byteLength); mem.u8.set(new Uint8Array(vb), vbMem);
+      const ibMem = allocMem(mem, 12); new Uint16Array(mem.u8.buffer, ibMem, 6).set([0, 1, 2, 0, 2, 3]);
+      const vbPtr = dev.regCom({ id: 9710, mem: vbMem, length: vb.byteLength, dirty: true, dirtyRange: false });
+      const ibPtr = dev.regCom({ id: 9711, mem: ibMem, length: 12, fmt: FMT.INDEX16, dirty: true, dirtyRange: false });
+      dev.streams[0] = { vb: vbPtr, offset: 0, stride: 24 };
+      dev.indices = { ib: ibPtr, base: 0 };
+      const mkTex = (id, fn) => {
+        const addr = allocMem(mem, 8 * 8 * 4);
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+          const [r, g, b] = fn(x, y), o = addr + (y * 8 + x) * 4;
+          mem.u8[o] = b; mem.u8[o + 1] = g; mem.u8[o + 2] = r; mem.u8[o + 3] = 255;
+        }
+        const lv = { id: id * 10 + 1, width: 8, height: 8, fmt: FMT.A8R8G8B8, usage: 0, pitch: 32, bytes: 256, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+        const t = { id, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+        return dev.regCom(t);
+      };
+      const tBase = mkTex(9701, (x, y) => [60 + x * 24, 40 + y * 24, 180]);
+      const tShroud = mkTex(9702, (x) => (x < 4 ? [0, 0, 0] : [200, 160, 120])); // left half pure black shroud!
+      const tCloud = mkTex(9703, (x, y) => [220, 200 - y * 10, 240]);
+      // ps_1_1: tex t0; mov r0, t0; end
+      const ps1 = { code: new Uint32Array([0xffff0101, 0x01000042, 0x800f0000 | 0x30000000, 0x02000001, 0x800f0000, 0xb0e40000, 0x0000ffff]) };
+      soft.clear(0, 0, 3, 0xff112233, 1.0, 0);
+      // Pass 1: opaque intSM terrain
+      dev.psObj = ps1; dev.textures[0] = tBase;
+      dev.rs.set(RS.ALPHABLENDENABLE, 0);
+      dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 0);
+      dev.stateVersion++; dev.programVersion++;
+      soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+      // Pass 2: multiplicative FF (DESTCOLOR * SRC = blendMode 5) with shroud + cloud
+      dev.psObj = null; dev.textures[0] = tShroud; dev.textures[1] = tCloud;
+      dev.rs.set(RS.ALPHABLENDENABLE, 1); dev.rs.set(RS.SRCBLEND, 9); dev.rs.set(RS.DESTBLEND, 1); // DESTCOLOR, ZERO
+      dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+      dev.tss[1].set(TSS.COLOROP, TOP.MODULATE); dev.tss[1].set(TSS.COLORARG1, TA.TEXTURE); dev.tss[1].set(TSS.COLORARG2, TA.CURRENT);
+      dev.tss[2].set(TSS.COLOROP, TOP.DISABLE);
+      dev.samplers[1].set(1, 3); dev.samplers[1].set(2, 3); dev.samplers[1].set(5, 2); dev.samplers[1].set(6, 2); dev.samplers[1].set(7, 0);
+      dev.stateVersion++; dev.programVersion++;
+      soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+      return { px: soft.readBackBufferTopDown().px.slice(), fused: soft.fusedDraws };
+    } finally {
+      delete globalThis.ORTHROS_SOFT_NO_FUSE;
+      backend.destroy();
+    }
+  };
+  const unfused = await runScene(true);
+  const fused = await runScene(false);
+  assert.equal(unfused.fused, 0);
+  assert.equal(fused.fused, 1, 'matching P1+P2 terrain draws must fuse');
+  assert.deepEqual(fused.px, unfused.px, 'fused P1+P2 output must be bit-identical to unfused');
+  // Verify black shroud left half is (0,0,0) and visible right half is non-zero
+  const left = (16 * 32 + 4) * 4, right = (16 * 32 + 24) * 4;
+  assert.deepEqual([fused.px[left], fused.px[left + 1], fused.px[left + 2]], [0, 0, 0]);
+  assert.ok(fused.px[right] > 50 && fused.px[right + 2] > 50);
+});

@@ -375,6 +375,18 @@ export function analyzePsPipeline(desc) {
     }
   }
 
+  const fuseMulCount = intSM && desc.fuseMulCount > 0 ? Math.min(4, desc.fuseMulCount) : 0;
+  const fuseAlias0 = !!(fuseMulCount > 0 && desc.fuseAlias0);
+  if (fuseMulCount > 0) {
+    uses2D = true;
+    for (let fm = 0; fm < fuseMulCount; fm++) {
+      const sn = 4 + fm;
+      usedSamplers |= 1 << sn;
+      if (fm === 0 && fuseAlias0) addMask(OV.TEX0, 3);
+      else addMask(OV.TEX0 + sn * 16, 3);
+    }
+  }
+
   if (desc.fog === -1) offsets.add(OV.FOG_PTS);
   if (desc.fog === 1 || desc.fog === 2) usesMath = true;
 
@@ -386,6 +398,7 @@ export function analyzePsPipeline(desc) {
     varOffs, varIndex, varUses, depthStencilOnly: false, intFF: false, intSM,
     usesPair: plan.pairMap.size > 0,
     usesPcf4: plan.pcf4Map.size > 0,
+    fuseMulCount,
     writesODepth, usesTexKill, uses2D, usesR32F, usesGen2D, usesCube, usesVol, usesMath,
     usedSamplers, usesBump, maxPsConst, usesConstIB,
   };
@@ -739,8 +752,8 @@ export function compilePsPipeline(desc, shared, log = null) {
   const srcPk = L.v128(), dstPk = L.v128(), cAddr = L.i32(), zAddr = L.i32();
   const zTileV = L.v128(), dzdxV = L.v128(), dzdyV = L.v128();
   const rhwTileV = L.v128(), drhwdxV = L.v128(), drhwdyV = L.v128();
-  // Only hoist varying planes into v128 locals when small (<= 8, incl. 4-tap bloom) or intFF!
-  const hoistVaryings = intFF || varOffs.length <= 8;
+  // Only hoist varying planes into v128 locals when small (<= 8, incl. 4-tap bloom), intFF, or fused intSM (<= 12)!
+  const hoistVaryings = intFF || varOffs.length <= 8 || (analysis.fuseMulCount > 0 && varOffs.length <= 12);
   const ox4Ref = hoistVaryings ? -1 : L.v128();
   const oy4Ref = hoistVaryings ? -1 : L.v128();
   const wMul4 = hoistVaryings ? -1 : L.v128();
@@ -1240,7 +1253,7 @@ export function compilePsPipeline(desc, shared, log = null) {
         });
       } else {
         emitIntSMPixelShader(desc, {
-          c, L, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnPacked2D, fnPackedPair, psRes,
+          c, L, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnTrilin, fnPacked2D, fnPackedPair, psRes,
         });
       }
       // Alpha test directly on packed alpha byte (srcPk >> 24)!
@@ -1807,17 +1820,133 @@ function prepareIntSMLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
       }
     }
   }
+  const fuseMulCount = desc.fuseMulCount > 0 ? Math.min(4, desc.fuseMulCount) : 0;
+  const fuseAlias0 = !!(fuseMulCount > 0 && desc.fuseAlias0);
+  const fuseFast = [];
+  if (fuseMulCount > 0) {
+    const tmpD = L.i32(), tmpF = L.i32(), tmpLogI = L.i32(), tmpLogF = L.f32();
+    const fW0 = L.f32(), fH0 = L.f32(), px2 = L.f32(), py2 = L.f32(), fLod = L.f32();
+    const sL0 = L.i32(), sMinL = L.i32(), sMaxL = L.i32(), sMipF = L.i32(), sAniso = L.i32(), sLin = L.i32();
+    for (let fmIdx = 0; fmIdx < fuseMulCount; fmIdx++) {
+      const sn = 4 + fmIdx;
+      const fm = L.i32(), lOff0 = L.i32(), lOff1 = L.i32(), flagsW = L.i32(), border = L.i32(), fracQ15 = L.v128();
+      const stOff = DRAW_PS.STAGES + sn * 16;
+      const tb = (fmIdx === 0 && fuseAlias0) ? OV.TEX0 : (OV.TEX0 + sn * 16);
+      const uIdx = varIndex.get(tb), vIdx = varIndex.get(tb + 4);
+      c.i32(0).set(fm);
+      c.get(dsPtr).i32load(stOff).set(tmpD);
+      c.get(dsPtr).i32load(stOff + 4).set(tmpF);
+      c.get(dsPtr).i32load(stOff + 12).set(border);
+      // Fast singleMipFast path (valid for both 3D and RHW_CONST!)
+      c.get(tmpF).i32(1 << 25).and().if_();
+        c.get(tmpD).i32(TD.LEVELS).add().set(lOff0);
+        c.get(tmpF).i32(0x3f).and().get(tmpF).i32(20).shr_u().i32(192).and().or().set(flagsW);
+        c.i32(1).set(fm);
+      c.else_();
+        // Match prepareIntFFLocals bit-for-bit on RHW_CONST triangles (fm = 1 single-level or 2 trilinear)
+        c.get(isRhwConst).if_();
+          c.get(tmpF).i32(13).shr_u().i32(3).and().set(sMipF);
+          c.get(tmpF).i32(15).shr_u().i32(31).and().set(sAniso);
+          c.get(tmpD).i32load(TD.MAX_LEVEL).set(sMaxL);
+          c.get(sAniso).i32(1).le_s().if_();
+            c.f32c(0.0).set(fLod);
+            c.get(sMaxL).i32(0).gt_s().get(sMipF).i32(0).gt_s().and()
+              .get(tmpF).i32(9).shr_u().i32(3).and().i32(2).ge_s()
+              .get(tmpF).i32(11).shr_u().i32(3).and().i32(2).ge_s().ne()
+              .or().if_();
+              c.get(tmpD).i32load(TD.W0).f32convert_i32_s().set(fW0);
+              c.get(tmpD).i32load(TD.H0).f32convert_i32_s().set(fH0);
+              const emitDx = (idx) => { if (varTileV) c.get(varDxF[idx]); else c.get(0).f32load(TRI.HEADER_BYTES + idx * 12 + 4); };
+              const emitDy = (idx) => { if (varTileV) c.get(varDyF[idx]); else c.get(0).f32load(TRI.HEADER_BYTES + idx * 12 + 8); };
+              if (uIdx !== undefined) { emitDx(uIdx); c.get(fW0).f32mul().tee(tmpLogF).get(tmpLogF).f32mul(); } else c.f32c(0);
+              if (vIdx !== undefined) { emitDx(vIdx); c.get(fH0).f32mul().tee(tmpLogF).get(tmpLogF).f32mul(); } else c.f32c(0);
+              c.f32add().set(px2);
+              if (uIdx !== undefined) { emitDy(uIdx); c.get(fW0).f32mul().tee(tmpLogF).get(tmpLogF).f32mul(); } else c.f32c(0);
+              if (vIdx !== undefined) { emitDy(vIdx); c.get(fH0).f32mul().tee(tmpLogF).get(tmpLogF).f32mul(); } else c.f32c(0);
+              c.f32add().set(py2);
+              c.get(px2).get(py2).f32max().f32c(1e-20).f32max();
+              emitFastInlineLog2(c, tmpLogI, tmpLogF);
+              c.f32c(0.5).f32mul().get(dsPtr).f32load(stOff + 8).f32add().set(fLod);
+            c.end();
+            c.get(fLod).f32c(0.0).f32le().if_(T.i32);
+              c.get(tmpF).i32(11).shr_u().i32(3).and().i32(2).ge_s();
+            c.else_();
+              c.get(tmpF).i32(9).shr_u().i32(3).and().i32(2).ge_s();
+            c.end().set(sLin);
+            c.get(tmpF).i32(0x3f).and()
+              .get(tmpD).i32load(TD.FLAGS).i32(1).and().i32(6).shl().or()
+              .get(sLin).i32(7).shl().or().set(flagsW);
+            c.get(sMaxL).eqz().get(sMipF).eqz().or().if_();
+              c.i32(0).set(sL0); c.i32(1).set(fm);
+            c.else_();
+              c.get(tmpF).i32(20).shr_u().i32(15).and().tee(sMinL);
+              c.get(sMaxL).gt_s().if_(); c.get(sMaxL).set(sMinL); c.end();
+              c.get(fLod).get(sMinL).f32convert_i32_s().f32max().get(sMaxL).f32convert_i32_s().f32min().set(fLod);
+              c.get(sMipF).i32(1).eq().if_();
+                c.get(fLod).f32c(0.5).f32add().f32floor().i32trunc_sat_f32_s().tee(sL0);
+                c.get(sMaxL).gt_s().if_(); c.get(sMaxL).set(sL0); c.end();
+                c.i32(1).set(fm);
+              c.else_();
+                c.get(fLod).f32floor().i32trunc_sat_f32_s().set(sL0);
+                c.get(sL0).get(sMaxL).lt_s().if_();
+                  c.get(fLod).get(sL0).f32convert_i32_s().f32sub().f32c(32767.0).f32mul().i32trunc_sat_f32_s().set(tmpLogI);
+                  c.get(tmpLogI).i32(128).le_s().if_();
+                    c.i32(1).set(fm);
+                  c.else_(); c.get(tmpLogI).i32(32639).ge_s().if_();
+                    c.get(sL0).i32(1).add().set(sL0); c.i32(1).set(fm);
+                  c.else_();
+                    c.get(tmpLogI).i16x8splat().set(fracQ15);
+                    c.get(tmpD).i32(TD.LEVELS).add().get(sL0).i32(1).add().i32(5).shl().add().set(lOff1);
+                    c.i32(2).set(fm);
+                  c.end().end();
+                c.else_();
+                  c.i32(1).set(fm);
+                c.end();
+              c.end();
+            c.end();
+            c.get(tmpD).i32(TD.LEVELS).add().get(sL0).i32(5).shl().add().set(lOff0);
+          c.end();
+        c.end();
+      c.end();
+      fuseFast.push({ sn, tb, stOff, fm, lOff0, lOff1, flagsW, border, fracQ15 });
+    }
+  }
+  const mulPk = fuseMulCount > 0 ? L.v128() : -1;
   return {
-    insns, defsF, rReg, tReg, cReg, cZeroMap, vReg, sFastMap, plan, madSkipMap, madSunkTex, psConstPtr, sFlagsTmp,
+    insns, defsF, rReg, tReg, cReg, cZeroMap, vReg, sFastMap, plan, madSkipMap, madSunkTex, psConstPtr, sFlagsTmp, fuseMulCount, fuseFast, mulPk,
     S0: [L.v128(), L.v128()], S1: [L.v128(), L.v128()], S2: [L.v128(), L.v128()], RES: [L.v128(), L.v128()],
     coSnap: [L.v128(), L.v128()], cMask: [L.v128(), L.v128()], liveQ: [L.v128(), L.v128()],
   };
 }
 
 function emitIntSMPixelShader(desc, env) {
-  const { c, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnPacked2D, fnPackedPair, psRes } = env;
-  const { insns, defsF, rReg, tReg, cReg, cZeroMap, vReg, sFastMap, plan, madSkipMap, madSunkTex, S0, S1, S2, RES, coSnap, cMask, liveQ } = psRes;
+  const { c, dsPtr, getVar, liveMask, srcPk, t0, t1, t2, t3, fnLevel, fnLevelAxis, fnTrilin, fnPacked2D, fnPackedPair, psRes } = env;
+  const { insns, defsF, rReg, tReg, cReg, cZeroMap, vReg, sFastMap, plan, madSkipMap, madSunkTex, fuseMulCount, fuseFast, mulPk, S0, S1, S2, RES, coSnap, cMask, liveQ } = psRes;
   const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet } = plan;
+
+  const emitFuseSample = (fmIdx, dstReg) => {
+    const sf = fuseFast[fmIdx];
+    getVar(sf.tb, 0); c.set(t0);
+    getVar(sf.tb + 4, 0); c.set(t1);
+    c.get(sf.fm).i32(1).eq().if_(T.v128);
+      c.get(sf.lOff0).get(sf.flagsW).get(sf.border).get(t0).get(t1).call(fnLevel);
+    c.else_(); c.get(sf.fm).i32(2).eq().if_(T.v128);
+      c.get(sf.lOff0).get(sf.lOff1).get(sf.flagsW).get(sf.border).get(sf.fracQ15).get(t0).get(t1).call(fnTrilin);
+    c.else_();
+      c.get(dsPtr).i32(sf.stOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
+    c.end().end().set(dstReg);
+  };
+
+  if (fuseMulCount > 0) {
+    // Evaluate stage 4 (shroud) FIRST; if all 4 lanes are 0 (black shroud), skip ALL of Pass 1 and stages 5..6!
+    emitFuseSample(0, mulPk);
+    const keepMask = (desc.colorMask & 8) ? -1 : 0x00ffffff;
+    c.get(mulPk);
+    if (keepMask !== -1) c.i32x4const(keepMask).v128and();
+    c.v128anytrue().eqz().if_();
+      c.i32x4const(0).set(srcPk);
+    c.else_();
+  }
 
   const regKey = (tok) => (regType(tok) << 12) | (tok & 0x7ff);
   const dstWriteMask = (tok) => ((tok >> 16) & 0xf) || 0xf;
@@ -2050,6 +2179,24 @@ function emitIntSMPixelShader(desc, env) {
   c.get(outR0[0]).i16x8const(0).i16x8max_s().i16x8const(255).i16x8q15mulr_sat_s().set(t0);
   c.get(outR0[1]).i16x8const(0).i16x8max_s().i16x8const(255).i16x8q15mulr_sat_s().set(t1);
   c.get(t0).get(t1).i8x16narrow_i16x8_u().set(srcPk);
+  if (fuseMulCount > 0) {
+    // Evaluate remaining P2 multiplicative stages AFTER P1 (reduces register pressure during P1),
+    // keeping exact unfused rounding order: mulPk = div255(div255(s4*s5)*s6), srcPk = div255(P1 * mulPk)!
+    for (let fmIdx = 1; fmIdx < fuseMulCount; fmIdx++) {
+      emitFuseSample(fmIdx, t2);
+      c.get(mulPk).i16x8extend_low_i8x16_u().get(t2).i16x8extend_low_i8x16_u().i16x8mul();
+      emitDiv255(c, t0); c.set(t0);
+      c.get(mulPk).i16x8extend_high_i8x16_u().get(t2).i16x8extend_high_i8x16_u().i16x8mul();
+      emitDiv255(c, t1); c.set(t1);
+      c.get(t0).get(t1).i8x16narrow_i16x8_u().set(mulPk);
+    }
+    c.get(srcPk).i16x8extend_low_i8x16_u().get(mulPk).i16x8extend_low_i8x16_u().i16x8mul();
+    emitDiv255(c, t0); c.set(t0);
+    c.get(srcPk).i16x8extend_high_i8x16_u().get(mulPk).i16x8extend_high_i8x16_u().i16x8mul();
+    emitDiv255(c, t1); c.set(t1);
+    c.get(t0).get(t1).i8x16narrow_i16x8_u().set(srcPk);
+    c.end();
+  }
 }
 
 // ============================================================================
