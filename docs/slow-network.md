@@ -2380,6 +2380,15 @@ learned order did not hold, most are models and textures named alike — `mucors
 2. **Play learned by playing** (`tools/ops/learn-play.mjs`): the server's order holds what sessions read; who plays an army or
    a map nobody played finds nothing of it there. The tool plays scenarios in Node — no browser, no picture, a processor core and a
    half — and reports the files read from the load on as a player's session does.
+   `tools/scenarios/play/`: battles on varied maps (the map matters more than the army: a battle on a map already taught missed 5 to 134 pieces
+   of 435 to 465, on another one 288 of 403; after 15 battles on ten maps, 94). To play again after a game is installed or updated:
+   `node tools/ops/learn-play.mjs aotr-10 --scenarios $(ls tools/scenarios/play/aotr-*.txt | paste -sd,) --save <a profile past the intro> --parallel 3`
+   (`--coords 800,600` for the others). In a scenario, a delay counts from the last `waitframe`, never from a mark.
+
+**Measured** (`2026-12-25`, the reads of three real battles through the real reader and server, a simulated 100 ms / 24 Mbit/s link, ~20
+minutes of play; the learned order's pieces taken as here): stops of 250 ms and more, and their time in play, before → families →
+families and the other battles taught: 28 → 15 → 2 (17.1 → 10.0 → 1.3 s), 28 → 14 → 1 (17.5 → 11.3 → 3.9 s), a map never played 17 →
+14 → 3 (16.4 → 11.5 → 3.1 s). A load on a map never taught waits 1 to 4 s more with the families alone.
 
 ## Batched requests (2026-11-10)
 
