@@ -304,7 +304,7 @@ export function warmPack(module, meta, { on = () => true, gap = PACK_WARM_GAP } 
   return new Promise((done) => {
     const wait = (f, t) => { setTimeout(f, t).unref?.(); };
     const step = () => {
-      if (!on() || k >= meta.regions.length) { wait(() => done({ regions: k, ms, module }), on() ? 5000 : 0); return; }
+      if (!on() || k >= (meta.warm ?? meta.regions.length)) { wait(() => done({ regions: k, ms, module }), on() ? 5000 : 0); return; }
       if (performance.now() - lastBatchAt < 200) { wait(step, 100); return; } // (the game's own regions first)
       const t0 = performance.now(), r = meta.regions[k];
       warmFunc(env, inst.exports['r' + k], r.s, r.f); k++;
