@@ -77,20 +77,13 @@ function visitWords(v) {
 }
 
 /**
- * Default off-thread TurboFan pre-warm config: enabled by default only in Chromium with >= 4 logical cores,
- * with a global per-process cap (learned + urgent + consolidated) scaled by core count (lower at 4 cores than 8+).
+ * The general pre-warming (bg-translate.js: V8 made to optimize the learned, urgent and consolidated regions ahead, off the
+ * game's thread): off unless ORTHROS_JIT_WARM asks for it — no gain measured (docs/jit-code-shape.md "Pre-warming the
+ * learned code"); the hot pack's own (warmPack) is another matter. `budget`: the functions warmed at most, by cores.
  */
-export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator, isNode = !!(globalThis.process?.versions?.node)) {
-  const envCores = Number(globalThis.ORTHROS_JIT_WARM_CORES ?? globalThis.process?.env?.ORTHROS_JIT_WARM_CORES) || 0;
-  const cores = envCores || (Number(nav?.hardwareConcurrency) || 0);
-  const isChromium = !isNode && typeof nav?.userAgent === 'string' && /Chrom(?:e|ium)\//.test(nav.userAgent);
-  let warm;
-  if (rawWarm === undefined || rawWarm === '') warm = isChromium && cores >= 4;
-  else warm = !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
-  const defaultBudget = cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700;
-  const parsedBudget = Number(rawBudget);
-  const budget = Number.isFinite(parsedBudget) && parsedBudget > 0 ? Math.floor(parsedBudget) : defaultBudget;
-  return { warm, budget };
+export function warmConfig(rawWarm, rawBudget, cores = Number(globalThis.navigator?.hardwareConcurrency) || 0) {
+  const warm = rawWarm !== undefined && !['', '0', 'false', 'off'].includes(String(rawWarm)), budget = Math.floor(Number(rawBudget));
+  return { warm, budget: budget > 0 ? budget : cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700 };
 }
 
 export class Jit {

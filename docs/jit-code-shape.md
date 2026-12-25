@@ -2221,3 +2221,22 @@ player translates once again after the update; no server, manifest or data chang
   with the layout, slower first launch; see "Region size"), nested loops on top of the layout (neutral), `L_BLK` set before back edges (+3 %).
 - Dropping the lazy flags at exits entirely (an inexact experiment to bound the previous one): the games misbehave
   within seconds — exits do resume where flags are read.
+
+## Pre-warming the learned code (2026-12-25): no gain, off by default
+
+`ORTHROS_JIT_WARM=1` (bg-translate.js `warmStep`, `enqueueWarm`): the background translator calls each likely hot region of the
+learned list with a block index that returns at once until V8's tiering budget runs out, so that the optimizing compiler has it
+ready before the game runs it (`warmConfig`: 700 functions at 4 cores, 1 100 at 6, 1 600 from 8 on). It does what it says; the
+game does not notice, V8 having optimized what matters within a few runs anyway:
+
+| BFME1 1.08, first visit | without | with |
+|---|---|---|
+| Chrome, 4 cores, nothing drawn, both at once, two rounds: the map's load | 12.7, 12.9 s | 11.9, 12.9 s |
+| ... play (p99) | 30.1, 30.2 fps (40.7, 40.7 ms) | 30.2, 30.1 fps (41.6, 40.8 ms) |
+| Node, two V8 threads (one pair, a budget of 1 800): the load; the process's CPU during it | 14.3 s; 62.8 s | 16.8 s; 78.5 s |
+| ... the process's CPU over 35 s of play | 27.3 s | 50.9 s |
+| Chrome, 4 cores, the software renderer drawing (bfme-int's measurement): play | 15.2 fps | 13.6 fps |
+
+What the general list cannot know — which regions the time goes to — the hot pack does (docs/hot-pack.md): the same calls on its
+2 000 regions, once, kept by the browser with their machine code.
+
