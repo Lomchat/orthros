@@ -2528,6 +2528,8 @@ export function createServer(opts = {}) {
       }
       // a warm job's learn session (tools/warm-learn.mjs, its job's token): the learn scenarios it played to their end, and
       // those that did not reach it
+      // (the runner of the queued sessions says where one is: tools/snapshot-jobs.mjs, its job's token)
+      if (p === '/api/warm-job' && req.method === 'POST') return send(res, snapshotJobs?.report?.(url.searchParams.get('token') ?? '', url.searchParams.get('state')) ? 204 : 403, '');
       m = /^\/api\/warm-learned\/([^/]+)$/.exec(p);
       if (m && req.method === 'GET') return send(res, 200, JSON.stringify(learnedScenarios?.doneIds(m[1]) ?? []), { 'Content-Type': 'application/json' }); // (the ones played already, or given up: skipped)
       if (m && req.method === 'POST') {

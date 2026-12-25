@@ -126,3 +126,24 @@ test('the display modes new players ask for: made after every version\'s warm mo
     assert.deepEqual(use.used('a', 'fr'), [], 'not asked for since: no longer made');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a session waiting for a browser keeps its time; one that failed frees the next job and is run again, three times', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warm-')), H = 3600e3;
+  try {
+    const q = new SnapshotQueue(path.join(dir, 'queue.json')), t0 = Date.now(), J = { name: 'a', lang: 'fr', key: 'k' };
+    assert.equal(q.want('a', 'fr', 'k'), true); assert.equal(q.want('b', 'fr', 'k'), true);
+    const [a, b] = q.jobs, age = (ms) => { for (const j of q.jobs) { j.at -= ms; j.born -= ms; } };
+    age(1.9 * H); assert.equal(q.report(a.token, 'waiting'), true);
+    assert.ok(a.at >= t0 && b.at >= t0, 'the ones behind it wait too');
+    age(1.9 * H); assert.equal(q.pending(J), true); assert.ok(q.job(b.token, 'b', 'fr', 'k'));
+    q.report(a.token, 'started'); assert.ok(q.job(a.token, 'a', 'fr', 'k'));
+    age(9 * H); q.report(b.token, 'waiting'); assert.equal(q.pending({ ...J, name: 'b' }), false, 'not for ever');
+    q.jobs = []; q.want('a', 'fr', 'k');
+    for (let n = 1; n <= 3; n++) {
+      const old = q.jobs[0].token; q.report(old, 'failed');
+      assert.equal(q.pending(J), false); assert.equal(q.job(old, 'a', 'fr', 'k'), null); assert.equal(q.want('a', 'fr', 'k'), false, 'not at once');
+      q.jobs[0].ended -= 16 * 60e3; assert.equal(q.want('a', 'fr', 'k'), n < 3); assert.equal(q.pending(J), n < 3);
+    }
+    assert.equal(q.report('other', 'failed'), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
