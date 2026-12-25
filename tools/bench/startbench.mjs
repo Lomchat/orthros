@@ -146,7 +146,7 @@ const hotTools = hotDir ? await import('./hot-store-node.mjs') : null;
 const hotName = (v) => `${path.basename(target)}${v === vm ? '' : '-child'}`;
 const hotMessage = (v, d) => {
   if (d.type !== 'pack') { console.log(`[hot pack] ${JSON.stringify(d)}`); return; }
-  v.jit.attachPack(d.module, d.meta); hotUsed = { name: hotName(v), module: d.module, jit: v.jit };
+  v.jit.attachPack(d.module, d.meta); hotUsed = { name: hotName(v), module: d.module, jit: v.jit, modules: v.proc.moduleList };
   console.log(`[hot pack] ${d.meta.regions.length} regions here after ${d.ms.toFixed(0)} ms${d.meta.native ? ` with ${(d.meta.native / 1048576).toFixed(1)} MB of machine code` : ''}`);
 };
 let hotUsed = null, hotTickAt = 0, hotLook = hotEvery, hotMade = null;
@@ -351,7 +351,7 @@ const report = (why) => {
     }
   }
   if (hotEips?.in) for (const [k, n] of [...hotEips.from2].sort((x, y) => y[1] - x[1]).slice(0, 24)) console.log(`[hot-eips] ${(100 * n / hotEips.in).toFixed(1).padStart(5)} %  ${k}`);
-  if (hotUsed) { hotUsed.jit.hotCounts.tick(); hotUsed.jit.makePack([], null, 0); console.log(`[hot pack] used: ${hotUsed.jit.pack.installed} regions in place in ${hotUsed.jit.pack.ms.toFixed(0)} ms; ${(100 * hotUsed.jit.hotCounts.held).toFixed(1)} % of the time in them; ${(hotTools.keepNative(hotDir, hotUsed.name, hotUsed.module) / 1048576).toFixed(1)} MB of machine code kept`); }
+  if (hotUsed) { hotUsed.jit.hotCounts.tick(); hotUsed.jit.makePack(hotUsed.modules, null, 0); console.log(`[hot pack] used: ${hotUsed.jit.pack.installed} regions in place in ${hotUsed.jit.pack.ms.toFixed(0)} ms; ${(100 * hotUsed.jit.hotCounts.held).toFixed(1)} % of the time in them; ${(hotTools.keepNative(hotDir, hotUsed.name, hotUsed.module) / 1048576).toFixed(1)} MB of machine code kept`); }
   // --miss-report (with --regions): the entries met before their translation (translated here, or asked by the cold tier), by phase
   if (args.includes('--miss-report') && learnedRegions) {
     const known = new Set(learnedRegions.map(([m, rva]) => `${m}:${rva}`)), by = new Map();

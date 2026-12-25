@@ -21,10 +21,17 @@ So the page keeps one such module per game, of the regions the game spends its t
 - **Keeping it** (`hot-store.js`): the page leaves the pack on the server, at `/api/hotcode/<manifest>/<SHA-256>.wasm`, and
   reads it back once, which puts it in its HTTP cache. The server (`src/server/hot-code-store.js`, `--hot-code <dir>`, default
   `<learn>/../hotcode`) keeps it only when its bytes have that SHA-256 and start as a module: what a page asks for is what it
-  left. 1 GB in all, the least asked for removed first, 60 taken every ten minutes; the paths are the version's (a player
-  without the game has no access). Not left over a thin link (under 3 Mbit/s by the browser's estimate, or its data saver).
+  left. 1 GB in all, the least asked for removed first; one taken at a time, ten an hour from one player (else 429: the copy
+  below serves, left again later); the paths are the version's (a player without the game has no access). Not left over a thin link (under 3 Mbit/s by the browser's estimate, or its data saver).
+- **Optimizing it at once** (`warmPack`, bg-translate.js): the pack just kept is compiled from the HTTP cache by the first
+  translator, and its functions run there one after the other, the hottest first, every 40 ms, on a memory of their own and
+  with a block index that returns at once (the "Off-thread ... pre-warming" there): V8 optimizes them in the background and
+  writes their machine code beside the module, so the next visit starts with it. A pack of 1 508 regions (15.2 MiB): 2.3 s
+  of the translator, 12 s of processor in all, 26.6 MiB of machine code, over about a minute. `packWarm: false`: off (the
+  machine code then comes from the second visit's own play, for the third).
 - **A copy here**: Cache Storage `orthros-hotcode`, `/hotcode/<manifest>.json` (what each region is: module, offset, x87 mode,
-  blocks, a hash of its code bytes, the fast APIs run inline; the address on the server) and `/hotcode/<manifest>.wasm`.
+  blocks, a hash of its code bytes, the fast APIs run inline; the module's SHA-256, its address on the server) and
+  `/hotcode/<manifest>.<SHA-256>.wasm`: a module is never read with the metadata of another.
   Counted and cleared with the game's cache in the storage screen (web/data-store.js).
 - **Reading it back**: from the HTTP cache alone (`only-if-cached`: at the start the network is the game's), with its machine
   code. No longer there: the copy, in V8's baseline code — still one module, in place from the start —, and the pack is left on
@@ -50,6 +57,10 @@ busy server, two rounds; the pack made by an earlier run, its machine code kept 
 | ... the whole process's CPU | 19.1, 18.0 s | 7.8, 7.0 s |
 | the next 35 s: frames over 40 ms | 43, 37 | 46, 31 |
 | time spent in the pack | — | 98.9 % |
+
+The pack optimized as soon as it is made (warmPack; the branch with bfme-neon's translator, two pairs of runs, both arms at
+once): the map's load 14.4, 14.3 → 12.3, 12.8 s, the process's CPU during it 62.8, 63.1 → 50.3, 52.2 s; the first 5 s of play
+13.6, 11.7 → 8.6, 7.8 s of CPU; the next 35 s the same; 96 % of the time in the pack.
 
 Before the last change a learned region installed later took over the blocks it shared with the pack: 56 % of the time in it.
 Blocks a pack's region holds now stay there (`Jit.register`).
