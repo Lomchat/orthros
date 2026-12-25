@@ -25,7 +25,7 @@ import { COMMON_MODES, parseMode } from '../win32/display-modes.js';
 import { pipeline } from 'node:stream/promises';
 
 const TIGHTEN = fileURLToPath(new URL('./snapshot-tighten.js', import.meta.url));
-/** At a server's start, the snapshots published this long ago at most are made smaller unasked (older keys are dead ones). */
+/** At a server's start, the latest snapshot of each version, language and mode is made smaller unasked when published this long ago at most. */
 const TIGHTEN_AGE_MS = 3 * 86400e3;
 const safe = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_');
 export const SNAPSHOT_KEY = /^[0-9a-f]{32}$/;
@@ -171,11 +171,14 @@ export class SnapshotStore {
     let names; try { names = fs.readdirSync(this.dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return; }
     for (const name of names) {
       let files; try { files = fs.readdirSync(path.join(this.dir, name)); } catch { continue; }
+      const last = new Map(); // (language and display mode -> its latest snapshot: an older key's is a dead one, no page asks for it)
       for (const f of files) {
         const m = /^(.+)-([0-9a-f]{32})\.json$/.exec(f);
         if (!m || !(await this.pieces(name, m[1], m[2]).catch(() => null))) continue;
-        if (Date.now() - Date.parse(this.meta(name, m[1], m[2])?.at) < TIGHTEN_AGE_MS) this.tighten(name, m[1], m[2]);
+        const rec = this.meta(name, m[1], m[2]), at = Date.parse(rec?.at), k = `${m[1]}|${rec?.mode ?? ''}`;
+        if (Date.now() - at < TIGHTEN_AGE_MS && !(last.get(k)?.at > at)) last.set(k, { at, key: m[2], lang: m[1] });
       }
+      for (const l of last.values()) this.tighten(name, l.lang, l.key);
     }
   }
   /**
