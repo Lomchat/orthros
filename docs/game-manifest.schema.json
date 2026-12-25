@@ -183,6 +183,7 @@
                       "quotaMB": { "type": "integer", "minimum": 64, "maximum": 65536, "default": 512 }
                     }
                   },
+                  "browserWorlds": { "type": "boolean", "default": true, "description": "false : le solo se joue sur ces mondes-là seulement ; le client ne propose plus de monde dans le navigateur (ceux qu'il garde encore se copient vers Orthros ou s'enregistrent en ZIP)." },
                   "heapMB": { "type": "integer", "minimum": 512, "maximum": 4096, "default": 1280, "description": "Tas de chaque JVM." },
                   "idleSeconds": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 300, "description": "Un monde sans joueur est arrêté après ce temps." },
                   "viewDistance": { "type": "integer", "minimum": 3, "maximum": 32, "default": 8 }

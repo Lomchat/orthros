@@ -1,0 +1,443 @@
+diff --git a/patches/minecraft-renderer.patch b/patches/minecraft-renderer.patch
+index 44669c7..cd4d0d9 100644
+--- a/patches/minecraft-renderer.patch
++++ b/patches/minecraft-renderer.patch
+@@ -25548,7 +25548,7 @@ index 0000000000000000000000000000000000000000..15551d074ab2e33d5159220700162dad
+ +  return undefined
+ +}
+ diff --git a/src/three/entity/interpolationPolicy.ts b/src/three/entity/interpolationPolicy.ts
+-index b12976c11ed54c88dbc564a8843dd20b90fa1559..5949176f745482f1e00b8ee038ce07e2dd36ff26 100644
++index b12976c11ed54c88dbc564a8843dd20b90fa1559..cb8f1b9e88897f970a92d0988da171f17603b734 100644
+ --- a/src/three/entity/interpolationPolicy.ts
+ +++ b/src/three/entity/interpolationPolicy.ts
+ @@ -17,6 +17,11 @@ export type Vec3Like = { x: number; y: number; z: number }
+@@ -25563,7 +25563,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..5949176f745482f1e00b8ee038ce07e2
+    localVehicleVerticalCameraLock?: 'horse'
+    /** Render-only: lock locally controlled horse yaw to camera each frame. */
+    localVehicleYawLock?: 'horse'
+-@@ -25,6 +30,17 @@ export type EntityRenderHints = {
++@@ -25,14 +30,33 @@ export type EntityRenderHints = {
+    boatPaddleRight?: boolean
+    passengerIds?: number[]
+    passengerLayout?: 'boat' | 'minecart' | 'horse'
+@@ -25581,7 +25581,32 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..5949176f745482f1e00b8ee038ce07e2
+    /** @deprecated Use passengerIds */
+    boatPassengerIds?: number[]
+  }
+-@@ -107,15 +123,21 @@ export function resolveLocalVehicleWorldPosition(args: {
++ 
++ export type EntityWithRenderHints = {
+++  name?: string
++   renderHints?: EntityRenderHints
++ }
++ 
+++/**
+++ * (Orthros) What the client itself moves at each tick between the server's updates — items, orbs, TNT and blocks that fall, what is
+++ * thrown (the client's localEntities.ts, mineflayer's entities.js) —, drawn from one tick's place to the next, as the game does: over
+++ * the longer way of what only follows the server, it trailed its own fall.
+++ */
+++const MOVED_EACH_TICK = /^(item|item_stack|experience_orb|xp_orb|tnt|activated_tnt|primed_tnt|falling_block|falling_sand|falling_objects|snowball|ice_ball|egg|ender_pearl|potion|splash_potion|lingering_potion|experience_bottle)$/i
+++
++ export function usesCameraSyncedVehiclePosition(entity: EntityWithRenderHints | undefined): boolean {
++   return !!entity?.renderHints?.localVehicle
++ }
++@@ -53,7 +77,7 @@ export function applyLocalHorseCameraYawLock(sceneEntity: { rotation: { y: numbe
++ export function getEntityTweenDurationMs(entity: EntityWithRenderHints | undefined, justAdded: boolean): number {
++   if (justAdded) return 0
++   if (usesCameraSyncedVehiclePosition(entity)) return 0
++-  return ENTITY_TWEEN_DURATION_MS
+++  return MOVED_EACH_TICK.test(entity?.name ?? '') ? LOCAL_MOVEMENT_TWEEN_DURATION_MS : ENTITY_TWEEN_DURATION_MS
++ }
++ 
++ /** Rotation follows the same instant-vs-remote policy as entity position. */
++@@ -107,15 +131,21 @@ export function resolveLocalVehicleWorldPosition(args: {
+    vehicleName: string | undefined
+    vehicleHeight: number
+    verticalCameraLock?: 'horse'
+@@ -25607,7 +25632,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..5949176f745482f1e00b8ee038ce07e2
+  }
+  
+  const RIDEABLE_MINECART_ENTITY_NAMES = new Set([
+-@@ -140,8 +162,10 @@ export function isRideableMinecartEntityName(name?: string): boolean {
++@@ -140,8 +170,10 @@ export function isRideableMinecartEntityName(name?: string): boolean {
+    return RIDEABLE_MINECART_ENTITY_NAMES.has(name)
+  }
+  
+@@ -25620,7 +25645,7 @@ index b12976c11ed54c88dbc564a8843dd20b90fa1559..5949176f745482f1e00b8ee038ce07e2
+    return passengerIndex === 0 ? 0.2 : -0.6
+  }
+  
+-@@ -200,11 +224,12 @@ export function getBoatPassengerWorldPosition(
++@@ -200,11 +232,12 @@ export function getBoatPassengerWorldPosition(
+    vehicleName: string | undefined,
+    vehicleHeight: number | undefined
+  ): Vec3Like {
+diff --git a/patches/mineflayer@8.0.0.patch b/patches/mineflayer@8.0.0.patch
+index de3664c..eeedcf8 100644
+--- a/patches/mineflayer@8.0.0.patch
++++ b/patches/mineflayer@8.0.0.patch
+@@ -358,7 +358,7 @@ index db6b0d310796fcc5f825be4b7d10d5ab2f027e02..e03e04de5af13aacd10923c4e8ab01ed
+ +  }
+ +}
+ diff --git a/lib/plugins/entities.js b/lib/plugins/entities.js
+-index 721cd32f274347e75786e3ba9a8f3c160077be69..944064bf3b696333cfbeb037e4c0abd8fbb0a274 100644
++index 721cd32f274347e75786e3ba9a8f3c160077be69..43a8a7cb9b798623c9b7eaca9768092d76923b18 100644
+ --- a/lib/plugins/entities.js
+ +++ b/lib/plugins/entities.js
+ @@ -28,6 +28,13 @@ const animationEvents = {
+@@ -924,9 +924,9 @@ index 721cd32f274347e75786e3ba9a8f3c160077be69..944064bf3b696333cfbeb037e4c0abd8
+    }
+  
+ +  // What flies on between the server's updates, with its gravity (ThrowableProjectile, AbstractThrownPotion,
+-+  // ThrownExperienceBottle); potions have an entity of their own each from 1.21.5, ice balls are 26.4's
+++  // ThrownExperienceBottle); potions have an entity of their own each from 1.21.5, ice balls are 26.4's (a falling block is
+++  // moved by the client's localEntities.ts, with what it lands on)
+ +  const FLIGHT_GRAVITY = {
+-+    falling_block: 0.03,
+ +    snowball: 0.03,
+ +    ice_ball: 0.03,
+ +    egg: 0.03,
+diff --git a/src/appViewerWorld.ts b/src/appViewerWorld.ts
+index 902e6e3..b38eeaf 100644
+--- a/src/appViewerWorld.ts
++++ b/src/appViewerWorld.ts
+@@ -162,6 +162,10 @@ export const connectAppWorldViewToBot = () => {
+     entityMoved (e: any, eventMetadata: EntityMovedMetadata = {}) {
+       emitEntity(e, 'entityMoved', eventMetadata)
+     },
++    // (moved by the client itself between the server's updates: localEntities.ts)
++    entitySimulated (e: any) {
++      emitEntity(e, 'entityMoved')
++    },
+     entityAttach (passenger: any, vehicle: any) {
+       queuePassengerVehicleRefresh(vehicle)
+       queuePassengerVehicleRefresh(passenger)
+diff --git a/src/entityLiveState.test.ts b/src/entityLiveState.test.ts
+index dc63e3c..c353c89 100644
+--- a/src/entityLiveState.test.ts
++++ b/src/entityLiveState.test.ts
+@@ -175,7 +175,7 @@ test('mineflayer predicts only what the game\'s client moves; a rider keeps its
+   const item = mob(10, 'item', [5, 64, 0], { height: 0.25, width: 0.25, velocity: new Vec3(0, 0, 0), effects: {}, attributes: {}, equipment: [] })
+   const air = { type: 0, name: 'air', shapes: [], boundingBox: 'empty', metadata: 0, getProperties: () => ({}) }
+   const getBlock = (position: Vec3) => ({ ...air, position })
+-  const bot: any = Object.assign(new EventEmitter(), { registry, version: '26.3', entities: { 7: ravager, 8: pillager, 9: boat, 10: item }, blockAt: getBlock, physicsWorld: { getBlock }, supportFeature: () => true })
++  const bot: any = Object.assign(new EventEmitter(), { registry, version: '26.3', entities: { 7: ravager, 8: pillager, 9: boat, 10: item }, blockAt: getBlock, world: { getBlock }, physicsWorld: { getBlock }, supportFeature: () => true })
+   const customEvents = new EventEmitter()
+   vi.stubGlobal('customEvents', customEvents)
+   vi.stubGlobal('bot', bot)
+@@ -190,7 +190,14 @@ test('mineflayer predicts only what the game\'s client moves; a rider keeps its
+   customEvents.emit('mineflayerBotCreated')
+   bot.emit('inject_allowed')
+   riders(bot)
+-  const ticks = (n: number) => { for (let i = 0; i < n; i++) bot.emit('entityPhysicsTick') }
++  const ticks = (n: number) => {
++    for (let i = 0; i < n; i++) {
++      bot.emit('physicsTickBegin')
++      bot.emit('entityPhysicsTick')
++    }
++  }
++  const shown = new Set()
++  bot.on('entitySimulated', (e: any) => shown.add(e.name))
+   for (const e of [pillager, boat, item]) {
+     bot.emit('entitySpawn', e)
+     bot.emit('entityMoved', e)
+@@ -198,6 +205,8 @@ test('mineflayer predicts only what the game\'s client moves; a rider keeps its
+   ticks(3)
+   // (a dropped item falls between the server's updates; an idle boat stays where the server has it, under who stands on it)
+   expect(item.position.y).toBeLessThan(64)
++  // (and the renderer hears of it)
++  expect([...shown]).toEqual(['item'])
+   expect([pillager.position.y, boat.position.y]).toEqual([64, 64])
+ 
+   ravager.passengers = [pillager]
+diff --git a/src/mineflayer/entityPrediction.ts b/src/mineflayer/entityPrediction.ts
+index ad995d2..72b379a 100644
+--- a/src/mineflayer/entityPrediction.ts
++++ b/src/mineflayer/entityPrediction.ts
+@@ -1,29 +1,28 @@
+ import type { Entity } from 'prismarine-entity'
++import { tickLocalEntities } from './localEntities'
+ 
+-// mineflayer predicts every non-player entity (gravity, water) between server packets. The game's own client moves few by
+-// itself: a dropped item (ItemEntity.tick), an experience orb, a lit TNT, a falling block — and what is thrown or shot, which
+-// mineflayer's entities.js flies on its own. Everything else only follows the server's positions: a living entity
+-// (LivingEntity.aiStep travels where canSimulateMovement and isEffectiveAi, the server's alone), a boat or a minecart not
+-// driven by this player (AbstractBoat.tick floats it where isLocalInstanceAuthoritative), displays, paintings, markers, end
+-// crystals, what a lead holds… Predicted, they went where they are not until the server moved them again, and what reads
+-// their place — the player's collisions, the crosshair, a model drawn anew — went there too: an idle boat sank to the bottom
+-// under the player standing on it, whom the server pulled back each time; a hovering ghast fell to the ground.
+-// (The names of the versions before 1.14 too.)
+-const movedByTheClient = /^(item|item_stack|experience_orb|xp_?orb|tnt|activated_tnt|primed_?tnt|falling_block|falling_?sand|falling_objects)$/i
+-// (Orthros) every event the plugin's syncEntity makes the prediction again on: an equipment change too — a happy ghast's
+-// harness comes after its spawn and data, a horse's saddle, armour
++// mineflayer predicts every non-player entity (gravity, water) between server packets, as if it were alive. The game's own
++// client moves few by itself: a dropped item, an experience orb, a lit TNT, a falling block (localEntities.ts, by the game's
++// own rules) — and what is thrown or shot, which mineflayer's entities.js flies on its own. Everything else only follows
++// the server's positions: a living entity (LivingEntity.aiStep travels where canSimulateMovement and isEffectiveAi, the
++// server's alone), a boat or a minecart not driven by this player (AbstractBoat.tick floats it where
++// isLocalInstanceAuthoritative), displays, paintings, markers, end crystals, what a lead holds… Predicted, they went where
++// they are not until the server moved them again, and what reads their place — the player's collisions, the crosshair, a
++// model drawn anew — went there too: an idle boat sank to the bottom under the player standing on it, whom the server pulled
++// back each time; a hovering ghast fell to the ground.
+ const SYNCED = ['entitySpawn', 'entityMoved', 'entityVelocity', 'entityUpdate', 'entityEquip', 'entityEffect', 'entityEffectEnd', 'entityCrouch', 'entityUncrouch'] as const
+ 
+-// (Orthros) registered once mineflayer's plugins are in (at inject_allowed, after the version is known): after the plugin's own
+-// listeners, which (re)create the prediction context, and before the first entity — registered when the world had loaded, an
+-// entity there before (a hovering happy ghast, a text display, an end crystal by the spawn) had already fallen, for good
++// (Orthros) once mineflayer's plugins are in (at inject_allowed, after the version is known), before the first entity:
++// the plugin's prediction let go of whole — its listeners made and threw away a physics context at each move of each mob
+ customEvents.on('mineflayerBotCreated', () => bot.once('inject_allowed', () => {
+-  const dropPrediction = (e: Entity) => {
++  const { syncEntity, contexts } = (bot as any).entityPhysics ?? {}
++  if (syncEntity) for (const event of SYNCED) bot.removeListener(event as any, syncEntity)
++  contexts?.clear()
++  const noGravity = (e: Entity) => {
+     // (the sixth of every entity's fields since 1.10, where minecraft-data names none: before 1.19.4)
+-    const noGravity = bot.registry.entitiesByName[e.name ?? '']?.metadataKeys?.indexOf('no_gravity') ?? (bot.registry.version['>=']('1.10') ? 5 : -1)
+-    // (nor a rider: its vehicle carries it — riders.ts seats it —, nor one with NoGravity)
+-    if (!movedByTheClient.test(e.name ?? '') || e.vehicle || (noGravity >= 0 && (e.metadata?.[noGravity] as unknown) === true)) bot.entityPhysics?.contexts.delete(e.id)
++    const field = bot.registry.entitiesByName[e.name ?? '']?.metadataKeys?.indexOf('no_gravity') ?? (bot.registry.version['>=']('1.10') ? 5 : -1)
++    return field >= 0 && (e.metadata?.[field] as unknown) === true
+   }
+-  for (const event of SYNCED) bot.on(event, dropPrediction)
+-  bot.on('entityAttach', dropPrediction)
++  // (every tick of the client's, the player dead or riding too)
++  bot.on('physicsTickBegin' as any, () => tickLocalEntities(bot as any, noGravity))
+ }))
+diff --git a/src/mineflayer/localEntities.test.ts b/src/mineflayer/localEntities.test.ts
+new file mode 100644
+index 0000000..228d394
+--- /dev/null
++++ b/src/mineflayer/localEntities.test.ts
+@@ -0,0 +1,35 @@
++import { expect, test } from 'vitest'
++import { Vec3 } from 'vec3'
++import { tickLocalEntity } from './localEntities'
++
++// Where the game's 26.4 server had each of them, tick by tick (tick freeze, tick step 1): summoned at 100.5 101.3 100.5 with
++// Motion [0.08, 0.2, 0.05] over a floor whose top is at 101 (soul sand's at 100.875), or a pool; 'wall': stone from x = 101.
++// [tick, x, y, z]
++const GAME: Array<[string, string, number[][]]> = [
++  ['item', 'stone', [[1, 100.58, 101.46, 100.55], [4, 100.811, 101.684, 100.694], [8, 101.097, 101.418, 100.873], [10, 101.232, 101.056, 100.957], [11, 101.297, 101, 100.998], [13, 101.358, 101, 101.036], [16, 101.384, 101, 101.052], [20, 101.388, 101, 101.055], [30, 101.39, 101, 101.056], [40, 101.39, 101, 101.056]]],
++  ['item', 'ice', [[1, 100.58, 101.46, 100.55], [4, 100.811, 101.684, 100.694], [8, 101.097, 101.418, 100.873], [10, 101.232, 101.056, 100.957], [11, 101.297, 101, 100.998], [13, 101.42, 101, 101.075], [16, 101.587, 101, 101.179], [20, 101.78, 101, 101.3], [30, 102.147, 101, 101.529], [40, 102.391, 101, 101.682]]],
++  ['item', 'soul', [[1, 100.58, 101.46, 100.55], [4, 100.628, 101.684, 100.58], [8, 100.632, 101.418, 100.582], [10, 100.632, 101.056, 100.582], [11, 100.632, 100.875, 100.582], [13, 100.632, 100.875, 100.582], [16, 100.632, 100.875, 100.582], [20, 100.632, 100.875, 100.582], [30, 100.632, 100.875, 100.582], [40, 100.632, 100.875, 100.582]]],
++  ['item', 'wall', [[1, 100.58, 101.46, 100.55], [4, 100.811, 101.684, 100.694], [8, 100.875, 101.418, 100.873], [10, 100.875, 101.056, 100.957], [11, 100.875, 101, 100.998], [13, 100.875, 101, 101.036], [16, 100.875, 101, 101.05], [20, 100.875, 101, 101.052], [30, 100.875, 101, 101.055], [40, 100.875, 101, 101.056]]],
++  ['item', 'water', [[1, 100.58, 101.46, 100.55], [4, 100.811, 101.684, 100.694], [8, 101.097, 101.418, 100.873], [10, 101.232, 101.056, 100.957], [11, 101.297, 100.821, 100.998], [13, 101.423, 100.286, 101.077], [16, 101.576, 100.001, 101.173], [20, 101.703, 100.007, 101.252], [30, 101.959, 100.055, 101.412], [40, 102.148, 100.139, 101.53]]],
++  ['tnt', 'stone', [[1, 100.58, 101.46, 100.55], [4, 100.811, 101.684, 100.694], [8, 101.097, 101.418, 100.873], [10, 101.232, 101.056, 100.957], [11, 101.297, 101, 100.998], [13, 101.373, 101, 101.045], [16, 101.418, 101, 101.074], [20, 101.435, 101, 101.084], [30, 101.439, 101, 101.087], [40, 101.439, 101, 101.087]]],
++  ['falling_block', 'stone', [[1, 100.58, 101.46, 100.55], [4, 100.811, 101.684, 100.694], [8, 101.097, 101.418, 100.873], [10, 101.232, 101.056, 100.957]]],
++  ['experience_orb', 'stone', [[1, 100.58, 101.47, 100.55], [4, 100.811, 101.782, 100.694], [8, 101.097, 101.761, 100.873], [10, 101.232, 101.574, 100.957], [11, 101.297, 101.439, 100.998], [13, 101.424, 101.087, 101.077], [16, 101.557, 101.081, 101.161], [20, 101.679, 101, 101.237], [30, 101.706, 101, 101.254], [40, 101.706, 101, 101.254]]],
++]
++const FULL = [[0, 0, 0, 1, 1, 1]]
++const FLOORS: Record<string, any> = {
++  stone: { name: 'stone', shapes: FULL }, wall: { name: 'stone', shapes: FULL }, ice: { name: 'ice', shapes: FULL },
++  soul: { name: 'soul_sand', shapes: [[0, 0, 0, 1, 0.875, 1]] }, water: { name: 'water', shapes: [], metadata: 0 },
++}
++
++// (the owner, 2026-12-24: the item of a broken block stayed where it came out, then jumped to the ground)
++test.each(GAME)('a falling %s on %s goes where the game has it', (name, floor, path) => {
++  const getBlock = ({ x, y }: Vec3) => (floor === 'wall' && x === 101 && y >= 101 ? FLOORS.stone
++    : y === 100 ? FLOORS[floor] : y < 100 ? FLOORS.stone : { name: 'air', shapes: [] })
++  const entity: any = { id: 1, name, position: new Vec3(100.5, 101.3, 100.5), velocity: new Vec3(0.08, 0.2, 0.05) }
++  const state = { ticks: 0, onGround: false, collidedBelow: false }
++  let tick = 0
++  for (const [at, x, y, z] of path) {
++    for (; tick < at; tick++) tickLocalEntity({ version: '26.4', entities: {}, world: { getBlock } } as any, entity, state)
++    expect(entity.position.distanceTo(new Vec3(x, y, z)), `at tick ${at}: ${entity.position}`).toBeLessThan(0.01)
++  }
++})
+diff --git a/src/mineflayer/localEntities.ts b/src/mineflayer/localEntities.ts
+new file mode 100644
+index 0000000..47c2a73
+--- /dev/null
++++ b/src/mineflayer/localEntities.ts
+@@ -0,0 +1,190 @@
++import type { Bot } from 'mineflayer'
++import type { Entity } from 'prismarine-entity'
++import { Vec3 } from 'vec3'
++import { waterHeight } from './blockBreaking'
++
++// What the game's own client moves between the server's updates (ItemEntity, ExperienceOrb, PrimedTnt and
++// FallingBlockEntity .tick(), read in 26.4): the server says where they are once a second at most (their updateInterval, 20
++// ticks), or when their speed changes at once — a landing. mineflayer moved them as living entities (gravity 0.08, the air's
++// drag 0.91: on the ground in 10 ticks instead of 14, half a block off) and nobody told the renderer: the item of a broken
++// block stayed where it came out, then jumped to the ground (the owner, 2026-12-24).
++// Each tick that moves one says so: bot.emit('entitySimulated', entity) (appViewerWorld.ts, the renderer's 'entityMoved').
++
++declare module 'mineflayer' {
++  interface BotEvents {
++    /** an entity the client itself moved this tick, between the server's updates */
++    entitySimulated: (entity: Entity) => void
++  }
++}
++
++type Motion = {
++  gravity: number
++  /** the box, where minecraft-data has none */
++  size: number
++}
++const ITEM: Motion = { gravity: 0.04, size: 0.25 }
++const ORB: Motion = { gravity: 0.03, size: 0.5 }
++const TNT: Motion = { gravity: 0.04, size: 0.98 }
++const FALLING: Motion = { gravity: 0.04, size: 0.98 }
++/** by their names in every version */
++const KINDS: Record<string, Motion> = {
++  item: ITEM, item_stack: ITEM, Item: ITEM,
++  experience_orb: ORB, xp_orb: ORB, XPOrb: ORB,
++  tnt: TNT, activated_tnt: TNT, primed_tnt: TNT, PrimedTnt: TNT,
++  falling_block: FALLING, falling_sand: FALLING, falling_objects: FALLING, FallingSand: FALLING,
++}
++export const movedByTheClient = (entity: { name?: string }) => KINDS[entity.name ?? '']
++
++const AIR_DRAG = Math.fround(0.98)
++/** Block.getFriction, 0.6 for the others */
++const FRICTION: Record<string, number> = {
++  ice: 0.98, packed_ice: 0.98, frosted_ice: 0.98, brittle_ice: 0.98, blue_ice: 0.989, slime_block: 0.8, slime: 0.8,
++}
++/** Block.getSpeedFactor */
++const SPEED: Record<string, number> = { soul_sand: 0.4, honey_block: 0.4 }
++
++type State = { ticks: number, onGround: boolean, collidedBelow: boolean }
++type World = { getBlock (pos: Vec3): { name: string, shapes: number[][] } | null }
++type LocalBot = Pick<Bot, 'version' | 'entities'> & { world: any, physicsWorld?: World, entity?: Entity, isEntityFrozen?: (entity: Entity) => boolean }
++
++/** Entity.move: the way `d` (blocks) the box goes before it meets a block, y first, then the longer of x and z (Entity.collide) */
++export const moveBox = (world: World, at: Vec3, size: number, d: Vec3) => {
++  const half = size / 2
++  const box = [at.x - half, at.y, at.z - half, at.x + half, at.y + size, at.z + half]
++  const boxes: number[][] = []
++  const cell = new Vec3(0, 0, 0)
++  for (cell.x = Math.floor(box[0] + Math.min(0, d.x)) - 1; cell.x <= Math.floor(box[3] + Math.max(0, d.x)) + 1; cell.x++) {
++    // (a fence or a wall is higher than its block)
++    for (cell.y = Math.floor(box[1] + Math.min(0, d.y)) - 1; cell.y <= Math.floor(box[4] + Math.max(0, d.y)); cell.y++) {
++      for (cell.z = Math.floor(box[2] + Math.min(0, d.z)) - 1; cell.z <= Math.floor(box[5] + Math.max(0, d.z)) + 1; cell.z++) {
++        for (const s of world.getBlock(cell)?.shapes ?? []) boxes.push([cell.x + s[0], cell.y + s[1], cell.z + s[2], cell.x + s[3], cell.y + s[4], cell.z + s[5]])
++      }
++    }
++  }
++  const along = (axis: 0 | 1 | 2, by: number) => {
++    if (!by) return 0
++    const [a, b] = axis === 0 ? [1, 2] : axis === 1 ? [0, 2] : [0, 1]
++    for (const other of boxes) {
++      // (Shapes.collide: 1.0E-7 of overlap across the way is none)
++      if (box[a + 3] - 1e-7 <= other[a] || box[a] + 1e-7 >= other[a + 3] || box[b + 3] - 1e-7 <= other[b] || box[b] + 1e-7 >= other[b + 3]) continue
++      if (by > 0 && box[axis + 3] - 1e-7 <= other[axis]) by = Math.min(by, other[axis] - box[axis + 3])
++      else if (by < 0 && box[axis] + 1e-7 >= other[axis + 3]) by = Math.max(by, other[axis + 3] - box[axis])
++    }
++    if (Math.abs(by) < 1e-7) by = 0
++    box[axis] += by
++    box[axis + 3] += by
++    return by
++  }
++  const y = along(1, d.y)
++  const zFirst = Math.abs(d.x) < Math.abs(d.z)
++  const z0 = zFirst ? along(2, d.z) : 0
++  const x = along(0, d.x)
++  return new Vec3(x, y, zFirst ? z0 : along(2, d.z))
++}
++
++/** the block whose friction and speed count (getBlockPosBelowThatAffectsMyMovement: an item's and an orb's nearly a block down) */
++const under = (world: World, e: Entity, size: number) => world.getBlock(new Vec3(e.position.x, e.position.y - (size < 0.9 ? 0.999_999 : 0.500_001), e.position.z).floored())?.name ?? ''
++
++/** Entity.move of what has no step nor pose, and the speed it leaves (vertical and horizontal collisions, the block's speed factor) */
++const move = (world: World, e: Entity, size: number, state: State) => {
++  const v = e.velocity
++  const went = moveBox(world, e.position, size, v)
++  const hitX = Math.abs(v.x - went.x) > 1e-5
++  const hitZ = Math.abs(v.z - went.z) > 1e-5
++  const hitY = v.y !== went.y
++  const falling = v.y < 0
++  e.position.translate(went.x, went.y, went.z)
++  state.collidedBelow = hitY && falling
++  if (v.y !== 0) state.onGround = state.collidedBelow
++  if (hitX) v.x = 0
++  if (hitZ) v.z = 0
++  if (hitY) {
++    // (Block.updateEntityMovementAfterFallOn: a bounce on slime and beds, for what is not alive 0.8 of a player's)
++    const on = falling ? world.getBlock(new Vec3(e.position.x, e.position.y - 0.2, e.position.z).floored())?.name ?? '' : ''
++    v.y = on === 'slime_block' || on === 'slime' ? -v.y * 0.8 : on === 'bed' || on.endsWith('_bed') ? -v.y * 0.66 * 0.8 : 0
++  }
++  const slow = SPEED[under(world, e, size)]
++  if (slow) {
++    v.x *= slow
++    v.z *= slow
++  }
++}
++
++
++/** the fluid over the entity's feet, in blocks (Entity.getFluidHeight) */
++const waterOver = (bot: LocalBot, e: Entity) => {
++  const cell = e.position.floored()
++  const height = waterHeight(bot as any, cell)
++  return height ? cell.y + height - e.position.y : 0
++}
++const sinks = (v: Vec3, drag: number) => {
++  v.x *= drag
++  v.z *= drag
++  if (v.y < 0.06) v.y += 5e-4
++}
++
++/** one tick of `e`, as the game's client moves it */
++export const tickLocalEntity = (bot: LocalBot, e: Entity, state: State) => {
++  const kind = movedByTheClient(e)
++  const world = bot.physicsWorld ?? bot.world as World
++  const v = e.velocity
++  const feet = world.getBlock(e.position.floored())
++  if (!kind || !feet) return
++  state.ticks++
++  if (kind === ITEM) {
++    if (waterOver(bot, e) > 0.1) sinks(v, 0.99)
++    else if (feet.name === 'lava' || feet.name === 'flowing_lava') sinks(v, 0.95)
++    else v.y -= kind.gravity
++    // (at rest, looked at every fourth tick: the block under it may go)
++    if (state.onGround && v.x * v.x + v.z * v.z <= 1e-5 && (state.ticks + e.id) % 4 !== 0) return
++    move(world, e, kind.size, state)
++    const drag = state.onGround ? (FRICTION[under(world, e, kind.size)] ?? 0.6) * AIR_DRAG : AIR_DRAG
++    v.x *= drag
++    v.y *= AIR_DRAG
++    v.z *= drag
++    if (state.onGround && v.y < 0) v.y *= -0.5
++    return
++  }
++  if (kind === ORB) {
++    if (waterOver(bot, e) > 0.425) {
++      v.x *= 0.99
++      v.z *= 0.99
++      v.y = Math.min(v.y + 5e-4, 0.06)
++    } else v.y -= kind.gravity
++    // (ExperienceOrb.followNearbyPlayer: the nearest one within 8 blocks — here the player himself, the others' place is a little late)
++    const player = bot.entity
++    if (player?.position) {
++      const way = player.position.offset(0, ((player as any).eyeHeight ?? 1.62) / 2, 0).minus(e.position)
++      const far = way.norm()
++      if (far < 8 && far > 0) v.add(way.scaled((1 - far / 8) ** 2 * 0.1 / far))
++    }
++    const fell = v.y
++    move(world, e, kind.size, state)
++    const drag = state.onGround ? (FRICTION[under(world, e, kind.size)] ?? 0.6) * AIR_DRAG : AIR_DRAG
++    v.scale(drag)
++    if (state.collidedBelow && fell < -kind.gravity) v.y = -fell * 0.4
++    return
++  }
++  v.y -= kind.gravity
++  move(world, e, kind.size, state)
++  v.scale(AIR_DRAG)
++  if (kind === TNT && state.onGround) {
++    v.x *= 0.7
++    v.y *= -0.5
++    v.z *= 0.7
++  }
++}
++
++const states = new WeakMap<Entity, State>()
++
++/** Every tick, those of this world that are the client's to move; `entitySimulated` for each one that moved */
++export const tickLocalEntities = (bot: LocalBot & Pick<Bot, 'emit'>, noGravity: (e: Entity) => boolean) => {
++  for (const e of Object.values(bot.entities)) {
++    if (!movedByTheClient(e) || e.isValid === false || !e.velocity || (e as any).vehicle || bot.isEntityFrozen?.(e) || noGravity(e)) continue
++    let state = states.get(e)
++    if (!state) states.set(e, (state = { ticks: 0, onGround: false, collidedBelow: false }))
++    const { x, y, z } = e.position
++    tickLocalEntity(bot, e, state)
++    if (e.position.x !== x || e.position.y !== y || e.position.z !== z) bot.emit('entitySimulated', e)
++  }
++}

@@ -727,6 +727,37 @@ export function formatPerf(groups) {
   return L.join('\n');
 }
 
+/**
+ * A Minecraft session's play, from the counts its page sends beside its frames (event "play": the client's playStats.ts):
+ * per session and kind of play (a server, a private world, one joined through its LAN code), its reports together — the
+ * round trip, the server's pace (1,000 ms between its time packets when it keeps up), an action's answer, the blocks that
+ * came back, the places the server put the player back to, the page's tasks over 50 ms.
+ */
+export function playSessions(lines, { from = null, to = null, session = null } = {}) {
+  const out = new Map();
+  for (const l of lines) {
+    let r; try { r = typeof l === 'string' ? JSON.parse(l) : l; } catch { continue; }
+    if (r?.event !== 'play' || r.port !== 'minecraft' || (session && r.session !== session) || (from && r.at < from) || (to && r.at.slice(0, 10) > to)) continue;
+    const key = `${r.session}\n${r.kind}`;
+    let s = out.get(key);
+    if (!s) out.set(key, (s = { session: r.session, kind: r.kind, at: r.at, engine: r.engine, version: r.version, settings: r.settings, cores: r.env?.cores ?? null, breaks: { n: 0, back: 0, backThenGone: 0 }, places: { n: 0, back: 0 }, corrections: { n: 0, far: 0 }, chunks: 0, times: {}, heapMB: 0 }));
+    add(s.breaks, r.breaks); add(s.places, r.places);
+    s.corrections.n += r.corrections?.n ?? 0; s.corrections.far = Math.max(s.corrections.far, r.corrections?.far ?? 0);
+    s.chunks += r.chunks ?? 0; s.heapMB = Math.max(s.heapMB, r.heapMB ?? 0); s.settings = r.settings ?? s.settings; s.version = r.version ?? s.version;
+    for (const k of ['rtt', 'tick', 'ack', 'long']) {
+      const d = r[k]; if (!d) continue;
+      const t = s.times[k] ??= { n: 0, sum: 0, p50s: [], p95: 0, max: 0 };
+      t.n += d.n; t.sum += d.sum; t.p50s.push(d.p50); t.p95 = Math.max(t.p95, d.p95); t.max = Math.max(t.max, d.max);
+    }
+  }
+  return [...out.values()].map((s) => ({ ...s, times: Object.fromEntries(Object.entries(s.times).map(([k, t]) => [k, { n: t.n, mean: Math.round(t.sum / t.n), p50: median(t.p50s), p95: t.p95, max: t.max }])) }));
+}
+export const formatPlay = (sessions) => sessions.map((s) => {
+  const t = (k) => { const d = s.times[k]; return d ? `${d.p50}/${d.p95}/${d.max}` : '-'; }, share = (n, of) => (of ? `${n} (${(100 * n / of).toFixed(1)} %)` : '0');
+  return `  Minecraft ${(s.at ?? '').slice(0, 16).replace('T', ' ')} ${s.session} ${s.kind} ${s.version ?? '?'} (${s.engine ?? '?'}): ms p50/worst p95/max — round trip ${t('rtt')}, server's second ${t('tick')}, an action's answer ${t('ack')}, long tasks ${t('long')} (${s.times.long?.n ?? 0}); `
+    + `${s.breaks.n} blocks broken, ${share(s.breaks.back, s.breaks.n)} came back, ${share(s.breaks.backThenGone, s.breaks.n)} then went, ${share(s.breaks.late ?? 0, s.breaks.n)} broken late unseen; ${s.places.n} placed or used, ${share(s.places.back, s.places.n)} came back; put back ${s.corrections.n} times (${s.corrections.far} blocks at most); ${s.chunks} chunks, ${s.heapMB} MB; ${JSON.stringify(s.settings ?? {})}`;
+}).join('\n');
+
 function main(args) {
   const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 && i + 1 < args.length && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
   const valued = new Set(['--from', '--to', '--session', '--game', '--gpu', '--min-seconds']);
@@ -747,7 +778,8 @@ function main(args) {
     // (and its ~20 s summaries: the play windows' exact frame-time histograms)
     const classic = [...buildSessions(lines, sel).values()], samples = new Map(classic.map((s) => [s.id, s.samples])), summaries = new Map(classic.map((s) => [s.id, s.summaries]));
     const groups = perfReport(perfSessions(lines, { ...sel, gpu: opt('gpu', null), players: args.includes('--players') }), { minSeconds: Number(opt('min-seconds', 60)), samples, summaries });
-    console.log(args.includes('--json') ? JSON.stringify(groups, null, 1) : formatPerf(groups));
+    const plays = playSessions(lines, sel);
+    console.log(args.includes('--json') ? JSON.stringify(plays.length ? { groups, plays } : groups, null, 1) : [formatPerf(groups), formatPlay(plays)].filter(Boolean).join('\n'));
     return 0;
   }
   const sessions = buildSessions(readLines(telemetryFiles([...new Set(inputs)], range)), { ...range, session: opt('session', null), game: opt('game', null) });

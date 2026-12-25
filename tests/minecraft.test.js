@@ -156,6 +156,15 @@ test('names: one a player, theirs while they keep it — whatever the case —, 
   // (a guest's name moves to their account once they take it signed in)
   assert.deepEqual(names.claim('v', 'Steve', { ...bob, account: 'u:3', username: 'bob' }), { name: 'Steve' });
   assert.equal(names.owns('v', 'Steve', { account: 'u:3', guest: null }), true);
+  // (the names follow the accounts: a deleted one's is free, one merged into another is the other's unless it has one; a
+  // browser's of before its player had an account is the account's, wherever they sign in)
+  names.follow('u:3', null); assert.deepEqual(names.claim('v', 'steve', bob), { name: 'steve' });
+  names.settle('v', { account: 'u:4', guest: 'g:b' }); assert.deepEqual([names.mine('v', { account: 'u:4', guest: null }), names.mine('v', bob)], [['steve'], []]);
+  // (a guest account's stays under its browser's key for the release before r25, the only one it knows, until it is named)
+  const guest = { account: 'u:6', guest: 'g:c' }; names.claim('v', 'Kevin', guest); assert.deepEqual([names.get('v', 'kevin').owner, names.mine('v', { account: 'u:7', guest: 'g:c' })], ['g:c', []]);
+  names.settle('v', { ...guest, username: 'kevin' }); assert.equal(names.get('v', 'kevin').owner, 'u:6');
+  names.follow('u:4', 'u:5'); assert.deepEqual(names.mine('v', { account: 'u:5', guest: null }), ['steve']);
+  names.follow('u:5', 'u:1'); assert.equal(names.get('v', 'steve'), null); assert.deepEqual(names.mine('v', alice), ['Alex']);
   assert.deepEqual(openingOf(loginBytes('Steve').subarray(0, 10)), null); // (more to come)
   assert.deepEqual(openingOf(loginBytes('Steve')), { state: 2, name: 'Steve', bytes: loginBytes('Steve').length });
   // (a transfer — a login the server asked for — names its player too)
@@ -183,11 +192,17 @@ test('the gateway: a player logs in only with a name of theirs; nothing else rea
   const ws = async () => `${base}/api/vm/net/socket?token=${(await (await connect('srv.mc-survie')).json()).token}`;
   await assert.rejects(wsConnect(`${base}/api/vm/net/socket?token=0123`, base), /403/);
   // (its owner: the opening reaches the server, the server's bytes come back)
-  const own = await wsConnect(await ws(), base, { Cookie: cookie });
+  const own = await wsConnect(`${await ws()}&pieces=1`, base, { Cookie: cookie });
   try {
     const back = own.receive(); own.send(loginBytes('Steve'));
     assert.deepEqual(await back, loginBytes('Steve'));
     assert.equal(game.conns.length, 1); assert.match(game.conns[0].from, /127\.65\./);
+    // (the land in messages of 4 KB at most, whole and in order: a browser hands a message over once whole, and what
+    // came with 60 KB of land in one waited for all of it)
+    const land = Buffer.alloc(40000, 'land of the server '), pieces = [];
+    own.send(land);
+    for (let n = 0; n < land.length; n += pieces.at(-1).length) pieces.push(await own.receive());
+    assert.ok(Buffer.concat(pieces).equals(land)); assert.ok(pieces.every((x) => x.length <= 4096), pieces.map((x) => x.length).join());
   } finally { own.close(); }
   // (anyone else with that name: told why, nothing sent to the server)
   const other = await wsConnect(await ws(), base);

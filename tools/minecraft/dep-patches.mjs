@@ -135,6 +135,26 @@ const patchFiles = () => (fs.existsSync('patches') ? fs.readdirSync('patches').f
 const hashes = (entries) => Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, JSON.stringify({ hash: v.hash, path: v.path })]));
 const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { stdio: 'inherit', ...opts }).status === 0;
 class Refused extends Error {}
+/**
+ * The branches of git repositories a package.json names (`github:owner/repo#branch`), each with the commit the reference
+ * lockfile has of it: pnpm, writing the lockfile again, asks the repository where the branch is now — it had moved, one
+ * day, and no patch could be declared any more, nor any client built.
+ */
+export function pinnedBranches(pkgText, lockText) {
+  const pins = new Map();
+  for (const [branch, repo, ref] of pkgText.matchAll(/github:([\w.-]+\/[\w.-]+)(?:#([\w./-]+))?/g)) {
+    if (/^[0-9a-f]{40}$/.test(ref ?? '')) continue;
+    const commits = new Set([...lockText.matchAll(new RegExp(`codeload\\.github\\.com/${repo.replaceAll('.', '\\.')}/tar\\.gz/([0-9a-f]{40})`, 'g'))].map((m) => m[1]));
+    if (commits.size === 1) pins.set(branch, `github:${repo}#${[...commits][0]}`);
+  }
+  // (a name alone — the repository's own branch — may begin another one's)
+  const swap = (text, from, to) => text.replace(new RegExp(`${from.replaceAll('.', '\\.')}(?![\\w./#-])`, 'g'), to);
+  return {
+    pin: (text) => [...pins].reduce((t, [branch, commit]) => swap(t, branch, commit), text),
+    unpin: (text) => [...pins].reduce((t, [branch, commit]) => swap(t, commit, branch), text),
+  };
+}
+
 /** pnpm resolves the dependencies from git repositories with git: the build image has none. */
 const needGit = () => { if (spawnSync('git', ['--version']).status !== 0) spawnSync('apk', ['add', '--no-cache', 'git'], { stdio: 'ignore' }); };
 const declaredPatches = () => JSON.parse(fs.readFileSync('package.json', 'utf8')).pnpm?.patchedDependencies ?? {};
@@ -182,9 +202,14 @@ function sync() {
   }
   needGit();
   console.log(`dependency patches (${names}): the lockfile written again by pnpm`);
+  const declaredText = fs.readFileSync('package.json', 'utf8'), pins = pinnedBranches(declaredText, reference);
+  fs.writeFileSync('package.json', pins.pin(declaredText));
+  fs.writeFileSync('pnpm-lock.yaml', pins.pin(lockText));
   const r = spawnSync('pnpm', ['install', '--lockfile-only', '--no-frozen-lockfile'], { encoding: 'utf8' });
   if (r.status !== 0) refuse((r.stdout + r.stderr).split('\n').slice(-30).join('\n'));
-  const after = fs.readFileSync('pnpm-lock.yaml', 'utf8'), why = drifted(after);
+  fs.writeFileSync('package.json', declaredText);
+  const after = pins.unpin(fs.readFileSync('pnpm-lock.yaml', 'utf8')), why = drifted(after);
+  fs.writeFileSync('pnpm-lock.yaml', after);
   if (why) refuse(why);
   if (!same(expected, hashes(lockedPatches(after)))) refuse('the new lockfile does not declare the patches as expected');
 }

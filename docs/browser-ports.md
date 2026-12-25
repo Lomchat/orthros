@@ -33,7 +33,7 @@ only its mod stack: `requires` puts the original game's version's files beneath 
 | `tools/re3/` | `lock.json` (the engine's pinned sources — Orthros' fork —, image, Emscripten ports and digests), `build.sh` (the engine from source), `patches/` (a build's own patches), `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/goldsrc/` | `lock.json` (pinned upstream sources and artifacts, SHA-256), `install-engine.py`, `build-server.sh`, `build-modules.sh` with `patches/` (`hl-arsenal/`: the mod) and `cmake/` (game modules from source), `release-gamefiles.py` (a release's archives as loose game files), `bot-nav.mjs` (bots' navigation meshes), `server.mjs` (dedicated server), `orthros-goldsrc@.service`, `check.mjs` (browser check), `perf.mjs` (frame cost) | yes |
 | `tools/bench/port-perf.mjs` | the ports' shared frame measurement (below, "Measuring a port") | yes |
-| `src/server/ports/minecraft.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
+| `src/server/ports/minecraft.js`, `minecraft-land.js`, `minecraft-worlds.js`, `minecraft-lan.js`, `proxy-protocol.js`, `src/ports/minecraft/` | the Minecraft ports' manifest checks, players' names, server status and gateway (the players' address told to a server that asks: PROXY v2; the answers sent before the land on a slow link), the servers' resource packs kept and served, private worlds (their routes, settings, console), worlds opened to LAN; their page (`play.html`, `play.js`, `style.css`) | yes |
 | `src/server/ports/supervisor.js` | the lifecycle the ports' server managers share (`tools/goldsrc/server.mjs`, `tools/minecraft/worlds.mjs`): children stopped, ports, idle time, HTTP control, shutdown | yes |
 | `tools/minecraft/` | `lock.json` (the web client's pinned release and sources, SHA-256; Mojang's files a build or an install takes — the sounds, language files, fonts, the title screen's panorama, entity models' and biome colours' jars, the 26.3 server of the creative tabs and the use tables — and the game's server jar, SHA-1 / SHA-256), `build.sh`, `dev.sh`, `lib.sh` and `container.sh` (the client built from its sources with `src-patches/`), `dep-patches.mjs`, `renderer-workers.mjs`, `install-engine.mjs`, `sounds.mjs` (the sound pack and the sound map), `lang.mjs` (the game's texts in other languages, put in a release), `entity-models.mjs` with `DumpModelLayers.java` (the game's entity models for the renderer, made at each client build), `model-poses.mjs` with `DumpModelPoses.java` (the client's entity poses checked against the game's own models), `biome-colors.mjs` (the renderer's biome colour table), `block-sounds.mjs` with `DumpBlockSounds.java` (the game's block sound types for the client's own sounds), `push-reactions.mjs` with `DumpPushReactions.java` (what a piston does to each block, for the client's moving pistons), `redstone-tables.mjs` with `DumpRedstoneTables.java` (what single player's redstone and pistons know of each block, read from the 1.21.4 server), `item-tooltip-data.mjs` with `DumpItemTooltipData.java` (the items' default components and their kin, for the tooltips and the combat components the client acts on: a spear's reach, stab, charge), `StatsRegistry.java` (the statistics' tables), `creative-tabs.mjs` with `DumpCreativeTabs.java` (the creative inventory's tabs), `use-tables.mjs` with `DumpUseTables.java` (what using a block or an item on a block does, and its sounds), `official-server.mjs` (the class path of an official server whose tables a tool reads: the installed one, or a pinned jar fetched and checked), `vanilla-assets.mjs` (the game's files a release serves: fonts, the win screen's texts, the title screen's splashes and edition logo, the pack icon), `panorama.mjs` (the title screen's panorama, put in a release as WebP), `fonts.mjs` (the game's default font made into TrueType, put in a release), `brotli-copies.mjs` (a release's brotli copies, at its install and in dev.sh serve), `minecraft-data.mjs` (the client's minecraft-data with 26.2 and 26.3: build, reports, check), `install-server.mjs`, `worlds.mjs` (private worlds) with `orthros-minecraft@.service`, `check.mjs`, `check-worlds.mjs`, `check-create-world.mjs` and `check-lan.mjs` (browser checks), `squid-check.mjs` (single player, without a browser; its jukebox, `squid-jukebox.mjs`, against a vanilla 1.21.4 server's trace), `squid-horse-check.mjs` (single player's horses and leads against a vanilla 1.21.4 server's traces, `squid-horse-traces.json`), `squid-minecart-check.mjs` (single player's minecarts, rails and riding against a vanilla 1.21.4 server's traces, `vanilla-harness.mjs` the stage both run on), `squid-light-check.mjs` (single player's light against what a vanilla 1.21.4 server saved, `squid-light-traces.json`; the older versions, a repaired world), `light-tables.mjs` with `DumpLightTables.java` (what light does in each block state), `squid-commands-check.mjs` (single player's commands against a vanilla 1.21.4 server's answers, `squid-commands-list.txt`, `squid-commands-traces.json`; `vanilla-server.mjs`: the scratch server of all these checks), `command-tables.mjs` (what they know of the game), `squid-redstone-check.mjs` (single player's redstone and pistons against a vanilla 1.21.4 server's traces, without a browser; both on `squid-harness.mjs`), `vehicles-check.cjs` (riding, without a browser, on a scratch vanilla server) | yes |
 | `data/games/<game>/` | `manifest.json`, its cover (`coverFile`), `base/` (the original files), `versions/<version>/` | no |
@@ -4828,6 +4828,7 @@ Source patches `0201` to `0207` (2026-12-24, wave 9; the owner: "les barques et 
 | `0205-single-player-r24-fixes` | what the review of the four together found (below) | this section |
 | `0206-r24-evening` | what playing it found: the death screen's buttons, a mount's preview, who rides a boat turned as the game's (below) | this section |
 | `0207-r24-rearing-mount` | the eyes and the body of who rides a rearing horse moved with it, on every server (below) | this section |
+| `0216-evening-world-and-mobs` (r25) | an evening's findings: plants off the middle of their block and block outlines (below), the arrival portal's veil, head items on illagers, a boat's rocking and border, the End's flashes, the warden's heart, Riptide's spirals | each subject's section |
 
 The three were made and reviewed apart, each on r23; their Space Squids were merged as sources, one after the other, so
 `patches/@zardoy__flying-squid@0.0.141.patch` changes in every file, in its merged state at that point. **One code for what they share**: whoever is ridden is a
@@ -5279,6 +5280,422 @@ block) is drawn 12 pixels too low, on its chest. Its model's head has its pivot 
 `headAnchor` (`three/entity/armorLayers.ts`) takes it from the ground as the other models'. (Mended since: "Small visual
 differences with the game".)
 
+### What falls between the server's updates: items, orbs, TNT, sand
+
+The owner (2026-12-24, his first long game, r24): the item of a broken block came out at one place, then was on the ground at
+once, without falling. The server says where an item is every 20 ticks, or when its speed changes at once (its landing); between, the
+game's client moves it. Here mineflayer's generic entity physics moved the client's copy, but nothing told the renderer, which
+draws an entity from its events (`entityMoved`): it stayed where it came out until the server's next word. And it moved it as a living
+entity (gravity 0.08, the air's drag 0.91): from 1.3 blocks up, on the ground in 10 ticks and half a block short of the game's 14.
+`src-patches/0210-falling-items.patch` (r25): `src/mineflayer/localEntities.ts` has the ticks of `ItemEntity`, `ExperienceOrb`,
+`PrimedTnt` and `FallingBlockEntity` (read in 26.4: gravity, drag, the block's friction and speed factor under them, bounces,
+water, the orb's pull to the player within 8 blocks, an item at rest looked at every fourth tick) over the world's collision boxes,
+and says each move (`entitySimulated`, which `appViewerWorld.ts` gives the renderer as a move); the renderer draws them from one
+tick to the next instead of over 120 ms. mineflayer's own
+prediction no longer runs at all: it made a physics context at each move of each mob, thrown away at once. Compared with the
+26.4 server, frozen and stepped a tick at a time (`tick freeze`, `tick step 1`; the traces are in `localEntities.test.ts`): over 40
+ticks on stone, ice, soul sand, against a wall and in water, an item is within 3 mm of the server's, a TNT and an orb within 1 mm, a
+falling block exact until it lands. On slime an item's later bounces are up to 8 cm lower (the server's word at each landing puts it right).
+
+### The land and the answers on a slow link
+
+The owner (2026-12-24, his first long game, r24): lag, actions answered late. On a link of 85 KB/s, everything the server answered
+came 1 to 2.5 s late while land was arriving. A server from 1.20.2 on sends as many chunks a tick as the client asks for
+(`chunk_batch_received`), and the client asks from the time a batch took to arrive (the game's `ChunkBatchSizeCalculator`). Here a
+batch arrives at once however slow the link: the gateway made one WebSocket message of each read of the server's socket, up to 64
+KB, which a browser hands over only once whole, and the TLS records under it do the same with 16 KB. Timed at next to nothing, the
+batches asked for more than the link carries (3 to 6 chunks a tick, where 85 KB/s bring 0.7); they piled up on the way (Caddy,
+Cloudflare, the router), and each answer behind them.
+
+`src-patches/0212-slow-link-pacing.patch` (r25), in the client:
+- **The pace is measured on the wait itself** (`landPace`, `patches/mineflayer@8.0.0.patch`, `lib/plugins/blocks.js`): while land
+  comes, one of the game's pings at a time (at most five a second), answered behind whatever is on the way. As fast as on an idle
+  link, the pace grows; late by more than 60 ms (or the time of 1.2 chunks), the link is full: the rate the chunks then come at is
+  what it carries, and the land gets at most 80 % of it. The first batch, the server's own 9 chunks, sets the first pace; the 49
+  chunks around the player on arrival get all of the link. A moment when nothing comes (the page, the server or the machine stood
+  still for 5 s, seen on a loaded machine) is not taken for a slow link: what it carries is halved at most at once. The server
+  sends whole chunks and forgets the rest of a tick's: the pace is told by turns (1, then ½…) so that its average is right. A
+  server that answers no ping is asked for what the game's own calculation says. (The game's calculation, rightly timed, gives the
+  land a seventh of the link: two chunks a second at 85 KB/s, where 14 come.)
+- **The page keeps its own limit**, the game's: that calculation counted the client's work on the chunks too, and kept it to 7 ms a
+  tick. `landPace` times that work alone (from a chunk's `map_chunk` to the page's next task: the column read, every listener) and
+  asks for no more than 7 ms of it a tick, nor more than 4 chunks: what the page does with them later — packed for the renderer,
+  their light, their meshes — is not in that time. For the 49 chunks around the player on arrival, 14 ms and 6 chunks. Of the
+  link's pace and the page's, the slower is told. (The link's alone gave the page of a fast link 8 to 16 chunks at once.)
+- **The messages' bytes with their event** (`patches/net-browserify@0.2.4.patch`): each was a blob read by a `FileReader` of its
+  own, a task or more later, and nothing keeps several readers in their order.
+
+And in the gateway (`src/server/ports/minecraft.js`): messages of 4 KB at most, the first of a read 512 bytes, one system call for
+all of a read's. Only for a page that asks for them (`pieces=1` in
+its WebSocket's address): one still open on r24 reads each message by a `FileReader` of its own, and would have sixteen times
+as many to keep in order.
+
+| link | an answer in flight, median / 95 % | on arrival, median / 95 % | chunks a second in flight | 9 / 49 chunks after the login | all 329 | land's work on the page in any 50 ms, 95 %: arrival, flight |
+| --- | --- | --- | --- | --- | --- | --- |
+| 85 KB/s | 950 / 2159 ms → 144 / 288 ms | 2063 / 2427 → 166 / 521 ms | 12.0 → 10.2 | 0.75 / 4.18 → 0.72 / 4.31 s | 22.1 → 27.6 s | 11 → 4, 9 → 4 ms |
+| 200 KB/s | 131 / 523 → 114 / 175 ms | 995 / 1113 → 119 / 335 ms | 12.9 → 12.9 | 0.34 / 1.87 → 0.31 / 1.78 s | 9.4 → 12.1 s | 11 → 8, 14 → 7 ms |
+| 500 KB/s | 115 / 202 → 112 / 132 ms | 121 / 441 → 116 / 198 ms | 12.9 → 12.9 | 0.15 / 0.94 → 0.12 / 0.79 s | 4.0 → 5.2 s | 20 → 15, 18 → 13 ms |
+| 4 MB/s | 96 / 113 → 103 / 112 ms | 109 / 112 → 109 / 114 ms | 12.9 → 12.9 | 0.10 / 0.84 → 0.09 / 0.50 s | 3.4 → 3.9 s | 20 → 16, 20 → 15 ms |
+
+On the way between the gateway and the player at 85 KB/s: 261 KB → 35 KB (95 %). The gateway alone, a server sending as fast as it
+can: 410 → 304 MB/s, 2.7 → 3.3 ms of CPU a MB (2.6 ms a second more at 4 MB/s).
+
+The bench: Mojang's 26.4 server, the client's own mineflayer in Node flying at 11 blocks a second over land already generated, a
+block struck four times a second, its acknowledgement timed (the server's tick is in it: 25 ms on average); real TCP through two
+network namespaces and `netem` (80 ms there and back, the rate, a router's buffer of about 100 ms), TLS, and between the gateway
+and the player a relay that reads 256 KB ahead, as Caddy and Cloudflare may; 3 passes alternated, medians, the machine loaded at
+33 to 86. The bot does with each column what r24's page does, when it does it: every column that waits packed in one task
+(`toJson`), parsed 200 ms later 6 ms at a time (`--real 2`): 2.5 ms of CPU a chunk, the last column of the table. With that work done
+as each chunk comes (`--real 1`), where the pace measures it whole, at 4 MB/s: 9 and 10 ms before, 41 and 32 with the link's pace
+alone, 13 and 12 now; 49 chunks after 1.76, 0.50 and 0.69 s, all 329 after 8.8, 1.8 and 7.1 s. What the bench leaves out: the
+light, the meshes and their upload, the pictures themselves, a real browser. Vanilla 1.20.4 and 1.21.4 servers, whose clients send the same answer: 444 / 923 → 144 / 324 ms at 1.21.4 (one pass).
+26.1, 1.21.4, 1.20.4, 1.16.5 and 1.12.2 clients join and play FC2M2's copy as before. The rule in small, without a server:
+`landPace.test.ts` (the client), `tests/minecraft.test.js` (the messages).
+
+Limits:
+- The land beyond the first 49 chunks comes later (all 329 at 85 KB/s: 28 s, 22 before; at 4 MB/s 3.9 s, 3.4 before): that is the
+  part of the link left to the answers, and of the page's thread left to the picture. On arrival some answers are still up to
+  0.5 s late at 85 KB/s: the pace is looked for.
+- A server that sends no batches (FC2M2) is asked for nothing: the next section.
+- Not measured: the real Cloudflare, and a browser (`tools/minecraft/check-worlds.mjs --net 85 --terrain --distance 8` tells the
+  answers' time, `answers`, in its THIN line).
+
+### The answers before the land, on a server that sends no batches (FC2M2)
+
+Paper sends no chunk batches, whatever the client's version, nor does the game's own server before 1.20.2: FC2M2 sends 75 chunks a
+second (`player-max-chunk-send-rate`), 473 on an arrival (2.4 MB, 97 % of it land), whatever the link carries. At 85 KB/s an action
+was answered 17 s late on arrival and 0.7 s late in flight, and after two teleports 39 s late; a vanilla 1.16.5 server even dropped
+the player ("Timed out"): its keep-alive waited behind the land.
+
+`src/server/ports/minecraft-land.js` (r25, `landValve`; the client's side is `src-patches/0219-slow-link-any-server.patch`,
+`src/mineflayer/landReceipts.ts`): the gateway holds the chunks the page has not had yet, lets all the rest through at once, and
+sends a chunk, the nearest to the player first, whenever the link takes one.
+- **What is on its way is known from the page's receipts** (text messages `got:<bytes>:<ms>`, one every 15 ms at most): the land
+  may make an answer wait about 100 ms on a full link. Late by more than 150 ms, what is allowed on its way is set to what the link
+  carried in the last second and a half; in time, it grows. A chunk goes whole: its own passage (12 KB at 85 KB/s: 140 ms) is not
+  counted as waiting. At least 6 KB may always be on their way: this first fell below nothing with such chunks, and the land stopped
+  for good. A link always full is left to empty every 10 s, for its bare round trip.
+- **The order is the server's**, but for a chunk held and what is said after it of that chunk (its blocks, light, block entities,
+  block events), which follow it. A chunk the page already has is never held, so an acknowledgement never passes a change of a block
+  the player touched. A chunk taken back (`unload_chunk`) or left behind in another world before its turn is never sent; the
+  unload itself is always passed on (after a respawn in the same world the page still has the columns it had). The first
+  9 chunks of an arrival go as they come. An entity may come before its land: the renderer shows none beyond 10 blocks before its
+  chunk is drawn, and its physics wait for it.
+- **The packets are the client's to name**: before its first byte the page tells the numbers of its version's packets
+  (`land:{…}`, made from the version's own `minecraft-data`, each one's first fields checked). No table of versions in the gateway: a
+  version whose packets are not as known has its land as it comes, as has an older client, a server that sends batches (the first
+  `chunk_batch_start`: private worlds keep `landPace`), an encrypted connection. 26.4 starts its compression with a packet of its
+  own (`apply_options`).
+
+| link, FC2M2's copy, 26.3 | an answer on arrival (10 s), median / 95 % | standing | in flight at 11 blocks/s | chunks at 1 / 5 / 20 s | 9 / 49 / all 473 chunks |
+| --- | --- | --- | --- | --- | --- |
+| 85 KB/s | 16954 / 21356 → 235 / 316 ms | 114 / 128 → 124 / 131 ms | 686 / 1343 → 237 / 316 ms | 12 / 72 / 328 → 11 / 70 / 308 | 0.74 / 3.4 / 28.3 → 0.74 / 3.5 / 30.3 s |
+| 200 KB/s | 3350 / 5331 → 229 / 263 ms | 115 / 126 → 98 / 104 ms | 130 / 574 → 133 / 270 ms | 28 / 181 / all → 26 / 176 / all | 0.50 / 1.6 / 12.2 → 0.50 / 1.7 / 12.6 s |
+| 500 KB/s | 145 / 175 → 125 / 147 ms | 124 / 126 → 133 / 137 ms | 120 / 251 → 128 / 228 ms | 42 / 334 / all → 43 / 335 / all | 0.44 / 1.1 / 6.8 → 0.40 / 1.1 / 6.8 s |
+| 4 MB/s | 115 / 121 → 126 / 135 ms | 88 / 94 → 117 / 119 ms | 102 / 146 → 101 / 135 ms | 47 / 339 / all → 42 / 337 / all | 0.36 / 1.0 / 6.8 → 0.41 / 1.1 / 6.8 s |
+
+The bench is the one above (80 ms, TLS, a 256 KB relay, 3 passes alternated, medians, the machine loaded at 23 to 79; a pass's answers move by some 30 ms with the server's tick), 2 ms of the
+page's thread a chunk added. In flight the land goes as far ahead as before (11 chunks). In simulation the answers do not drift over
+ten minutes on a full link (275 / 390 ms); a link that changes between 500 and 85 KB/s is followed.
+In a real browser (2026-12-25, the assembled r25 against the candidate without this part; FC2M2's copy, 85 KB/s and 80 ms, a view of
+8 chunks, two arrivals on new land each): a door clicked while the land came was answered 6.9 and 26.1 s later → 0.41 and 0.65 s, a
+chest opened after up to 26.6 s → 0.29 and 0.39 s, a block dug by hand 0.35 and 0.27 s; sprinting in the air, 0 to 8 blocks of land
+ahead of the player for most of the flight → 24 to 48 all along. Time to join and to the first picture: the same (24 s).
+Heavier land (a scripted server, 75 chunks a second), received in 60 s: 8 KB chunks at 85 KB/s 4844 → 4636 KB, 12 KB 4844 → 4755; at 200
+KB/s, 8 KB 11262 → 11192, 20 KB 11404 → 11246.
+Older and newer clients on that server, 85 KB/s, one pass each, on arrival, medians: 26.4 16308 → 262 ms, 1.16.5 9177 → 265, 1.12.2
+2715 → 224 (the only one timed by one completion at a time); 26.1, 1.21.4, 1.20.4 some 17000 → 215 (before heavy chunks were
+seen to). A vanilla 1.16.5 server at 85 KB/s: dropped 2 times of 2 → 282 / 366 ms, in flight 191 / 305; at 500 KB/s and 4 MB/s as
+before (82 ms; at 500 the 95 % of an arrival goes from 87 to 246). A private 26.4 world: as before. Four teleports in a row over a 85
+KB/s link, one to the Nether, blocks changed near and far meanwhile: 17 to 39 s, and land still missing 45 s later → 0.6 s, and the 473
+chunks left are the server's (against a run at 4 MB/s, but for the grass sheep ate from one run to the next).
+The gateway's work: 0.3 ms of CPU for a second of flight.
+
+**Asking for a shorter view was tried first and left**: Paper sends a whole ring, or a row, at 75 chunks a second whatever the view.
+At 85 KB/s, one pass each: a view of 6 chunks, 8.5 s on arrival and 0.4 / 1.05 s in flight; of 4, 3.7 s and 0.24 / 0.8 s; the view
+widened ring by ring as the answers allow, 1.6 / 3.5 s on arrival, and in flight a view that falls to 3 chunks for 0.45 / 1.5 s.
+
+What else fills the link there, the land come: a player standing among 60 animals receives 5.9 KB a second (their speeds 1.8, their
+moves 2.4, heads 0.7, sounds 0.8), walking beside them 6.7 and the land's 5.9. Nothing of it is ours to spare: it is what the game's
+own client gets.
+
+FC2M2's own rate can now be raised (`player-max-chunk-send-rate`, with `player-max-chunk-load-rate` a third above; measured on a
+copy, 3 passes, not changed on the live server): at 4 MB/s 49 chunks come in 1.06, 0.55, 0.51 s and all of them in 6.9, 3.4, 2.1 s
+at 75, 150, 300 a second, and the answers at 85 KB/s stay as they are at 75. But the page's thread is then taken for 15, 23, 44 ms
+of any 50 on arrival (95 %, at 2.7 ms a chunk): 150 is the most to give. In flight it is 38 ms at any of them, before and after
+alike: Paper sends a new row of chunks at once.
+
+Limits: at 85 KB/s the far land is whole 2 s later on arrival (7 %). A teleport to land the server must read first is still
+answered 3 to 6 s late, by the server itself (the same at 4 MB/s, before and after). Up to 8 MB of land is held for a player (FC2M2 has
+2.4 to send), then the server waits, and its answers with it, as before; not in the middle of a bundle, whose end must be read for
+the land to go on. Not measured: the real Cloudflare, a browser. Tests: `tests/minecraft-land.test.js` (the world a page is
+left with against the server's, whatever is held; a link in small, with chunks heavy for it; an open bundle), `landReceipts.test.ts` (each version's packets as the gateway
+reads them).
+
+### What flies, and who walks, between the server's updates
+
+The same day: an arrow hung in the air for a second, then jumped 50 blocks; fireballs, wind charges, rockets, spit, tridents and
+fishing hooks went by jumps too; what mineflayer flew on its own (snowballs, pearls, potions) had neither the game's order of
+gravity and drag nor walls; and another player or a mob was moved over 120 ms, begun again at each packet: stopped dead when one was
+late. `src-patches/0213-flight-and-motion.patch`:
+
+- **What the client moves itself**: `src/mineflayer/localEntities.ts` `KINDS`, one table for every kind the game's client
+  simulates (`MoveSimulationType.SERVER_AND_CLIENT`), each by its class's tick read in 26.4: arrows (stuck ones still, until the
+  block goes), tridents (and their way back with Loyalty), thrown items, fireballs, skulls, wind charges, spit, rockets, eyes of
+  ender, shulker bullets, the fishing hook in the air, on water and on what it caught. A block they meet stops them as long as it
+  is there; who they meet, for that tick, once each (from 1.21.2; before, an arrow alone): the server says what comes of a hit and
+  takes them away. Their thrower, what he rides and a spectator never count. Currents and bubble columns carry what the game's do,
+  items too. Before 1.21.2 what is thrown or burns moves before its gravity and drag; before 1.21 a fireball's thrust is the speed
+  it spawns with. mineflayer's `FLIGHT_GRAVITY` is gone.
+- **What follows the server**: `src/mineflayer/entityInterpolation.ts` is the game's `InterpolationHandler`, at the client's ticks: from
+  26.3 the places the server says an entity went through, played over the 3 ticks after (26.3 servers too: 26.4's way of it), before,
+  straight there in 3 (a boat 10 and a minecart 5 before 1.21.5). mineflayer's `entities.js` hands it each move
+  (`bot.interpolateEntity`), so **an entity's `position` is where the game's client has it**, not the server's last word
+  (`bot.toldPlace`, for the vehicle the player drives): the crosshair, boxes, riders, leads and sounds are where it is seen. Who
+  rides goes nowhere but to his seat, only his turn is on its way: where he gets off is where he goes on from.
+- **Drawn**: each tick tells the renderer the place and the turn alone (`appViewerWorld.ts` `entitySimulated`), which one `Glide` an
+  entity (`three/entity/glide.ts`) takes there in 60 ms, from where it is *now*. A tween begun from where the last frame drew it lost up
+  to a frame's way at each tick. The player's own camera had the same fault (`worldRendererThree.ts` `updateCamera`): walking at 60
+  frames a second, his pace went from 0 to 1.5 times itself from frame to frame (deviation 37 %, one frame in eight under half of it);
+  now 3 % and none (at 144: 22 % → 5 %; computed, ticks 0 to 3 ms late).
+- **Shapes**: arrows (the game's own model), tridents, skulls and spit are turned along their flight (`three/entity/projectilePoses.ts`):
+  they flew sideways and level, the trident upright, an arrow 0.9 block under its place. The fishing hook is the game's flat 8 × 8
+  sprite facing the camera, a dragon's fireball too, at its size.
+- **The hand** (`holdingBlock.ts`): a swap cut short by eating never ended — the old item rose again and changed at once 280 ms later,
+  or stayed for good when the hand was emptied —; an item put in a hand emptied before was never seen (a shield put back).
+
+Figures. Each kind's path against the 26.4 server frozen and stepped (40 ticks): exact to 0.1 mm but for an item in a stream
+(2 mm) and what only the server steers. Then what the server sent (recorded at 5 ticks a second, so that each packet's tick is
+known), replayed through `entities.js`, the client's ticks and the renderer's `Entities` at 60 frames a second, 40 ± 15 ms away, 7
+passes; medians. *Still*: the longest time it does not move while it should; *jump*: the longest way in one frame; *off*: the
+farthest from the server's own path, whatever the delay (up to 260 ms).
+
+| | still, ms | jump, blocks (the server's) | off, blocks |
+|---|---|---|---|
+| arrow | 833 → 0 | 6.06 → 1.09 (0.82) | 34.6 → 0.6 |
+| trident | 833 → 0 | 5.08 → 0.91 (0.69) | 28.9 → 0.5 |
+| fireball | 383 → 0 | 2.30 → 0.67 (0.57) | 9.0 → 2.2 |
+| wind charge | 367 → 0 | 1.95 → 0.75 (0.47) | 8.0 → 2.0 |
+| spit | 333 → 0 | 0.97 → 0.36 (0.27) | 3.8 → 0.2 |
+| rocket | 417 → 17 | 1.04 → 0.71 (0.59) | 10.2 → 1.5 |
+| fishing hook | 133 → 17 | 0.59 → 0.42 (0.34) | 1.0 → 0.4 |
+| snowball | 17 → 0 | 0.62 → 0.43 (0.32) | 0.6 → 0.5 |
+
+Older servers, live (how far the client was from each word of the server's as it came): 1.12.2 arrow 15.9 blocks → 0, rocket 7.4
+→ 0, item 7.4 → 0; 1.16.5 skull 1.4 → 0, snowball 0.35 → 0. What is left is a tick's way, one way or the other, as each word of
+the server's comes a little early or late: the game's too (up to 1.20.4 a server says where an arrow is every tick or two, and
+it shows). A player walking at 0.28 a tick, his pace from frame to frame (its deviation; the share of frames under half of it):
+with no jitter 15 % and 0 → 5 % and 0; ± 25 ms, 30 % and 9 % → 16 % and 0; ± 60 ms, 47 % and 15 % → 32 % and 4 %. A mob: 40 % →
+4 %, 43 % → 21 %, 57 % → 36 %. They are drawn 45 to 70 ms later than before (200 ms behind the server in all, 40 of them the
+link): the game's three ticks.
+For 200 of them at once, CPU a tick (this machine loaded at 60): arrows 0.04 → 2.6 ms (they did not move), falling items 9.3 → 3.3,
+items at rest 2.8 → 1.0 (one block kept for each state, where each cell looked at made a whole one), walking mobs 1.3 → 2.7.
+
+Two faults found on official servers, 80 ms away, before the release. Another player who looked around as he rode a minecart and
+got off was seen thrown back to where he had begun to turn his head, 8 and 30 blocks in two times of three: now never back, three
+times of three. And what the player threw as he sprinted, where the server does not say who threw it (1.12.2, 1.16.5), was held at
+his own back half a second, then jumped 15 blocks, one time in three: now on its way from its first tick, 12 throws of 12. His own
+arrow, on 26.4: three blocks, still for ten ticks, then 30 blocks at once; now three blocks a tick, or six when the server's word
+comes with it.
+
+Limits. A shulker's bullet waits for its first speed (its 3 ticks), as in the game. An arrow that hits who cannot be hurt flies on
+until the server's word, as 26.4's own client has it, where 1.20.4's sends it back. Cobwebs slow nothing here. The
+random part of a hook's bobbing is its mean. An arrow does not quiver as it hits. Not seen in a browser yet (none was free that
+day): shapes and turns checked by their geometry.
+
+### Where the parts of r25 meet
+
+`src-patches/0220-parts-together.patch` (r25): what three reviewers of the assembled client found between parts that were each
+right alone.
+- **The land's loading is the page's work** (`lib/loadingBudget.ts` `between`, `three/adaptiveResolution.ts` `mainThreadMs`): its
+  slices between two pictures were counted by neither, and land that arrived blurred the picture of a card with time to spare
+  for 3 to 5 s. In a model of the loop with its real code: 7 arrivals of 7 lowered nothing any more; long walks on a slow
+  processor, 5 of 27 lowered the resolution where 11 did.
+- **The mouse a screen freed** (`debugScreen.ts` `freeMouse`): the loading screen of a portal frees the mouse; closed before the
+  browser said so, the loss passed for the player's Esc and the pause menu opened by itself — which holds a private world.
+- **Flat pictures seen at last** (`three/entity/EntityMesh.ts`, `experienceOrb.ts`; found by a tester, in every release before): a
+  model cube with a place in the texture for each face got no coordinate at all, so experience orbs, the fishing float and the
+  dragon's fireball were never drawn. An orb is now the game's (`ExperienceOrbRenderer`): one of eleven pictures by its worth
+  (its `value` from 1.21.5 on, its spawn's `count` before), its colour going from green to yellow, 0.3 of a block, in front of the camera.
+- **A section the shared buffer refuses** (`three/globalLegacyBuffer.ts` `addSection`): "offset is out of bounds" once in a tester's
+  evening, by water; not found by reading nor by 770,000 random operations at the real sizes. The section then gets a mesh of its
+  own instead of being lost, and the page's error record says the figures.
+- **Item frames on FC2M2** (`appViewerWorld.ts` `atItsBlock`; found by a tester, in every release before): a frame's spawn says its
+  block's corner, then Paper says the place of every entity once more to who comes near (`ServerEntity.forceStateResync`), and a
+  frame's is its own centre, against its wall. Drawn from there, every frame was inside its wall with what it held: nothing to see. It is at its
+  block now, whatever is said of it (`BlockAttachedEntity.setPos`). Mojang's server says it once: the private worlds had them.
+- **The first columns of another dimension** (`wasm-mesher/worker/mesherWasm.ts` `writeLightSections`, 0214's): they reach the
+  worker before the page says the new world's height, and from the End to the overworld their light went to the wrong sections, or
+  stopped the column's work with an error. A column's light is written by the column's own height.
+- **F3's "GPU: n%"** (`debugProfiler.ts`): the page times the card too since 0209, one such query at a time; the client's then waited
+  for ever on one that had not begun, and the figure stayed at 0 %.
+In the parts themselves: a private world's pause holds every entity (`gameClock.ts` `isEntityFrozen`: an arrow went 71 blocks
+behind a menu of 5 s), ends under a death or another dimension's land (`endPauseMenu`: the respawn asked was never read), and is no
+second of the server's in the measures; a glide paused is held by nothing (`glide.ts`: each world left from its pause menu
+stayed in memory).
+
+### The picture's own cost, an integrated chip's settings
+
+The owner (2026-12-24, r24): "lag in general", on a laptop with a graphics card and on one with an integrated Intel Iris Xe. What a
+frame cost whatever it showed, and the automatic settings, `src-patches/0215-graphics-card.patch` (r25; the renderer's `three/`):
+
+- **The vignette alone went through a target.** The world, then the hand, were drawn into a texture of the window's size with its
+  depth texture, then copied to the canvas darkened (`postProcessing.ts`). It is now a quad blended over the canvas after the hand, as
+  the game's (`Hud.extractVignette`, blend `ZERO, ONE_MINUS_SRC_COLOR`), and nothing at all in full light or with F1, where it
+  darkens nothing. An effect that needs the frame in a texture (FXAA, bloom, the game's post effects) still makes the target.
+- **`preserveDrawingBuffer` is off everywhere** (the browser copied each frame to keep it) and its row gone from the options. The canvas is
+  empty again once shown, and a frame limit (Max Framerate, the menus' 60, AFK) skips some of the display's frames: F2 and a
+  world's icon ask the renderer for a frame of their own (`GraphicsBackend.drawFrame`), then read it.
+- **Animated textures are drawn into the atlas by the graphics card** (`atlasFrames.ts`), as the game does (26.3
+  `SpriteContents.AnimationState.drawToAtlas`): a picture — a frame, or one of the steps between two — is sent once, with its mip
+  levels, the first time it shows, into a texture of 1.75 MB, and copied from it to the atlas after that, a call a level. Nothing is left to send,
+  seen or not, so what is on screen is not tracked. Where a texture cannot be drawn to, the old way, its blended steps now kept. A lost
+  WebGL context empties that texture: seen by its GL object being another one, every picture is sent and drawn again.
+- **RGSS reads a mip level less** where it weighs nothing (the footprint exactly on a level: the ground from about 9 to 15 blocks
+  away): the same colour.
+- **An integrated chip is a class of its own** (`gpuTier.ts` `isIntegratedGpu`: Intel's but Arc, as the game's
+  `GlHeuristics.guessDeviceType`, and AMD's small ones), between the weak phones and a graphics card. Its defaults are four rows of the
+  game's Fast preset: Render Distance 8, Texture Filtering None (mip levels kept), Cloud Distance 32, Improved Fog off (it blends every pixel
+  of the terrain over the sky). What the player set stays, a chosen preset with all its rows (`graphicsPresets.ts`
+  `keepChosenGraphics`); a render distance of 10, which was saved for everyone on a computer, is let go of once there (on a phone or a
+  tablet it was a choice: kept).
+- **The automatic settings work together.** The resolution could not go under a CSS pixel (nothing to lower at 100 %, a fifth at 125 %)
+  and the distance did not move while the graphics card was the limit: each waited for the other. Now slow frames (median over
+  20 ms) that are the graphics card's lower the resolution first, to 1280x720 pixels at least (the interface is the page's, always
+  sharp), then the distance, to 4 chunks at least; the main thread's — the frame's own work and what delayed it — lower the distance
+  at once, never the pixels. Up again, the resolution first, the distance once it is whole. A step up that fails is tried again after
+  1, 2, 4… minutes; steps down that change nothing (a display or an energy saver at 30 images a second) are undone. Under 10 images a
+  second too: a frame is a stall beside its neighbours (2.5 times their median, and over 100 ms), not by its length alone, and the
+  distance waits no more for a resolution that could judge nothing for 15 s.
+- **Whose fault a slow frame is**: the main thread's when its work is half of the frame. What made a frame start late counts only over a
+  display's frame (17 ms, `mainThreadMs`): a graphics card that is behind has the browser hand its frames out late as well. A shorter
+  delay that was the thread's costs a few seconds at fewer pixels, undone since they change nothing. A choice by reasoning: Chrome was not measured.
+- **With a Max Framerate** of 60 or more both work as without (the distance never moved with one), and the uneven frames of a limit the display is no
+  multiple of (60 on 90 or 100 Hz) are no slow frames. Under 55 the frames are paced on purpose: neither moves, even if the limit is not reached.
+- **A graphics card keeps everything**: no cap at 60 images a second any more after a few hitches (a faster display was held there), no
+  distance lowered for hitches. Only frames slow one after the other lower its resolution, or its distance if the main thread is at fault.
+- `powerPreference: high-performance` is asked for. Chrome on Windows does not listen: Windows' own graphics settings say which card it uses.
+
+Compared and counted on this server, which has no graphics card (2026-12-24, load 60 to 108): the renderer's own modules of both states and three.js in
+Node, on the software driver (Mesa, GLES 3), a fixed scene of 160 blocks each way. The atlases are the same byte for byte, level by level, over 48
+ticks (336 images); 16 frames — day, dusk, night, red border, F1, no vignette, FXAA, with RGSS and without — differ by 1/255 at most, where the
+vignette is now rounded by the blend. At 1920x1080:
+
+| | r24 | now |
+| --- | --- | --- |
+| Full-screen target for the vignette | 16.6 MB, one more pass | none; one blended quad in the dark |
+| Copy of the frame by the browser (its size; not in the times below) | 8.3 MB read, 8.3 written | none |
+| Animated textures, uploads a tick (20 a second; mip levels 4) | 179 (348 at worst), 70 KB | 4 the first minute, then 0.02, 1.4 KB; 6 draws of 18,000 texels |
+| … their time on the main thread, median and p95 | 0.08 and 0.42 ms | 0.03 and 0.05 ms |
+| Texture reads a pixel of terrain, a plain with pillars | 2.37 (RGSS) | 1.99 (RGSS), 1.16 (None) |
+| The software driver's frame by day, median of 40 (p95) | 119 ms (179) | 86 (149) with RGSS, 67 (97) with an integrated chip's None |
+| … at night | 103 ms (154) | 82 (158), 58 (83) |
+
+(RGSS reads 8 to 10 texels only where the texture is minified, 17 % of that view's terrain; the others read one.) On modelled machines, ten minutes
+each: a frame of 50 ms goes from 23 to 48 images a second (720 lines, 4 chunks), one of 110 ms from 9 to 21, one of 30 ms on a 1080p screen at 100 % from 33 to 54
+(780 lines, 10 chunks), a slow main thread from 31 to 47 (5 to 6 chunks), and a graphics card at 144 Hz with 8 hitches a minute from 60
+to 143, nothing lowered. Models, not machines: what an Iris Xe gains is to be read in the sessions' records (`gpu`, below, "What the server
+learns of a session").
+
+### Plants off the middle of their block, and what is aimed at
+
+`src-patches/0216-evening-world-and-mobs.patch` (r25). Grass, flowers and bamboo stood in line, each in the middle of its block:
+the game moves each by its place, up to a quarter of a block (`BlockState.getOffset`; the seed `Mth.getSeed(x, 0, z)`). Both meshers
+add it to the vertices they make (the renderer's `mesher-shared/blockOffset.ts`; the WebAssembly mesher only says which faces show
+and their light, `render-from-wasm.ts` makes the vertices: no Rust changed), so do the breaking crack, the outline, the fragments,
+a stalactite's drop and a wither rose's smoke; bamboo, dripstone and sulfur spikes collide there too (physics-util's `info/blockOffset.ts`). Nothing at each
+frame; meshing a section of 256 grasses takes as long as before, within the noise. Which blocks: the same in the 1.12.2, 1.16.5,
+1.18.2, 1.20.4, 1.21.4, 26.1 and 26.4 jars. Not moved: a falling stalactite.
+
+What is aimed at is a block's outline (`src/outlineShapes.ts`), no more the union of its collision boxes and a hand-made list: soul
+sand, mud and honey could not be aimed at by their top, fences and walls were half a block too high, most plants and new blocks a
+whole cube. `src/outlineShapes.json` (58 KB, loaded once the world shows) is written from the 26.4 server by
+`tools/minecraft/outline-shapes.mjs`, its states known by their properties, so for 1.13 on; before, the union, a flower's moved with
+it (tall grass and double plants are drawn moved but aimed at in the middle: `getBoundingBox` in the 1.12.2 jar). Light blocks and
+scaffolding are whole to who holds one in the main hand only (`EntityCollisionContext`). A hopper's, cauldron's, composter's or
+scaffolding's hollow gives the side clicked when the ray meets it first (`BlockGetter.clipWithInteractionOverride`: a block placed
+sneaking, aimed inside a hopper, goes on top, not beside). Checked in Node: the outline of
+the 37,840 states of 26.4 is the server's, and at 14 places for each of the 39 moved blocks its outline, offset and collision; the side
+of 10,320 random rays on those hollow blocks is the server's but for 4 that graze an edge (1,250 were not before).
+
+### The land that froze the page
+
+The owner's long game again (2026-12-24, r24): a choppy picture, and blocks that came back once broken — a page held up plays its missed
+ticks at once. For each chunk received, the page's thread spent some 12 ms, nearly all of it moving the same data about: the column
+written as 90 KB of JSON (`column.toJson()`), copied to both meshers, read again there and on the page's thread itself; its light asked
+for block by block (196,608 calls); its block states read twice, one call each; some 70 messages to the light engine's worker, 290 KB
+copied; and what was cut in slices was cut in slices of 6 ms (columns) and 30 ms (meshes), as many as came between two pictures.
+`src-patches/0214-chunk-pipeline.patch` (r25), in minecraft-renderer and prismarine-chunk:
+
+- **A column goes in binary** (`lib/columnTransfer.ts`): its packed arrays one after the other in a single buffer, the rest as a small
+  tree of its objects; one mesher is given that buffer, the other a copy. It is the column as it was when handed over, as the text
+  was: a block changed since comes after it. Its classes are found on a column made for it, so every version goes the same way;
+  a column of another make still goes as text.
+- **Light and block states are copied, not asked for**: `rendererLightCache.ts` takes the sections' own bytes,
+  `columnSectionStates.ts` reads the packed values themselves, once for both the camera's collisions and the light engine, which gets a
+  column in one message. prismarine-chunk reads a packet's longs from its bytes and no longer looks for the highest block state
+  among a thousand blocks at each column.
+- **One allowance a picture** (`lib/loadingBudget.ts`) for all of the loading: columns added, new sections installed, sections meshed
+  again. While the view moves, a quarter of the time between two pictures (at least 4 ms) and never over 4 ms at once; still, half of
+  it; twice as much when too much waits. The three kinds take the first place in turn, the nearest first. Until there is land around the camera
+  (a join, a respawn, a teleport) all the time is theirs, 10 ms at once. A hidden tab goes on without pictures. A changed block is never
+  held back: its section, and those that touch it, are installed together in the next picture; the others — a whole row meshed again at each chunk crossed — were installed
+  all at once with it. A change to a column still waiting waits for that column, not for all of them.
+- **Any block the server changes** — water running, leaves decaying — was noted as an edit that waits for its light, and each of the 27
+  sections around every one the light engine published was compared with every such edit: 28 % of the page's thread in r24, 54 % once the
+  land came faster, in a flight in Chromium. `lighting/coordinator/neighborhoodMap.ts` knows it at once. So is the nearest column still missing
+  looked for once for all those that wait for it, not once each (5 %).
+- **A column that goes** takes its own 26 section keys out of the tables, instead of a dozen searches through every section of the world, and
+  no longer writes a line in the console for each section still being meshed (10 % of the page's thread in a fast flight in Chromium,
+  the browser driven by a tool that reads them).
+- **The column under the camera** is meshed first and alone (the others wait for its first mesh, 250 ms at most); a mesher makes one
+  column at a time and sends it at once, where four were made before the first was sent; a changed block's meshes leave before the land's
+  are begun. It
+  finds a block without making two strings and three positions (`mesher-shared/world.ts`).
+- **An entity out of sight** — too far, behind walls, now out of the camera's view too (a sphere well around it: its name, its shadow) —
+  is neither posed nor lit nor walked through: its body's turn and its walk alone go on, as in the game. Displays, crystals, paintings and
+  the like are always drawn, and everything is while the sun's shadows are on or Nausea bends the view. So are the ender dragon and a
+  guardian whose beam crosses the picture (`three/entity/entityFrustum.ts`, the rules of `EnderDragonRenderer` and `GuardianRenderer`):
+  their beams are drawn with them. A guardian charging behind you charges on: its beam has its colour when you turn.
+
+Measured in Node on recorded chunks of the shared server's copy (26.3, 26.1, 1.21.4, 1.20.4, 1.16.5, 1.12.2) and of a 26.4 world,
+three alternated passes, the machine at a load of 23 to 77, CPU time of the thread, medians:
+
+| | before | after |
+|---|---|---|
+| a chunk alone, 26.4 (p95) | 7.9 ms (10.2) | 1.5 ms (2.5) |
+| the same, 26.3 / 26.1 / 1.21.4 / 1.20.4 | 7.9 / 7.9 / 7.0 / 7.9 ms | 1.7 / 1.7 / 1.4 / 1.5 ms |
+| the same, 1.16.5 / 1.12.2 (seven passes: 2.6 to 4.9, then 1.2 to 1.6) | 3.4 / 3.8 ms | 0.6 / 1.4 ms |
+| 45 at once, the view moving: longest task, 26.4 | 35.7 ms (55 the first time) | 4.0 ms (7.2) |
+| the same, the six others | 10 to 14 ms | 3.7 to 4.0 ms |
+| what 45 chunks allocate, 26.4 | 146 MB | 32 MB |
+| meshes installed and light included, a chunk (real workers) | 13.7 ms | 5.1 ms |
+| the same, 12 blocks changed a second meanwhile | 22.7 ms | 10.9 ms |
+| a mesher's time, a chunk | 261 ms | 213 ms |
+| a join: the camera's section / 81 columns drawn | 0.49 / 11.7 s | 0.42 / 9.1 s |
+| flying 25 s at 20 blocks a second, 8 chunks of view: columns shown, of the 49 nearest (when it stops) | 33 (11) | 44 (44) |
+| the same: the 49 all shown, once stopped | 4.0 s | 1.1 s |
+| the same: page's thread in all, longest task | 6.0 s, 51 ms | 2.4 s, 14 ms |
+| 20 s at 10.9 blocks a second, 6 chunks (the 49 always shown): the same two | 2.6 s, 36 ms | 1.3 s, 11 ms |
+| 21 columns unloaded, 324 loaded (p95) | 8.0 ms (16) | 2.3 ms (3) |
+| a frame's entities, 100 mobs, 80 out of sight (p95) | 1.0 ms (1.7) | 0.4 ms (0.7) |
+
+The same world, bit for bit: the light, collisions and engine events of 60 to 90 columns of each version (the Nether of 26.3, 1.16.5 and
+1.12.2 too) and every block, light and biome of the meshers' columns, before and after 700 changes in each; then the meshes themselves made by the
+real workers, section by section. What is relit in slices of time varies by a section or three from
+one run to the next, before as after: the edge of 1.12.2's land, and any version's after 60 more blocks changed. The mobs drawn have the same pose to the fifth decimal, in the very frame the camera
+turns to them.
+
+In Chromium (SwiftShader, French, the shared server's copy, one run each against r24): 8 chunks of view all drawn 54 s after the page opened,
+where 217 of 234 columns were at 118 s. Over new sea the player fell into it and ended elsewhere each time, so those runs' pictures do not
+compare (nor their long tasks: 158, 11.7 s in all, against 42 and 11, 8.6 and 3.3 s); their profiles tell what the thread did: the edits'
+neighbourhoods, 13 % of it in an r24 run, are gone from the new one's. The flights of the table are the ones to trust: the same route in Node, with the real
+workers. Among 60 villagers no difference: drawing them in software hides it (8 chunks drawn so, at a picture every second and a half, the server
+ends both versions' connection). No error in the page.
+
+Limits: nothing was measured on a real graphics card nor over the owner's link. The packets themselves are still read in the page's thread (0.4 ms a chunk), several in one task when they come in one
+message. An option that meshes the whole world again hands over all its columns in one go (0.15 ms each).
+
 ### An evening in a private world: boats, beds, chests, thrown items
 
 Two testers played an evening in a private 26.4 world (`data/proof/minecraft-2026-12-15/pw264/evening.json`); what they found in
@@ -5286,9 +5703,10 @@ the world itself, all of it in r18 too, is mended by `0176-evening-world.patch` 
 part is in `patches/minecraft-renderer.patch`.
 
 - **Getting off a boat on water.** The player stood on it, fell through, was pulled back, without end. Two causes. mineflayer
-  predicted the idle boat (it sank to the bottom until the server's next word): `src/mineflayer/entityPrediction.ts` now keeps
-  the prediction for what the game's own client moves — dropped items, experience orbs, lit TNT, falling blocks — and drops it
-  for everything else (a list of what not to predict forgot something each time: boats, minecarts, every mob on the ground).
+  predicted the idle boat (it sank to the bottom until the server's next word): `src/mineflayer/entityPrediction.ts` keeps
+  the prediction for what the game's own client moves — dropped items, experience orbs, lit TNT, falling blocks ("What falls
+  between the server's updates", below) — and lets go of mineflayer's for everything (a list of what not to predict forgot
+  something each time: boats, minecarts, every mob on the ground).
   And the server puts the player on the boat's top as *it* has it, while the client knows the boat to 1/4096 of a block at
   best, 0.003 at worst (`ServerEntity.sendChanges`): a hair higher, the feet are in the boat and it holds him no more.
   `entityCollisions.ts` takes a boat's top within 0.003 of the feet for where he stands. Vanilla's own client has no such
@@ -5355,7 +5773,8 @@ the renderer cull again: 3 times out of 5 on r19 and 5 out of 5 on r20 at one sp
   camera ends a hair inside a wall, without fog, as in the 26.3 game. The blocks' visual shapes from 1.21.4 on
   (`getVisualShape`, the same in 1.21.4, 26.3 and 26.4: none for glass, copper grates, panes, bars and powder snow, a fence 1
   high, mud and soul sand full, snow its layers' height), collision shapes before; the distance `camera_distance` × `scale`,
-  a living vehicle's when larger (the renderer had 4 always). The module is out of the page's first download (`water.ts`
+  a living vehicle's when larger (the renderer had 4 always) — by default its type's own (a happy ghast's 8, a dragon's 16:
+  `src/entityDefaultAttributes.ts`; the server only sends an attribute something changed). The module is out of the page's first download (`water.ts`
   loads it through `laterCode.ts`: ahead once a world has shown, or at the first third-person view; until then the eyes for
   the fog, the renderer's own test for the view). 0.02 to 0.08 ms a frame.
 - **`tools/minecraft/dev.sh`**: a scratch server (`ORTHROS_MC_SERVER_PORT`) is sent no PROXY header — FC2M2's entry has
@@ -5957,7 +6376,7 @@ renderer's `movingBlocks.test.ts` and `uploadRanges.test.ts`.
 
 `"runtime": "minecraft"` (D168, D169, 2026-12-10): Minecraft: Java Edition in the browser, with nothing to install and
 no account of the game's publisher — single player (an Orthros account's private worlds on the game's own server, below
-"Private worlds"; else the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
+"Private worlds"; else, where the version offers them, the client's own, worlds kept in the browser), and the version's servers in its multiplayer list.
 
 ```json
 "minecraft": {
@@ -5966,7 +6385,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   "clientVersions": ["26.3", "26.1", "1.21.4", "1.20.4", "1.16.5", "1.12.2"],
   "reserved": ["AnOperator", "AnotherOne"],
   "worlds": { "server": "minecraft-server-26.4", "clientVersion": "26.4", "control": 25580, "ports": [25581, 25588],
-    "maxRunning": 4, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8 }
+    "maxRunning": 6, "maxWorlds": 10, "quotaMB": 2048, "guest": { "maxWorlds": 3, "quotaMB": 512 }, "heapMB": 1280, "idleSeconds": 300, "viewDistance": 8,
+    "browserWorlds": false }
 }
 ```
 
@@ -6115,7 +6535,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   (`tools/minecraft/dep-patches.mjs sync`, run in the container: pnpm writes the lockfile again, and nothing but patch
   hashes may move in it — compared value by value with the lockfile found, or with a dev tree's baseline lockfile in
   `dev.sh build` and `dep-patch … commit` (whose own relock by pnpm is undone and made by `sync` instead), else the
-  build stops; the install stays `--frozen-lockfile`), so two src-patches that each patch a different dependency never
+  build stops; the packages that come from a git branch are named by the commit the lockfile has while pnpm writes it: a
+  branch that had moved stopped every build; the install stays `--frozen-lockfile`), so two src-patches that each patch a different dependency never
   conflict. Two files that could patch one package (`minecraft-renderer.patch` beside
   `minecraft-renderer@0.1.157.patch`) stop the build: pnpm would apply one only. Source patches that change the same
   dependency each add their change to its one file, in their order: `patches/minecraft-renderer.patch` carries the
@@ -6253,15 +6674,17 @@ no account of the game's publisher — single player (an Orthros account's priva
   kept — the client stores only values that differ from its defaults, so everyone else gets the new ones at once): the
   renderer's Vanilla visual preset (no swaying plants, colour grading — which would tint over the lightmap — or sun
   shadows, vanilla face shading, and vanilla's vignette — dark edges in dark places — but on weak mobile GPUs, which
-  skip its full-screen pass; the renderer's own cheap-effects preset, the one a fresh install used to get, is shown as
+  skipped its full-screen pass (none since r25); the renderer's own cheap-effects preset, the one a fresh install used to get, is shown as
   Extra instead of Default), FOV 70 (the renderer's default), the black block outline as vanilla draws it (0x66000000:
   40 % opacity, `Window.getAppropriateLineWidth` 2.5 px, more above 1920 px), Master Volume and Music 100 %, the same
   frame rate when the client's frame loses the keyboard focus (`backgroundRendering: 'full'`: a click on Orthros' header
   no longer throttled the world to 20 fps; the player's Max Framerate still applies — the renderer's `applyFpsLimit`
-  dropped every cap with 'full' — and a hidden tab still stops). Render distance 10 on computers (3 on other touch
-  devices, 2 on weak mobile GPUs, as before), with the renderer's adaptive pacing on (it lowers the distance a step
+  dropped every cap with 'full' — and a hidden tab still stops). Render distance 10 on computers (8 on an integrated chip
+  since r25: "The picture's own cost"; 3 on other touch devices, 2 on weak mobile GPUs, as before), with the renderer's adaptive pacing on (it lowers the distance a step
   while play stutters, then raises it back); the slider goes from 2 to 32 (16 in the in-browser single player, which
-  generates what it sends: it is never asked for more). The distance drawn is vanilla's `getEffectiveRenderDistance`:
+  generates what it sends: it is never asked for more). Where the server sends less than asked, the slider says so
+  beside its value and in its tooltip (r25: "(server: 8)" — a private world sends at most its manifest's
+  `viewDistance`; the game says nothing there). The distance drawn is vanilla's `getEffectiveRenderDistance`:
   the player's, at most the server's view distance (the login packet's, then `update_view_distance`'s; also when the
   renderer is switched), and the area is vanilla's rounded one (`ChunkTrackingView.isInViewDistance`, renderer
   `spiral.ts`: 385 columns at 10, not the square's 441) — servers send that area and a ring more, so the chunk loading
@@ -6601,7 +7024,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   the air), a landing, the eyes leaving the water or an effect changes the pace and no longer starts the block over —
   mineflayer-mouse timed a dig from its start and restarted it whenever its time changed, so a player jumping or bobbing
   at the water's surface could not mine. The dig starts over only for another block or another held item (the game's
-  `sameDestroyTarget`: the item and its components, not its count); the finish goes at the tick the progress reaches 1,
+  `sameDestroyTarget`: the item and its components, not its count, nor its wear since r25: "Blocks that came back");
+  the finish goes at the tick the progress reaches 1 (since r25 it may wait for the server's ticks),
   the block broken locally then, and the next block waits 5 ticks (`destroyDelay`, counted only while the attack is held
   on a block, so a click soon after a break spends what is left); a block whose first tick is enough breaks at its start
   without that delay (the finish sent too, as before: Space Squid breaks a block on the finish only, a vanilla server
@@ -6630,6 +7054,93 @@ no account of the game's publisher — single player (an Orthros account's priva
   pickaxe in its own 12 ticks, broken by the server 0.25 s after the finish. Not done: no attack while an item is used
   (the game skips startAttack/continueAttack then), the hit sound every 4 ticks and the crack particles each tick of a
   dig (one particle per crack stage), the boat's exemption from the eyes-in-water test.
+- **Blocks that came back** (`src-patches/0211-block-breaking.patch`, r25, 2026-12-24, after the owner's "rollbacks when
+  breaking blocks"; `src/mineflayer/digPacing.ts`, `blockStatePrediction.ts`). What was wrong: the client breaks a block at
+  the game's tick, but the server judges the finish by its own ticks since the start it received
+  (`ServerPlayerGameMode.handleBlockBreakAction`: a tick's progress, by what the player is then, times those ticks + 1, 0.7
+  at least). Too early, it acknowledges the finish with the block still there — it came back on screen —, breaks it by
+  itself later (`hasDelayedDestroy`), and forgets a second early one meanwhile: a block that stayed. A finish was early when
+  a stalled page ran its ticks in a burst (`maxCatchupTicks`: 10), the link's delay changed, the server ran under 20 ticks a
+  second or hung, or the player jumped at the end of the dig (5 times slower in the air). Now:
+  - the block still breaks at the game's tick, and its finish waits for the server's ticks: those it needs, at the length its
+    time packets give them (every 20 ticks, by the world's age), and 100 ms for the way — most digs wait for nothing, the
+    next dig's start coming 6 ticks after the break anyway. In a burst that start waits behind, 250 ms at most (1 s if the
+    server still has another block to break by itself), in order; so do another item taken in hand, and the moves into the
+    hole (the server found the player in a block it still had, and put it back), with the ends of ticks between them: 26.4
+    drops a client that moves twice in one. Everything else goes only after what waits, sent at once: a use, an attack, a
+    click in a container, a drop, a swap, a command, a respawn, the end; a move out of reach or off the ground too;
+  - a server that hangs a moment, or a link, gets a start and its finish at once, whatever time the client left between them.
+    From 1.19 the server acknowledges the start too: that answer overdue when the finish is due (half a tick past the usual
+    round trip, the lower quartile of the last 8; the page's own stalls do not count), the finish waits for it, and what
+    follows behind it, a second at most; the server's ticks then count from there. `digPace(bot).forget()` drops what was
+    measured of those ticks, for who holds the server (a private world's pause menu, during which it sends no time packet);
+  - a dug block acknowledged whole stays shown broken as long as the server may break it by itself (1 s, 2.5 at most by its
+    ticks) and comes back only then — at once if the server names it or puts the player back from its place (it gives him back
+    the last position it took: the one he sent next is the move it refused; a teleport, a pearl or a respawn is another
+    position, and brings none back), and at once for the next ones in a place that refused one, until a block breaks there. To
+    1.18.2, where nothing is acknowledged by number, by the answer to the finish (from 1.14.4) or the block's update that
+    follows it;
+  - the tool's wear no longer starts a dig over (the game's client does, `isSameItemSameComponents`): the server's word of
+    the last block's wear, late, cost the next dig its first ticks. A placed block is no longer shown past the end of its
+    stack (the count is the server's, a round trip late: one more was shown, then went), and a dropped item in the way no
+    longer delays the block shown (`Entity.blocksBuilding`, by the entity's name: from 1.13 to 1.16 its type is always 'mob').
+  Nothing waits in creative, for a block broken at once, nor in this browser's single player (Space Squid takes any finish).
+  Measured 2026-12-24 with the client's own code in Node (its modules bundled as they are, mineflayer's physics, the button
+  held) on a vanilla 26.4 server, behind a link of its own process, 3 passes alternated before / after, 120 blocks a scenario
+  (dirt, stone, logs; 2 to 15 ticks each), the machine at a load of 38 to 102. Seen back, before → after, blocks a minute, and
+  the server's break after the client's, median / p95 in ms:
+
+  | 80 ms of latency, but for the far ones | seen back | blocks a minute | the server's break |
+  |---|---|---|---|
+  | calm | 0 → 0 | 90.2 → 90.3 | 114/141 → 121/178 |
+  | a stall of 150 ms between two digs | 8.3 % → 0 | 90.3 → 90.5 | 129/262 → 166/367 |
+  | of 250 ms | 20.8 % → 0 | 88.8 → 89.2 | 141/367 → 280/498 |
+  | of 350 ms | 40.8 % → 0 | 86.0 → 87.2 | 277/529 → 430/662 |
+  | 80 ± 40 ms | 0 → 0 | 90.3 → 90.4 | 113/152 → 124/186 |
+  | 150 ± 60 ms | 0 → 0 | 90.3 → 90.3 | 186/234 → 197/275 |
+  | a server at 12 ticks a second | 20.8 % → 0 | 90.3 → 90.5 | 139/566 → 229/339 |
+  | the same, stalls of 250 ms | 58.3 % → 0 | 87.4 → 89.2 | 373/716 → 458/675 |
+  | a jump at the end of each dig | 33.3 % → 0 | 53.3 → 53.5 | 126/356 → 137/330 |
+  | the same, 150 ± 60 ms | 30.0 % → 0 | 53.0 → 53.5 | 212/440 → 207/365 |
+  | another item in hand after each break, stalls of 250 ms | 20.8 % → 0 | 85.2 → 85.4 | 244/429 → 226/437 |
+
+  None was lost for good after (0 of 1,440), nor in the last pass before (3 of 1,320 in an earlier one: 1 with the tool
+  changed, 2 with a jump). Digging down under one's feet and walking into a tunnel, stalls of 250 ms: 39 of 90 blocks came
+  back and the player was put back 21 times; 0 and 0 after. Sand falling in, water beside, creative, torches, a click a tick, a
+  dig left and taken again: as before, the client and the server alike at the end. The same on 26.3, 1.21.4, 1.20.4, 1.16.5
+  and 1.12.2 clients of FC2M2's copy (Paper, ViaVersion), and on vanilla 1.21.4, 1.16.5 and 1.12.2 servers (1.12.2: 8 of
+  40 back before, 0 after). Placed at the end of a stack at 150 ± 60 ms: 5 of 95 went, 0 of 90; over a dropped item, shown in
+  23 ms at p95 (136); with a 1.16.5 client and server, 8 ms (89).
+  That table is of the finish paced by the clock alone. Where the server hangs (its process stopped now and then), or the
+  link, the review found that wanting: blocks still lost for good, the player put back as often as before. The same day,
+  80 ± 20 ms, 3 passes, a load of 19 to 82: r24, then paced by the clock, then held for the server's answer too (these two
+  alternated):
+
+  | | blocks | seen back | lost for good | the player put back |
+  |---|---|---|---|---|
+  | hangs of 200 to 900 ms, 0.6 to 2 s apart, a wall of dirt | 162 | 22 → 3 → 0 | 6 → 3 → 0 | |
+  | the same, stone | 162 | 27 → 1 → 0 | 0 → 1 → 0 | |
+  | hangs of 1 s, 1.8 s apart, walking into a tunnel | 180 | 51 → 25 → 0 | 1 → 3 → 0 | 34 → 41 → 0 |
+  | of 600 ms at every third block, down under one's feet | 90 | 38 → 4 → 3 | 0 → 0 → 0 | 35 → 36 → 3 |
+  | the link, 300 to 900 ms each way, a wall of dirt | 162 | 17 → 3 → 0 | 4 → 3 → 0 | |
+  | the same, the tunnel | 180 | 26 → 3 → 0 | 0 → 1 → 0 | 20 → 29 → 0 |
+
+  On FC2M2's copy (Paper 26.3), in the tunnel: 18 of 120 blocks back, 1 lost and 25 put-backs paced by the clock alone; 0, 0
+  and 0 held for the answer. Where nothing hangs that wait changes nothing (the same two alternated, 3 passes, 120 blocks a
+  scenario): none back, as many blocks a minute (within 0.4), and the server's break, median / p95 in ms: calm 111/182 →
+  112/186, stalls of 250 ms 278/495 → 265/515, 150 ± 60 ms of latency 190/268 → 187/286, 300 ± 20 ms 337/409 → 337/392, 12
+  ticks a second 218/331 → 218/332, jumps 134/308 → 132/322.
+  Limits: a protected block comes back after 1.1 s the first time (0.1 s before, and for the next ones); under one's feet, with
+  the first put-back, 0.2 s (paced by the clock alone, the player fell in 6 or 7 times in that second). The server's own
+  break, and so what the block drops, comes later when the finish waited (figures above). A jump longer than 1 s, or a server
+  under 8 ticks a second, may still be found too early: shown broken meanwhile (at 5 ticks a second 9 of 120 blocks back, and
+  lost; 63 back and 24 lost of 80 in r24). Of a server that hangs, what no answer tells: the first dig of a session (no usual
+  round trip yet: the 3 put-backs above), a hang that begins between the answer to the start and the finish (the block broken
+  late, a player already in its place put back once), and one longer than the second that all waits: hangs of 2 s in the
+  tunnel, 40 of 180 blocks lost for good, 45 paced by the clock alone. To 1.18.2 nothing is held (no answer by number): down
+  under one's feet on 1.16.5, hangs of 600 ms, 8 of 60 blocks back and 26 put-backs (24 and 28 before a put-back showed the
+  block again). `playStats.ts` counts what is seen: `breaks.back` came back on screen, `breaks.late` broken late and never
+  seen back.
 - **Spectator mode** as the game's (`src-patches/0058-spectator.patch`, 2026-12-11: the client's
   `src/mineflayer/spectatorMenu.ts`, `spectatorLocalServer.ts`, `src/react/SpectatorHotbar.tsx`; checked against
   vanilla's SpectatorGui and SpectatorMenu and the 26.1.2 server's handlers). The spectator menu in the hotbar's place:
@@ -6908,8 +7419,9 @@ no account of the game's publisher — single player (an Orthros account's priva
     position correction; in a boat on land, a snowball's use while turning sent no `use_item` and one after; a boat at
     the top of an upward bubble column got event 72 after the server's 60 ticks and rose 2.8 blocks, no correction;
     two rockets on a glide counted 2, 1.7 block/tick. `check.mjs` on FC2M2 (Paper 26.3): joined, spawned, shown.
-  - Not done: the hands lowered while paddling (`FirstPersonHandsAndItems`, the renderer's); a boat's wobble over a
-    column (`getBubbleAngle`, the renderer's) and its splash there. Only the 26.1 and 26.3 jars were read: the fall's
+  - Since r25 the hands go down while paddling (the renderer's `three/busyHands.ts`) and a boat sways over a column, and rolls
+    when hit (`three/entity/boatRocking.ts`; still under water only: `boatRenderHints.ts` `boatUnderWater`, where a bubble
+    column, kelp and seagrass are water). Not done: its splash there. Only the 26.1 and 26.3 jars were read: the fall's
     rules for 1.20.5 to 1.21.11 (Slow Falling, the clip) follow those versions' code as known, not checked in their
     jars; the glide's are left as they were before 26.1.
 - **The world border and what the player bumps into** (`src-patches/0060-world-border-collisions.patch`, 2026-12-11: the
@@ -6923,7 +7435,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   version 4657: not in a frozen world, `/tick step` excepted, at most 20 a second) or in real milliseconds before. It is
   solid: while the player is inside and close to it (`isInsideCloseToBorder`), its shape — everything outside its bounds
   rounded out to whole blocks — is a collider of the move, its step-ups and the free-space tests (sneaking at an edge,
-  poses). It is drawn as the game's wall (`forcefield.png` from mc-assets, half of it a block, scrolling every 3 s,
+  poses) — and, since r25, of the vehicle he drives, which a block on its way by a piston stops too (`getVehicleCollisions`).
+  It is drawn as the game's wall (`forcefield.png` from mc-assets, half of it a block, scrolling every 3 s,
   added in blue when still, green growing, red shrinking, (1 − distance / render distance)⁴ opaque, 0.01 inside the
   border, only within the render distance of a side). Near it the vignette turns red (`Hud.extractVignette`: within the
   warning distance of the border or of where a moving one will be within the warning time) through the player state's
@@ -6952,17 +7465,18 @@ no account of the game's publisher — single player (an Orthros account's priva
   `ChatListener.tick`, `ClientLevel.tick`/`tickEntities`). One module, `src/gameClock.ts`, keeps the level's
   `TickRateManager` (`set_ticking_state`, `step_tick`; whether the level runs normally — not frozen, or stepping —
   worked out at each client tick, mineflayer's `physicsTickBegin`) and `Minecraft.isPaused` (this browser's world or a
-  private world, not open to LAN, while its pause menu or F3 + Esc is up; `singleplayerPause.ts` reads the same rule),
+  private world, not open to LAN, while its pause menu or F3 + Esc is up; `singleplayerPause.ts` and
+  `serverWorldSession.ts` read the same rule),
   and derives from them the client's tick (`getTickTargetMillis`: the server's tick when it runs normally and is slower
   than 50 ms, else 50 — `/tick rate 40` leaves the client at 20 a second, as the game) and three clocks in ms: the
   interface's (`Hud.tick`: titles and the action bar, the chat lines' fade and the 3 s before a deleted line is
   replaced, the held item's name), stopped while paused; the local player's (its effects' countdown and blend:
-  `playerEffects.ts`, whose own clock it replaces), stopped only while this browser's world is paused — a private
-  world's player keeps ticking under its server's tick freeze, as that server counts —; and wall time less the pauses
+  `playerEffects.ts`, whose own clock it replaces), stopped while the world is — this browser's, or a private one, whose server
+  Orthros holds, the player with it (since r25: "Private worlds", the pause) —; and wall time less the pauses
   (Chat Delay's queue, which also neither flushes nor shows while paused, `ChatListener.tick`). The player's physics
   tick follows the client's tick (moved from `serverState.ts`). The renderer (minecraft-renderer patch:
   `Entities.setTickState` through the backend's methods, `three/entities.ts`) gets the tick, whether the level is frozen
-  and whether this browser's world is paused: an entity frozen as `TickRateManager.isEntityFrozen` says (not a player,
+  and whether the world is paused: an entity frozen as `TickRateManager.isEntityFrozen` says (not a player,
   carrying none, not the local player's vehicle; every one while paused) holds its move and turn (its tweens paused),
   its walk, its idle and keyframe animations, its look, a dropped item's spin and bob and its hurt tint (each entity has
   its own clock, `entityNow`: the frame's time less the time it did not tick); at a slower tick rate they all go slower
@@ -7036,7 +7550,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   F11 put the Orthros page in full screen (the client's `fullscreenElement` and its own state following) and left it.
   Not checked there: the outline and name tags under F1 (no block aimed at, no other player), the Escape that the
   browser itself keeps out of full screen (it needs real key presses: `tools/check/escape-check.mjs`).
-- **The Key Binds screen** (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
+- **The Key Binds screen** (laid out as the game's since r25: a header and a footer of 33 interface pixels around
+  `KeyBindsList`'s rows — 340 wide, 20 high, the key on a button 75 wide, Reset 50, the categories' names bold and
+  underlined, the client's gamepad column 60 with a gamepad —, Reset Keys, greyed while every key and gamepad button is
+  the default one, and Done 150 wide; its
+  frame is the Options pages', `react/guiList.tsx`; before, a Reset button half the screen wide and the two buttons over
+  the list. The client settings' Controls tab keeps its own rows.) (`src-patches/0053-keybinds-screen.patch`: `src/keyMappings.ts` with its tests,
   `src/vanillaKeys.ts`, `src/react/KeybindingsScreen.tsx`, `src/react/parseKeybindingName.ts`; `src/cinematicCamera.ts`,
   `src/spectatorEffects.ts`, `src/narrator.ts`) lists the game's key mappings (Options.keyMappings of 26.1: 26.3's
   client read, its list without the Friends list and Improved Transparency) with the client's commands, as KeyBindsList
@@ -7053,7 +7572,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   combinations too. A click on a key, then the key or the mouse button to bind (any button, the left one included),
   Escape for none (Non assignée), as KeyBindsScreen — a custom command's key taken out of its list, never saved empty:
   contro-max reads every saved key as a string and one null stopped every key (empty keys an older screen saved are
-  dropped at load, `dropEmptyKeys`) —; a key two actions share is `[ key ]` in red on both rows, its tooltip naming the
+  dropped at load, `dropEmptyKeys`) —; a key two actions share is `[ key ]` on both rows, in yellow brackets as 26.3's, its tooltip naming the
   others (`controls.keybinds.duplicateKeybinds`), unless both are the game's defaults (F3, the debug keys, F4, the
   middle button); Réinit. per row, Réinitialiser les touches for all (the custom commands kept). The mouse's buttons are
   bindings: Attack/Destroy, Use Item/Place Block and Pick Block on the left, right and middle buttons by default (the
@@ -7182,7 +7701,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   `react/GameModeSwitcher.tsx`, the game's own textures and item icons; each F4 the next mode, F3's release applies it,
   Esc closes it without a change and without a pause), F6, Esc (paused without the menu, "Jeu en pause", where the game
   can pause: single player not opened to the network — Space Squid stopped and the player's physics off,
-  `singleplayerPause.ts`, as by the pause menu —, a private world — frozen —; the pause menu elsewhere). The window
+  `singleplayerPause.ts`, as by the pause menu —, a private world — its server held —; the pause menu elsewhere). The window
   losing focus while F3 is held lets go of it (contro-max releases held keys only when the page is hidden): no key is
   then taken as a debug key without F3. L, S, 1-4 and C held: the next bullet; Q is no debug key in 26.1 (it drops,
   and F3's release toggles). Each says what it did as the game does
@@ -9153,7 +9672,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   colours come from `bot.registry.biomes` (26.x attributes over the dimension's, `effects`, else vanilla's values by
   name and the sky from the biome's temperature — never minecraft-data's `color`, a map colour up to 1.21.1: servers
   before 1.16.2, the 1.12.2 client), sky and fog blended around the camera on the biome grid like the game's
-  GaussianSampler (26.x; CubicSampler before), the water fog changing over 5 s before 26.x. Not done: the End's flashes.
+  GaussianSampler (26.x; CubicSampler before), the water fog changing over 5 s before 26.x. The End's
+  flashes (1.21.9 on; r25): `end_flash.png` where `EndFlashState` puts it, its rumble 30 ticks after.
   Lava, powder snow and blindness fogs and the water vision are "Camera overlays and effect fog"', rain and thunder
   "Weather"'. Checked 2026-12-10 on FC2M2 (26.1, ViaBackwards): its
   dimension types arrive with their 26.x attributes (the Nether `skybox: none`, fog 10-96; the End `#181318`), the
@@ -9268,8 +9788,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   overworld (its state saved in level.dat and read back, and lightning in a storm: "Single player survival", whose
   `weather.js` builds on this one). The splashes (rain, and smoke on lava, magma and lit campfires) are drawn by the
   particles (`weatherOutputs.splash`), under the Particles option as 26.3's `tickWeatherEffects` (Decreased halves the
-  tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories), the
-  End's flashes in the sky. The rain follows the biome of each block (from r18: "Biome borders"). Checked
+  tries, Minimal makes none: "Particles"). Not done: a separate Weather volume (the sound categories).
+  The rain follows the biome of each block (from r18: "Biome borders"). Checked
   2026-12-11 on a scratch vanilla 26.1.2 server (its own world, commands by RCON; no live server), one browser: clear,
   no columns; `/weather rain` over plains, the server's level to 1, 429-440 rain columns, the fog colour from (0.68,
   0.80, 1.0) to (0.33, 0.37, 0.53), the sun gone, `weather.rain` played; `/weather thunder`, fog (0.15, 0.17, 0.24); a
@@ -9290,7 +9810,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   Nausea's blend (150 ticks in, 20 out from 60 ticks before its end; blended in only when the server's packet asks) and
   the Nether portal's effect intensity (+0.0125 a tick inside one, −0.05 out of it; `block.portal.trigger` when it
   starts; kept across a respawn, as `ClientPacketListener.handleRespawn` hands it to the new player: a trip through a
-  portal keeps its overlay and warp, with no second sound). The player's effects are kept once for the whole client
+  portal keeps its overlay and warp, with no second sound; neither it nor the screens put away while the portal cooldown
+  given with the arrival lasts, 1.20 on: the veil stayed in the arrival portal, and no inventory opened there). The player's effects are kept once for the whole client
   (`playerEffects.ts`: the server's effect packets, cleared at a respawn, their remaining ticks and `BlendState` factors
   — Nausea, Darkness 22 ticks —, on a clock of their own), read by this module and by the lightmap's inputs (Darkness's
   blend, Night Vision). The renderer's fog follows the game's environments in their order: lava (#991A00; 0.25-1 block,
@@ -9401,10 +9922,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   above; no page error, no request outside the site. The first join takes 2.1 KB more (brotli). Unit tests:
   `src/mineflayer/playerEffects.test.ts` (the store's blends, countdown, a new player) and
   `src/equipmentOverlays.test.ts` (the slot ids, the pumpkin's default and its removal).
-  Not done: the vignette is still drawn by the renderer's final pass, under the page's in-wall, water, fire and totem
+  Not done: the vignette is still drawn by the renderer (over its canvas since r25, "The picture's own cost"), under the page's in-wall, water, fire and totem
   layers (the game draws it with the HUD, over them: the in-wall overlay at a tenth of its brightness and the water at
-  0.1 hide the difference; moving it into the page would need a blend layer over the canvas and the renderer's pass
-  off); an item activation whose item is a block shows the totem; a glint on the activated item; a camera overlay of a
+  0.1 hide the difference; moving it into the page would need a blend layer over the canvas); an item activation whose item is a block shows the totem; a glint on the activated item; a camera overlay of a
   texture outside the resource packs, the `misc/` overlays and the atlases shows the missing texture; the third-person
   camera drawn by the renderer keeps its own collision (a 0.25 sphere), the tests use the game's 8 rays; the
   renderer's worn armour (`three/entity/armorLayers.ts` `armorAssetOf`) still reads minecraft-data's slot names as
@@ -9462,7 +9982,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   resource pack's own are never drawn over, whenever it is switched on — these, the dyed shulker boxes' and the pots' —,
   and the game's are fetched when it is switched off (`lateBlockTextures.test.ts`).
   **Mipmap Levels** 4 and **Texture Filtering** RGSS, the game's own (its Fancy preset, `GraphicsPreset`), are the
-  defaults of a computer, where far terrain shimmered without them; phones, tablets and software renderers keep the
+  defaults of a computer (Texture Filtering None on an integrated chip since r25), where far terrain shimmered without them; phones, tablets and software renderers keep the
   plain atlas. The filtered atlas is the terrain's alone (`worldRendererThree` `terrainAtlas`, `three/terrainAtlas.ts`):
   the hand, the items, the entities and the particles read the plain one, the nearest texel at any distance, as with the
   game's own samplers — shared, as it was for who chose a preset, it took a held torch's thickness, the dyed shulker
@@ -9500,7 +10020,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     crystal's spin and bob, the wind charge's turn, the raft's paddles. Drawn so: the armadillo (in its shell while
     scared), the breeze (its wind, its eyes at full brightness), the creaking (its eyes while active), the copper golem
     (texture and eyes by oxidation), the happy ghast (its harness by colour, its ropes while it holds a lead), the
-    nautilus and the zombie nautilus (the warm variant's corals), the camel and the camel husk (their saddle; the
+    nautilus and the zombie nautilus (the warm variant's corals; the shell in front, as the game draws them: they swim
+    backwards, their bubbles leaving the mouth behind them, `AbstractNautilus.tick`), the camel and the camel husk (their saddle; the
     renderer's own camel model was turned a quarter), the end crystal (its base, its beam to its target), the wind
     charges, the bamboo raft and chest raft, the chest of chest boats.
   - **Older models with the right texture**: the bogged (the stray's model, its overlay), the parched (the skeleton's),
@@ -9873,8 +10394,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     browser: a camel sitting down and standing up (the run came before the VarLong fix; checked in Node), the warden's
     emerge, roar, attack and sonic boom (its roar comes with an anger the check did not build; its pose and events
     checked in Node), the sniffer's states, the creaking's, a resting bat, the copper golem's chest interactions, the
-    baby axolotl (built after the run; checked in Node), Space Squid and 26.1. Not done: the warden's heartbeat sound
-    (the game's client plays it itself), its digging and emerging particles and the breeze's ground and jump-trail
+    baby axolotl (built after the run; checked in Node), Space Squid and 26.1. Its heartbeat is heard since r25
+    (`sounds/entityEventSounds.ts`). Not done: its digging and emerging particles and the breeze's ground and jump-trail
     particles, items held by the copper golem and the block on its antenna, a baby axolotl turning on the spot counts as still (the game counts its turns as moving), the creaking's eye flicker
     as it dies; the multi-threaded renderer loads no animations (Orthros offers the page's).
 - **Every animal's and monster's own poses** (`src-patches/0169-animal-poses-complete.patch`, 2026-12-15: the renderer's `modelPoses.ts`,
@@ -10311,7 +10832,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     sample). One unit test (`src/mobEquipmentLayers.test.ts`: assets, dyes, cracks, older versions' slots).
   - **Not done**: pigs' and camels' saddles keep their own layers (an invisible saddled pig's saddle is hidden, a 1.21.4
     pig's metadata saddle not drawn); the piglins wear the humanoid armour model (the game's piglin set is wider);
-    head items on the OBJ models' heads (villagers, illagers — a raid captain's banner —, witches); the vex's, allay's,
+    (head items on the OBJ models' heads — a pillager captain's banner, villagers, piglins —: r25, `headAnchor`); the vex's, allay's,
     fox's, witch's, panda's, dolphin's and villager's held items keep the renderer's own placement or are not drawn, an
     evoker's and illusioner's while casting too; the bogged and the parched lose the attack swing (entity animation 0
     moves the renderer's own rigs); a wolf shaking off water, a horse's legs slowed in water; the copper golem's
@@ -10471,8 +10992,7 @@ no account of the game's publisher — single player (an Orthros account's priva
       two runs).
     - Not done: the potent sulfur's geysers and noxious gas clouds (its block entity's client tickers, 26.3: the
       particles `geyser_*` — their limiter overridden as the game's — and `noxious_gas` have no provider yet), the trial
-      spawners' and vaults' client particles, the blocks' random offset (flowers, dripstone: the renderer draws them
-      centred, so do the particles), the client information's `particleStatus` (still `all`: connection-and-settings).
+      spawners' and vaults' client particles, the client information's `particleStatus` (still `all`: connection-and-settings).
 - **The game's sounds** (2026-12-10) are Mojang's own files, served by Orthros — the self-host release fetched mp3
   copies from a GitHub repository (dimaka-love/temp-mc-sounds), which stops at 1.21.4: 26.1, the default client version,
   played no sound at all. The sound pack `data/engines/minecraft-sounds-26.1/` (`node tools/minecraft/sounds.mjs install
@@ -10504,7 +11024,8 @@ no account of the game's publisher — single player (an Orthros account's priva
   resolved at load (one naming no event dropped, as the game draws it with no weight), the burp after eating once (the
   client plays it, the game's server sends it to the eater too); each file fetched once (a second play of a file still
   loading waits for it; a sound later than 1.5 s after its event is not played then, its file kept), the common ones
-  (steps, digging, hurt, pick-up) fetched ahead at low priority 10 s after joining; only the renderer on the page's
+  (steps, digging, hurt, pick-up; since r25 also landing, attacks, splash, doors and chests, after the steps and breaks
+  of the blocks around the player) fetched ahead at low priority 10 s after joining; only the renderer on the page's
   thread (its worker one plays no sound from a place in the world; a player who chose it gets the other). A sound
   following its entity and the packet's seed choosing the variant: "Every sound routed as the game routes it";
   `stop_sound`, the sources' volumes and music: "Music and the sound mixer", below. Checked 2026-12-10 on FC2M2 with two
@@ -10513,6 +11034,14 @@ no account of the game's publisher — single player (an Orthros account's priva
   ghast at 1.21.4, ViaBackwards' stand-in —, the other guest's steps), every one played, the guest's own steps, music;
   every sound file from this site, answered 200, no outside request; on the slow link 63 files fetched in 374 ms
   (median), 631 ms at most: none played late.
+- **The player's own sounds of a use** (r25; the classes of 1.20.4, 1.21.4 and 26.x): milking a cow or a goat, a
+  bottle filled from water or from a full hive, a creeper lit, an item given to an allay or taken back
+  (`mineflayer/ownUseSounds.ts`), a bundle clicked in a screen (`react/inventory/bundleSounds.ts`: from 1.21.2 a left
+  click puts in and a right click takes out; before, the right click alone, a refusal silent), a bundle emptied by its
+  use (from 1.21.2 `item.bundle.remove_one` at each stack, the `drop_contents` being the server's, to all; before, the
+  `drop_contents` alone, once), a full hive sheared before 26.1, and the player's death (entity event 3, besides the hurt
+  sound). Not predicted, the server sends them to all: a hive's shears from 26.1, a mooshroom's bowl, a fish's bucket.
+  Not done: a bundle's clicks in the creative inventory.
 - **The player's own sounds** (`src-patches/0028-gameplay-sounds.patch`, 2026-12-11) are the ones the game's client
   plays itself — a server leaves the player out of them — ported from Minecraft 26.1's: steps by the distance walked
   (`Entity.moveDist`, 0.6 per block, 3D on a ladder or vine; none sneaking on the ground, flying or riding: ~2.6 a
@@ -10670,9 +11199,10 @@ no account of the game's publisher — single player (an Orthros account's priva
     the game's 26.1 data by name, with its underwater and creative variants; the dragon's in the End while a boss bar
     asks for boss music. A random 10-20 minutes between tracks (the End: 5-20), shortened by Music Frequency (Frequent:
     10 minutes at most, Constant: 5 s): the client started one about every 30 s. Music that replaces another (the title
-    screen's, the End's, the dragon's) stops it and starts within half its minimum delay; the title screen's track goes
-    on into the world (then, as in the game, the next one within 30 s); another dimension stops the track (the game's
-    respawn does); the pale garden's music volume 0 fades it out (the game's fade, tick by tick). An older version plays
+    screen's, the End's, the dragon's) stops it and starts within half its minimum delay; a world joined stops the title
+    screen's track (the game stops every sound there, `Minecraft.updateLevelInEngines`; it played on for minutes until
+    r25) and the world's first one comes within 30 s (`MusicManager.levelSet`); another dimension stops the track (the
+    game's respawn does); the pale garden's music volume 0 fades it out (the game's fade, tick by tick). An older version plays
     what it had (the Nether's one music before 1.16, the game's before the biomes' own; the warped forest's, empty in
     26.1, is silence as in the game). A track is streamed — an audio element into the page's audio context: it plays
     while it downloads, one at a time, nothing decoded kept (each track stayed decoded for the session, 60-70 MB of PCM,
@@ -10692,6 +11222,11 @@ no account of the game's publisher — single player (an Orthros account's priva
     clicks `ui`) — and the game's gain: its volume (0-1) × its source's and the master volume; a source at 0 stops its
     sounds, a slider moved changes the sounds playing. `stop_sound` stops what it names — a source, a sound event, both,
     or everything —, in the world (the renderer's `stopSounds`, a sound still loading included) and not (music too).
+  - **Paused** (`soundPause.ts`, r25): where the game pauses (a private world not open to LAN, this browser's world;
+    `gameTicks.paused`) every sound but the music and the interface's is held where it is, taken up as the screens close
+    (`SoundManager.pauseAllExcept(MUSIC, UI)`, `resume`): the renderer's audio context suspended, the jukebox's `<audio>`
+    elements paused (a disc still loading only as it starts: paused before, its `play()` is cut short and the renderer
+    lets it go), the client's own sounds not started. A server does not pause.
   - Checked 2026-12-11 (a dev build; a scratch vanilla 26.1.2 server, flat, commands by RCON; headless Chromium): the
     title screen's music from this site and the same track into the world; `/stopsound … music` stopped it; Hostile
     Mobs at 30 %: a zombie's sound at 0.3 of its gain, a cow's at 1, both panned `equalpower`, HRTF with Directional
@@ -11575,7 +12110,19 @@ no account of the game's publisher — single player (an Orthros account's priva
   the client's integrated one (flying-squid, "Space Squid": a partial reimplementation, up to 1.21.6), one JVM per world
   being played, on this machine; the worlds are kept with the Orthros account. Nobody signed in, a game outside the
   player's library, or a moment when Orthros cannot start one keeps the client's own single player, worlds in the
-  browser (its second tab).
+  browser (its second tab) — unless the version offers no such worlds:
+  - **These worlds only** (`worlds.browserWorlds: false`, live since r25; the owner, 2026-12-24: "cache-le même" — the
+    browser's own single player lacks forty things of the game (D204), and a player took it for the game). The client's
+    config.json then has `localWorlds: false` (`minecraft.js` `clientConfig`; `src-patches/0208-private-worlds-only.patch`,
+    one rule: `src/localWorlds.ts`): no tab, no world made in the browser, its server's code never fetched ahead, and a
+    world of the browser asked for in any other way — a folder or a ZIP dropped on the page, a map's address — refused
+    with a sentence (`connect`, `openDroppedWorld`). Nobody signed in: the list says to sign in; Orthros unreachable, full
+    or short of memory: to try again, no more "or play in this browser" (the texts in `.only`). **Nothing is deleted**: a
+    browser that still keeps worlds shows one line under the list ("Ce navigateur garde encore d'anciens mondes. Les
+    voir"), which lists them, not played: the first button opens Edit World, where a 1.21.4 world is copied to the
+    account and any world saved as a ZIP. Without the option (another host's version, one without `worlds`) nothing
+    changes; the checks that need a world of the browser (`check-lan.mjs`) run on a stand started with
+    `--worlds '{"browserWorlds": true}'`.
   - **Guest accounts** (D173: no name yet; `worlds.guest` `{ maxWorlds, quotaMB }`, 3 worlds and 512 MB where it says
     neither; without it, none) have private worlds too — the owner's decision, 2026-12-15; the client's part is
     `src-patches/0161-guest-private-worlds.patch`. The Orthros server tells the
@@ -11615,18 +12162,31 @@ no account of the game's publisher — single player (an Orthros account's priva
   - **The manager** (`tools/minecraft/worlds.mjs`, unit `tools/minecraft/orthros-minecraft@.service`, instance = the
     manifest; its lifecycle shared with GoldSrc's rooms: `src/server/ports/supervisor.js`): a world's server starts when
     its owner plays it — at most `maxRunning` at once, none while the machine's free memory would fall under 16 GB
-    (`heapMB` × 1.5 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
+    (`heapMB` × 1.6 counted per JVM), one of an account's worlds at a time (another of theirs is stopped, saved, first;
     the room asked again once it is gone) — on the first free port of `ports`, its console (RCON) on that port + 100
     with a new password at each start, both on 127.0.0.1 only. It pauses by itself once nobody is in it
     (`pause-when-empty-seconds=60`) and stops, saved (the console's `stop`), `idleSeconds` without a player, or a minute
-    after its player's "Save and Quit to Title". Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
+    after its player's "Save and Quit to Title". Its player asking for it again — the list's Play, then the client's
+    connection — ends that count, whatever is left of it; one being stopped is started again, the client waiting
+    (until r25 it could be stopped as they came in, 50 to 60 s after leaving it). **Places**: when `maxRunning` worlds
+    run, or memory is short, the world nobody is in for the longest — its player quit it, or it has been empty for a
+    minute since it was ready, however long its start was — is saved and closed for the player who asks (until r25 four worlds
+    left by their players kept a fifth out for five minutes). Should its own player ask for it again while it closes, it has its
+    place back, and the other takes another empty world's or is told that too many are being played; of an account's own
+    worlds, the one asked for last starts. A player who does nothing for an hour is told so by the server and leaves their place
+    (`player-idle-timeout=60`: an hour, since a farm watched from a chair is a way to play; nobody is put out earlier for
+    another player). Its files: `$STATE_DIRECTORY/worlds/<account>/<world id>/` —
     `orthros-world.json` (name, settings, owner, last played), the server's files written at each start
     (`server.properties`, `eula.txt`, `whitelist.json`, `ops.json`, the ban lists `banned-players.json` and
     `banned-ips.json` empty) and the game's own world folder `world/` —,
     `/var/lib/private/orthros-minecraft/<manifest>/` under the unit, in the backups (`tools/backup.sh`). An account
-    keeps `maxWorlds` worlds in `quotaMB`: no world created nor played (409 `quota`) once its worlds fill it, and a
-    world played on past 1.5 × the quota (flights over new land) stopped, saved. The unit's `MemoryMax` must hold
-    `maxRunning` × `heapMB` × 1.5 + 512 MB (12G for 6 × 1280 MB): the manager reads its cgroup's limit and starts no more
+    keeps `maxWorlds` worlds in `quotaMB`. **Space**: the list shows what its worlds take of it (and the one selected); in
+    the world its player is told in the chat, in the client's language, at 80, 100 and 140 % (a flight writes about 25 MB
+    a minute); past the quota no world is created (409 `quota`), but its worlds are still played; past 1.5 × the quota the
+    one being played is saved and closed, the reason on the player's screen. It opens again all the same — closed then
+    once it has grown by another 5 % of the quota —, so an account always gets back into its world; only past 3 × is it
+    refused (409 `quota`: a world to delete first). The unit's `MemoryMax` must hold
+    `maxRunning` × `heapMB` × 1.6 + 512 MB (13G for 6 × 1280 MB: one of them held 1.98 GB under ZGC after a quarter of an hour over new land): the manager reads its cgroup's limit and starts no more
     JVMs than it holds (`runningFit`; it says so at its start) — over it, the kernel would kill a JVM and its player's
     last minutes. Its control port has no authentication (the unit runs under DynamicUser, its state private; any local
     process could reach it). Measured 2026-12-10 (this machine under a load of 20-30, Java 25; a starting world probed
@@ -11658,7 +12218,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     Over 50 ms the game runs slow, and a server under 14 ticks a second refuses blocks dug in time. Now: `CPUQuota=1200%`
     (raising the quota alone brought more land and slower ticks: 27 ms), two threads at most for new land
     (`-Dmax.bg.threads=2`), ZGC in a heap whole from the start (G1 stopped the game for up to 0.22 s, ZGC 0.13 ms; 1.8 GB a world
-    instead of 1.1), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=12G`). Left as they are, measured: the synchronous
+    instead of 1.1, near 2 after a quarter of an hour), no `Nice`; six worlds at once (`maxRunning`, `MemoryMax=13G`). Left as they are, measured: the synchronous
     chunk writes (off, they gain nothing: 64 against 58 ms), the view distance (8). Pinned to four cores of its own the server was slower.
     FC2M2 (Paper 26.3, its own repository) got the same the same day: ZGC, 3 GB, 800 %, three threads for new land — two
     players over new land received 2 to 25 chunks a second each, by the machine's load, and now 26 to 34; the collector's
@@ -11675,9 +12235,12 @@ no account of the game's publisher — single player (an Orthros account's priva
     world's start stays short. One copy per state of the world: a start that failed or was given up (its level.dat not
     saved since: the same `DataVersion` and `LastPlayed` as its `upgrade` copy's, recorded in `backups`) makes none
     again; a copy half-written when the manager stopped (`backups/*.part`) is deleted at its next start. The copies are
-    out of the account's quota (its worlds alone are counted for `quota`), in its margin: an upgrade whose copy would
-    take the account's worlds and copies past 1.5 × its quota is refused (409 `room`: "Votre compte n'a plus la place…";
-    the world stays as it was). A world of a newer release than the server's (the manifest's server taken back) is not
+    out of the account's quota (its worlds alone are counted for `quota`), in its margin: when the account's worlds and
+    copies would pass 1.5 × its quota with the new one, its oldest copies are removed first; should that not be enough —
+    a world over 75 % of the quota —, the copy is made all the same, marked `over`, and removed when the world starts a
+    week or more later (until r25 the upgrade was refused, 409 `room`: an account with one large world had no way in). Only
+    a copy the player asks for (Optimize World's) is still refused for want of room, and any when the machine's disk has
+    less than 10 GB left (the world's `error`: `disk`). A world of a newer release than the server's (the manifest's server taken back) is not
     started (409 `newer`, the game's "Rétrograder un monde vers une version antérieure n'est pas pris en charge").
     Select World shows a world's version as the game does (its level.dat's `Version.Name`), an older one in italics, a
     newer one in red (LevelSummary.createInfo); a world never played shows the server's version (it is made at its first
@@ -11731,18 +12294,79 @@ no account of the game's publisher — single player (an Orthros account's priva
     server's `op-permission-level=2`, the game's gameplay commands, none of the dedicated server's own (`/ban`, `/op`,
     `/whitelist`, `/stop`, `/transfer`: the game's LAN world has none of them); the world's difficulty changed in game
     kept (asked of the console before a stop);
-    the pause menu freezes the world's ticks (`tick freeze`, unfrozen when it closes or when nobody is in it), as single
-    player pauses. The player is the account's Minecraft name of the page, the only one on the world's `whitelist.json`
-    (its offline UUID); an account that changes its name keeps its inventory and progress: its files in `world/players/`
-    are moved to the new name's UUID before the start.
+    the pause menu stops the world as single player's does ("The pause", below); no watchdog (`max-tick-time=-1`: the
+    dedicated server kills itself after a tick of 60 s — a 32 × 32 × 32 block of TNT on a busy machine —, where the game
+    freezes and goes on). The player is the account's Minecraft name of the page, the only one on the world's `whitelist.json`
+    (its offline UUID); an account that changes its name keeps all that is theirs ("Another name", below).
+  - **The pause** (`src/server/ports/minecraft-world-hold.js`, the manager's `pause`; the client's side of it and of what
+    follows: `src-patches/0218-private-worlds-service.patch`; since r25). The game's integrated
+    server stops while its menu is open. `tick freeze`, used until then, still ticks the players: one in lava went from 16
+    health points to 0 in 2.5 s with the menu open. Now the server's main thread is held between two ticks: the world is saved
+    (`save-all flush`), then its console is told to read the whitelist again (`whitelist reload`, which runs on that
+    thread) from a named pipe nobody writes to; it waits there until the manager writes the list. Its network threads
+    live on, so the connection stays and a keep-alive under way is answered. A whole stop of the process (SIGSTOP) was
+    tried first: its player was dropped at each resume after 30 s ("Timed out": Netty's read timeout, looked at before
+    what waits in the socket), and a manager that dies would leave it stopped, where a pipe closes with its writer and
+    the server goes on. When it goes on it believes itself late and runs what it missed in a burst (174 ticks measured
+    after 12 s): a `tick sprint 1`, asked by a second console while it is held, starts its clock again. Measured
+    2026-12-24 on 26.4, this machine at a load of 50-90: held 20 to 230 ms after the request, no change of health in 15 s
+    of lava, 1 to 5 ticks from the save to the game going on, after pauses of 1.5, 8, 12 and 40 s, back in 30-50 ms.
+    - One turn at a time, the last wish wins (`page` and `n`, the page's requests in their order: one overtaken on the way
+      does nothing); the client sends one at a time and repeats one that did not arrive.
+    - The connection: the server says nothing while it is held, nor during a tick of a minute. The gateway gives the page a
+      sign every 10 s (`pong:orthros-beat`: Cloudflare closes a WebSocket silent for 100 s, the page ends a connection
+      silent for 30 s), which it answers with a packet the game does nothing with (`pong`: the server's network ends a
+      connection it reads nothing from for 30 s) — as it comes, not by a timer, which a hidden page runs once a minute. The
+      client's own keep-alive timeout (45 s) is off in these worlds (`src/serverWorldSession.ts`), and while paused the
+      player stops: physics, keys, no packet of their ticks.
+    - Paused for 10 minutes (`PAUSE_CLOSE`), or its page gone for a minute, the world is closed and its place given back: its
+      process killed as it is, all of it on the disk since the pause — waking it to save would play ticks more. The
+      client keeps the menu over the world, and "Back to Game" opens the world again and joins it by itself, as after a cut
+      link or a restart of Orthros meanwhile (waited for, a minute). The manager stopped with paused worlds closes them
+      the same way, at once (0.5 s).
+    - An export or a backup of a paused world reads it at once. A world paused while one reads it is held without being
+      saved (nothing is written then); if it has to be closed, it goes on to save, once.
+    - A server that does not come to the pipe, or does not answer once let go, for 5 minutes hangs ("When something goes
+      wrong"); a stop waits 30 s for a pause under way, then has the process end by itself (SIGTERM).
+    - While a pause is taken — 1 to 34 ms, or as long as the tick under way — `whitelist.json` is the pipe. A manager killed
+      just then leaves it so, and whoever opens that file waits for ever: it is removed when the manager starts, when the world
+      stops and before it starts. The releases before r25 do not know of it: **when going back to one**, the manager stopped,
+      `find /var/lib/private/orthros-minecraft -name whitelist.json -type p -delete` before it is started.
+    - **Deploying** a release that changes this service and the site: the manager first (`systemctl restart
+      orthros-minecraft@minecraft-survie`), then the site. The site of the release before works with the new manager; the
+      other way round, the site falls back on the old manager's answers (`lookup`), without its pauses and places. Each
+      restart cuts the players of the private worlds, saved. A page left open on r24 keeps its own pause: it gives up after
+      45 s of a held server ("Timed out", nothing lost) until it is reloaded.
+    - Open to LAN: never held, from the request that opens it on, even for a pause that crosses it; opening it ends the pause. What the pause menu's options change (Simulation Distance) is
+      set when it goes on.
+  - **Another name** (`src/server/ports/minecraft-world-player.js`; since r25). The server in offline mode knows a player by
+    a UUID made of their name: another name on the page, a guest's account named, or merged into another, is another
+    player to it. Until r25 only the files of `world/players/` followed: pets and horses kept the old one for owner. Now,
+    before the world's next start, every place that holds the old UUID gets the new one: the entity files (Owner of
+    what is tamed, of projectiles, of a vex; an item's Thrower and Owner; villagers' Gossips; a fox's Trusted; whom a
+    bee, a wolf or a warden is angry at; a zombie villager's healer; leashes, interactions), the chunks' block entities
+    (vaults, trial spawners, heads), `data/` (raids, boss bars) and the player's own files, a shoulder's parrot in them.
+    26.4 writes them all as the UUID's 16 bytes in a row (`UUIDUtil.CODEC`: read in its classes): those bytes are replaced
+    where they are, the length kept. What the game keeps by name — scores, teams — is lost, as in the game. The new files
+    are written whole beside the world, then a journal, then moved in: stopped anywhere, the next start ends it; the files as
+    they were stay in `player-move/old` until the server has started on the new ones. Checked 2026-12-24: a wolf, a cat, a
+    parrot, a horse, an arrow, an item, a villager, a fox, a zombie villager, a bee, a vex, an interaction, a cloud, a head, a
+    vault and a boss bar on the 26.4 server, all the new name's after it, none left of the old one; FC2M2's world copied
+    (1.1 GB, 470 region files, 164,240 chunks): 16.3 s at a load of 55, 4 chunks changed, every other byte the same.
+  - **When something goes wrong** (since r25). A server whose main thread has not answered its console for 5 minutes
+    (`HUNG`; its status is its network's, and answers all the same) is stopped, `error: hung`; one that died, `crashed`;
+    both kept in its `orthros-world.json` (`ended`). The client then says what happened, that the world is kept — as at its last save,
+    five minutes earlier at most —, and offers "Rouvrir ce monde" on the disconnect screen, as after any end of such a
+    session. The manager stopped (each release): the players are told in the chat, 10 s before (`NOTICE`), then on their
+    screen; `systemctl stop` takes that much longer when someone plays.
   - **The Orthros server** (`minecraftWorlds`, `src/server/ports/minecraft-worlds.js`):
     `/api/minecraft/<manifest>/worlds` for a signed-in named account with the game in its library (401 / 403 otherwise):
-    list, create, rename (`PATCH`), delete, play (202 then its state until `running`; 503 `full` or `memory`, 409
-    `quota`, `room`, `newer`, `busy`), pause, save (and quit), optimize, export (the world folder as a zip, one at a
+    list (with `usage`: the bytes its worlds take, and its quota), create, rename (`PATCH`), delete, play (202 then its
+    state until `running`; 503 `full` or `memory`, 409 `quota`, `newer`, `busy`), pause, save (and quit), optimize, export (the world folder as a zip, one at a
     time per world, its saving off while read and on again whatever happens — a download given up stops the zip) — asked
     of the manager on `127.0.0.1:<control>` for that account (`u:<id>`); changes from the page's origin only, one at a
     time per account. The gateway opens a world's address, `w-<world id>.<manifest>:443`, to its owner only, the world
-    running (asked of the manager), and its token to the same account; the name the client logs in with is the one the
+    running (asked of the manager's `join`, which ends its pause and the count of its stop), and its token to the same account; the name the client logs in with is the one the
     world was started for, or checked as on any server.
   - **The client** (`src-patches/0012-sp-vanilla-server.patch`: `src/orthrosWorlds.ts`,
     `src/react/CreateServerWorld.tsx`, hooks in `SingleplayerProvider`, `CreateWorldProvider`, `Singleplayer`,
@@ -11759,7 +12383,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     screen shows the game's "Preparing spawn area"), then joins it as a server through the gateway; Edit renames, Export
     downloads the zip, Delete asks the game's question. The session is a private world when the address it joined is one
     (`w-<id>.<manifest>`: a Reconnect keeps it, a server or a browser world joined after it in the page is none): then
-    the pause menu freezes it, its last button is "Save and Quit to Title" (the game's label, "The interface"), and
+    the pause menu stops it, its last button is "Save and Quit to Title" (the game's label, "The interface"), and
     leaving it (that button, the death screen's "Title Screen") saves it first. Texts from the game's own en_us / fr_fr
     (26.1.2) where it has them (formatted as the game's: `%%` a percent sign), in the client's language setting. The
     page's loading screen says where single player's worlds are kept. Since the 26.3 server
@@ -11817,7 +12441,8 @@ no account of the game's publisher — single player (an Orthros account's priva
     in its `backups/` (restored by hand, below). Copying a browser world is off meanwhile (`browserImport` false: the
     importer is 26.4's) unless the code is put back too (`git revert`). Checked 2026-12-16 on a scratch manager.
   - **Not there**: the copies (`backups/`) are Orthros' own — no screen lists, downloads or restores them (the game's "Ouvrir le
-    dossier des sauvegardes"); a copy is restored by hand, the manager stopped: in the world's folder, its `world/`
+    dossier des sauvegardes"); a copy is restored by hand, the world closed by the manager as for a restic one, the others played on
+    ([backups.md](backups.md), "One player's Minecraft private world": steps 1, 2 and 4): in the world's folder, its `world/`
     moved aside (into `backups/`), the zip extracted there (`bsdtar -xf backups/<date>_world.zip`: its entries are
     `world/…`), then `chown -R --reference=<the world's folder> world backups` — systemd gives the unit's DynamicUser
     state back to it only when the state folder's own owner differs, so files left root's (`unzip` or Python as root;
@@ -11971,7 +12596,7 @@ no account of the game's publisher — single player (an Orthros account's priva
     - The 26.3 client has no "Export World Generation Settings" any more (its texts are left in the language files, no
       class uses them): Edit World has no such button either. Not done: Data Packs for a private world.
   - **A private world's icon** (r18): the client takes it at the first play as it does a browser world's
-    (`takeWorldIcon`) and gives it to Orthros (`PUT worlds/<id>/icon`, a PNG of 64 × 64), kept as the world folder's
+    (`takeWorldIcon`; since r25 once its land is drawn, `createLandWatch`) and gives it to Orthros (`PUT worlds/<id>/icon`, a PNG of 64 × 64), kept as the world folder's
     icon.png — exported and copied with it —, shown in the list, removed by Edit World's Reset Icon.
   - **Simulation Distance in a private world** (r18): the player's option, within the view distance the world's server
     sends (the manifest's `viewDistance`), from its start (`play { simulationDistance }`) and at once when the slider
@@ -12059,6 +12684,20 @@ no account of the game's publisher — single player (an Orthros account's priva
   server" (shown as the game's Multiplayer), whose list shows the version's servers with their state ready to join
   ("The multiplayer screen"). The header follows its
   mouse capture and animation frames; the client's own full screen is the page's ("The game's keys").
+- **What the server learns of a session** (since r25, 2026-12-24: the owner told of lag and of broken blocks that came back,
+  and nothing measured it). The page sends the passive record every game sends (`src/web/perf-page.js` `portPerf`,
+  `runtime: "minecraft"`: frames, their work — the time its animation callbacks took, `callbacks`, for the client asks for its
+  next frame before it draws —, the graphics card's time, the machine), its phase the kind of play (`menu`, `private`, `lan`,
+  `server`), and every 2 minutes and at the end what the client counted (`event: "play"`; `src-patches/0209-play-stats.patch`,
+  `src/playStats.ts`), counts and durations only, no name, place, text nor address:
+  - `rtt`: the round trip, by a `ping_request` every 5 s; `tick`: the time between the server's time packets, 1,000 ms when it
+    keeps its 20 ticks a second; `ack`: from an action sent (a dig, a use) to the server's acknowledgement;
+  - `breaks` { n, back, backThenGone, late }: blocks shown broken at once; those seen back; those of them that went after
+    all within 3 s — the server late, not of another mind —; those broken late but never seen back; `places` { n, back }:
+    blocks placed or changed, put back;
+  - `corrections` { n, far }: the player put back by the server, by 10 blocks at most (further is a teleport);
+  - `long`: the page's tasks over 50 ms; `chunks`, `heapMB`, the settings that weigh (`settings`).
+  Read them: `node tools/dev/telemetry-report.mjs /var/lib/orthros/telemetry --perf --game minecraft-survie`.
 - **The client as served** (`/ports/minecraft/<manifest>/app/…`): its files from the release; `config.json` made from
   the manifest (`clientConfig`: the version's servers as its recommended ones — address `<server id>.<manifest>:443` —;
   none of its authors' public proxies, servers, relays or map provider; players' skins not looked up on playerdb.co and
@@ -12139,7 +12778,7 @@ no account of the game's publisher — single player (an Orthros account's priva
   itself never checks (its `IpBanList` cuts the address at the first colon): the plugin refuses the login with the game's
   message, and its `/pardon-ip` takes IPv6 addresses (the game's stops at the colon).
 - **Names** (`nameRegistry`, `<accounts dir>/minecraft-names.json`): the servers run in offline mode, where a name is
-  anyone's to type, so Orthros keeps who chose which. A player — their Orthros account, else this browser (a guest key,
+  anyone's to type, so Orthros keeps who chose which. A player — their Orthros account, a guest's too, else this browser (a guest key,
   cookie `orthros_mc`, HttpOnly, path `/api`, a year) — has one name, the last they chose: theirs while they keep it,
   nobody else may take it (whatever the case); choosing another frees it (the owner's rule, 2026-12-10). The page fills
   in the account's name on any device. `reserved` names (the servers' operators) only the Orthros account of the same
@@ -12150,8 +12789,12 @@ no account of the game's publisher — single player (an Orthros account's priva
   under the same check; the client follows a transfer only to a server of its version (its address or its `public`
   name and port, from `status`) or one of the player's private worlds, any other host refused with the game's
   "Connection failed while transferring to the server", and the target accepts it only with `accepts-transfers=true`
-  (FC2M2: false). A guest's name moves to their
-  account when they take it again signed in. `guests: false` keeps a version for accounts. Players who join a server
+  (FC2M2: false). The names follow the accounts (since r25): a guest account's
+  is that account's, and stays its own on every computer once it is named; a name a browser chose before its player had
+  an account becomes the account's at its next visit; merged into another account, a name goes with it unless that one has
+  one; a deleted account's is free again (`follow`, `purge` at the server's start for those deleted before). A guest account's
+  is kept under its browser's key as before (`owner`), its account beside it (`account`), until it is named: the release before,
+  put back in place, finds its guests' names. `guests: false` keeps a version for accounts. Players who join a server
   directly with a regular game client (its port opened to the internet) are not covered: the owner chose to keep it open
   as before (D169). Its public name is `<server>.minecraft.chalco.website`, an A record "DNS only" (Cloudflare relays
   the web, not the game's protocol) to the machine, port 25565 open in fleet.toml and in chalco's iptables `INPUT` chain
@@ -12300,7 +12943,7 @@ no account of the game's publisher — single player (an Orthros account's priva
       Riptide's launch (+10 blocks, its `riptide3` sound, the trident pointing ahead while spinning); the brush on the
       ground, a bundle holding items, a goat horn at the mouth, an iron spear raised (a plain one, given without
       components), the trident and the spear held up in third person. Riptide's third-person spin was not
-      caught: over before a frame of SwiftShader's 6 fps showed it.
+      caught: over before a frame of SwiftShader's 6 fps showed it (its spirals of water: r25, `three/entity/spinAttack.ts`).
     - The glint, counted in the renderer's scene (its glint overlays per entity) beside a plain twin of each: a framed
       sword 1 overlay against 0, a dropped sword 1 against 0, a dropped enchanted golden apple 1 (its default glint),
       an armour stand's four enchanted pieces 4 against 0, the held sword 1; on screen the framed enchanted sword's
