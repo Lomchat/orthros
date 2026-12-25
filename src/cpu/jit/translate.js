@@ -1066,10 +1066,11 @@ export function patchVisitSlots(code, sites) {
 
 /**
  * Emit a complete region module. Returns { bytes, blocks } where blocks[i] = { eip, index }.
+ * `found`: the caller's own discoverRegion(mem, entry, opts) just done, not translated from yet (not done twice).
  */
-export function translateRegion(mem, entry, opts = {}) {
+export function translateRegion(mem, entry, opts = {}, found = null) {
   const em = new Emitter(mem, opts);
-  return em.run(entry);
+  return em.run(entry, found);
 }
 
 // ---- x87 entry shifts. Inside a block the x87 handlers only move a static shift (Emitter.stShift); where the block
@@ -1429,8 +1430,8 @@ class Emitter {
     this.f32Mask = this.f32RawMask = this.g24Mask = this.rngMask = 0; // (per block, see emitBlock)
   }
 
-  run(entry) {
-    let { blocks, byEip, limited } = discoverRegion(this.mem, entry, this.opts);
+  run(entry, found = null) {
+    let { blocks, byEip, limited } = found ?? discoverRegion(this.mem, entry, this.opts);
     this.limited = limited; // (measurement: see siteProf)
     if (!blocks.length) throw new Error(`no code at ${entry.toString(16)}`);
     this.discovered = blocks; // (address order)
