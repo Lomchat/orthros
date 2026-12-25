@@ -928,10 +928,11 @@ function flushTelemetry() {
   if (!state.envSent) { state.envSent = true; body.env = withStorage(state.env ?? environment(), state.storage?.state); }
   return fetch('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).then((r) => r.ok, () => false);
 }
-addEventListener('pagehide', () => {
-  if (state.ctl) Atomics.store(state.ctl, CTL.STOP, 1);
-  if (state.worker) { try { state.worker.postMessage({ type: 'stop' }); } catch {} try { state.worker.terminate(); } catch {} state.worker = null; }
+addEventListener('pagehide', (e) => {
   if (state.telemetry) { sendCompat(true); flushTelemetry(); }
+  if (e.persisted) return; // bfcache: keep worker alive so Back resumes the session intact
+  if (state.ctl) Atomics.store(state.ctl, CTL.STOP, 1);
+  if (state.worker) { try { state.worker.terminate(); } catch {} state.worker = null; }
 });
 /**
  * What the measurements depend on: browser, GPU (WebGL's unmasked renderer and vendor), screen, cores, memory,

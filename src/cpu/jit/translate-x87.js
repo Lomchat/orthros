@@ -579,35 +579,41 @@ function compareEflags(E, quiet = false) {
   c.get(L_EFLAGS).i32(F.PF).and(); const u = c.hint(false).if_(); unorderedIE(E, quiet); c.end(); void u; // (PF: unordered)
 }
 
-// ---- Exact 16-bit FILD m32 lookback and batched f32Mode safe-exponent run guard
+// ---- Exact 16-bit FILD m32 lookback
 const SAFE_INT_LOOKBACK_OPS = new Set([OP.MOV, OP.LEA, OP.ADD, OP.SUB, OP.SHL, OP.SHR, OP.SAR, OP.AND, OP.OR, OP.XOR, OP.CMP, OP.TEST, OP.INC, OP.DEC, OP.IMUL, OP.MOVZX, OP.MOVSX, OP.FLD, OP.FILD, OP.FST, OP.FSTP, OP.FMUL, OP.FMULP, OP.FADD, OP.FADDP, OP.FSUB, OP.FSUBP, OP.FSUBR, OP.FSUBRP, OP.FXCH, OP.FCHS, OP.FABS, OP.FNOP]);
+/** True when register operand `d0` writes any part of 32-bit GPR `reg` (low/high 8-bit, 16-bit, or 32-bit). */
+function regOverlaps(d0, reg) {
+  if (d0?.t !== OT.REG) return false;
+  return d0.size === 1 ? (d0.r & 3) === reg : d0.r === reg;
+}
 /**
- * True when `FILD m32` at `b.insns[idx]` loads a stack slot `[esp/ebp+disp]` just written from a register proven
- * in [-32768, 65535] (e.g. `MOVZX r, m16 ; MOV [esp+d], r ; FILD 4B[esp+d]`), so the integer is exact in f32
- * (narrow 16-bit bounds) without promoting through f64.
+ * True when `FILD m32` at `b.insns[idx]` loads a stack slot `[esp/ebp+disp]` just written from a 32-bit register
+ * proven in [-32768, 65535] by a full 32-bit write (`MOVZX/MOVSX r32, r/m8|16`, `XOR r32, r32`, or `AND r32, imm<=0xffff`),
+ * so the integer is exact in f32 (narrow 16-bit bounds) without promoting through f64.
  */
-function isFild16(b, idx, o) {
-  if (!b || o.t !== OT.MEM || o.size !== 4 || (o.base !== 4 && o.base !== 5) || o.index >= 0 || o.seg === 4 || o.seg === 5) return false;
+function isFild16(b, idx, o, insn) {
+  if (!b || insn?.adsize === 2 || o.t !== OT.MEM || o.size !== 4 || (o.base !== 4 && o.base !== 5) || o.index >= 0 || o.seg === 4 || o.seg === 5) return false;
   const insns = b.insns;
   let reg = -1, storeAt = -1;
   for (let k = idx - 1; k >= 0 && k >= idx - 6; k--) {
     const ins = insns[k];
-    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op)) return false;
+    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op) || (ins.op === OP.IMUL && ins.ops.length === 1)) return false;
     const d0 = ins.ops[0];
-    if (ins.op === OP.MOV && d0?.t === OT.MEM && d0.size === 4 && d0.base === o.base && d0.index < 0 && d0.disp === o.disp && ins.ops[1]?.t === OT.REG && ins.ops[1].size === 4) {
+    if (ins.op === OP.MOV && ins.adsize !== 2 && d0?.t === OT.MEM && d0.size === 4 && d0.base === o.base && d0.index < 0 && d0.disp === o.disp && d0.seg !== 4 && d0.seg !== 5 && ins.ops[1]?.t === OT.REG && ins.ops[1].size === 4) {
       reg = ins.ops[1].r; storeAt = k; break;
     }
     if (d0?.t === OT.MEM) return false; // unknown memory write may alias [base+disp]
-    if (d0?.t === OT.REG && d0.r === o.base && ins.op !== OP.CMP && ins.op !== OP.TEST) return false;
+    if (ins.op !== OP.CMP && ins.op !== OP.TEST && regOverlaps(d0, o.base)) return false;
   }
   if (reg < 0) return false;
   for (let k = storeAt - 1; k >= 0 && k >= storeAt - 6; k--) {
     const ins = insns[k];
-    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op)) return false;
+    if (!SAFE_INT_LOOKBACK_OPS.has(ins.op) || (ins.op === OP.IMUL && ins.ops.length === 1)) return false;
     const d0 = ins.ops[0], d1 = ins.ops[1];
-    if (d0?.t === OT.REG && d0.r === reg && ins.op !== OP.CMP && ins.op !== OP.TEST) {
+    if (ins.op !== OP.CMP && ins.op !== OP.TEST && regOverlaps(d0, reg)) {
+      if (d0.size !== 4) return false; // partial write (al/ah/ax) leaves high bits untouched
       if ((ins.op === OP.MOVZX || ins.op === OP.MOVSX) && d1 && d1.size <= 2) return true;
-      if (ins.op === OP.XOR && d1?.t === OT.REG && d1.r === reg) return true;
+      if (ins.op === OP.XOR && d1?.t === OT.REG && d1.size === 4 && d1.r === reg) return true;
       if (ins.op === OP.AND && d1?.t === OT.IMM && (d1.v >>> 0) <= 0xffff) return true;
       return false;
     }
@@ -630,7 +636,7 @@ HANDLERS[OP.FLD] = (E, insn) => {
 };
 HANDLERS[OP.FILD] = (E, insn, b) => {
   const o = insn.ops[0], sz = o.size;
-  const is16 = sz === 2 || (sz === 4 && isFild16(b, E.insnIdx - 1, o));
+  const is16 = sz === 2 || (sz === 4 && isFild16(b, E.insnIdx - 1, o, insn));
   if (f32Mode(E) && !f32Off('m32', insn.addr) && is16) {
     const off = E.eaOff(o);
     if (sz === 2) E.c.i32load16s(off).f32convert_i32_s();

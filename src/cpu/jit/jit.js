@@ -1,7 +1,7 @@
 // JIT executor: translates regions on demand, keeps the funcref table + hash table used by the
 // WASM dispatcher, and exposes the same run() interface as the interpreter.
 import { EXIT, ST, CpuState } from '../state.js';
-import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NEXT, SMC_NULL, JIT_ALT_BASE, JIT_ALT_SLOTS, JIT_WARM_STATE } from '../memory.js';
+import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NEXT, SMC_NULL, JIT_ALT_BASE, JIT_ALT_SLOTS, JIT_WARM_STATE, JIT_WARM_STATE_BG, JIT_WARM_STATE_COLD } from '../memory.js';
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
 import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, FID_GET_XFORM, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
@@ -63,6 +63,23 @@ CpuState.foldLazyFlags = foldLazyFlags;
 function overlaps(blocks, lo, hi) {
   for (const b of blocks) if (b.eip < hi && b.end > lo) return true;
   return false;
+}
+
+/**
+ * Default off-thread TurboFan pre-warm config: enabled by default only in Chromium with >= 4 logical cores,
+ * with a global per-process cap (learned + urgent + consolidated) scaled by core count (lower at 4 cores than 8+).
+ */
+export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator, isNode = !!(globalThis.process?.versions?.node)) {
+  const envCores = Number(globalThis.ORTHROS_JIT_WARM_CORES ?? globalThis.process?.env?.ORTHROS_JIT_WARM_CORES) || 0;
+  const cores = envCores || (Number(nav?.hardwareConcurrency) || 0);
+  const isChromium = !isNode && typeof nav?.userAgent === 'string' && /Chrom(?:e|ium)\//.test(nav.userAgent);
+  let warm;
+  if (rawWarm === undefined || rawWarm === '') warm = isChromium && cores >= 4;
+  else warm = !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
+  const defaultBudget = cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700;
+  const parsedBudget = Number(rawBudget);
+  const budget = Number.isFinite(parsedBudget) && parsedBudget > 0 ? Math.floor(parsedBudget) : defaultBudget;
+  return { warm, budget };
 }
 
 export class Jit {
@@ -566,7 +583,7 @@ export class Jit {
     // the code pages the blocks cover (a region can span distant functions: not every page in between)
     const pages = new Set();
     for (const b of blocks) for (let p = b.eip >>> 12; p <= (b.end - 1) >>> 12; p++) pages.add(p);
-    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, calls: stats.calls, counters: stats.counters ?? -1, visits: stats.visits ?? null, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
+    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, loops: stats.loops ?? 0, calls: stats.calls, counters: stats.counters ?? -1, visits: stats.visits ?? null, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
     this.byFn.set(fnIdx, region);
     this.regions.push(region);
     if (region.visits) this.visitRegions.push(region);
@@ -660,12 +677,15 @@ export class Jit {
    */
   attachBackground(port, cache = null, coldPort = null) {
     const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
-    const warm = rawWarm === 1 || rawWarm === '1' || rawWarm === true || rawWarm === 'true' || rawWarm === 'on';
+    const rawBudget = globalThis.ORTHROS_JIT_WARM_BUDGET ?? globalThis.process?.env?.ORTHROS_JIT_WARM_BUDGET;
+    const { warm, budget } = warmConfig(rawWarm, rawBudget);
+    const mainBudget = coldPort ? Math.floor(budget * 0.55) : budget;
+    const coldBudget = coldPort ? Math.max(1, budget - mainBudget) : 0;
     this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: { main: null, cold: null } };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
     const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };
-    port.postMessage({ type: 'init', memory: this.mem.memory, cache, opts: bgOpts });
-    if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, cache: null, opts: bgOpts });
+    port.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_BG, cache, opts: { ...bgOpts, warmBudget: mainBudget } });
+    if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_COLD, cache: null, opts: { ...bgOpts, warmBudget: coldBudget } });
     if (this.heat instanceof RangeHeat) {
       const pairs = this.heat.pairs();
       port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
@@ -754,7 +774,7 @@ export class Jit {
     if (!live.length) return;
     const epoch = this.abEpoch ?? 0;
     // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
-    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.stats?.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
     const id = bg.nextId++;
     bg.consolInflight.set(id, { live, port: target, epoch });
     try {
@@ -895,8 +915,13 @@ export class Jit {
       try { inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), this.imports); }
       catch (e) { for (const r of regs) this.dropOne(r); u.failed += regs.length; this.opts.warn?.(`jit: region group failed: ${e.message}`); continue; }
       regs.forEach((r, k) => this.table.set(r.fnIdx, inst.exports['r' + k]));
-      // (block -1 on a state block no thread uses: the prologue runs, then the dispatcher traps — see bg-translate.js compileHere)
-      for (let k = 0; k < regs.length; k++) { try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ } }
+      // (block -1 on a state block no thread uses: FPU mode matched so prologue jumps directly to def -> return 0, zero traps)
+      for (let k = 0; k < regs.length; k++) {
+        const fpc = regs[k].fpc;
+        this.mem.u32[(JIT_WARM_STATE + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
+        this.mem.u8[JIT_WARM_STATE + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+        try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ }
+      }
       u.regions += regs.length; u.modules++; u.bytes += bytes.length;
     }
     u.ms = +(performance.now() - t0).toFixed(1);

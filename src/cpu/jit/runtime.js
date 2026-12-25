@@ -544,7 +544,7 @@ export function buildRuntime(opts = {}) {
     // Ultra-fast path for SetRenderState / SetTextureStageState / SetSamplerState (no handle/struct/refs/states flags)
     {
       const slow = c.block();
-      const isRs = 3 | DEFER_F_RS, isTss = 4 | DEFER_F_TSS, isSamp = 4 | DEFER_F_SAMP;
+      const isRs = 3 | (15 << 4) | DEFER_F_RS, isTss = 4 | (15 << 4) | DEFER_F_TSS, isSamp = 4 | (15 << 4) | DEFER_F_SAMP;
       c.get(TM).i32(isRs).eq().get(TM).i32(isTss).eq().or().get(TM).i32(isSamp).eq().or().eqz().br_if(slow);
       c.get(A0).i32(0x7fff0000).ge_u().br_if(slow);
       c.get(A0).i32load(4).i32(COM_MARKER).ne().br_if(slow);
