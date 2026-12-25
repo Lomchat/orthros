@@ -1440,10 +1440,14 @@ export function createServer(opts = {}) {
       const st = fs.statSync(glOvFile);
       const key = `${st.mtimeMs}:${st.size}`;
       if (glOvCache.key === key) return glOvCache.val;
-      const parsed = sanitizeGlOverrides(JSON.parse(fs.readFileSync(glOvFile, 'utf8')));
-      glOvCache.key = key; glOvCache.val = parsed;
-      return parsed;
-    } catch {
+      glOvCache.key = key; // (a file that does not parse is told once, and the last good one stays: a stray comma must not turn everything back on)
+      try {
+        const parsed = sanitizeGlOverrides(JSON.parse(fs.readFileSync(glOvFile, 'utf8')));
+        if (!parsed) console.error(`orthros: ${glOvFile} sets nothing: no GL override`);
+        glOvCache.val = parsed;
+      } catch (e) { console.error(`orthros: ${glOvFile} unreadable (${e.message}): ${glOvCache.val ? 'the previous GL overrides stay' : 'no GL override'}`); }
+      return glOvCache.val;
+    } catch { // (no file)
       glOvCache.key = null; glOvCache.val = null;
       return null;
     }

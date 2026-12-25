@@ -127,3 +127,20 @@ test('session telemetry preserves optFallbacks, glErrors, lastGlError, and env.g
   assert.match(txt, /glErr 3\(0x502\)/);
   assert.match(txt, /GL b0o1u1s1t1i1 \[class:integrated\]/);
 });
+
+test('gl-overrides: `legacy` turns every new path off and keeps plain merges; a broken file keeps the last good one', async () => {
+  const f = resolveGlOverrides({ legacy: 'on' }, {}).flags;
+  assert.deepEqual(f, { batch: 1, shaderOpt: 0, ubo: 0, staticPool: 0, texArray: 0, inst: 0, quadOpt: 0 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-glov-')), manifests = path.join(dir, 'man'), file = path.join(dir, 'gl-overrides.json');
+  fs.mkdirSync(manifests); fs.writeFileSync(path.join(manifests, 'g.json'), JSON.stringify({ name: 'g', folder: dir, exe: 'x.exe' }));
+  const server = createServer({ manifests, learnDir: dir }), quiet = console.error;
+  console.error = () => {};
+  try {
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const get = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/config`)).json()).glOverrides ?? null;
+    fs.writeFileSync(file, '{"legacy": true}'); const good = await get();
+    assert.equal(good.all.ORTHROS_GL_INST, 0);
+    fs.writeFileSync(file, '{"legacy": true,}  '); assert.deepEqual(await get(), good, 'a stray comma does not turn the new paths back on');
+    fs.unlinkSync(file); assert.equal(await get(), null);
+  } finally { console.error = quiet; server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

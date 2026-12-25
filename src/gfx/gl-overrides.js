@@ -18,21 +18,23 @@ export const ALLOWED_GL_FLAGS = new Set([
   'ORTHROS_GL_INVALIDATE',
 ]);
 
+const LEGACY_OFF = ['ORTHROS_GL_SHADER_OPT', 'ORTHROS_GL_PRUNE_VARY', 'ORTHROS_GL_ZONLY', 'ORTHROS_GL_QUAD_OPT', 'ORTHROS_GL_LAZY_TEX', 'ORTHROS_GL_UBO', 'ORTHROS_GL_STATIC_POOL', 'ORTHROS_GL_TEX_ARRAY', 'ORTHROS_GL_INST', 'ORTHROS_GL_DYN_SLICE'];
+const OFF = new Set([false, 0, '0', 'false', 'off']), ON = new Set([true, 1, '1', 'true', 'on']);
 const GPU_CLASSES = new Set(['software', 'integrated', 'discrete', 'unknown']);
 const MAX_RULES = 32, MAX_PATTERN = 160;
 
-/** Expand ergonomic shorthands (`batch`, `shaderOpt`, `ubo`, `staticPool`, `texArray`, `inst`, `quadOpt`) + raw `flags` into `{ ORTHROS_GL_*: 0|1 }`. */
+/** Expand ergonomic shorthands (`legacy`, `batch`, `shaderOpt`, `ubo`, `staticPool`, `texArray`, `inst`, `quadOpt`) + raw `flags` into `{ ORTHROS_GL_*: 0|1 }`. */
 function extractFlags(spec) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return null;
   const out = {};
-  const set = (k, v) => {
-    if (!ALLOWED_GL_FLAGS.has(k)) return;
-    if (v === false || v === 0 || v === '0') out[k] = 0;
-    else if (v === true || v === 1 || v === '1') out[k] = 1;
-  };
+  const on = (v) => (OFF.has(v) ? 0 : ON.has(v) ? 1 : undefined);
+  const set = (k, v) => { if (ALLOWED_GL_FLAGS.has(k) && on(v) !== undefined) out[k] = on(v); };
+  // (`legacy: true`: the renderer as it was before 2026-12-25, plain merges of draws kept — the shaders are then the same
+  // text as before; `batch: false` would be slower than that)
+  if (on(spec.legacy) === 1) for (const k of LEGACY_OFF) out[k] = 0;
   if (spec.batch !== undefined) set('ORTHROS_GL_BATCH', spec.batch);
   if (spec.shaderOpt !== undefined) {
-    const v = spec.shaderOpt === false || spec.shaderOpt === 0 || spec.shaderOpt === '0' ? 0 : (spec.shaderOpt === true || spec.shaderOpt === 1 || spec.shaderOpt === '1' ? 1 : undefined);
+    const v = on(spec.shaderOpt);
     if (v !== undefined) {
       out.ORTHROS_GL_SHADER_OPT = v;
       out.ORTHROS_GL_PRUNE_VARY = v;
