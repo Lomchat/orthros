@@ -234,7 +234,7 @@ mounting them.
   versions' sessions read of the files it shares with them — the same file on disk (device, inode, size, time) under the
   same path: a game's versions over one base, the version another game mounts (RotWK's BFME II 1.06) —, in their own
   order, each file block once (the version's own entry first), flag 0: never in the launch set, after every entry of
-  its own (at most 4096, the order's 8192 in all), so it comes with the network idle in the menus. Only a version
+  its own (at most 4096, `ORDER_MAX` in all: 24 576, 8 192 until 2026-12-25), so it comes with the network idle in the menus. Only a version
   some session marked playable borrows (the flags keep the borrowed entries out of its launch set). Made again a
   minute later at most; `--no-learn-borrow` turns it off. What it adds to a first launch with the live orders of
   2026-10-23: RotWK 2.02 +21 MiB of pieces for its own files (from 2.01) and +159 MiB for BFME II 1.06's (from 1.09),

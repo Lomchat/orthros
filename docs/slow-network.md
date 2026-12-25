@@ -1463,7 +1463,7 @@ when no session counted them before playable (counts and masks kept; a session o
 teaches its time again). Block 0 (the header read at the open) and the tail block (the open's ID3 check) stay.
 
 **How long the move lasts.** The server keeps a block's earliest time over every session (`learnRead`: `e.t =
-Math.min(e.t, t)`) and `prefetchList` sorts by that time alone — its count never weighs in (only the 8192 cap). So the
+Math.min(e.t, t)`) and `prefetchList` sorts by that time alone — its count never weighs in (only the cap, `ORDER_MAX`). So the
 move lasts only for blocks the new release no longer reads early: the stations' prefixes (`FLASH.adf`, `VROCK.adf`:
 a station starts at its fixed new-game timer, `NewGameRadioTimers`, so after r4 the prefix before it is not read).
 `Water.mp3` and `City.mp3` are ambiences started at a random position in every new game (`MusicManager.cpp`
