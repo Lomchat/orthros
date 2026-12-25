@@ -33,11 +33,14 @@ const run = (j) => new Promise((resolve) => {
   const end = (code) => { clearInterval(beat); tell('ended'); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); resolve(code); };
   p.on('exit', end); p.on('error', () => end(-1));
 });
+// The folders of sessions killed without a chance to clean up (3 GB each): a session lasts 25 minutes at most.
+const sweep = () => { const dir = '/tmp/orthros-scratch'; try { for (const f of fs.readdirSync(dir)) if (/^(snapshot-publish|warm-learn)-/.test(f) && Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 6 * 3600e3) fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch { /* the next one */ } };
 for (;;) {
   let jobs = [];
   try { jobs = JSON.parse(fs.readFileSync(queue, 'utf8')).jobs ?? []; } catch { /* none yet */ }
   const j = jobs.find((x) => !done.has(x.token) && !x.ended && Date.now() - x.at < 2 * 3600e3);
   if (j) { // (one, then the queue read again: hours may have gone by)
+    sweep();
     done.add(j.token);
     log(`${j.name} ${j.lang}: ${j.kind === 'learn' ? 'learn session' : 'publishing the snapshot'} of key ${j.key}`);
     log(`${j.name} ${j.lang}: exit ${await run(j)}`);
