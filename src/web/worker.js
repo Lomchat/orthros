@@ -555,8 +555,8 @@ function startBackground(v) {
         if (e.data?.type === 'batch') { jit.bgInstall(e.data); if (bgTranslator === translator) feedBackground(); }
         else if (e.data?.type === 'pack') {
           jit.attachPack(e.data.module, e.data.meta);
-          log('file', `hot code: ${e.data.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(e.data.ms)} ms${e.data.kept ? ', through the service worker' : ''})`);
-        } else if (e.data?.type === 'pack-made') { if (hotMade) hotMade.share = e.data.share; log('file', `hot code: ${e.data.regions} regions (${(e.data.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(e.data.ms)} ms ${e.data.error ? `, not kept: ${e.data.error}` : 'and kept for the next visit'}`); }
+          log('file', `hot code: ${e.data.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(e.data.ms)} ms${e.data.from === 'copy' ? ', without its machine code' : ''})`);
+        } else if (e.data?.type === 'pack-made') { if (hotMade) hotMade.share = e.data.share; log('file', `hot code: ${e.data.regions} regions (${(e.data.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(e.data.ms)} ms ${e.data.error ? `, not kept: ${e.data.error}` : `and kept for the next visit${e.data.url ? '' : ', here alone'}`}`); }
         else if (e.data?.type === 'pack-error') log('warn', `hot code: ${e.data.message}`);
         else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
         else if (e.data?.type === 'cache-stats' && jit.bg && e.data.cache) jit.bgCacheStats(e.data.cache, i);

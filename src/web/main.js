@@ -301,8 +301,6 @@ async function start(name, language = null) {
   const ctlSab = new SharedArrayBuffer(CTL.SIZE * 4), inputSab = new SharedArrayBuffer(IN_RING * 4), audioSab = new SharedArrayBuffer(AUDIO_RING_FRAMES * 2 * 4);
   state.ctl = new Int32Array(ctlSab); state.inputRing = new Int32Array(inputSab);
   // (beside this module: the page's build — docs/builds.md —, whatever was deployed since the page loaded)
-  // (the service worker of /hotcode/ alone, for the machine code kept of the game's hottest code: cpu/jit/hot-store.js; nothing else goes through it)
-  navigator.serviceWorker?.register('/hotcode/sw.js', { scope: '/hotcode/' }).catch(() => {});
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   state.worker = worker;
   worker.onmessage = (e) => { if (!state.workerAlive) { state.workerAlive = true; try { sessionStorage.removeItem(STALE_RELOAD); } catch { /* storage off */ } } onWorkerMessage(e.data); };
