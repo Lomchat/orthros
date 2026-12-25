@@ -416,3 +416,28 @@ test('on a fast link the upgrades of light copies wait for an announced list (th
     b.upgrades.clear(); F.release();
   } finally { F.restore(); }
 });
+
+test('small files announced at one moment go as one batched request; one the game reads meanwhile goes alone, at once', async () => {
+  const real = globalThis.fetch, asked = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const runs = init.body ? JSON.parse(init.body) : null;
+    asked.push(runs ? runs.map((r) => r[0]) : url.split('?')[0].split('/').pop());
+    const m = /[?&]r=(\d+)-(\d+)/.exec(url);
+    const parts = runs ? runs.flatMap(([, a, e]) => [new Uint8Array(Uint32Array.of(e - a).buffer), bytes(a, e)]) : [bytes(+m[1], +m[2])];
+    const body = Uint8Array.from(Buffer.concat(parts));
+    return { status: runs ? 200 : 206, headers: { get: () => null }, arrayBuffer: async () => body.buffer };
+  };
+  try {
+    const b = new HttpBackend('/game/v/', tree(), { encoded: true, batch: true, net: mid() });
+    const names = Array.from({ length: 10 }, (_, i) => `m${i}.nif`);
+    const done = b.wantList(names.map((p) => [p, 0, -1]));
+    assert.equal(asked.length, 0, 'gathered');
+    const read = b.wantRange('m7.nif', 20007, 7, 0, 20007);
+    assert.deepEqual(asked, ['m7.nif'], 'the file being read: its own request, at once');
+    assert.equal(await read, true);
+    await Promise.all(done);
+    assert.deepEqual(asked.slice(1).flat(), names.filter((p) => p !== 'm7.nif'), 'the others: in order');
+    assert.ok(asked.length <= 4, 'the others: a few requests, not one each (within the bytes one request carries)');
+    assert.ok(names.every((p, i) => b.wantRange(p, 20000 + i, 7, 0, 20000 + i) === true), "all here");
+  } finally { globalThis.fetch = real; }
+});

@@ -49,6 +49,8 @@ const MIN_BG = 64 << 10, MAX_BG = 4 << 20;
 const UNKNOWN_BG = 256 << 10;
 /** answers at most this large (wire bytes) time the round trip */
 const RTT_BYTES = 16 << 10;
+/** a batched request's answer counts in the bandwidth sample from that many wire bytes (see end) */
+const SAMPLE_BATCH_BYTES = 256 << 10;
 /** the rate is measured over the answers that ended within this much time (ms, see sample) */
 const HORIZON_MS = 20000;
 /**
@@ -285,6 +287,10 @@ export class NetLink {
       this.totals.rawBytes += raw;
       // (the round trip from small answers only: a large one's time is mostly its transfer)
       if (wire <= RTT_BYTES) this.rtt = this.rtt === null ? ms : Math.min(this.rtt, ms);
+      // (a small batch of announced or predicted files — one request where there were many side by side —: its transfer
+      // says more of the server's time to pack it than of the link; counted, the rate read 3 times too low and the
+      // guesses stopped)
+      if (t.wantBatch && wire < SAMPLE_BATCH_BYTES) { this.kick(); return; }
       this.winBytes += wire;
       const a = t.tx ?? Math.min(now, t.t0 + (this.rtt ?? 0));
       this.winIntervals.push([a, now]);

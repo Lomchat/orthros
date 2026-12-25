@@ -2517,6 +2517,15 @@ decode brotli itself (`DecompressionStream` has gzip and deflate, not brotli, in
 on each request (the launch set's are the same for every new player: cut at fixed places of the learned order, they
 could be made ahead like the units).
 
+**Announced and predicted files too (2026-12-25).** A game that opens thousands of loose files (Age of the Ring: 12 500
+before its menu) made one `fetch()` per predicted or whole small file, on the thread that runs it. A small announced or
+predicted unit now waits `WANT_GATHER_MS` (2 ms) for the others of its moment and goes with them in one `/gamezb`
+request (not on a thin link); a unit the game reads meanwhile leaves at once, alone. These small answers are left out
+of the link's rate sample: their time is the server packing them, and counted they read the rate 3 times too low, which
+stopped the guesses. Node replay of 3 000 opens at 30 ms / 100 Mbit/s: 3 046 → 775 `fetch()` calls, synchronous time in
+open and prediction 1.3-1.4 → 0.7-0.8 s, client CPU 6.5-7.1 → 4.9-5.3 s, the same time waited. `?dbg=ORTHROS_BATCH=0`:
+off.
+
 ## The data worker of the Windows games (2026-11-11)
 
 The engines that run in the page read their data in a worker of their own (`src/vfs/data-worker.js`); the Windows
