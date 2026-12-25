@@ -158,3 +158,19 @@ test('caches under a cacheKey are left out and rebuilt where read; other symbol 
   const r3 = new SnapRegistry(), other = { nodes: [{ [Symbol('x')]: 1 }] }; r3.known('root', other);
   assert.throws(() => encodeGraph(other, r3), /symbol keys/);
 });
+
+test('a restored large object stays out of V8 dictionary mode (every read of it would be a hash lookup)', async () => {
+  const { SnapRegistry, snapshotClass, encodeGraph, decodeGraph } = await import('../src/core/snapshot.js');
+  (await import('node:v8')).setFlagsFromString('--allow-natives-syntax');
+  const fast = new Function('o', 'return %HasFastProperties(o)');
+  class BigState {}
+  snapshotClass(BigState);
+  const root = { big: Object.assign(new BigState(), Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`f${i}`, i]))) };
+  const reg = new SnapRegistry(); reg.known('root', root);
+  const into = {}, reg2 = new SnapRegistry(); reg2.known('root', into);
+  // (another prototype to restore on: an object following properties V8 has already seen added stays fast anyway)
+  reg2.byName.set('BigState', { ...reg2.byName.get('BigState'), proto: class {}.prototype });
+  const big = decodeGraph(encodeGraph(root, reg), reg2, null).root.big;
+  assert.equal(big.f59, 59);
+  assert.ok(fast(big));
+});

@@ -270,11 +270,12 @@ export function encodeGraph(root, reg, problems = null) {
 }
 
 /**
- * An object of at most this many fields gets its new ones by definition, not assignment: V8 turns an object that gains a
- * dozen properties by keyed stores into a dictionary — every restored device, surface and thread was one, and each of
- * their field reads a hash lookup. A larger object is used as a table: a dictionary suits it.
+ * A large object gets its new fields by definition, not assignment: V8 turns an object that gains some twenty properties
+ * by keyed stores into a dictionary — every restored device, surface and thread was one, and each of their field reads a
+ * hash lookup. Definition costs a few times more, so a small new object (under KEYED_FIELDS: it stays fast either way)
+ * is assigned, and one over NAMED_FIELDS is used as a table, which a dictionary suits.
  */
-const NAMED_FIELDS = 256;
+const KEYED_FIELDS = 16, NAMED_FIELDS = 256;
 /**
  * Restore a graph of encodeGraph into the world of `reg` (another Vm's registry): known objects are that Vm's own, their
  * state put in place; the others are created. Returns `{ root, reimpose }`: reimpose() puts the snapshot's contents again
@@ -327,7 +328,7 @@ export function decodeGraph(graph, reg, vm) {
     else if (s.t && s.b !== undefined && known) { const b = blobs[s.b]; if (b.length !== o.byteLength) throw new SnapshotError(`a ${s.t} of another size`, at('')); new Uint8Array(o.buffer, o.byteOffset, o.byteLength).set(b); }
     else if (s.ab !== undefined && again) new Uint8Array(o).set(blobs[s.ab]);
     else if (s.p) {
-      const entries = Object.entries(s.p), named = entries.length <= NAMED_FIELDS;
+      const entries = Object.entries(s.p), named = entries.length <= NAMED_FIELDS && (known || entries.length >= KEYED_FIELDS);
       for (const [k, x] of entries) {
         if (x?.f) code(o[k], at(`.${k}`));
         else if (!named || k in o) o[k] = v(x);
