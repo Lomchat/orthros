@@ -54,7 +54,8 @@ import { portProfileDb } from '../vfs/profile-share.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withDefaults } from './manifest.js';
-import { listGameTree, dirsStamp, thisTurn, resolveGameFile, resolveLightFile, DirListings } from './game-files.js';
+import { DirWatch } from './dir-watch.js';
+import { listGameTree, resolveGameFile, resolveLightFile, DirListings } from './game-files.js';
 import { LIGHT_DIR, readLight } from './light-copies.js';
 import { isLightContent } from '../vfs/game-tree.js';
 import { lightCovers } from './light-covers.js';
@@ -210,7 +211,7 @@ export function createServer(opts = {}) {
   const reportSessions = new Map(), reportClients = new Map(); // (session -> time; client network -> { n, until })
   /** A version's manifest, or a shared base's (game-catalog.js baseManifests). */
   const anyManifest = (id) => manifests.get(id) ?? bases.get(id);
-  const trees = new Map(), treeObjs = new Map();
+  const trees = new Map(), treeObjs = new Map(), written = new WeakMap();
   // (the catalog read again — at each /api/manifests: a game added appears —, the trees of the manifests that say the
   // same kept: listing a game's tree is a stat of each of its files, all of them ~0.5 s that held every request)
   const refreshCatalog = () => {
@@ -218,25 +219,30 @@ export function createServer(opts = {}) {
     // (a tree marks the files of the versions it requires and of its shared base by their owner — listGameTree: one of
     // those changed, it too)
     const was = (id) => before.get(id) ?? beforeBases.get(id);
-    const same = (id) => !!anyManifest(id) && JSON.stringify(anyManifest(id)) === JSON.stringify(was(id));
+    // (each manifest object written out once: 18 versions compared several times a request, 5 ms)
+    const text = (m) => { if (!m) return undefined; let t = written.get(m); if (t === undefined) written.set(m, t = JSON.stringify(m)); return t; };
+    const same = (id) => !!anyManifest(id) && text(anyManifest(id)) === text(was(id));
     for (const id of [...treeObjs.keys()]) {
       const m = anyManifest(id);
       if (same(id) && (!m.baseOwner || same(m.baseOwner)) && (m.underlayOwners ?? []).every((o) => same(o.manifest) && (!manifests.get(o.manifest)?.baseOwner || same(manifests.get(o.manifest).baseOwner)))) continue;
-      treeObjs.delete(id); trees.delete(id);
+      forgetTree(id);
     }
   };
+  // (the trees' folders watched: dir-watch.js)
+  const dirWatch = new DirWatch(opts.dirWatch);
+  const forgetTree = (id) => { treeObjs.get(id)?.follow.close(); treeObjs.delete(id); trees.delete(id); };
   // (a game's tree, listed once: again when one of the folders it was listed from changed — a file added, removed or
   // renamed there, a version, a map, an re3 engine release installed, removed or rebuilt while the server runs: its
-  // gamefiles/, whose files /game/ and /gamez/ resolve at each request —; looked at each time, one stat a folder: all
-  // the trees of the library 5.6 ms, against 0.5 s to list them)
+  // gamefiles/, whose files /game/ and /gamez/ resolve at each request —; told by the file system, dir-watch.js)
   const gameTree = (id, man) => {
     const cached = treeObjs.get(id), contentLight = engineContentLight(man);
-    const seen = thisTurn(trees);
-    if (cached && cached.contentLight === contentLight && (seen.has(cached) || dirsStamp(cached.dirs) === cached.stamp)) { seen.set(cached, true); return cached.tree; }
+    if (cached && cached.contentLight === contentLight && !cached.follow.changed()) return cached.tree;
     // (the files of the versions it requires marked with their owner: the browsers store and fetch them under it; its
     // content files' light copies marked when its engine reads them so — engineContentLight)
     const dirs = [], tree = listGameTree(man, dirs, anyManifest, { contentLight });
-    treeObjs.set(id, { tree, dirs, stamp: dirsStamp(dirs), contentLight }); trees.delete(id);
+    const follow = dirWatch.follow(dirs); // (before the old one is let go: the watches they share stay)
+    forgetTree(id);
+    treeObjs.set(id, { tree, follow, contentLight });
     return tree;
   };
   /** A tree's bytes (its files', every folder's), summed once per tree object (a tree listed again is a new one). */
@@ -253,20 +259,35 @@ export function createServer(opts = {}) {
    * Half-Life, 1.3 MB for Morrowind — 2.9 and 13 s at 100 KB/s; brotli 9: 43 KB for Half-Life), made once per tree.
    */
   const treeEncoded = new Map(); // id -> { json, br, gz }
-  const sendTree = (req, res, id, man) => sendJsonEncoded(req, res, id, gameTreeJson(id, man));
+  const sendTree = (req, res, id, man) => sendJsonEncoded(req, res, id, gameTreeJson(id, man), true);
   /**
    * A JSON answer, brotli or gzip when the browser takes it, each made once per text under `key` (sendTree's), off this
-   * thread (Morrowind's tree in brotli held every player 0.1 s): who asks meanwhile waits for the same one.
+   * thread (Morrowind's tree in brotli held every player 0.1 s): who asks meanwhile waits for the same one. Its ETag is
+   * the text's: a browser that has it gets a 304. `best`: brotli 11 once made (brotliBest), 9 meanwhile.
    */
-  const sendJsonEncoded = async (req, res, key, json) => {
+  const sendJsonEncoded = async (req, res, key, json, best = false) => {
     const accept = String(req.headers['accept-encoding'] ?? '');
-    let c = treeEncoded.get(key);
-    if (c?.json !== json) treeEncoded.set(key, c = { json, br: null, gz: null });
-    const type = { 'Content-Type': 'application/json', 'Vary': 'Accept-Encoding' };
+    const c = encodedJson(key, json);
+    const type = { 'Content-Type': 'application/json', 'Vary': 'Accept-Encoding', 'ETag': c.etag };
+    if (String(req.headers['if-none-match'] ?? '').split(',').some((t) => t.trim() === c.etag)) return send(res, 304, '', type);
     const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
     if (!enc) return send(res, 200, json, type);
-    const body = await (enc === 'br' ? c.br ??= compressed(zlib.brotliCompress, json, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } }) : c.gz ??= compressed(zlib.gzip, json));
+    const made = enc === 'br' ? c.br ??= compressed(zlib.brotliCompress, json, brotliOf(json, 9)) : c.gz ??= compressed(zlib.gzip, json);
+    if (best && enc === 'br') brotliBest(c);
+    const body = await made;
     return !body ? send(res, 200, json, type) : send(res, 200, body, { ...type, 'Content-Encoding': enc, 'Content-Length': body.length });
+  };
+  const encodedJson = (key, json) => {
+    let c = treeEncoded.get(key);
+    if (c?.json !== json) treeEncoded.set(key, c = { json, br: null, gz: null, best: false, etag: `W/"${crypto.createHash('sha1').update(json).digest('base64url')}"` });
+    return c;
+  };
+  const brotliOf = (json, quality) => ({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } });
+  // (brotli 11 takes ~2 s for 1 MB, off this thread: one at a time — libuv's pool left to the game data)
+  let bestTurn = Promise.resolve();
+  const brotliBest = (c) => {
+    if (c.best) return; c.best = true;
+    bestTurn = bestTurn.then(async () => { const out = await compressed(zlib.brotliCompress, c.json, brotliOf(c.json, 11)); if (out) c.br = Promise.resolve(out); });
   };
   /**
    * Files identical by content (content-twins.js, /api/twins): opts.contentTwins — true, or { rate, delayMs, everyMs } —,
@@ -1785,6 +1806,30 @@ export function createServer(opts = {}) {
   // (the index made once ahead of the first session's request: hashing the libraries' pages takes a moment)
   if (codeShare) setTimeout(() => { try { codeShare.build(); } catch { /* at the first request */ } }, opts.codeShareWarmMs ?? 20000).unref?.();
 
+  /**
+   * The text of /api/regions or /api/heat, made again only once a session added to it or the code share's index was made
+   * again (`rev`: the reports taken). Sorting and writing 1 MB at each game's start held the thread.
+   */
+  const learnedRev = new Map(), learnedTexts = new Map(), learnedDue = new Map();
+  const learnedText = (kind, name, share) => {
+    const key = `${kind}\n${name}\n${share ? 1 : 0}`, rev = learnedRev.get(name) ?? 0, shared = share ? codeShare : null;
+    const t = learnedTexts.get(key);
+    if (t && t.rev === rev && (!shared || (shared.index && t.at === shared.index.at && Date.now() - t.at < shared.staleMs))) return t.json;
+    const json = JSON.stringify(kind === 'regions' ? regionsList(name, share) : share ? servedHeat(heatOf(name), lentTo(name)) : heatJson(name));
+    learnedTexts.set(key, { rev, at: shared?.index?.at, json });
+    return json;
+  };
+  /** A session added to `name`'s learned lists: the ones asked for before compressed again ahead of the next one. */
+  const learnedChanged = (kind, name) => {
+    learnedRev.set(name, (learnedRev.get(name) ?? 0) + 1);
+    const key = `${kind}\n${name}`;
+    if (learnedDue.has(key) || !treeEncoded.has(`${key}\n1`)) return;
+    learnedDue.set(key, setTimeout(() => {
+      learnedDue.delete(key);
+      try { brotliBest(encodedJson(`${key}\n1`, learnedText(kind, name, true))); } catch (e) { console.warn(`orthros: ${kind} of ${name}: ${e.message}`); }
+    }, opts.learnedPackMs ?? 30_000).unref());
+  };
+
   /** compressed range transport totals (requests, bytes read, bytes sent, encoding time) */
   // (split by kind: `demand` the game's own reads (&s=), `bg` the background downloads (&p=1); `ms` the time from the
   // request to the last byte handed to the socket, simulated link included)
@@ -2297,10 +2342,12 @@ export function createServer(opts = {}) {
         const due = [...manifests].filter(([name, m]) => games === null || games.has(m.gameId ?? name)), out = [];
         const step = () => {
           for (const until = performance.now() + 5; out.length < due.length && performance.now() < until;) out.push(describe(due[out.length]));
-          if (out.length < due.length) return void setImmediate(() => { try { step(); } catch (e) { console.error('/api/manifests:', e); if (!res.headersSent) send(res, 500, 'the games could not be listed'); } });
+          if (out.length < due.length) return void setImmediate(next);
           return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json', ...(access ? { 'Cache-Control': 'private, no-store' } : {}) });
         };
-        return step();
+        const next = () => { try { step(); } catch (e) { console.error('/api/manifests:', e); if (!res.headersSent) send(res, 500, 'the games could not be listed'); } };
+        // (two turns: the file system's word of a change made before this request is read first — dir-watch.js)
+        return void setImmediate(() => setImmediate(next));
       }
       // the administration's page (library.js): its administrators only, the others sent home
       if (p === '/admin') {
@@ -2391,11 +2438,13 @@ export function createServer(opts = {}) {
             if (size > 8 * 1024 * 1024) return send(res, 413, 'too large');
             let rec; try { rec = JSON.parse(body); } catch { return send(res, 400, 'bad json'); }
             learnRegions(m[1], rec?.regions, rec?.covered);
+            learnedChanged('regions', m[1]);
             send(res, 204, '');
           });
           return;
         }
-        return send(res, 200, JSON.stringify(regionsList(m[1], url.searchParams.get('share') !== '0')), { 'Content-Type': 'application/json' });
+        const share = url.searchParams.get('share') !== '0';
+        return sendJsonEncoded(req, res, `regions\n${m[1]}\n${share ? 1 : 0}`, learnedText('regions', m[1], share), true);
       }
       // (the hot pack a browser made of a game's code, left here and read back at its next visits: hot-code-store.js. Its own
       // cache keeps it — the browser ties the machine code to that answer —; private: no copy on the way)
@@ -2431,11 +2480,13 @@ export function createServer(opts = {}) {
             if (size > 16 * 1024 * 1024) return send(res, 413, 'too large');
             let rec; try { rec = JSON.parse(body); } catch { return send(res, 400, 'bad json'); }
             learnHeat(m[1], rec?.heat);
+            learnedChanged('heat', m[1]);
             send(res, 204, '');
           });
           return;
         }
-        return send(res, 200, JSON.stringify(url.searchParams.get('share') === '0' ? heatJson(m[1]) : servedHeat(heatOf(m[1]), lentTo(m[1]))), { 'Content-Type': 'application/json' });
+        const share = url.searchParams.get('share') !== '0';
+        return sendJsonEncoded(req, res, `heat\n${m[1]}\n${share ? 1 : 0}`, learnedText('heat', m[1], share), true);
       }
       m = /^\/api\/programs\/([^/]+)$/.exec(p);
       if (m) {
@@ -2451,7 +2502,8 @@ export function createServer(opts = {}) {
           });
           return;
         }
-        return send(res, 200, JSON.stringify(programsList(m[1], url.searchParams.has('v') ? Number(url.searchParams.get('v')) : null)), { 'Content-Type': 'application/json' });
+        const v = url.searchParams.has('v') ? Number(url.searchParams.get('v')) : null;
+        return sendJsonEncoded(req, res, `programs\n${m[1]}`, JSON.stringify(programsList(m[1], v)), true); // (one key whatever `v`, a client's word)
       }
       // a new player's starting point (snapshot-store.js): the shared snapshot of this key, language and first-launch
       // profile; none yet: a publishing session queued — at the page's display mode when the version's new-player
@@ -2585,7 +2637,8 @@ export function createServer(opts = {}) {
         }
         // (its own order, then what other versions' sessions read of the files it shares with them: borrowedFor)
         const lang = markLang(man, url.searchParams.get('lang')), own = prefetchList(m[1], lang);
-        return send(res, 200, JSON.stringify(own.concat(borrowedFor(m[1], man, own, url.searchParams.get('lang')))), { 'Content-Type': 'application/json' });
+        // (brotli 9, made again once the order changed — every session's reads move it —; 304 for the browser that has it)
+        return sendJsonEncoded(req, res, `prefetch\n${m[1]}\n${lang ?? ''}`, JSON.stringify(own.concat(borrowedFor(m[1], man, own, url.searchParams.get('lang')))));
       }
       m = /^\/api\/places\/([^/]+)$/.exec(p);
       if (m) {
@@ -2843,7 +2896,7 @@ export function createServer(opts = {}) {
   server.mmo = mmo;
   const closeServer = server.close.bind(server);
   server.close = (cb) => { mmo.close(); brCache?.close(); return closeServer(cb); };
-  server.on('close', () => { mmo.close(); brCache?.close(); if (launchTurn) clearImmediate(launchTurn); launchTurn = null; launchesDue.clear(); twins?.stop(); clearTimeout(twinTimer); });
+  server.on('close', () => { dirWatch.close(); mmo.close(); brCache?.close(); if (launchTurn) clearImmediate(launchTurn); launchTurn = null; launchesDue.clear(); twins?.stop(); clearTimeout(twinTimer); });
   if (twins) server.on('listening', () => { if (!twinTimer && !twins.running) { twinTimer = setTimeout(twinPass, twinOpts.delayMs ?? 20_000); twinTimer.unref?.(); } });
   server.contentTwins = twins; server.twinPass = () => twins?.update(twinPlaces); // (tests, tools: a pass now, its groups)
   server.brCache = brCache; // (tests: its state, drain)

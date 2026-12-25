@@ -37,6 +37,9 @@ export async function accountFetch(path, { method = 'GET', body, lang = 'en', he
 }
 
 let current = null, google = false, library = false;
+/** The /api/config the page already asked (main.js), or null: not asked a second time for the account. */
+let pageConfig = null;
+export const giveConfig = (asked) => { pageConfig = asked; };
 /** The player the page last knew (a guest account named or signed in to another: its browser's records follow — rekey). */
 let lastUser = null;
 /** The signed-in player's favourite and hidden games as the server last said (null: to ask it) — favoriteGames, hiddenGames. */
@@ -51,7 +54,7 @@ const listeners = new Set();
 export function accountState({ fresh = false } = {}) {
   if (!current || fresh) {
     current = (async () => {
-      const config = await fetch('/api/config', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+      const config = (await pageConfig) ?? await fetch('/api/config', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
       if (!config.accounts) return { accounts: false, google: false, library: false, user: null };
       google = !!config.google; library = !!config.library;
       try {

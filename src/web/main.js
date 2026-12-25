@@ -13,7 +13,7 @@ import { createShell, lockKeys } from './shell.js';
 import { backgroundChoice } from './background-play.js';
 import { escapeToGame } from './escape.js';
 import { CloudSave } from './cloud-sync.js';
-import { accountState, redeemCode } from './account.js';
+import { accountState, redeemCode, giveConfig } from './account.js';
 import { pickLang } from './lang.js';
 import { linkRate } from '../vfs/data-client.js';
 import { dataWorkerWanted } from '../vfs/net-link.js';
@@ -176,7 +176,9 @@ async function main() {
   // (the home's games asked beside the config, not after it: a round trip less before the library is drawn. Not for a
   // game, a bench or an invitation, whose code must be entered first)
   if (!['manifest', 'bench', 'benchsuite', 'code'].some((k) => params.has(k))) gamesAsked = fetch('/api/manifests').catch(() => null);
-  const config = await fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const configAsked = fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  giveConfig(configAsked); // (the account's state takes this answer: one request less, one round trip before /api/account)
+  const config = (await configAsked) ?? {};
   state.telemetry = !!config.telemetry && !headless;
   state.version = config.version ?? null; // (the served build: telemetry is read with it)
   state.glOverrides = config.glOverrides ?? null; // (remote WebGL kill-switch, no redeploy needed: src/gfx/gl-overrides.js)
