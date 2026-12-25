@@ -3,7 +3,8 @@
 // piece into this browser's store (OPFS), resumable, with its progress.
 //
 // - **The choice, made once**: the page asks for the snapshot's pieces (?piece=i: SNAPSHOT_PIECE bytes of it each
-//   compressed alone, sent with Content-Encoding — the browser decodes them: src/server/snapshot-store.js pieces); the
+//   compressed alone, sent with Content-Encoding — the browser decodes them: src/server/snapshot-store.js pieces; `x=1`:
+//   the smaller transformed ones once the server made them, X-Piece-Transform, undone here); the
 //   first answer says every piece's wire bytes and what a cold start costs instead — the version's launch set in this
 //   language (X-Launch-Wire: its wire bytes, light copies as on a link that is not fast: launch-set.js) and the machine's
 //   start-up time the publishing session saw (X-Boot-Ms, else BOOT_MS). The link's rate is measured on the snapshot's
@@ -21,6 +22,7 @@
 //   more than 60 s).
 
 import { crc32 } from '../core/crc32.js';
+import { inversePiece, transformedLength } from '../shared/snapshot-transform.js';
 
 /** Pieces in flight (two left the link idle ~25 % of the time in Chrome at 1.25 MB/s: a piece read late asks the next late). */
 const IN_FLIGHT = 4;
@@ -64,7 +66,7 @@ export function chooseSnapshot({ left, bytes = 0, bw, launchWire = null, bootMs 
 export async function fetchSharedSnapshot(o) {
   const t0 = performance.now(), doFetch = o.fetch ?? fetch;
   // (mode: the display mode a new player's settings take — main.js —, so that a publishing session can be run at it)
-  const url = (i) => `/api/snapshot/${encodeURIComponent(o.name)}?key=${o.key}&lang=${encodeURIComponent(o.lang ?? '')}${o.mode ? `&mode=${o.mode}` : ''}&piece=${i}`;
+  const url = (i) => `/api/snapshot/${encodeURIComponent(o.name)}?key=${o.key}&lang=${encodeURIComponent(o.lang ?? '')}${o.mode ? `&mode=${o.mode}` : ''}&piece=${i}&x=1`;
   let dir = null; try { dir = await (await o.dir()).getDirectoryHandle('shared', { create: true }); } catch { /* no store: in memory */ }
   const info = await readInfo(dir);
   const mine = !!info && info.key === o.key && info.lang === (o.lang ?? '');
@@ -123,18 +125,22 @@ export async function fetchSharedSnapshot(o) {
   let failed = null, storeOff = !dir;
   /** Piece `i` from answer `res`, written to the store. */
   const take = async (i, res) => {
-    const raw = rawOf(i), wire = Number(res.headers.get('Content-Length')) || wires[i], buf = new Uint8Array(raw);
+    const raw = rawOf(i), wire = Number(res.headers.get('Content-Length')) || wires[i];
+    // (the server's smaller pieces come transformed, undone here before the sum is checked: snapshot-transform.js)
+    const transformed = res.headers.get('X-Piece-Transform') === '1', len = transformed ? transformedLength(raw) : raw;
+    let buf = new Uint8Array(len);
     if (i === first) wireScale = wire / wires[i]; // (another encoding than the stored one — gzip for a browser without brotli: its bytes)
     let at = 0, counted = 0;
     const rd = res.body.getReader();
     for (;;) {
       const { done: end, value } = await rd.read();
       if (end) break;
-      if (at + value.length > raw) throw new Error('snapshot piece longer than its size');
+      if (at + value.length > len) throw new Error('snapshot piece longer than its size');
       buf.set(value, at); at += value.length;
-      const w = Math.round(at / raw * wire); arrived(w - counted); counted = w;
+      const w = Math.round(at / len * wire); arrived(w - counted); counted = w;
     }
-    if (at !== raw) throw new Error(`snapshot piece ${i}: ${at} of ${raw} bytes`);
+    if (at !== len) throw new Error(`snapshot piece ${i}: ${at} of ${len} bytes`);
+    if (transformed) buf = inversePiece(buf, raw);
     const sum = sumOf(res);
     if (sum !== null && crc32(buf) !== sum) throw new Error(`snapshot piece ${i}: its bytes do not match its sum`);
     if (i === first && !how.chosen) decide(wire / Math.max(0.05, (performance.now() - answeredAt) / 1000), 'its first piece');
