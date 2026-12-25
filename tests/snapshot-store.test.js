@@ -182,3 +182,44 @@ test('a shared snapshot downloaded piece by piece into the store: resumed after 
     assert.ok(ab3 && Buffer.from(await ab3.arrayBuffer()).equals(body2), logs.slice(-3).join('\n'));
   } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the transform of the smaller pieces gives the same bytes back, every form, lengths and offsets no multiple of 4', async () => {
+  const T = await import('../src/shared/snapshot-transform.js');
+  const piece = crypto.randomBytes(2 * T.BLOCK + 4093);
+  for (let tag = 0; tag < T.TAGS; tag++) {
+    const t = T.forwardPiece(piece, () => tag);
+    for (const shift of [0, 1]) { // (a Buffer at any offset, as Node's decompression gives)
+      const moved = Buffer.alloc(t.length + 1).subarray(shift, shift + t.length); moved.set(t);
+      assert.ok(piece.equals(T.inversePiece(moved, piece.length)), `tag ${tag}, offset ${shift}`);
+    }
+  }
+});
+
+test('the smaller pieces made in the background: transformed, served to a page that undoes them, the same bytes', async () => {
+  const { fetchSharedSnapshot } = await import('../src/web/snapshot-fetch.js');
+  const { SNAPSHOT_PIECE: PIECE } = await import('../src/server/snapshot-store.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-snaptight-'));
+  fs.mkdirSync(path.join(dir, 'man')); fs.mkdirSync(path.join(dir, 'learn'));
+  fs.writeFileSync(path.join(dir, 'man', 'g.json'), JSON.stringify({ name: 'g', folder: dir, exe: 'x.exe' }));
+  const s = createServer({ manifests: path.join(dir, 'man'), learnDir: path.join(dir, 'learn'), snapshotTighten: true, snapshotJobs: { want: () => true, job: () => ({}) } });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  const u = (p) => `http://127.0.0.1:${s.address().port}${p}`;
+  try {
+    // (pixels of a soft picture with a little noise, then bytes that do not compress, a length no multiple of 4)
+    const pixels = Buffer.alloc(PIECE);
+    for (let i = 0; i < pixels.length; i += 4) { const g = ((i >> 4) + (crypto.randomInt(3))) & 255; pixels[i] = g + 9; pixels[i + 1] = g; pixels[i + 2] = g + 40; pixels[i + 3] = 255; }
+    const body = Buffer.concat([snap(16), pixels, crypto.randomBytes(70001)]);
+    assert.equal((await fetch(u(`/api/snapshot/g?key=${KEY}&lang=en&token=tok`), { method: 'POST', body })).status, 204);
+    const base = path.join(dir, 'learn', 'snapshots', 'g', `en-${KEY}`);
+    for (let i = 0; i < 600 && !fs.existsSync(base + '.brt.idx'); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(fs.statSync(base + '.brt').size < fs.statSync(base + '.brp').size * 0.9, 'smaller');
+    const heads = [];
+    const got = await fetchSharedSnapshot({ name: 'g', key: KEY, lang: 'en', dir: async () => memDir(), log: () => {}, fetch: async (url, init) => { const r = await fetch(u(url), init); heads.push(r.headers.get('x-piece-transform')); return r; } });
+    assert.ok(got && Buffer.from(await got.arrayBuffer()).equals(body), 'the same bytes');
+    assert.deepEqual(heads, ['1', '1']);
+    // (a page that does not ask keeps the first pieces)
+    const plain = await fetch(u(`/api/snapshot/g?key=${KEY}&lang=en&piece=0`));
+    assert.equal(plain.headers.get('x-piece-transform'), null);
+    assert.ok(Buffer.from(await plain.arrayBuffer()).equals(body.subarray(0, PIECE)));
+  } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

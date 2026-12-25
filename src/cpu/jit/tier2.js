@@ -213,7 +213,7 @@ export class Tier2 {
     for (const p of this.pages) {
       u8[SMC_MAP_BASE + p] |= SMC_CODE;
       if (p > 0) u8[SMC_MAP_BASE + p - 1] |= SMC_NEXT;
-      let s = jit.pageRegions.get(p); if (!s) { s = new Set(); jit.pageRegions.set(p, s); } s.add(this.marker);
+      const s = jit.pageRegions.get(p); if (!s) jit.pageRegions.set(p, [this.marker]); else if (!s.includes(this.marker)) s.push(this.marker);
     }
     const sum = (k) => out.reduce((n, r) => n + (r.stats[k] ?? 0), 0);
     this.stats = {
@@ -262,7 +262,7 @@ export class Tier2 {
     for (const eip of this.blocks.keys()) { jit.hashRemove(eip); const k = jit.blockMap.get(eip); if (k) jit.hashInsert(eip, k.region.fnIdx, k.block); }
     for (const p of this.pages) {
       const s = jit.pageRegions.get(p);
-      if (s) { s.delete(this.marker); if (!s.size) { jit.pageRegions.delete(p); u8[SMC_MAP_BASE + p] &= ~SMC_CODE; if (p > 0 && !(u8[SMC_MAP_BASE + p] & SMC_WATCH)) u8[SMC_MAP_BASE + p - 1] &= ~SMC_NEXT; } }
+      if (s) { const i = s.indexOf(this.marker); if (i >= 0) s.splice(i, 1); if (!s.length) { jit.pageRegions.delete(p); u8[SMC_MAP_BASE + p] &= ~SMC_CODE; if (p > 0 && !(u8[SMC_MAP_BASE + p] & SMC_WATCH)) u8[SMC_MAP_BASE + p - 1] &= ~SMC_NEXT; } }
     }
     if (jit.t2Stats) jit.t2Stats.dropped = (jit.t2Stats.dropped ?? 0) + 1;
     this.discard();

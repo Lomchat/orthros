@@ -235,6 +235,27 @@ kept at 73 s, published at 99 s (318 MB raw, 107 MB gzip, 94 MB brotli), and a n
 610 ms. `tools/snapshot-publish.mjs` prints the session's snapshot lines as they come (a session that ends badly has
 said how far it got) and waits for a post in flight.
 
+### Smaller pieces, made after the publish (2026-12-25)
+
+Most of a machine's bytes are the game's own memory, a large part of it pixels: in RotWK 2.02's 529 MiB machine, 344
+MiB are the system copies of 33 managed X8R8G8B8 textures (the program may lock them again: they stay in the snapshot).
+`src/server/snapshot-tighten.js`, a niced child of the server, makes each snapshot's pieces again in `<key>.brt` (index
+`.brt.idx`): each 64 KiB block in the form that compresses best — as it is, or the four bytes of each 32-bit word taken
+off the word before, apart in planes, green taken off red and blue (`src/shared/snapshot-transform.js`) — then brotli
+quality 10. The page asks with `x=1` and undoes it (`X-Piece-Transform`, ~4 ms of a 4 MiB piece in Node) before it
+checks the piece's sum, which is of the machine's own bytes. The first pieces (quality 5) are served until then, and to
+pages that do not ask. Made after each publish, at a server's start for the snapshots published in the last three days,
+and at the first piece asked of one that has none.
+
+Measured on the live snapshots of 2026-12-25 with `tighten` itself, every piece decoded back and compared (samples:
+19 of RotWK 2.02's 133 pieces, 24 of Age of the Ring's 94): wire bytes 96.1 → 77.9 MB (−19 %, 6 s less at 3 MB/s) and
+56.4 → 48.0 MB (−15 %); the decoding and the inverse in Node 1.5 → 1.9 s and 1.3 → 1.6 s for a whole snapshot (spread
+over the download); ~7 minutes of one core a snapshot (2.5-4 min on four threads at load 25-30).
+
+Compressors alone, on samples (every 16th / 12th 4 MiB piece): brotli quality 9 alone −3 %, window 16 MiB with 16 MiB pieces
+−1 %, quality 10 alone −13 %; zstd 19 (16 MiB, window 8 MiB) −12 %; byte planes or word deltas over the whole stream
++11 to +39 %.
+
 ### Restoring without copies (2026-11-18)
 
 A restore's bytes never pass through the page. The page hands the worker a **Blob**: its own snapshot's stored file
@@ -346,6 +367,23 @@ first. While a job runs the server looks every minute (`--warm-poll`, 60 s) inst
 next job starts as soon as the previous one is done (until 2026-11-12 every job took at least one 10-minute look: a
 6-minute publish left the browser idle 4 minutes). `--warm-only a,b` restricts the versions (tests, a first deploy done
 step by step).
+
+### Made ahead of a deploy (2026-12-25)
+
+The warm jobs start once the new version is live: for the hour they take, a player of a version whose key changed starts cold.
+`tools/ops/snapshots-ahead.mjs` runs the same sessions before the restart, against a private server (127.0.0.1) of the new
+tree started with a copy of the site's learned data — the same first-launch profiles, the same plan (`Warmer.plan`), so the
+keys the restarted site will compute —, several at once (`snapshot-jobs.mjs --parallel`, each through the browser slot
+guard); `--install` then puts them into the site's store: the running server does not see them (another key), the restarted
+one finds them and has nothing to queue.
+
+```
+node tools/ops/snapshots-ahead.mjs --learn /var/lib/orthros/learn --out /tmp/orthros-scratch/ahead --plan    # what the new tree's keys lack
+node tools/ops/snapshots-ahead.mjs --learn /var/lib/orthros/learn --out /tmp/orthros-scratch/ahead --install # made, then installed
+```
+
+A change that would have cost every player a cold start (`src/core`, `src/win32`…) can so be deployed at any time, half an
+hour after it is ready. What it does not make (another language, a display mode few players use) is made after the restart as before.
 
 ### Languages (2026-11-12)
 

@@ -8,18 +8,25 @@
 // it), the two most recent keys per game version, language and mode (MODES_KEPT modes at most); and in pieces (`.brp`:
 // PIECE bytes of the snapshot each compressed alone, brotli, their offsets in `.brp.json`) for the page that downloads
 // it piece by piece into its store, resumable (src/web/snapshot-fetch.js): each piece goes with Content-Encoding (the
-// browser decodes it), made at the publish, or once from the `.br` for a snapshot kept before them.
+// browser decodes it), made at the publish, or once from the `.br` for a snapshot kept before them. Then made again
+// smaller in the background (`.brt`, snapshot-tighten.js: a transform the page undoes, brotli quality 10), for the pages
+// that say they can; the first pieces served meanwhile.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { PARALLEL } from './snapshot-tighten.js';
 import { learnCommand, learnTimeout, WARM_MODE } from './warm-jobs.js';
 import { profileIniUsesMode } from '../vfs/profile-ini.js';
 import { COMMON_MODES, parseMode } from '../win32/display-modes.js';
 import { pipeline } from 'node:stream/promises';
 
+const TIGHTEN = fileURLToPath(new URL('./snapshot-tighten.js', import.meta.url));
+/** At a server's start, the latest snapshot of each version, language and mode is made smaller unasked when published this long ago at most. */
+const TIGHTEN_AGE_MS = 3 * 86400e3;
 const safe = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_');
 export const SNAPSHOT_KEY = /^[0-9a-f]{32}$/;
 /** Bytes of the snapshot in one piece (measured on BFME1 1.08's 314 MB: 4 MiB pieces alone 92.4 MB, the whole 92.4 MB). */
@@ -45,7 +52,7 @@ export function publishMode(man, mode) {
 
 export class SnapshotStore {
   /** @param {string} dir where they are kept (created) */
-  constructor(dir, { keep = 2 } = {}) { this.dir = dir; this.keep = keep; this.puts = new Map(); this.tmpSeq = 0; this.gzPieces = new Map(); }
+  constructor(dir, { keep = 2, tighten = false } = {}) { this.dir = dir; this.keep = keep; this.tightening = tighten ? new Map() : null; this.tightChain = Promise.resolve(); this.puts = new Map(); this.tmpSeq = 0; this.gzPieces = new Map(); }
   /**
    * Piece `i` of `pc` (pieces()) gzipped, for a browser that does not take brotli: decoded and gzipped off the event loop
    * (libuv's threads), the last GZ_PIECES kept (~55 ms of CPU each; any client may ask, again and again).
@@ -93,6 +100,7 @@ export class SnapshotStore {
     fs.writeFileSync(base + '.json.tmp', JSON.stringify(rec)); fs.renameSync(base + '.json.tmp', base + '.json');
     this.prune(name, lang);
     await this.pieces(name, lang, key).catch(() => null); // (the pieces made now: the first new player does not wait for them)
+    this.tighten(name, lang, key);
     return rec;
   }
   /**
@@ -132,12 +140,45 @@ export class SnapshotStore {
     this.making.set(id, done);
     return done;
   }
+  /**
+   * The smaller pieces of a snapshot (`.brt`, snapshot-tighten.js) made in a niced child process, one snapshot at a time;
+   * a promise of it (null: a store that makes none). Asked again while queued or after it failed: nothing more.
+   */
+  tighten(name, lang, key) {
+    const base = this.base(name, lang, key), m = this.meta(name, lang, key);
+    if (!this.tightening || !m) return null;
+    const id = `${base}|${m.at}`;
+    let p = this.tightening.get(id);
+    if (!p) {
+      p = this.tightChain = this.tightChain.then(() => new Promise((res) => {
+        if (this.meta(name, lang, key)?.at !== m.at || this.tight(base, m.at)) return res();
+        const child = spawn('nice', ['-n', '10', process.execPath, TIGHTEN, base], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, UV_THREADPOOL_SIZE: String(PARALLEL) } });
+        child.on('exit', res); child.on('error', res);
+      }));
+      this.tightening.set(id, p);
+    }
+    return p;
+  }
+  /** The smaller pieces of the snapshot `at` at `base`, once made: { file, offsets }, or null. */
+  tight(base, at) {
+    try {
+      const idx = JSON.parse(fs.readFileSync(base + '.brt.idx', 'utf8'));
+      return idx.at === at && fs.statSync(base + '.brt').size === idx.offsets.at(-1) ? { file: base + '.brt', offsets: idx.offsets } : null;
+    } catch { return null; }
+  }
   /** The pieces of every snapshot kept made, one at a time (a server's start: those kept before pieces existed). */
   async piecesAll() {
     let names; try { names = fs.readdirSync(this.dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return; }
     for (const name of names) {
       let files; try { files = fs.readdirSync(path.join(this.dir, name)); } catch { continue; }
-      for (const f of files) { const m = /^(.+)-([0-9a-f]{32})\.json$/.exec(f); if (m && !f.endsWith('.brp.json')) await this.pieces(name, m[1], m[2]).catch(() => null); }
+      const last = new Map(); // (language and display mode -> its latest snapshot: an older key's is a dead one, no page asks for it)
+      for (const f of files) {
+        const m = /^(.+)-([0-9a-f]{32})\.json$/.exec(f);
+        if (!m || !(await this.pieces(name, m[1], m[2]).catch(() => null))) continue;
+        const rec = this.meta(name, m[1], m[2]), at = Date.parse(rec?.at), k = `${m[1]}|${rec?.mode ?? ''}`;
+        if (Date.now() - at < TIGHTEN_AGE_MS && !(last.get(k)?.at > at)) last.set(k, { at, key: m[2], lang: m[1] });
+      }
+      for (const l of last.values()) this.tighten(name, l.lang, l.key);
     }
   }
   /**
@@ -154,7 +195,7 @@ export class SnapshotStore {
     for (const { f, mode } of byAge) {
       const n = perMode.get(mode) ?? 0;
       if (n < this.keep && (n > 0 || perMode.size < MODES_KEPT)) { perMode.set(mode, n + 1); continue; }
-      for (const ext of ['.json', '.gz', '.br', '.brp', '.brp.json']) fs.rmSync(path.join(dir, f.slice(0, -5) + ext), { force: true });
+      for (const ext of ['.json', '.gz', '.br', '.brp', '.brp.json', '.brt', '.brt.idx']) fs.rmSync(path.join(dir, f.slice(0, -5) + ext), { force: true });
     }
   }
   /** The file to send for an Accept-Encoding header: { file, encoding, size } (brotli when taken), or null. */

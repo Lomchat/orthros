@@ -102,6 +102,10 @@ The channel decides which version players get (`node tools/ops/build-channel.mjs
 `status` shows the channel and the kept versions. `?channel=main` in a page's address (kept by a cookie,
 `?channel=stable` to go back) gives that page the tree's latest version whatever the channel.
 
+Before a restart onto a version that changes the snapshots' key, `node tools/ops/snapshots-ahead.mjs --learn
+/var/lib/orthros/learn --out <scratch dir> --install`, from the new tree, makes the shared snapshots ahead
+([snapshot.md](snapshot.md), "Made ahead of a deploy"): nobody starts cold after it.
+
 ## Shared machine budget
 
 Test browsers (headless Chromium with a software GPU) are the heavy part of the work. On a shared machine, start them

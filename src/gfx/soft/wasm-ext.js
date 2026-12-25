@@ -93,6 +93,9 @@ export class SoftCode extends Code {
   i32x4ftrunc_s() { return HAS_RELAXED_SIMD ? this.simd(0x101) : this.i32x4trunc_sat_f32x4_s(); }
   /** Relaxed integer dot product: i16x8.relaxed_dot_i8x16_i7x16_s (x86 pmaddubsw). Guard with HAS_RELAXED_DOT. */
   i16x8relaxed_dot() { return this.simd(0x112); }
+  /** Rounded Q15 multiply: x86 pmulhrsw alone. Only where one operand is never -32768 (there alone it differs from the
+   * saturating form): a sampler's weights and normalisation factors. */
+  i16x8q15mulr() { return HAS_RELAXED_SIMD ? this.simd(0x111) : this.i16x8q15mulr_sat_s(); }
   /** Lane select (mask from comparison: all-1s or all-0s per lane). */
   i32x4select() { return HAS_RELAXED_SIMD ? this.simd(0x10b) : this.v128bitselect(); }
   i16x8select() { return HAS_RELAXED_SIMD ? this.simd(0x10a) : this.v128bitselect(); }

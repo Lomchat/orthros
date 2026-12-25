@@ -26,6 +26,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { busyCores } from './machine-load.js';
 import { BLOCK, CHUNK } from '../vfs/http-backend.js';
 import { ESM_FORMAT, LIGHT_SIDE, lightCopy, zeroWithin } from './light-copies.js';
 
@@ -78,8 +79,8 @@ export function pinShares(wants, cap) {
  * first in the second pass, unpinned) }] (the launch sets, in
  * their order: the first `pinShare` of the budget shared between them by their size (pinShares) is pinned, then more
  * of each while under `lowBytes`; walked side by side, made before the live misses for the pinned part, after them for
- * the rest — one live miss every WANT_EVERY of the pinned part's units: see nextJob), loadLimit (24: the 1-minute load
- * average generation waits under, half the machine's 48 cores), diskLimit (0.85: the disk's used fraction it waits
+ * the rest — one live miss every WANT_EVERY of the pinned part's units: see nextJob), loadLimit (half the machine's: the cores at work generation waits under, machine-load.js),
+ * diskLimit (0.85: the disk's used fraction it waits
  * under), pauseMs (30000), idleMs (60000: the child kept that long without work), sweepMs (hourly: the sweep and the
  * launch sets again), log, onMade (tests: (file, unit) for each unit made), generate (false: nothing made — a frozen
  * copy served as it is, for measurements: tools/bench/data-matrix.mjs) }.
@@ -109,7 +110,7 @@ export function createBrCache(opts) {
     pinWant = wants.reduce((a, w) => a + (Number.isFinite(w) && w > 0 ? w : mean), 0);
     if (setBytes === null) budget(Math.min(maxAutoBytes, Math.max(baseBytes, Math.ceil((pinWant * PIN_SLACK) / pinShare))));
   };
-  const loadLimit = opts.loadLimit ?? 24, diskLimit = opts.diskLimit ?? 0.85, pauseMs = opts.pauseMs ?? 30000, idleMs = opts.idleMs ?? 60000;
+  const loadLimit = opts.loadLimit ?? os.cpus().length / 2, diskLimit = opts.diskLimit ?? 0.85, pauseMs = opts.pauseMs ?? 30000, idleMs = opts.idleMs ?? 60000;
   const log = opts.log ?? (() => {});
   // (audio units: on unless opts.pcm is false — never for a light copy)
   const pcmOn = opts.pcm !== false;
@@ -258,10 +259,10 @@ export function createBrCache(opts) {
   const free = async () => {
     for (;;) {
       if (closed) return false;
-      const load = os.loadavg()[0], disk = diskUse();
+      const load = busyCores(), disk = diskUse();
       if (disk > diskLimit) evict();
       if (load < loadLimit && disk <= diskLimit) { paused = null; return true; }
-      if (!paused) log(`br-cache: generation paused (load ${load.toFixed(1)}, disk ${(disk * 100).toFixed(0)} %)`);
+      if (!paused) log(`br-cache: generation paused (${load.toFixed(1)} cores at work, disk ${(disk * 100).toFixed(0)} %)`);
       paused = { load, disk };
       await sleep(pauseMs);
     }

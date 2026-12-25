@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { busyCores } from './machine-load.js';
 
 /** files smaller than this are not looked at: a few blocks' worth of requests at most, many of them */
 export const TWIN_MIN_BYTES = 64 << 10;
@@ -204,7 +205,7 @@ export class ContentTwins {
 }
 
 /** The machine is loaded: its 1-minute load average at half its cores or more (the project's browser gate, for one). */
-const defaultBusy = () => os.loadavg()[0] >= os.cpus().length / 2;
+const defaultBusy = () => busyCores() >= os.cpus().length / 2;
 
 /**
  * Every file of a version's tree (game-tree.js's: `owner`/`op` its marks) as ContentTwins.scan's places, `file(rel)` its

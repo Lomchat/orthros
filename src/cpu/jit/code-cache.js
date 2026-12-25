@@ -254,7 +254,7 @@ export class CodeCache {
    * the least recently used dropped. Appended to the store, indexed in memory; false when no room is left (makeRoom).
    */
   add(t) {
-    const meta = { fpcOut: t.fpcOut ?? null, altAt: t.altAt ?? -1, blocks: t.blocks.map((b) => [b.eip, b.end, b.index]), stats: t.stats, hints: t.hints ?? [], visits: t.visits ?? [] };
+    const meta = { fpcOut: t.fpcOut ?? null, altAt: t.altAt ?? -1, blocks: t.blocks.map((b) => [b.eip, b.end, b.index]), stats: t.stats, hints: t.hints ?? [], locals: t.locals ?? null, visits: t.visits ?? [] };
     const ib = indexBytes(t.eip, t.fpcIn, t.snap.length, t.blocks, t.deps), mb = enc.encode(JSON.stringify(meta));
     const len = REC + ib.length + mb.length + t.snap.length + t.code.length;
     const k = `${t.eip}:${t.fpcIn ?? 'g'}`;

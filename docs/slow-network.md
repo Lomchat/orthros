@@ -727,7 +727,7 @@ fetched and stored them twice. Now they are found by content, for every game:
   pass). Only files of 64 KiB or more whose size another file of the catalog has are hashed: first the SHA-256 of the
   size, the first and the last 64 KiB (a file of 128 KiB or less: whole), then, for those sharing that first hash, the
   SHA-256 of the whole file — the identity; two DDS of one size and header are not twins (the test's case: one byte in
-  the middle). One file at a time, `TWIN_RATE` (64 MiB/s) at most, paused while the 1-minute load average is at half
+  the middle). One file at a time, `TWIN_RATE` (64 MiB/s) at most, paused while the cores at work (`src/server/machine-load.js`) are at half
   the cores or more; kept by file version (`dev:ino:size:mtime`) in `<learn>/content-hashes.json` (written every 30 s
   while a pass hashes; a file version no place has any longer forgotten). The first pass 20 s after the start, then
   every 30 minutes — skipped when every tree is the same object as at the last pass (none listed again: no folder
@@ -806,7 +806,7 @@ on the request path. So the server keeps **units** compressed ahead, for every g
   A request that misses goes the dynamic way — zstd-3 if accepted, else **brotli quality 5** if accepted (~14 % fewer
   bytes than gzip-4 for ~+8 ms per MiB), else gzip-4 — and asks for its unit.
 - **Made** by a forked child (`src/server/br-cache-worker.js`) niced to 19, one unit at a time (one core at most),
-  pausing while the 1-minute load average is ≥ 24 or the disk is over 85 % full (it evicts meanwhile). Order: first
+  pausing while half the cores or more are at work (`src/server/machine-load.js`) or the disk is over 85 % full (it evicts meanwhile). Order: first
   the **launch sets** — each manifest's learned order (`/api/prefetch`, its launch set first, then earliest `t` first)
   up to its share of the first half of the budget, pinned (evicted last); the share by the launch set's size when a
   session marked the version (`pinShares`, 2026-10-21: an equal part of 768 MiB each held Morrowind Vanilla+'s ~156 MB
@@ -2516,6 +2516,15 @@ each (synchronous). A batch could keep the textures at brotli 11 (the 9-18 % the
 decode brotli itself (`DecompressionStream` has gzip and deflate, not brotli, in Chrome 153). Batches are compressed
 on each request (the launch set's are the same for every new player: cut at fixed places of the learned order, they
 could be made ahead like the units).
+
+**Announced and predicted files too (2026-12-25).** A game that opens thousands of loose files (Age of the Ring: 12 500
+before its menu) made one `fetch()` per predicted or whole small file, on the thread that runs it. A small announced or
+predicted unit now waits `WANT_GATHER_MS` (2 ms) for the others of its moment and goes with them in one `/gamezb`
+request (not on a thin link); a unit the game reads meanwhile leaves at once, alone. These small answers are left out
+of the link's rate sample: their time is the server packing them, and counted they read the rate 3 times too low, which
+stopped the guesses. Node replay of 3 000 opens at 30 ms / 100 Mbit/s: 3 046 → 775 `fetch()` calls, synchronous time in
+open and prediction 1.3-1.4 → 0.7-0.8 s, client CPU 6.5-7.1 → 4.9-5.3 s, the same time waited. `?dbg=ORTHROS_BATCH=0`:
+off.
 
 ## The data worker of the Windows games (2026-11-11)
 

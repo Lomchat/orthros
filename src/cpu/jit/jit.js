@@ -159,7 +159,7 @@ export class Jit {
     this.fallbackHist = opts.fallbackHist ? new Map() : null; // mnemonic -> interpreter fallback executions (diagnostic)
     this.lastFault = null;
     this.boundaries = null; // extra region boundaries (tests)
-    this.pageRegions = new Map(); // page -> Set(region)
+    this.pageRegions = new Map(); // page -> the regions with code on it (an array, never empty)
     // (fields set later, declared here: one hidden class for the dispatcher's loads, see Vm's constructor)
     this.refFast = null; this.refFastOff = false; this.lockFast = null; this.getXformFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
     this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null; this.packBase = -1; this.hotCounts = null;
@@ -590,9 +590,10 @@ export class Jit {
   register(eip, list, fnIdx, code, fpc, stats, version = null) {
     const blocks = list instanceof BlockList ? list : new BlockList(list), w = blocks.w;
     // the code pages the blocks cover (a region can span distant functions: not every page in between)
-    const pages = new Set();
-    for (let o = 0, last = -1; o < w.length; o += 3) for (let p = w[o] >>> 12; p <= (w[o + 1] - 1) >>> 12; p++) if (p !== last) { pages.add(p); last = p; }
-    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, loops: stats.loops ?? 0, calls: stats.calls, counters: stats.counters ?? -1, visits: visitWords(stats.visits), visitsLeft: stats.visits ? (stats.visits instanceof Uint32Array ? stats.visits.length : 3 * stats.visits.length) : 0, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
+    // (as arrays, here and per page: a Set each, and the region's identity hash made for it, were a third of this function)
+    const pages = [];
+    for (let o = 0, top = -1; o < w.length; o += 3) for (let p = w[o] >>> 12; p <= (w[o + 1] - 1) >>> 12; p++) if (p > top) { pages.push(p); top = p; } else if (p !== top && !pages.includes(p)) pages.push(p);
+    const region = { entry: eip, pages, blocks, fnIdx, code, fpc, loops: stats.loops ?? 0, calls: stats.calls, counters: stats.counters ?? -1, visits: visitWords(stats.visits), visitsLeft: stats.visits ? (stats.visits instanceof Uint32Array ? stats.visits.length : 3 * stats.visits.length) : 0, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
     this.byFn.set(fnIdx, region);
     this.regions.push(region);
     if (region.visits) this.visitRegions.push(region);
@@ -616,7 +617,7 @@ export class Jit {
     for (const p of region.pages) {
       this.mem.u8[SMC_MAP_BASE + p] |= SMC_CODE; // (SMC_NEXT and a write watch kept)
       if (p > 0) this.mem.u8[SMC_MAP_BASE + p - 1] |= SMC_NEXT;
-      let s = this.pageRegions.get(p); if (!s) { s = new Set(); this.pageRegions.set(p, s); } s.add(region);
+      const s = this.pageRegions.get(p); if (s === undefined) this.pageRegions.set(p, [region]); else s.push(region);
     }
     this.stats.regions++; this.stats.blocks += blocks.length; this.stats.native += stats.native; this.stats.fallback += stats.fallback; this.stats.ifcvt += stats.ifcvt ?? 0;
     return region;
@@ -661,7 +662,7 @@ export class Jit {
       for (const p of rec.pages) {
         this.mem.u8[SMC_MAP_BASE + p] |= SMC_CODE;
         if (p > 0) this.mem.u8[SMC_MAP_BASE + p - 1] |= SMC_NEXT;
-        let s = this.pageRegions.get(p); if (!s) { s = new Set(); this.pageRegions.set(p, s); } s.add(rec);
+        const s = this.pageRegions.get(p); if (s === undefined) this.pageRegions.set(p, [rec]); else s.push(rec);
       }
       (this.libLive ??= new Map()).set(eip, rec);
       this.mem.write32(LIB_LIVE + 4 * i, eip); // (regions run it inline from now on: translate.js libInlineOf)
@@ -777,7 +778,7 @@ export class Jit {
     if (!live.length) return;
     const epoch = this.abEpoch ?? 0;
     // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
-    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
+    const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, locals: r.code.locals, loops: r.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
     const id = bg.nextId++;
     let shard = 0; for (let s = 1; s < bg.shards; s++) if (bg.load[s] < bg.load[shard]) shard = s; // (any translator can: the least busy one)
     bg.consolInflight.set(id, { live, epoch });
@@ -1114,7 +1115,7 @@ export class Jit {
   dropPages(r) {
     for (const p of r.pages) {
       const s = this.pageRegions.get(p);
-      if (s) { s.delete(r); if (!s.size) { this.pageRegions.delete(p); this.mem.u8[SMC_MAP_BASE + p] &= ~SMC_CODE; if (p > 0 && !(this.mem.u8[SMC_MAP_BASE + p] & SMC_WATCH)) this.mem.u8[SMC_MAP_BASE + p - 1] &= ~SMC_NEXT; } }
+      if (s) { const i = s.indexOf(r); if (i >= 0) { const last = s.pop(); if (i < s.length) s[i] = last; } if (!s.length) { this.pageRegions.delete(p); this.mem.u8[SMC_MAP_BASE + p] &= ~SMC_CODE; if (p > 0 && !(this.mem.u8[SMC_MAP_BASE + p] & SMC_WATCH)) this.mem.u8[SMC_MAP_BASE + p - 1] &= ~SMC_NEXT; } }
     }
   }
 

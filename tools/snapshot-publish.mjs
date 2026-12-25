@@ -18,6 +18,8 @@ const name = args[0], url = opt('url'), lang = opt('lang', ''), key = opt('key')
 const at = Number(opt('at', 1200)), settle = Number(opt('settle', 240));
 if (!name || !url || !key || !token) { console.error('usage: snapshot-publish.mjs <manifest> --url <server> --lang <l> --key <key> --token <token>'); process.exit(2); }
 const scratch = fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : os.tmpdir(), `snapshot-publish-${name.replace(/[^\w.-]/g, '_')}-`));
+// (ended from outside — the runner's service restarted, `timeout` — it leaves nothing behind: 3 GB of profile each, 2026-12-25)
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { fs.rmSync(scratch, { recursive: true, force: true }); process.exit(143); });
 const t0 = Date.now(), log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s]`, ...a);
 const chromeArgs = ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-webgl', '--enable-features=SharedArrayBuffer', '--autoplay-policy=no-user-gesture-required'];
 let browser = null;

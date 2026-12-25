@@ -92,7 +92,7 @@ function learnedOf(code, regs) {
 async function session(code, regs, cache, skipFns, learned, slice) {
   const m = machine({ shared: true, code, regs, bg: { cache, skipFns } });
   await tick();
-  if (learned.length) { m.jit.bgPrewarm(learned); await tick(); await tick(); for (const rep of m.replies.splice(0)) if (rep.type === 'batch') m.jit.bgInstall(rep); }
+  if (learned.length) { m.jit.bgPrewarm(learned); await tick(); await tick(); for (const rep of m.replies.splice(0)) if (rep.type === 'batch') { assert.ok(rep.module, 'the bodies (kept ones: with their locals) make a valid module'); m.jit.bgInstall(rep); } }
   let r, k = 0;
   do r = m.jit.run({ stopAt: end(code), maxInsns: slice || 1e6 }); while (r === EXIT.TIMESLICE && ++k < 1e6);
   return { r, s: state(m.cpu, m.mem), bg: m.jit.bg, misses: m.jit.stats.misses };

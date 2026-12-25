@@ -88,6 +88,10 @@ function setVersion(m, k, v) {
     default: m[VERSION_FIELDS[k]] = v;
   }
 }
+/** VERSIONS: the mask of counters at `p`, then their values, lowest index first */
+function setVersions(m, I, p) {
+  for (let b = I[p], q = p + 1; b !== 0; b &= b - 1) setVersion(m, 31 - Math.clz32(b & -b), I[q++] >>> 0);
+}
 const memOfBytes = (b) => ({ u8: b, read16: (p) => b[p] | (b[p + 1] << 8) });
 const copyBits = (dst, words) => { new Int32Array(dst.buffer, dst.byteOffset, dst.length).set(words); return dst; };
 
@@ -148,6 +152,7 @@ export class Replayer {
       case OP.TSETS: { const e = p + 1 + I[p]; for (let i = p + 1; i < e; i += 3) this.table(m, I[i]).set(I[i + 1], I[i + 2] >>> 0); return true; }
       case OP.VERSION: { const t = I[p + 1]; if (t > 1) return false; setVersion(m, I[p], t === 0 ? I[p + 2] >>> 0 : I[p + 2]); return true; }
       case OP.TEXTURE: m.textures[I[p] >>> 0] = I[p + 1] >>> 0; return true;
+      case OP.VERSIONS: setVersions(m, I, p + 1); return true;
       case OP.FVF: { const t = I[p]; if (t > 1) return false; m.fvf = t === 0 ? I[p + 1] >>> 0 : I[p + 1]; return true; }
       case OP.DECL: { const id = I[p] >>> 0; m.vertexDecl = id ? this.decls.get(id) ?? null : null; return true; }
       case OP.VS9: { const id = I[p] >>> 0, s = id ? this.shaders.get(id) ?? null : null; m.vsObj = s; m.vertexShader = s ? s.handle : 0; return true; }
@@ -237,6 +242,7 @@ export class Replayer {
       case OP.DS: m.depthTarget = this.res.get(a[0]) ?? null; break;
       case OP.BACKBUFFERS: m.backBuffers = Array.from(a[0], (id) => this.res.get(id)); break;
       case OP.VERSION: m[VERSION_FIELDS[a[0]]] = a[1]; break;
+      case OP.VERSIONS: setVersions(m, a[0], 0); break;
       case OP.XFORMS: m.transforms = new Map(); m.transformSlotVersion = new Map(); m.transformWords = new Map(); break;
       case OP.XFORM: {
         if (a[2]) { let x = m.transforms.get(a[0]); if (!x) m.transforms.set(a[0], (x = new Float32Array(16))); copyBits(x, a[2]); } else m.transforms.delete(a[0]);

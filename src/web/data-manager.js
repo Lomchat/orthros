@@ -5,7 +5,7 @@ import { offlineCopy } from '../vfs/data-client.js';
 import { archiveProfile, download, parseArchive, removeCache, removeOther, removeProfile, restoreProfile, scanStorage, profileFiles, replaceProfile, scanPorts, portFiles, clearPortCache, clearPortSaves, MAX_RAW } from './data-store.js';
 import { pickLang } from './lang.js';
 import { h } from './dom.js';
-import { errorText, accountChanged, onAccountChange, googleSignIn, googleText, GOOGLE_G, displayName } from './account.js';
+import { accountState, errorText, accountChanged, onAccountChange, googleSignIn, googleText, GOOGLE_G, displayName } from './account.js';
 import { CloudSave, MAX_BACKUP, encodeProfile } from './cloud-sync.js';
 import { cloudProfile, mergedMarker, portProfileDb } from '../vfs/profile-share.js';
 
@@ -847,7 +847,7 @@ document.getElementById('hmSettingsBtn')?.addEventListener('click', () => open('
 document.getElementById('hmAccountBtn')?.addEventListener('click', () => open('account'));
 window.orthrosData = { open, close: () => { if (dialog.open) dialog.close(); } };
 // is a session open? (a cheap question; the answer only lights the dot of the little person)
-fetch('/api/config').then((r) => r.json()).then(async (c) => { app.accountsOn = !!c.accounts; if (c.accounts) app.account = (await jsonApi('/api/account')).user; updateAccountButton(); }).catch(() => {});
+accountState().then((st) => { app.accountsOn = st.accounts; app.account = st.user; updateAccountButton(); }).catch(() => {});
 // (signed in or out from a game's loading screen: the same here)
 onAccountChange(({ user }) => { app.account = user; updateAccountButton(); if (app.open) refresh(); });
 // (the home screen: what was played without an account, or offline, sent once signed in; a running game sends its own)
