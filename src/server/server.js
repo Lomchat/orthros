@@ -2702,6 +2702,10 @@ export function createServer(opts = {}) {
         // (weak: the same tag for the brotli and the plain bytes — a strong one must differ per content coding)
         return sendSource(req, res, file, MIME[path.extname(file)] ?? 'application/octet-stream', { 'Cache-Control': IMMUTABLE, 'ETag': `W/"${hash}"` }, '#' + hash);
       }
+      // (the hot packs' service worker and loader, web/hotcode/: at an address of their own, whatever the build — a service
+      // worker's scope is its folder; the packs themselves are only in the browser: cpu/jit/hot-store.js)
+      m = /^\/hotcode\/(sw|loader)\.js$/.exec(p);
+      if (m) return sendSource(req, res, path.join(ROOT, 'src/web/hotcode', `${m[1]}.js`), MIME['.js'], { 'Cache-Control': 'no-cache' });
       // (the live tree's code asked by a frozen build's own — a module or worker of /b/<id>/ naming an absolute /src/
       // address: the Referer says its build —: answered from that build, a session never mixes two versions' code)
       if (p.startsWith('/src/') && builds) {

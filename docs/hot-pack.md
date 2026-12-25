@@ -4,7 +4,8 @@ A session translates a game's code again and again into WebAssembly modules buil
 one visit to the next (docs/startup.md "Translated code kept across sessions"), the machine code does not: V8 compiles every
 region with its baseline compiler, runs it at about a quarter of the speed until its optimizing compiler has made it again,
 and does so at each visit, beside the game that is starting. V8 keeps optimized code from one visit to the next for one kind
-of module only: those `WebAssembly.compileStreaming` compiled from a network answer or an entry of the browser's Cache Storage.
+of module only: those `WebAssembly.compileStreaming` compiled from a network answer, or from an entry of the browser's Cache
+Storage that a service worker answered a fetch with.
 
 So the page keeps one such module per game, of the regions the game spends its time in:
 
@@ -18,6 +19,11 @@ So the page keeps one such module per game, of the regions the game spends its t
 - **Keeping it** (`hot-store.js`): Cache Storage `orthros-hotcode`, `/hotcode/<manifest>.json` (what each region is: module,
   offset, x87 mode, blocks, a hash of its code bytes, the fast APIs run inline) and `/hotcode/<manifest>.<id>.wasm`. Counted
   and cleared with the game's cache in the storage screen (web/data-store.js).
+- **Reading it back**: `web/hotcode/sw.js` is a service worker whose scope is `/hotcode/` and nothing else (registered by the
+  page at a Windows game's start, served at that fixed address whatever the build: the site's pages, files and games never go
+  through it); `web/hotcode/loader.js`, a worker of that folder, fetches the pack through it, compiles it and hands the module
+  over, then stays while the game runs (V8 gives the machine code made later to that context). No service worker yet, or none
+  allowed: the entry is read directly, and the module starts in baseline code — still one module, in place from the start.
 - **Using it**: the first translator loads it as it starts (same translator sources and options, else none) and hands the
   module over; its regions are installed as their modules load (`Jit.packStep`), each checked: the module at the same base,
   the same code bytes, the same fast API behind each thunk. What differs is left out and translated as usual. Table indexes:
