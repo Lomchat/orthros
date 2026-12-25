@@ -121,6 +121,8 @@ export class OpenPredictor {
     this.opened = new Set();
     /** (folder, extension) -> { list: [{ path, key, size }], index: Map(key -> i) } | null */
     this.lists = new Map();
+    /** a folder's `files` -> (extension -> [name, size, …]), made at its first walk (a tree does not change once read) */
+    this.byExt = new WeakMap();
     this.stats = { opens: 0, files: 0, bytes: 0, hits: 0, hitsHere: 0, misses: 0, here: 0, refs: 0, refFiles: 0, refBytes: 0, openFiles: 0, openBytes: 0 };
     /** the files opened: key -> size (see noteBytes) */
     this.sizes = new Map();
@@ -130,6 +132,17 @@ export class OpenPredictor {
     this.refRun = { n: 0, out: 0, outBytes: 0 };
     /** stem -> [{ path, size }] of the tree, and its extensions (made at the first arrival) */
     this.stems = null; this.exts = null;
+  }
+
+  /** A folder's files by extension (see byExt): the walks of one folder look at each name once. */
+  filesByExt(files) {
+    if (!files) return null;
+    let m = this.byExt.get(files);
+    if (m === undefined) {
+      this.byExt.set(files, m = new Map());
+      for (const [name, f] of Object.entries(files)) { const e = extOf(name); let l = m.get(e); if (l === undefined) m.set(e, l = []); l.push(name, f.size ?? 0); }
+    }
+    return m;
   }
 
   /** The files of extension `ext` under folder `dir` (a tree path), in key order — null when too many. */
@@ -142,7 +155,8 @@ export class OpenPredictor {
     if (node) {
       const walk = (n, prefix) => {
         if (list === null) return;
-        for (const [name, f] of Object.entries(n.files ?? {})) if (extOf(name) === ext) { list.push({ path: prefix + name, key: '', size: f.size ?? 0 }); if (list.length > MAX_CANDIDATES) { list = null; return; } }
+        const same = this.filesByExt(n.files)?.get(ext);
+        if (same) for (let i = 0; i < same.length; i += 2) { list.push({ path: prefix + same[i], key: '', size: same[i + 1] }); if (list.length > MAX_CANDIDATES) { list = null; return; } }
         for (const [name, d] of Object.entries(n.dirs ?? {})) if (!name.startsWith('.')) walk(d, prefix + name + '/');
       };
       walk(node, dir ? dir + '/' : '');
