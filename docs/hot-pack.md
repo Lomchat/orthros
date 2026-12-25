@@ -24,8 +24,8 @@ So the page keeps one such module per game, of the regions the game spends its t
   left. 1 GB in all, the least asked for removed first; one taken at a time, ten an hour from one player (else 429: the copy
   below serves, left again later); the paths are the version's (a player without the game has no access). Not left over a thin link (under 3 Mbit/s by the browser's estimate, or its data saver).
 - **Optimizing it at once** (`warmPack`, bg-translate.js): the pack just kept is compiled from the HTTP cache by the first
-  translator, and its functions run there one after the other, the hottest first, every 40 ms, on a memory of their own and
-  with a block index that returns at once (the "Off-thread ... pre-warming" there): V8 optimizes them in the background and
+  translator, and its functions run there one after the other, the hottest first, every 40 ms, on that
+  thread's state page and with a block index that returns at once (the "Off-thread ... pre-warming" there): V8 optimizes them in the background and
   writes their machine code beside the module, so the next visit starts with it. A pack of 1 508 regions (15.2 MiB): 2.3 s
   of the translator, 12 s of processor in all, 26.6 MiB of machine code, over about a minute. `packWarm: false`: off (the
   machine code then comes from the second visit's own play, for the third).
@@ -61,6 +61,18 @@ busy server, two rounds; the pack made by an earlier run, its machine code kept 
 The pack optimized as soon as it is made (warmPack; the branch with bfme-neon's translator, two pairs of runs, both arms at
 once): the map's load 14.4, 14.3 → 12.3, 12.8 s, the process's CPU during it 62.8, 63.1 → 50.3, 52.2 s; the first 5 s of play
 13.6, 11.7 → 8.6, 7.8 s of CPU; the next 35 s the same; 96 % of the time in the pack.
+
+RotWK 2.02 and Age of the Ring 1.0, the same way (one pair each; their packs: 1 965 and 2 014 regions, 32.5 and 33.8 MiB of
+machine code, 15.5 s of processor to optimize):
+
+| | without | with |
+|---|---|---|
+| RotWK: the map's load and its screen | 13.0 s | 9.8 s |
+| ... the process's CPU | 60.8 s | 42.4 s |
+| ... 40 s of play: frames over 40 ms, p99 | 42, 54.9 ms | 22, 40.9 ms |
+| AotR: the map's load and its screen | 22.2 s | 18.7 s |
+| ... the process's CPU | 95.2 s | 70.1 s |
+| ... 30 s of play: frames over 40 ms | 81 | 84 |
 
 Before the last change a learned region installed later took over the blocks it shared with the pack: 56 % of the time in it.
 Blocks a pack's region holds now stay there (`Jit.register`).
