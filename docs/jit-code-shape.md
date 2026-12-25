@@ -2297,6 +2297,23 @@ game does not notice, V8 having optimized what matters within a few runs anyway:
 | RotWK 2.02 in play, Chrome, 4 cores, nothing drawn | 24.7 fps | 24.4 fps |
 | ... in Node: frames over 50 ms in 2 min | 23 | 5 |
 
+**An earlier tier-up is worth more than the frame rates above say** (same day, Age of the Ring, Node, four V8 threads, from a kept
+machine whose JIT starts empty, no hot pack; the same guest work in every arm, three rounds, the arms started together). With V8's
+tiering budget itself lowered (`--wasm-tiering-budget`, which a page cannot do), then with this switch at its 1 600 functions:
+
+| guest ns per instruction | first 12 s | seconds 12 to 24 | process CPU, both |
+|---|---|---|---|
+| budget 13 M (V8's own) | 1.90, 1.63, 2.01 | 2.02, 1.89, 1.62 | 80, 71, 69 s |
+| 3 M | 2.29, 1.80, 1.69 | 1.88, 1.68, 1.54 (−8 %) | 97, 87, 78 s |
+| 1 M | 2.29, 1.85, 1.55 | 1.68, 1.46, 1.44 (−17 %) | 96, 88, 80 s |
+| `ORTHROS_JIT_WARM` off (another batch) | 1.81, 1.59, 1.55 | 1.79, 1.49, 1.52 | 71, 62, 58 s |
+| on | 1.76, 1.43, 1.49 (−5 %) | 1.62, 1.45, 1.47 (−5 %) | 69, 58, 58 s |
+
+With 5 000 functions instead of 1 600 (two pairs) nothing is left of the gain: 1.62, 1.50 → 1.74, 1.51 and 1.52, 1.59 → 1.52, 1.61. What
+counts is *which* functions are optimized early, not how many: the hot pack's list, or the regions this session enters most. BFME1
+and RotWK above were compared by their frame rate, near its 30 fps limit or on four cores; this game is not at the limit. Not turned on:
+to measure in Chrome, with the hot pack, on a machine with threads to spare.
+
 What the general list cannot know — which regions the time goes to — the hot pack does (docs/hot-pack.md): the same calls on its
 2 000 regions, once, kept by the browser with their machine code.
 
