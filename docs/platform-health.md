@@ -51,6 +51,14 @@ games are described 5 ms a turn; the trees, the pages and the maps' pictures are
 wait (`compressed`). Two players going through the whole site twice in 75 s, 3 passes alternated, load 63 to 94
 (medians):
 
+**2026-12-25, the folders watched, the learned lists packed once.** The trees' folders are followed by the file system's own events
+(`src/server/dir-watch.js`, inotify through `fs.watch`; each one looked at again after an answer, every 60 s, and a folder that
+cannot be watched stat'ed as before): 8 181 → 366 stats per `/api/manifests`, 65 → 37 ms with the machine at work (three rounds of
+40, both servers at once). `/api/regions`, `/api/heat`, `/api/programs`, `/api/prefetch` and the trees carry an ETag and are packed
+once per text (a browser that has the text gets a 304); regions and heat of Age of the Ring go at brotli 11, made in the background
+one at a time: 121 + 124 KB instead of 179 + 145. Background work (precompressed units, content twins) waits on the cores at work
+over the last seconds (`machine-load.js`), no longer on the load average.
+
 | the thread held | before | after |
 |---|---|---|
 | longest, a warm server | 931 ms | 144 ms |
