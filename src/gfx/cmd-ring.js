@@ -42,7 +42,6 @@ export const OPS = [
   ['DS', 'u'], // depth-stencil surface id (0: none)
   ['BACKBUFFERS', 'w'],
   ['VERSION', 'un'], // counter index (VERSION_FIELDS), value
-  ['VERSIONS', 'w'], // the counters a draw moved, in one command: a mask of VERSION_FIELDS indices, then their uint32 values, lowest first
   ['XFORMS', ''], // fresh transform maps
   ['XFORM', 'unw'], // slot, slot version, matrix (16 words; none: deleted)
   ['LIGHTS', ''], // fresh light map and enabled set
@@ -92,6 +91,8 @@ export const OPS = [
   // predictPrograms): ALPHATESTENABLE, ALPHAFUNC, FOGENABLE, FOGTABLEMODE its draws will have, the vertex then the pixel
   // shader codes, each list packed as (code length, code words)...
   ['PREDICT', 'uuuuww'],
+  // (new commands go last: recorded frames — tools/bench/frame-corpus.mjs — hold the numbers)
+  ['VERSIONS', 'w'], // the counters a draw moved, in one command: a mask of VERSION_FIELDS indices, then their uint32 values, lowest first
 ];
 export const OP = Object.fromEntries(OPS.map(([name], i) => [name, i]));
 export const OP_NAMES = OPS.map(([name]) => name);
