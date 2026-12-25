@@ -81,8 +81,13 @@ export function mountGameCdrom(vfs, manifest, gameBackend) {
   vfs.mountDrive(L, gameBackend, { type: 5, label, fs: 'CDFS', serial });
 }
 
+/** A path normalizeWin gives back as it is, its last name ending in a space or period apart: no empty, "." or ".." part. */
+const NORMAL = /^[A-Z]:\\(?:(?!\.\.?(?:\\|$))[^\\/]+(?:\\(?!\.\.?(?:\\|$))[^\\/]+)*)?$/;
+
 /** Normalize a Windows path: uppercase drive, backslashes, resolve . and .., no trailing slash. */
 export function normalizeWin(p, cwd = 'C:\\') {
+  // (most paths are normal already — a game's full paths, and each path again at each of the machine's file functions)
+  if (typeof p === 'string' && NORMAL.test(p)) { const c = p.charCodeAt(p.length - 1); if (c !== 32 && c !== 46) return p; }
   let s = String(p).replace(/\//g, '\\');
   const literal = /^\\\\\?\\/.test(s); // (\\?\ paths are taken as they are)
   if (literal) s = s.slice(4);
