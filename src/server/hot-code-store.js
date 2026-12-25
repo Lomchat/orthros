@@ -12,23 +12,33 @@ import { promisify } from 'node:util';
 
 const gunzip = promisify(zlib.gunzip), brotli = promisify(zlib.brotliCompress);
 const MiB = 1 << 20;
-/** a pack as it is sent (gzip), as it is (cpu/jit/hot-pack.js PACK_BYTES, and room), puts taken in ten minutes from everyone */
+/** a pack as it is sent (gzip), as it is (cpu/jit/hot-pack.js PACK_BYTES, and room), the packs taken from one player in an hour */
 export const MAX_WIRE = 16 * MiB;
-const MAX_WASM = 40 * MiB, PUTS = 60, WINDOW_MS = 600_000, TOUCH_MS = 3600_000;
+const MAX_WASM = 32 * MiB, PUTS = 10, WINDOW_MS = 3600_000, TOUCH_MS = 3600_000;
+/** answered before a pack is read when another is being taken (one at a time: tens of MB each) */
+export const BUSY = 429;
 
 export class HotCodeStore {
-  constructor(dir, { maxBytes = 1024 * MiB, puts = PUTS } = {}) { this.dir = dir; this.maxBytes = maxBytes; this.puts = puts; this.recent = []; fs.mkdirSync(dir, { recursive: true }); }
+  constructor(dir, { maxBytes = 1024 * MiB, puts = PUTS } = {}) { this.dir = dir; this.maxBytes = maxBytes; this.puts = puts; this.recent = new Map(); this.taking = false; fs.mkdirSync(dir, { recursive: true }); }
+  /**
+   * Whether a pack may be sent now by `who` (a player, an address): one at a time, `puts` an hour each. True: the store is
+   * taken until release() — called whatever becomes of the request.
+   */
+  take(who, now = Date.now()) {
+    if (this.taking) return false;
+    for (const [k, l] of this.recent) if (now - l[l.length - 1] >= WINDOW_MS) this.recent.delete(k);
+    const l = (this.recent.get(who) ?? []).filter((t) => now - t < WINDOW_MS); if (l.length >= this.puts) return false;
+    this.recent.set(who, [...l, now]); return this.taking = true;
+  }
+  release() { this.taking = false; }
   file(sha) { return path.join(this.dir, `${sha}.br`); }
   /** The pack `sha` (hex) from its gzipped bytes: the HTTP status to answer. */
-  async put(sha, wire, now = Date.now()) {
+  async put(sha, wire) {
     if (fs.existsSync(this.file(sha))) return 204;
-    this.recent = this.recent.filter((t) => now - t < WINDOW_MS);
-    if (this.recent.length >= this.puts) return 429;
-    this.recent.push(now);
     let wasm; try { wasm = await gunzip(wire, { maxOutputLength: MAX_WASM }); } catch { return 400; }
     if (wasm.length < 8 || wasm.readUInt32LE(0) !== 0x6d736100 || crypto.createHash('sha256').update(wasm).digest('hex') !== sha) return 400;
     const br = await brotli(wasm, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_LGWIN]: 24, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: wasm.length } });
-    const tmp = `${this.file(sha)}.${process.pid}.${this.recent.length}.tmp`;
+    const tmp = `${this.file(sha)}.${process.pid}.tmp`;
     await fs.promises.writeFile(tmp, br); await fs.promises.rename(tmp, this.file(sha));
     this.prune();
     return 204;

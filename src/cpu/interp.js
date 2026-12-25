@@ -5,7 +5,7 @@
 // faulting instruction.
 
 import { OP, OT, decode, fmtInsn } from './decoder.js';
-import { F, EXIT, SEG, FLAGS_ARITH, CPU_MHZ, CPU_BRAND } from './state.js';
+import { F, EXIT, SEG, FLAGS_ARITH, CPU_MHZ, CPU_BRAND, cpuModel } from './state.js';
 import { THUNK_BASE, THUNK_END, THUNK_SIZE } from './memory.js';
 import { NULL_PAGE_END, unmapped, nullChecks, nullPageMode, nullCheckApplies } from './nullpage.js';
 
@@ -1006,7 +1006,7 @@ export function defaultCpuid(leaf, sub) {
       const edx = (1 << 0) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 11) | (1 << 15) | (1 << 19) | (1 << 23) | (1 << 24) | (1 << 25) | (1 << 26);
       // FPU TSC MSR CX8 SEP CMOV CLFSH MMX FXSR SSE SSE2
       const ecx = (1 << 0); // SSE3
-      return [globalThis.ORTHROS_CPUID === 'core2' ? 0x06f2 : 0x0f41, 0x00010800, ecx, edx >>> 0];
+      return [cpuModel().signature, 0x00010800, ecx, edx >>> 0];
     }
     case 2: return [0x605b5001, 0, 0, 0x007a7000];
     // extended leaves, present on every CPU since the Pentium 4: brand string, L2 cache, address sizes

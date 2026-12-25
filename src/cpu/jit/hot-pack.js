@@ -98,7 +98,7 @@ export class PackBuilder {
       const base = modules[mod].base, deps = [];
       for (let i = 0; i + 2 < t.deps.length; i += 3) if (t.deps[i + 2] < 0x100) deps.push(t.deps[i + 1] >>> 0, t.deps[i + 2]); // (thunk, fast API id; a library kernel checks itself at run time)
       const blocks = []; for (const b of t.blocks) blocks.push(b.eip - base, b.end - b.eip, b.index);
-      regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(was, [[0, was.length]]), n: t.stats.native, i: t.stats.fallback });
+      regions.push({ m: mod, e: eip - base, a: mode ?? null, f: t.fpcAssume ?? null, b: blocks, d: deps, h: codeHash(was, [[0, was.length]]), n: t.stats.native, i: t.stats.fallback, s: t.code.length });
       codes.push(t.code); this.bytes += t.code.length; this.took += share;
       for (const b of t.blocks) covered.add(b.eip);
     }

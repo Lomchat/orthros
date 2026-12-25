@@ -282,8 +282,36 @@ function makePack(m, reply) {
   m.ms = (m.ms ?? 0) + performance.now() - t0;
   if (!done) return false;
   const h = hot, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
-  h.store.save(h.name, pack).then((url) => reply({ ...told, url }), (e) => reply({ ...told, error: String(e?.message ?? e) }));
+  h.store.save(h.name, pack).then(async (url) => {
+    reply({ ...told, url });
+    const on = () => hot === h && mem !== null;
+    if (!url || !h.store.open || !(opts.packWarm ?? JIT_DEFAULTS.packWarm) || !on()) return;
+    const warm = await warmPack(await h.store.open(url), pack.meta, { shared: mem.memory.buffer instanceof SharedArrayBuffer, on });
+    if (on()) reply({ type: 'pack-warm', ...warm });
+  }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
   return true;
+}
+/** pause after each region warmed (ms): V8's optimizing compiler, ~10 ms a region, takes about a quarter of one core */
+const PACK_WARM_GAP = 40;
+/**
+ * The functions of a pack kept for the next visits run here, on a memory of their own (warmFunc below), until V8 has
+ * optimized them, the hottest first, one at a time while the game plays: V8 writes that code beside the module as it
+ * goes (hot-store.js), and the next visit starts with it instead of making it. `on()`: whether to go on. Kept
+ * referenced a few seconds after the last one (V8's own write comes ~2 s after the code).
+ */
+export function warmPack(module, meta, { shared = true, on = () => true, gap = PACK_WARM_GAP } = {}) {
+  const env = getWarmEnv(shared), inst = new WebAssembly.Instance(module, env.imports); let k = 0, ms = 0;
+  return new Promise((done) => {
+    const wait = (f, t) => { setTimeout(f, t).unref?.(); };
+    const step = () => {
+      if (!on() || k >= meta.regions.length) { wait(() => done({ regions: k, ms, module }), on() ? 5000 : 0); return; }
+      if (performance.now() - lastBatchAt < 200) { wait(step, 100); return; } // (the game's own regions first)
+      const t0 = performance.now(), r = meta.regions[k];
+      warmFunc(env, inst.exports['r' + k], r.s, r.f); k++;
+      ms += performance.now() - t0; wait(step, gap);
+    };
+    step();
+  });
 }
 
 /**

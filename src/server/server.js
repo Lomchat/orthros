@@ -76,7 +76,9 @@ import { RangeHeat } from '../cpu/jit/heat.js';
 import { CodeShare, servedHeat, servedRegions } from './code-share.js';
 import { snapshotSourcesHash } from './snapshot-sources.js';
 import { BuildStore, pageInBuild } from './build-store.js';
-import { HotCodeStore, MAX_WIRE } from './hot-code-store.js';
+import { HotCodeStore, MAX_WIRE, BUSY } from './hot-code-store.js';
+/** the longest a browser may take to send its hot pack (~5 MB, one at a time) */
+const HOT_PUT_MS = 60_000;
 import { BUILD_ID, buildOf, buildUrl } from '../shared/build-path.js';
 import { ContentTwins, treePlaces } from './content-twins.js';
 import { SnapshotStore, SnapshotJobs, SnapshotQueue, SNAPSHOT_KEY, publishMode } from './snapshot-store.js';
@@ -2087,7 +2089,7 @@ export function createServer(opts = {}) {
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
   const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, player: identifyAny, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   // (the resource packs the Minecraft servers send, kept and served by this site: opts.minecraftPacksDir)
-  const hotCode = opts.hotCodeDir ? new HotCodeStore(opts.hotCodeDir) : null; // (the browsers' hot packs)
+  let hotCode = null; if (opts.hotCodeDir) try { hotCode = new HotCodeStore(opts.hotCodeDir); } catch (e) { console.log(`hot packs not kept: ${e.message}`); } // (the browsers': hot-code-store.js)
   const mcPacks = minecraftPacks({ getManifest, dir: opts.minecraftPacksDir ?? null, ...(opts.minecraftPacksFetch ? { fetchImpl: opts.minecraftPacksFetch } : {}) });
   // (an account's private worlds, a guest's too, on the game's own server: their manager's routes, and the gateway's way to them)
   const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
@@ -2377,15 +2379,23 @@ export function createServer(opts = {}) {
       if (m) {
         if (!hotCode || !getManifest(m[1])) return send(res, 404, 'none', { 'Cache-Control': 'no-store' });
         if (req.method === 'POST') {
-          const parts = []; let size = 0;
-          req.on('data', (d) => { size += d.length; if (size <= MAX_WIRE) parts.push(d); });
-          req.on('end', () => { if (size > MAX_WIRE) return send(res, 413, 'too large'); hotCode.put(m[2], Buffer.concat(parts)).then((code) => send(res, code, ''), (e) => send(res, 500, String(e.message ?? e))); });
+          const who = (accountApi && playerOf(req)?.id) ?? clientNet(String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || String(req.socket.remoteAddress ?? ''));
+          if (!hotCode.take(who)) { req.resume(); return send(res, BUSY, 'later', { 'Connection': 'close' }); }
+          const parts = []; let size = 0, over = false;
+          const free = () => { if (!over) { over = true; clearTimeout(slow); hotCode.release(); } }, slow = setTimeout(() => req.destroy(), HOT_PUT_MS);
+          req.on('close', () => { if (!req.complete) free(); });
+          req.on('data', (d) => { size += d.length; if (size <= MAX_WIRE) parts.push(d); else { parts.length = 0; free(); req.destroy(); } });
+          req.on('end', () => { if (!over) hotCode.put(m[2], Buffer.concat(parts)).then((code) => send(res, code, ''), (e) => send(res, 500, String(e.message ?? e))).finally(free); });
           return;
         }
         const br = hotCode.get(m[2]); if (!br) return send(res, 404, 'none', { 'Cache-Control': 'no-store' });
-        const plain = !/\bbr\b/.test(String(req.headers['accept-encoding'] ?? '')), body = plain ? zlib.brotliDecompressSync(br) : br;
-        res.writeHead(200, headers({ 'Content-Type': 'application/wasm', 'Content-Length': body.length, ...(plain ? {} : { 'Content-Encoding': 'br' }), 'Vary': 'Accept-Encoding', 'Cache-Control': 'private, max-age=31536000, immutable' }));
-        return res.end(req.method === 'HEAD' ? undefined : body);
+        const plain = !/\bbr\b/.test(String(req.headers['accept-encoding'] ?? ''));
+        const answer = (e, body) => {
+          if (e) return send(res, 500, String(e.message));
+          res.writeHead(200, headers({ 'Content-Type': 'application/wasm', 'Content-Length': body.length, ...(plain ? {} : { 'Content-Encoding': 'br' }), 'Vary': 'Accept-Encoding', 'Cache-Control': 'private, max-age=31536000, immutable' }));
+          res.end(req.method === 'HEAD' ? undefined : body);
+        };
+        return plain ? zlib.brotliDecompress(br, answer) : answer(null, br);
       }
       m = /^\/api\/heat\/([^/]+)$/.exec(p);
       if (m) {
