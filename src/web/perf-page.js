@@ -185,12 +185,13 @@ export class PerfSession {
    * Measure the frames of an engine that runs in this page: `gl()` its WebGL context once it has one (GPU time, the
    * renderer), `draws()` a counter of its draw calls (a browser frame with draws was shown), else the page calls the
    * returned `shown()` for each frame the engine displayed. The engine's work a frame: from the browser frame's start
-   * to the engine's request for the next one made in it (its iteration's end, with an asynchronous main loop as well).
+   * to the engine's request for the next one made in it (its iteration's end, with an asynchronous main loop as well) —
+   * with `callbacks`, the time the page's animation callbacks took (an engine that asks for its next frame first).
    */
-  watchFrames({ gl = null, draws = null } = {}) {
+  watchFrames({ gl = null, draws = null, callbacks = false } = {}) {
     this.paced = { clock: new RefreshClock(), meter: new PaceMeter() };
     const w = watchEngineFrames(this.win, {
-      draws, gl, data: () => this.data(), active: () => this.visible(), stopped: () => this.ended, now: () => performance.now(), pace: this.paced,
+      draws, gl, callbacks, data: () => this.data(), active: () => this.visible(), stopped: () => this.ended, now: () => performance.now(), pace: this.paced,
       onGl: (ctx) => { try { this.gpuProbe = new GpuProbe(timerContext(ctx), { wrapGl: false }); } catch { this.gpuProbe = null; } },
       onShown: () => { try { this.gpuProbe?.frame(); } catch { /* lost context */ } },
       onFrame: (dt, work, dataMs) => this.rec.frame(dt, work, dataMs),
@@ -209,17 +210,24 @@ export class PerfSession {
  * when it made none); the game data's waits in it from `data()` ({ ms } cumulative). `gl()`: the engine's context, asked
  * at shown frames until it has one (onGl). onShown() at each frame shown, onFrame(dtMs, workMs | null, dataMs, t) for
  * each one after the first while `active()`; `stopped()` ends it. `now`: the clock of the page's requests (its
- * performance.now).
+ * performance.now). `callbacks`: the work of a frame is the time its animation callbacks took, for an engine that asks
+ * for its next frame before it draws (the Minecraft client).
  */
 export function watchEngineFrames(win, o) {
   const raf0 = win.requestAnimationFrame.bind(win), now = o.now ?? (() => (win.performance ?? performance).now());
-  const m = { prevT: null, lastShownT: null, flag: false, drawsSeen: o.draws ? o.draws() : 0, work: 0, known: false, frameT: null, ask: [null, 0], askPrev: [null, 0], dataAt: null, gl: null };
+  const m = { prevT: null, lastShownT: null, flag: false, ran: [null, 0], ranPrev: [null, 0], drawsSeen: o.draws ? o.draws() : 0, work: 0, known: false, frameT: null, ask: [null, 0], askPrev: [null, 0], dataAt: null, gl: null };
   // (the asks: the last two frames' last requests, by the frame they were made in)
   win.requestAnimationFrame = function (cb) {
     const at = now();
     if (m.ask[0] !== m.frameT) m.askPrev = m.ask;
     m.ask = [m.frameT, at];
-    return raf0((t) => { m.frameT = t; cb(t); });
+    if (!o.callbacks) return raf0((t) => { m.frameT = t; cb(t); });
+    return raf0((t) => {
+      m.frameT = t;
+      if (m.ran[0] !== t) { m.ranPrev = m.ran; m.ran = [t, 0]; }
+      const from = now();
+      try { cb(t); } finally { m.ran[1] += now() - from; }
+    });
   };
   const tick = (t) => {
     if (o.stopped?.()) return;
@@ -227,7 +235,9 @@ export function watchEngineFrames(win, o) {
     const pv = o.pace ? o.pace.clock.idx : null; // (the refresh of the previous animation frame, whose frame is looked at)
     if (m.prevT !== null) {
       const a = m.ask[0] === m.prevT ? m.ask : m.askPrev[0] === m.prevT ? m.askPrev : null;
-      if (a) { m.work += Math.max(0, a[1] - m.prevT); m.known = true; }
+      const ran = m.ran[0] === m.prevT ? m.ran : m.ranPrev[0] === m.prevT ? m.ranPrev : null;
+      if (o.callbacks) { if (ran) { m.work += ran[1]; m.known = true; } }
+      else if (a) { m.work += Math.max(0, a[1] - m.prevT); m.known = true; }
       const d = o.draws ? o.draws() : null, shown = m.flag || (d !== null && d !== m.drawsSeen);
       m.flag = false; if (d !== null) m.drawsSeen = d;
       if (shown) {
@@ -282,7 +292,7 @@ export function portPerf(o) {
   fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((c) => {
     if (!c?.telemetry || h.ended) return;
     h.session = new PerfSession({ ...o, build: c.version ?? null });
-    h.frames = h.session.watchFrames({ gl: o.gl, draws: o.draws });
+    h.frames = h.session.watchFrames({ gl: o.gl, draws: o.draws, callbacks: o.callbacks });
   });
   return h;
 }

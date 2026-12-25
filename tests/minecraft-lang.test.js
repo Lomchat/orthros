@@ -28,4 +28,7 @@ test('a locale\'s table: the servers\' version over the client\'s, ViaBackwards\
   const config = clientConfig('mc', manifest, { supportedLanguages: ['en_us - English (United States)', 'fr_fr - Français (France)', 'bad'] });
   assert.deepEqual([config.displayLanguageSelector, config.supportedLanguages], [true, ['en_us - English (United States)', 'fr_fr - Français (France)']]);
   assert.equal(clientConfig('mc', manifest, { supportedLanguages: ['en_us - English (United States)'] }).displayLanguageSelector, undefined);
+  // (the browser's own single player: offered unless the manifest says no)
+  assert.equal(clientConfig('mc', manifest).localWorlds, undefined);
+  assert.equal(clientConfig('mc', { minecraft: { ...manifest.minecraft, worlds: { browserWorlds: false } } }).localWorlds, false);
 });

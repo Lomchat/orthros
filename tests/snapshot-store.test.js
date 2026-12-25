@@ -118,6 +118,16 @@ const memDir = () => {
   return dir;
 };
 
+test('a snapshot whose compressed file is gone has no pieces, and the server lives on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orthros-snapgone-'));
+  try {
+    const store = new SnapshotStore(dir), src = path.join(dir, 'up'); fs.writeFileSync(src, snap(9000)); await store.put('g', 'fr', KEY, src);
+    const base = store.base('g', 'fr', KEY); for (const ext of ['.br', '.brp', '.brp.json']) fs.rmSync(base + ext);
+    assert.equal(await store.pieces('g', 'fr', KEY), null);
+    assert.deepEqual(fs.readdirSync(path.dirname(base)).filter((f) => f.endsWith('.tmp')), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a shared snapshot downloaded piece by piece into the store: resumed after a cut, put together whole; the choice against a cold start', async () => {
   const { fetchSharedSnapshot, chooseSnapshot } = await import('../src/web/snapshot-fetch.js');
   const { SNAPSHOT_PIECE: PIECE } = await import('../src/server/snapshot-store.js');

@@ -28,14 +28,14 @@ RestartSec=5
 # (the manager stops its worlds itself, each saved by its console's `stop`: the JVMs are not signalled by systemd first)
 KillMode=mixed
 TimeoutStopSec=120
-# (at most minecraft.worlds.maxRunning JVMs and their threads, ~135 each. MemoryMax ≥ maxRunning × heapMB × 1.5 + 512 MB —
-# the manager counts each JVM so (1.8 GB with a 1280 MB heap and two players on new land) —: 12G for 6 × 1280 MB. A lower
+# (at most minecraft.worlds.maxRunning JVMs and their threads, ~135 each. MemoryMax ≥ maxRunning × heapMB × 1.6 + 512 MB —
+# the manager counts each JVM so (1.98 GB with a 1280 MB heap after 15 minutes over new land) —: 13G for 6 × 1280 MB. A lower
 # limit lowers maxRunning: the manager starts no more JVMs than it holds, and says so. CPUQuota: a guard for the other services,
 # not a pace — when it is reached every JVM stops until the next 0.1 s: at 400 %, four worlds explored at once ran their slowest
 # ticks at 94 ms, under the game's 20 a second)
 TasksMax=1536
 CPUQuota=1200%
-MemoryMax=12G
+MemoryMax=13G
 # (a world the kernel kills for memory goes alone: the other worlds stay)
 OOMPolicy=continue
 
