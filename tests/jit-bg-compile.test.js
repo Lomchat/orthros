@@ -157,13 +157,13 @@ test('async off-thread consolidation packs pending regions on the background wor
   const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2, warn: (msg) => { throw new Error(msg); } });
   jit.cpu = m.cpu;
   const replies = [];
-  jit.attachBackground({ postMessage: (msg) => handleMessage(msg, (rep) => replies.push(rep)) });
+  jit.attachBackground({ postMessage: (msg) => handleMessage(msg.type === 'consolidate' ? structuredClone(msg) : msg, (rep) => replies.push(rep)) });
   await tick();
   let r, n = 0, consolidatedMsgs = 0;
   for (;;) {
     r = jit.run({ stopAt: p.end, maxInsns: 13 });
     for (const rep of replies.splice(0)) {
-      if (rep.type === 'consolidated') consolidatedMsgs++;
+      if (rep.type === 'consolidated') { consolidatedMsgs++; assert.ok(rep.module, 'the bodies sent with their locals make a valid module'); }
       jit.bgInstall(rep);
     }
     if (r !== EXIT.TIMESLICE) break;
