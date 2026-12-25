@@ -657,7 +657,80 @@ function computeSmPlan(insns, desc) {
     }
   }
 
-  return { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet, straightLine: true };
+  // 5) Early zero-multiplier hoist (e.g. BFME2/RotWK/AotR shroud `texld r0, t4, s2; mul r0.xyz, r1, r0.xxxx; mov oC0, r0`):
+  // When final oC0.rgb is multiplied by an immutable-t# 2D RGBA8 texture and all 4 lanes of the sampled mask are 0,
+  // skip ALL other textures (aniso 8x, 4-tap PCF, trilinear) and ALL ALU ops — 100% bit-exact!
+  let earlyZeroMul = null;
+  if (sm2 && (!desc.alphaTest || desc.alphaTest === 8)) {
+    let hasKillOrDepth = false, lastOutIdx = -1, outWriteCount = 0;
+    for (let i = 0; i < n; i++) {
+      const ins = insns[i];
+      if (ins.op === 65 || ins.op === 87) { hasKillOrDepth = true; break; }
+      if (!NO_DST_OPS.has(ins.op) && ins.op !== 31 && ins.op !== 81 && ins.op !== 48 && ins.op !== 47 && ins.op !== 0 && liveOutMask[i]) {
+        const dt = ins.args[0];
+        if (regType(dt) === 9) { hasKillOrDepth = true; break; }
+        if (regKey(dt) === outKey) { lastOutIdx = i; outWriteCount++; }
+      }
+    }
+    if (!hasKillOrDepth && outWriteCount === 1 && lastOutIdx >= 0) {
+      const outIns = insns[lastOutIdx];
+      const outDm = dstWriteMask(outIns.args[0]);
+      let mulIdx = -1, alphaTok = -1, okAlpha = !outAlphaLive;
+      if (outIns.op === 5 && (outDm & 7) === 7 && !outAlphaLive) {
+        mulIdx = lastOutIdx;
+      } else if (outIns.op === 1 && (outDm & 7) === 7 && regType(outIns.args[1]) === 0 && ((outIns.args[1] >> 24) & 0xf) === 0
+        && ((outIns.args[1] >> 16) & 0x3f) === 0x24) {
+        const rOutK = regKey(outIns.args[1]);
+        for (let i = lastOutIdx - 1; i >= 0; i--) {
+          const ins = insns[i];
+          if (NO_DST_OPS.has(ins.op) || ins.op === 31 || ins.op === 81 || ins.op === 48 || ins.op === 47 || ins.op === 0 || !liveOutMask[i]) continue;
+          if (regKey(ins.args[0]) !== rOutK) continue;
+          const dm = dstWriteMask(ins.args[0]);
+          if (mulIdx < 0 && (dm & 7)) {
+            if (ins.op === 5 && (dm & 7) === 7) mulIdx = i;
+            else break;
+          }
+          if (!okAlpha && (dm & 8)) {
+            const aSwz = (outIns.args[1] >> 22) & 3;
+            if (aSwz === 3 && ins.op === 1 && (regType(ins.args[1]) === 1 || regType(ins.args[1]) === 2)) {
+              alphaTok = ins.args[1]; okAlpha = true;
+            } else break;
+          }
+        }
+      }
+      if (mulIdx >= 0 && okAlpha) {
+        const mIns = insns[mulIdx];
+        for (const cand of [mIns.args[1], mIns.args[2]]) {
+          if (regType(cand) !== 0) continue;
+          const mod = (cand >> 24) & 0xf;
+          if (mod !== 0 && mod !== 1 && mod !== 11) continue;
+          const cKey = regKey(cand);
+          let texIdx = -1;
+          for (let j = mulIdx - 1; j >= 0; j--) {
+            const ins = insns[j];
+            if (NO_DST_OPS.has(ins.op) || ins.op === 31 || ins.op === 81 || ins.op === 48 || ins.op === 47 || ins.op === 0 || !liveOutMask[j]) continue;
+            if (regKey(ins.args[0]) !== cKey) continue;
+            if (ins.op === 66 && (ins.ctrl & 3) === 0 && regType(ins.args[1]) === 3
+              && !sunkSet.has(j) && !pairMap.has(j) && !pairedSecondSet.has(j) && !pcf4Map.has(j) && !pcf4SkipSet.has(j)) {
+              const sn = ins.args[2] & 0xf;
+              if (getKind(sn) === '2d' && (desc.ch?.[sn] ?? 4) === 4) texIdx = j;
+            }
+            break;
+          }
+          if (texIdx >= 0) {
+            const tIns = insns[texIdx];
+            const swz = [(cand >> 16) & 3, (cand >> 18) & 3, (cand >> 20) & 3];
+            let checkMask = 0;
+            for (let m = 0; m < 3; m++) checkMask |= 0xff << (swz[m] * 8);
+            earlyZeroMul = { texIdx, sn: tIns.args[2] & 0xf, coordTok: tIns.args[1], checkMask: checkMask | 0, outAlphaLive, alphaTok };
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet, earlyZeroMul, straightLine: true };
 }
 
 function emitCmpF32x4(c, cmpFn, emitA, emitB) {
@@ -2358,13 +2431,25 @@ function preparePsLocals(desc, L, c, dsPtr) {
   for (const m of usedM3) m3Reg.set(m, [L.v128(), L.v128(), L.v128()]);
   const psConstPtr = L.i32(), bumpPtr = L.i32(), sFlagsTmp = L.i32();
   const cMaskV = L.v128();
+  let earlyPk = -1, earlyFast = null;
+  if (plan.earlyZeroMul) {
+    earlyPk = L.v128();
+    const singleFast = L.i32(), lOff0 = L.i32(), flagsW = L.i32(), border = L.i32();
+    const stOff = DRAW_PS.STAGES + plan.earlyZeroMul.sn * 16;
+    c.get(dsPtr).i32load(stOff + 4).tee(sFlagsTmp).i32(1 << 25).and().tee(singleFast).if_();
+      c.get(dsPtr).i32load(stOff).i32(TD.LEVELS).add().set(lOff0);
+      c.get(sFlagsTmp).i32(0x3f).and().get(sFlagsTmp).i32(20).shr_u().i32(192).and().or().set(flagsW);
+      c.get(dsPtr).i32load(stOff + 12).set(border);
+    c.end();
+    earlyFast = { singleFast, lOff0, flagsW, border };
+  }
   // Hoist psConstPtr & bumpPtr ONCE outside the block/quad loops!
   c.get(dsPtr).i32load(DRAW_PS.PS_CONST_PTR).set(psConstPtr);
   c.get(dsPtr).i32load(DRAW_PS.BUMP_ENV_PTR).set(bumpPtr);
   return {
     insns, rReg, tReg, initT, m3Reg, plan, needZeroInitLocs, oC0NeedsZeroInit,
     S0: L.vec4(), S1: L.vec4(), S2: L.vec4(), RES: L.vec4(),
-    coSnap: hasCoissue ? L.vec4() : null, psConstPtr, bumpPtr, sFlagsTmp, cMaskV,
+    coSnap: hasCoissue ? L.vec4() : null, psConstPtr, bumpPtr, sFlagsTmp, cMaskV, earlyPk, earlyFast,
   };
 }
 
@@ -2575,24 +2660,12 @@ function emitFFPixelShader(desc, env) {
 function emitSMPixelShader(desc, env) {
   const { c, L, dsPtr, getVar, liveMask, skipQuad, z4, resR, resG, resB, resA, t0, t1, t2, t3,
     fnLevel, fnPacked2D, fnPackedPair, fnUnpack, fnSample2D, fnSampleR32f, fnSampleR32f4x, fnSampleCube, fnSampleVol, fnLog2, fnExp2, fnPow, fnSin, fnCos, psRes, log } = env;
-  const { insns, rReg, tReg, initT, m3Reg, plan, needZeroInitLocs, oC0NeedsZeroInit, S0, S1, S2, RES, coSnap, psConstPtr, bumpPtr, sFlagsTmp, cMaskV } = psRes;
+  const { insns, rReg, tReg, initT, m3Reg, plan, needZeroInitLocs, oC0NeedsZeroInit, S0, S1, S2, RES, coSnap, psConstPtr, bumpPtr, sFlagsTmp, cMaskV, earlyPk, earlyFast } = psRes;
   const oC0 = [resR, resG, resB, resA];
-  const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet } = plan;
+  const { liveOutMask, sinkMap, sunkSet, pairMap, pairedSecondSet, pcf4Map, pcf4SkipSet, earlyZeroMul } = plan;
   const version = desc.psCode[0] & 0xffff, major = version >> 8, minor = version & 0xff;
   const sm2 = major >= 2, is14 = major === 1 && minor >= 4;
   const clampRange = sm2 ? 0 : is14 ? 8.0 : 1.0;
-
-  // Initialize ONLY registers/channels that can be read before first write (0 out of 44 in BFME2/RotWK/AotR terrain!)
-  if (needZeroInitLocs) {
-    for (const loc of needZeroInitLocs) c.f32x4const(0).set(loc);
-  } else {
-    for (const v of rReg.values()) for (let m = 0; m < 4; m++) c.f32x4const(0).set(v[m]);
-  }
-  if (oC0NeedsZeroInit) for (let m = 0; m < 4; m++) c.f32x4const(0).set(oC0[m]);
-  for (const ti of initT) {
-    const v = tReg.get(ti);
-    if (v) for (let m = 0; m < 4; m++) { getVar(texOff(desc, ti) + m * 4, m === 3 ? 1 : 0); c.set(v[m]); }
-  }
 
   const samplerKind = new Map();
   const defsF = new Map(), defsI = new Map(), defsB = new Map();
@@ -2848,6 +2921,39 @@ function emitSMPixelShader(desc, env) {
   };
 
   const cfStack = [];
+  // Early zero-multiplier shroud guard with hoisted singleMipFast fnLevel bypass!
+  if (earlyZeroMul) {
+    const ez = earlyZeroMul;
+    emitReadSrc(ez.coordTok, S0, undefined, 3);
+    c.get(earlyFast.singleFast).if_(T.v128);
+      c.get(earlyFast.lOff0).get(earlyFast.flagsW).get(earlyFast.border).get(S0[0]).get(S0[1]).call(fnLevel);
+    c.else_();
+      c.get(dsPtr).i32(DRAW_PS.STAGES + ez.sn * 16).add().get(S0[0]).get(S0[1]).f32c(0.0).i32(0).call(fnPacked2D);
+    c.end().tee(earlyPk);
+    if (ez.checkMask !== -1) c.i32x4const(ez.checkMask).v128and();
+    c.v128anytrue().eqz().if_();
+      c.f32x4const(0).set(resR).f32x4const(0).set(resG).f32x4const(0).set(resB);
+      if (ez.outAlphaLive && ez.alphaTok >= 0) {
+        emitReadSrc(ez.alphaTok, S0, undefined, 8);
+        c.get(S0[3]).set(resA);
+      } else {
+        c.f32x4const(1).set(resA);
+      }
+    c.else_();
+  }
+
+  // Initialize ONLY registers/channels that can be read before first write (0 out of 44 in BFME2/RotWK/AotR terrain!)
+  if (needZeroInitLocs) {
+    for (const loc of needZeroInitLocs) c.f32x4const(0).set(loc);
+  } else {
+    for (const v of rReg.values()) for (let m = 0; m < 4; m++) c.f32x4const(0).set(v[m]);
+  }
+  if (oC0NeedsZeroInit) for (let m = 0; m < 4; m++) c.f32x4const(0).set(oC0[m]);
+  for (const ti of initT) {
+    const v = tReg.get(ti);
+    if (v) for (let m = 0; m < 4; m++) { getVar(texOff(desc, ti) + m * 4, m === 3 ? 1 : 0); c.set(v[m]); }
+  }
+
   const unsupported = new Set();
 
   for (let idx = 0; idx < insns.length; idx++) {
@@ -3122,6 +3228,25 @@ function emitSMPixelShader(desc, env) {
           };
           unpackOne(t2, stA, dstTok, liveOutMask[idx] || 15, snA);
           unpackOne(t3, stB, insB.args[0], liveOutMask[jPair] || 15, snB);
+        } else if (earlyZeroMul && idx === earlyZeroMul.texIdx) {
+          const outMask = liveOutMask[idx] || 15;
+          const stOff = DRAW_PS.STAGES + earlyZeroMul.sn * 16;
+          const doLin = () => {
+            c.f32x4const(inv255).set(t1);
+            if (outMask & 1) c.get(earlyPk).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[0]);
+            if (outMask & 2) c.get(earlyPk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[1]);
+            if (outMask & 4) c.get(earlyPk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[2]);
+            if (outMask & 8) c.get(earlyPk).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[3]);
+          };
+          if (!desc.anySrgbTex) doLin();
+          else {
+            c.get(dsPtr).i32load(stOff + 4).i32(1 << 24).and().eqz().if_();
+              doLin();
+            c.else_();
+              c.get(earlyPk).i32(1).call(fnUnpack).set(RES[3]).set(RES[2]).set(RES[1]).set(RES[0]);
+            c.end();
+          }
+          emitWriteDst(dstTok, RES, outMask);
         } else {
           emitTexldInsn(idx);
         }
@@ -3220,6 +3345,7 @@ function emitSMPixelShader(desc, env) {
     const outV = rReg.get(0);
     c.get(outV[0]).set(resR); c.get(outV[1]).set(resG); c.get(outV[2]).set(resB); c.get(outV[3]).set(resA);
   }
+  if (earlyZeroMul) c.end();
 }
 
 // ============================================================================
