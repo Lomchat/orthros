@@ -929,6 +929,25 @@ function planUnits(blocks, byEip, nest) {
   return { top: build(0, n - 1, []), blockUnit, pathOf };
 }
 
+// discoverRegion's decoded instructions by address: one open-addressing table kept from a discovery to the next (a Map
+// per region was grown and rehashed from empty every time). Scratch only: emptied at the next discovery's start.
+let decodedKeys = new Int32Array(1 << 12), decodedInsns = new Array(1 << 12).fill(null), decodedUsed = [];
+const decodedClear = () => { for (let n = 0; n < decodedUsed.length; n++) decodedInsns[decodedUsed[n]] = null; decodedUsed.length = 0; };
+/** the slot of address `a`: its instruction's, else the empty one where it goes */
+function decodedSlot(a) {
+  const mask = decodedInsns.length - 1;
+  let k = (Math.imul(a, 0x9e3779b1) >>> 16) & mask;
+  while (decodedInsns[k] !== null && decodedKeys[k] !== (a | 0)) k = (k + 1) & mask;
+  return k;
+}
+function decodedAdd(k, a, insn) {
+  decodedKeys[k] = a; decodedInsns[k] = insn; decodedUsed.push(k);
+  if (2 * decodedUsed.length < decodedInsns.length) return;
+  const old = decodedUsed.map((j) => decodedInsns[j]);
+  decodedKeys = new Int32Array(2 * decodedKeys.length); decodedInsns = new Array(decodedKeys.length).fill(null); decodedUsed = [];
+  for (const i of old) decodedAdd(decodedSlot(i.addr), i.addr, i);
+}
+
 /**
  * Discover the blocks of a region.
  * @returns {{ blocks: Array<{eip:number, insns:any[], end:number, term:number, index:number}>, byEip: Map<number, any> }}
@@ -941,18 +960,18 @@ export function discoverRegion(mem, entry, opts) {
   const isBoundary = (a) => (boundaries && boundaries.has(a)) || (a >= THUNK_BASE && a < THUNK_END) || (ranges !== null && ranges.some(([lo, hi]) => a >= lo && a < hi));
   const leaders = new Set([entry]);
   const queue = [entry];
-  const decoded = new Map(); // eip -> insn (shared cache within this translation)
+  decodedClear(); // eip -> insn (shared cache within this discovery: decodedSlot)
   let total = 0;
   const MAX_BLOCKS = opts.maxBlocks ?? JIT_DEFAULTS.maxBlocks, MAX_INSNS = opts.maxInsns ?? JIT_DEFAULTS.maxInsns; // (region size limits)
   // (library kernels run inline: the kernels on, opts.libInline, not in tier 2's functions — see libInlineOf)
   const libOn = (opts.libInline ?? JIT_DEFAULTS.libInline) && !opts.t2 ? libKernelDefs(opts.libKernels ?? JIT_DEFAULTS.libKernels) : null;
   const dec = (a) => {
-    let i = decoded.get(a);
-    if (!i) {
+    let k = decodedSlot(a), i = decodedInsns[k];
+    if (i === null) {
       i = decode(mem, a);
       if (opts.inlineApi !== false) i.inlineApi = inlineApiOf(mem, i);
       if (libOn !== null && !i.inlineApi) i.libInline = libInlineOf(mem, i, libOn);
-      decoded.set(a, i);
+      decodedAdd(k, a, i);
     }
     return i;
   };
