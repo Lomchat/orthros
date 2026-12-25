@@ -40,6 +40,11 @@ for (const k of ['MOVS', 'STOS', 'CMPS', 'SCAS', 'LODS', 'INS', 'OUTS', 'FXSAVE'
 /** instructions writing below ESP (at most 32 bytes: PUSHA) */
 const COLD_PUSHES = new Uint8Array(Object.keys(OP).length);
 for (const k of ['PUSH', 'PUSHA', 'PUSHF', 'CALL']) if (OP[k] !== undefined) COLD_PUSHES[OP[k]] = 1;
+/** instructions that only read their first operand when it is memory (any other: taken as writing it) */
+const COLD_READS = new Uint8Array(Object.keys(OP).length);
+for (const k of ['CMP', 'TEST', 'JMP', 'CALL', 'PUSH', 'MUL', 'IMUL', 'DIV', 'IDIV', 'FLD', 'FILD', 'FLDCW', 'FADD', 'FMUL', 'FSUB', 'FSUBR', 'FDIV', 'FDIVR', 'FCOM', 'FCOMP', 'FIADD', 'FIMUL', 'FISUB', 'FISUBR', 'FIDIV', 'FIDIVR', 'FICOM', 'FICOMP', 'LDMXCSR']) if (OP[k] !== undefined) COLD_READS[OP[k]] = 1;
+/** instructions whose memory operand is an address only: nothing accessed */
+const COLD_NO_ACCESS = new Set([OP.LEA, OP.NOP, OP.PREFETCH]);
 const COLD_BITSTRING = new Set([OP.BT, OP.BTS, OP.BTR, OP.BTC]);
 /** addresses the SMC map covers (one byte per 4 KiB page, 0x80000 pages) */
 const SMC_MAP_LIMIT = 0x80000000;
@@ -1147,7 +1152,7 @@ export class Jit {
    * translated, up to COLD_LIMIT instructions per entry (the time of one translation); an entry that reaches the limit
    * (a loop, code called often) is translated here as before. The interpreter is exact; what it would not do exactly
    * here is left to translation: an instruction writing a page that holds translated code (no SMC exit from the
-   * interpreter — its operands' and the stack's pages are checked before each one), string and state-saving
+   * interpreter — the pages it writes, operands and stack, are checked before each one; reads are free), string and state-saving
    * instructions (memory beyond their operands), bit strings. A decode the interpreter cached is checked against the
    * bytes it was decoded from (code rewritten where nothing is translated). Returns COLD_CONTINUE (dispatch on),
    * COLD_TRANSLATE (translate cpu.eip here) or an exit code.
@@ -1237,7 +1242,7 @@ export class Jit {
   coldSame(d, a) { if (d.gen !== this.coldGen) return false; const u8 = this.mem.u8, r = this.coldRaw, at = d.raw, n = d.insn.next - a; for (let i = 0; i < n; i++) if (u8[a + i] !== r[at + i]) return false; return true; }
   /**
    * The cold tier's own decode at `a` (not the interpreter's cache), checked against the bytes it was made from or redone:
-   * { insn, raw: those bytes' place in coldRaw (16 each), never: not for the cold tier, mem: its memory operands (null: none), push, next: the decode of
+   * { insn, raw: those bytes' place in coldRaw (16 each), never: not for the cold tier, mem: the memory operands it accesses (null: none), wr: bit i set when it writes mem[i], push, next: the decode of
    * the instruction after it, once met }; null when undecodable (the translation path reports it).
    */
   coldDecode(a) {
@@ -1253,17 +1258,19 @@ export class Jit {
     this.coldRaw.set(this.mem.u8.subarray(a, insn.next), raw);
     const never = !!COLD_NEVER[op] || (mem.length > 0 && COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM);
     // (code rewritten: the same decode redone in place — the one before may be linked to it)
-    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, push: false, next: null, gen: this.coldGen });
-    d.insn = insn; d.never = never; d.mem = mem.length ? mem : null; d.push = !!COLD_PUSHES[op]; d.next = null;
+    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, wr: 0, push: false, next: null, gen: this.coldGen });
+    let wr = 0;
+    mem.forEach((o, i) => { if (o !== insn.ops[0] ? op === OP.XCHG || op === OP.XADD : !COLD_READS[op]) wr |= 1 << i; });
+    d.insn = insn; d.never = never; d.mem = mem.length && !COLD_NO_ACCESS.has(op) ? mem : null; d.wr = wr; d.push = !!COLD_PUSHES[op]; d.next = null;
     return d;
   }
-  /** may the instruction of decode `d` be interpreted now: no store into a page of translated code, nothing outside the map (a fault, reported by translated code) */
+  /** may the instruction of decode `d` be interpreted now: no store into a page of translated code, nothing accessed outside the map (a fault, reported by translated code) */
   coldMay(d) {
     if (d.never) return false;
     const u8 = this.mem.u8, map = SMC_MAP_BASE, bits = SMC_CODE | SMC_WATCH;
-    if (d.mem !== null) for (const o of d.mem) {
-      const ea = this.interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
-      if (end >= SMC_MAP_LIMIT || end < ea || ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits)) return false;
+    if (d.mem !== null) for (let i = 0; i < d.mem.length; i++) {
+      const o = d.mem[i], ea = this.interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
+      if (end >= SMC_MAP_LIMIT || end < ea || ((d.wr >>> i) & 1 && ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits))) return false;
     }
     if (d.push) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return false; }
     return true;

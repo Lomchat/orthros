@@ -202,3 +202,13 @@ test('a new entry is checked with the running thread\'s registers, whatever thre
   assert.equal(runAll(b), EXIT.HALT);
   assert.deepEqual(regs(b.cpu), regs(a.cpu));
 });
+
+test('reading from a page holding translated code is interpreted, writing it is not', () => {
+  const FN = CODE + 0x3000;
+  const s = setup(hex('a100300020 8d0d00300020 a300300020 f4')); // mov eax, [FN]; lea ecx, [FN]; mov [FN], eax; hlt
+  s.mem.writeBytes(FN, hex('b801000000c3'));
+  s.jit.translate(FN, null, null);
+  assert.notEqual(s.jit.coldSafe(CODE), null, 'a read');
+  assert.notEqual(s.jit.coldSafe(CODE + 5), null, 'an address only');
+  assert.equal(s.jit.coldSafe(CODE + 11), null, 'a write');
+});
