@@ -115,6 +115,7 @@ export class Registry {
   }
   load(json) {
     for (const [key, vals] of Object.entries(json)) {
+      if (/^HKEY_LOCAL_MACHINE\\HARDWARE(\\|$)/i.test(key)) continue; // (made at each start on Windows too: the machine as it is now, not as it was when the profile was kept)
       this.createKey(key);
       for (const [name, v] of Object.entries(vals)) this.setValue(key, name, v.type, Uint8Array.from(v.hex.match(/../g) ?? [], (h) => parseInt(h, 16)));
     }

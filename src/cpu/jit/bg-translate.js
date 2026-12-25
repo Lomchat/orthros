@@ -11,7 +11,7 @@ import { GuestMemory, JIT_WARM_STATE_BG } from '../memory.js';
 import { ST } from '../state.js';
 import { ModuleBuilder, Code, T } from './wasm.js';
 import { buildRuntime, supportsReturnCall, MATH_KERNELS, REGION_PARAMS, REGION_RESULTS } from './runtime.js';
-import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS } from './translate.js';
+import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS, X87_MODE_TOP } from './translate.js';
 import { CodeCache, inlineDeps, hashText, moduleClosureText, openOpfsStore } from './code-cache.js';
 import { RangeHeat } from './heat.js';
 import { PackBuilder } from './hot-pack.js';
@@ -281,10 +281,10 @@ function makePack(m, reply) {
   const done = b.step(1);
   m.ms = (m.ms ?? 0) + performance.now() - t0;
   if (!done) return false;
-  const h = hot, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
+  const h = hot, n = h.made = (h.made ?? 0) + 1, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
   h.store.save(h.name, pack).then(async (url) => {
     reply({ ...told, url });
-    const on = () => hot === h && mem !== null;
+    const on = () => hot === h && h.made === n && mem !== null; // (not once another pack is made)
     if (!url || !h.store.open || !(opts.packWarm ?? JIT_DEFAULTS.packWarm) || !on()) return;
     const warm = await warmPack(await h.store.open(url), pack.meta, { on });
     if (on()) reply({ type: 'pack-warm', ...warm });
@@ -398,7 +398,7 @@ function getWarmEnv(memory) {
 /** The x87 state a region translated for mode `fpc` (null: any) expects at its entry, on this worker's state page */
 function setWarmFpc(fpc) {
   mem.u32[(warmState + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
-  mem.u8[warmState + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+  mem.u8[warmState + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & X87_MODE_TOP) ? (fpc & 7) : 0;
 }
 
 /** Compile the functions of batch `b`'s module ({ codes, module, inst, compiled, fpcs: their x87 modes }) from b.compiled on, up to `n` of them now; true once all are. */
