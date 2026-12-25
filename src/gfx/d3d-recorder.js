@@ -299,7 +299,8 @@ export class RenderLink {
     let i = pairAfter(p, lo - 1);
     let j = i;
     while (j < p.length && p[j] <= hi) { if (p[j] < lo) lo = p[j]; if (p[j + 1] > hi) hi = p[j + 1]; j += 2; }
-    p.splice(i, j - i, lo, hi);
+    // (the usual cases in place — one range widened, one appended —: splice allocates the array it returns)
+    if (j === i + 2) { p[i] = lo; p[i + 1] = hi; } else if (j === i && i === p.length) p.push(lo, hi); else p.splice(i, j - i, lo, hi);
     if (p.length > 64) p.splice(0, 4, p[0], Math.max(p[1], p[3]));
   }
   /** a draw reads bytes [lo, hi) of buffer `b` (contents in the ring): those not copied yet go now (BUF_DATA, written) */
@@ -328,7 +329,7 @@ export class RenderLink {
       }
       this.bufData(b, x, y - x, 0);
       rr.lzTaken = (rr.lzTaken ?? 0) + (y - x);
-      if (a < x && y < e) { p.splice(i + 2, 0, y, e); p[i + 1] = x; i += 4; } else if (a < x) { p[i + 1] = x; i += 2; } else if (y < e) { p[i] = y; i += 2; } else p.splice(i, 2);
+      if (a < x && y < e) { p.splice(i + 2, 0, y, e); p[i + 1] = x; i += 4; } else if (a < x) { p[i + 1] = x; i += 2; } else if (y < e) { p[i] = y; i += 2; } else if (i + 2 === p.length) { p.pop(); p.pop(); } else p.splice(i, 2);
     }
     if (p.length === 0) this.lazyN--;
   }
