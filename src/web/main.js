@@ -242,6 +242,18 @@ async function showMenu() {
   if (invited) home.invited(invited);
 }
 
+/**
+ * A Win32 game's workers' modules asked at once (module-graph.js withEngineModules: a frozen build's home names them):
+ * in the browser's cache when the workers import them, not found level by level.
+ */
+function preloadEngine() {
+  const el = $('engineModules');
+  if (!el) return;
+  const root = new URL('../../', import.meta.url);
+  for (const p of JSON.parse(el.textContent)) fetch(new URL(p, root)).then((r) => r.arrayBuffer()).catch(() => {});
+  el.remove();
+}
+
 async function start(name, language = null) {
   if (state.status !== 'menu') return;
   state.status = 'loading'; state.startedAt = performance.now();
@@ -268,6 +280,7 @@ async function start(name, language = null) {
   state.gameLanguage = language;
   if (!headless) { const u = new URL(location.href); u.searchParams.delete('menu'); u.searchParams.delete('tags'); u.searchParams.set('manifest', name); if (language) u.searchParams.set('gameLang', language); history.replaceState(null, '', u.toString()); } // (a reload keeps the selected version and language)
   const treeReq = local ? Promise.resolve(local.tree) : fetch(`/api/tree/${name}`).then((r) => r.json());
+  preloadEngine();
   home?.destroy(); home = null; $('stage').classList.remove('hidden');
   state.title = manifest.name ?? name;
   // (headless: no header nor loading screen — the harness reads the stats, and screenshots the frame alone)

@@ -44,6 +44,28 @@ export function moduleGraph(root, file) {
   return { text, css: css.filter((f) => fs.existsSync(f)), level, dynamic };
 }
 
+/** The workers a Win32 game starts with, and theirs (main.js, worker.js, render-host.js). */
+export const ENGINE_WORKERS = ['src/web/worker.js', 'src/gfx/render-worker.js', 'src/cpu/jit/bg-translate.js', 'src/win32/dxt-helper.js', 'src/win32/d3dx9-tex-helper.js'];
+
+/**
+ * The page `text` naming, for a game's start (main.js preloadEngine), the modules of the Win32 workers' static graphs
+ * the page's own graph `pageLevel` lacks: a worker finds each level of its imports only once the one before has arrived
+ * (7 levels for worker.js, a round trip each), and every new build is new addresses. Paths from the build's root, in a
+ * JSON block: only of a frozen build's page, whose files are immutable (a revalidated file would be asked twice).
+ */
+export function withEngineModules(root, text, pageLevel) {
+  const all = new Set(), queue = ENGINE_WORKERS.map((f) => path.join(root, f));
+  for (let i = 0; i < queue.length; i++) {
+    const f = queue[i];
+    if (all.has(f)) continue;
+    let src; try { src = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    all.add(f);
+    for (const s of staticImports(src)) { const g = urlFile(root, s, f); if (g) queue.push(g); }
+  }
+  const list = [...all].filter((f) => !pageLevel.has(f)).map((f) => path.relative(root, f).split(path.sep).join('/'));
+  return list.length ? text.replace(/<\/body>/, () => `<script type="application/json" id="engineModules">${JSON.stringify(list)}</script>\n</body>`) : text;
+}
+
 /**
  * The page `text` with a <link rel="modulepreload"> for each module of `graph` (moduleGraph's `level`) at depth 2 or
  * more — level 1 is named by the page already —, the shallowest first, before its first module script (the page as it
