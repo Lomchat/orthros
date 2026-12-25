@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "decode", "dxt1", "dxt3", "dxt5", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, packWarm: true, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "decode", "dxt1", "dxt3", "dxt5", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, packWarm: true, leanLocals: true, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -1213,6 +1213,8 @@ function x87EntryPlan(blocks, byEip, entryIdx) {
   return plan.some((p) => p !== 0) ? plan : null;
 }
 
+/** the locals a region's body declares (Code.compactLocals; null: all of them); a body that lost them on its way here is no module */
+function localsOf(code) { if (code.locals === undefined) throw new Error('a region body without its locals'); return code.locals ?? LOCAL_TYPES; }
 /** Assemble region function bodies into one module exporting r0..rN (same imports for all regions). */
 export function buildRegionModule(codes, names = null, shared = false) {
   const key = shared ? 1 : 0; // (the memory import declares whether the guest memory is shared between workers)
@@ -1230,7 +1232,7 @@ export function buildRegionModule(codes, names = null, shared = false) {
     regionTemplate[key] = t;
   }
   const m = regionTemplate[key].fork();
-  codes.forEach((code, i) => { const f = m.func(REGION_PARAMS, REGION_RESULTS, LOCAL_TYPES, { buf: code, len: code.length, hints: code.hints }, names?.[i] ?? 'r' + i); m.exportFunc('r' + i, f); });
+  codes.forEach((code, i) => { const f = m.func(REGION_PARAMS, REGION_RESULTS, localsOf(code), { buf: code, len: code.length, hints: code.hints }, names?.[i] ?? 'r' + i); m.exportFunc('r' + i, f); });
   return m.build();
 }
 
@@ -1302,7 +1304,7 @@ export function buildT2Module(fns, fnNames, entries, entryNames, shared = false)
   if (m.importFunc('env', 'chain', REGION_PARAMS, REGION_RESULTS) !== IMP_CHAIN) throw new Error('chain import index mismatch');
   if (m.importFunc('env', 'fastApi', [T.i32, T.i32, T.i32], [T.i32]) !== IMP_FASTAPI) throw new Error('fastApi import index mismatch');
   if (m.global(T.i32, true, 0) !== 0) throw new Error('tier 2: depth global');
-  fns.forEach((code, i) => { if (m.func(REGION_PARAMS, T2_RESULTS, LOCAL_TYPES, { buf: code, len: code.length, hints: code.hints }, 't2_' + fnNames[i]) !== T2_FIRST_FUNC + i) throw new Error('tier 2: function index'); });
+  fns.forEach((code, i) => { if (m.func(REGION_PARAMS, T2_RESULTS, localsOf(code), { buf: code, len: code.length, hints: code.hints }, 't2_' + fnNames[i]) !== T2_FIRST_FUNC + i) throw new Error('tier 2: function index'); });
   entries.forEach((code, i) => { const f = m.func(REGION_PARAMS, REGION_RESULTS, LOCAL_TYPES, { buf: code, len: code.length, hints: code.hints }, 'w2_' + entryNames[i]); m.exportFunc('e' + i, f); });
   return m.build();
 }
@@ -1667,6 +1669,7 @@ class Emitter {
       c.i32(0);
     }
     if (this.usesX87 && this.x87Live) this.x87LiveSites();
+    if (this.opts.leanLocals ?? JIT_DEFAULTS.leanLocals) c.compactLocals(L_FIRST_DECLARED, LOCAL_TYPES);
     // module
     // the function body is kept so several regions can later be packed into one module (see Jit.consolidate)
     this.stats.calls = c.callsTo ? c.callsTo.slice() : null; // [import, guest op] of every call (a call anywhere costs spills in the whole function)

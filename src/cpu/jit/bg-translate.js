@@ -115,7 +115,7 @@ function translateSome(b, n = Infinity) {
       if (hit && sites) {
         // (the bytes read just now are the entry's: an earlier session's translation of exactly this code, under the
         // same options, with the extent and the flagged blocks a translation now would have)
-        const code = patchVisitSlots(patchAltSlot(hit.code.slice(), hit.altAt, it.fnIdx), sites.patch); code.hints = hit.hints;
+        const code = patchVisitSlots(patchAltSlot(hit.code.slice(), hit.altAt, it.fnIdx), sites.patch); code.hints = hit.hints; code.locals = hit.locals;
         r.k = codes.length; r.blocks = hit.blocks.map(([eip, end, index]) => ({ eip, end, index })); r.snap = snap; r.fpc = hit.fpcOut;
         r.stats = { ...hit.stats, visits: sites.visits };
         codes.push(code); names.push('r_' + it.eip.toString(16)); hits++;
@@ -150,7 +150,7 @@ function keep(eip, fpc, t, deps, snap) {
   for (let i = 0; i + 1 < sitesOf.length; i += 2) { const l = at.get(sitesOf[i]); if (l) l.push(sitesOf[i + 1]); else at.set(sitesOf[i], [sitesOf[i + 1]]); }
   const visits = v.map(([e, end]) => [e, end, at.get(e) ?? []]);
   const stats = { native: t.stats.native, fallback: t.stats.fallback, calls: t.stats.calls, counters: t.stats.counters };
-  return cache.add({ eip, fpcIn: fpc, fpcOut: t.fpcAssume, altAt: t.altAt, blocks: t.blocks, deps, stats, hints: t.code.hints, visits, snap, code: t.code });
+  return cache.add({ eip, fpcIn: fpc, fpcOut: t.fpcAssume, altAt: t.altAt, blocks: t.blocks, deps, stats, hints: t.code.hints, locals: t.code.locals, visits, snap, code: t.code });
 }
 
 // ---- Cached shapes brought up to the heat of the session's end. The heat grows during a session (visit flags
@@ -608,6 +608,7 @@ function consolidateBatch(m, reply) {
   for (let i = 0; i < m.items.length; i++) {
     const it = m.items[i], code = it.code;
     if (it.hints) code.hints = it.hints;
+    code.locals = it.locals;
     codes.push(code);
     names.push('r_' + (it.entry >>> 0).toString(16));
     entries.push([it.fnIdx, it.entry]);
