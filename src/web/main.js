@@ -173,6 +173,9 @@ function missingFeature() {
 async function main() {
   const missing = missingFeature();
   if (missing) { $('menu').classList.add('hidden'); showStatus(TEXT.cannotRun, missing, null, true); return; }
+  // (the home's games asked beside the config, not after it: a round trip less before the library is drawn. Not for a
+  // game, a bench or an invitation, whose code must be entered first)
+  if (!['manifest', 'bench', 'benchsuite', 'code'].some((k) => params.has(k))) gamesAsked = fetch('/api/manifests').catch(() => null);
   const config = await fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   state.telemetry = !!config.telemetry && !headless;
   state.version = config.version ?? null; // (the served build: telemetry is read with it)
@@ -215,7 +218,7 @@ async function startBench(name, manifest) {
 }
 
 /** The home screen (home.js): the game list, one card per manifest; started games hand over to start(). */
-let home = null;
+let home = null, gamesAsked = null;
 async function showMenu() {
   let last = null; try { last = localStorage.getItem('orthros.last'); } catch { /* no storage */ }
   // an invitation link (/?code=…, D170-D173): the code entered before the home is drawn — a visitor without an account
@@ -233,7 +236,7 @@ async function showMenu() {
   const load = async () => {
     home.setLoading();
     try {
-      const res = await fetch('/api/manifests'); if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = (await gamesAsked) ?? await fetch('/api/manifests'); gamesAsked = null; if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const all = await res.json();
       home.setGames(all.filter((g) => !g.hidden || params.has('all')), last);
     } catch (e) { home.setError(String(e.message ?? e), load); }
