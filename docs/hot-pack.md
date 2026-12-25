@@ -97,6 +97,11 @@ translated code cache):
 | the map's load, after 50 s of menus | 11.8, 12.7, 12.7 s | 12.0, 12.2, 12.8, 13.0, 13.0 s |
 | 40 s of play: p99 | 41.7-43.4 ms | 40.0-41.5 ms |
 
+That was the whole pack, its machine code written as V8 went (24 files, 436 MB in the cache). As it is now — 99 % of the time, written
+once —, three visits of the same bench: a pack of 1 826 regions (17.1 MiB), 4.5 s of the translator to optimize it, one file of
+29.9 MiB, the same after the third visit; the start 37.6 s, then 30.8 and 31.2. In Node (a kept machine, one pair each, a pack of
+99 % / 95 % / all of the time): RotWK's load − / 13.4 → 10.3 s / 13.0 → 9.8; AotR's 19.7 → 18.4 / 18.0 → 17.4 / 22.2 → 18.7.
+
 The map's load gains nothing there: 50 s in the menus are enough for the translators and V8 to be ready. The gain in Node above
 is that of a player who starts the map at once (a machine kept at the setup screen).
 
