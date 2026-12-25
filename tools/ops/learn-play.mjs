@@ -33,6 +33,7 @@ const play = (scenario, i) => new Promise((resolve) => {
   p.on('exit', (code) => { console.log(`${path.basename(scenario)}: played, exit ${code}`); fs.rmSync(save, { recursive: true, force: true }); resolve(reads); });
 });
 async function report(file) {
+  if (!fs.existsSync(file)) { console.log(`${path.basename(file)}: nothing read, nothing reported`); return; }
   const rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => !BEFORE.has(r.ph));
   if (!rows.length) { console.log(`${path.basename(file)}: no match reached, nothing reported`); return; }
   const t0 = rows[0].at, tree = await (await fetch(`${server}/api/tree/${name}`)).json(), size = new Map([...treeFiles(tree)].map((f) => [f.path.toLowerCase(), [f.path, f.size]]));
