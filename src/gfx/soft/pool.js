@@ -7,14 +7,14 @@ import { buildTileEngineModule, PIPE_TABLE_SIZE } from './tile-engine.js';
 
 const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
 
-/** Default thread count for software rendering: leave 1 core free for the emulator on 4-core CPUs. */
+/** Default thread count for software rendering. */
 export function defaultSoftThreads() {
   const env = Number(globalThis.ORTHROS_SOFT_THREADS);
   if (env >= 1 && env <= MAX_WORKERS) return env | 0;
   const hw = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-  // On 4-core machines: 3 threads (render worker + 2 helpers) leave 1 core free for emulator.
-  // On 6+ core machines: scale up to cores - 2 (max 8) to use available cores without starving the emulator.
-  return Math.max(1, Math.min(MAX_WORKERS, hw <= 2 ? 1 : hw <= 4 ? hw - 1 : hw - 2));
+  // (up to 4 cores: all of them — the emulator's thread waits for the frame most of the time, BFME1 in play on 4 cores:
+  // 58 of 72 ms; 4 threads 15.2 fps, 3 threads 13.8. Beyond, one core left to it)
+  return Math.max(1, Math.min(MAX_WORKERS, hw <= 4 ? hw : hw - 1));
 }
 
 export class TilePool {

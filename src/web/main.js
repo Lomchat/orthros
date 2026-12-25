@@ -335,6 +335,9 @@ async function start(name, language = null) {
   state.glSummary = glOv.summary;
   if (state.env) state.env.gl = glOv.summary;
   if (glOv.matched.length) log('loader', `GL overrides (${glOv.matched.join(', ')}): ${glOv.dbg || 'unchanged'}`);
+  // (pre-warming — V8 optimising the translated code ahead, jit.js warmConfig — takes the cores a software rasterizer draws
+  // with: BFME1 in play on 4 cores without a GPU 15.2 fps without it, 13.6 with it)
+  if (detectedGpuClass === 'software' && (navigator.hardwareConcurrency || 4) < 8 && !/(?:^|,)ORTHROS_JIT_WARM=/.test(opts.dbg)) opts.dbg = [opts.dbg, 'ORTHROS_JIT_WARM=0'].filter(Boolean).join(',');
   const availModes = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? displayModes({ width: gw, height: gh, nominal: [gw, gh], screenSize: screenPx }) : null;
   opts.displayMode = availModes ? pickCappedMode(availModes, screenPx, gpuKind).join('x') : '';
   // (this browser's snapshot of the game, docs/snapshot.md: the machine goes on from it)
