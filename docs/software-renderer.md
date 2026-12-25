@@ -14,6 +14,9 @@ fallback (announced), after which such a machine would show nothing. `?dbg=ORTHR
   stencil buffers with a coarse depth (Hi-Z). compiler-ps.js: one module per pixel shader or stage state, with its alpha
   test, fog, blending and target format; constants folded, 8-bit arithmetic where exact. sampler-wasm.js: bilinear,
   trilinear and anisotropic sampling. textures.js: DXT decoded once, in the threads.
+- **Overlap.** After 2 ms of binning with every helper out of work, what is binned goes to them as a pass of its own,
+  while the calling thread transforms the next draws' vertices into the other frame arena (`kickIdleHelpers`;
+  `ORTHROS_SOFT_EARLY_PASS=0` turns it off). Each such cut loads and stores its tiles again.
 - **Exactness.** Direct3D's fill rules; depth and stencil written back at the end of a pass; stencil after the discard. A
   scene cut into any number of passes gives the same bits (tests/d3d-soft.test.js).
 - **Memory.** One arena (`SoftArena`), at most 1 GiB, least recently used textures evicted; at most 4 096 pipelines, recycled.
