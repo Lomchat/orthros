@@ -2607,16 +2607,16 @@ function emitFFPixelShader(desc, env) {
           }
           if (isBumpSt) {
             c.f32x4const(2 / 255).set(t1);
-            c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().f32x4const(1.0).f32x4sub().set(bump[i][0]);
-            c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().f32x4const(1.0).f32x4sub().set(bump[i][1]);
+            c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().f32x4const(1.0).f32x4sub().set(bump[i][0]);
+            c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().f32x4const(1.0).f32x4sub().set(bump[i][1]);
             continue;
           }
           const unpackLin = () => {
             c.f32x4const(inv255).set(t1);
-            c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[0]);
-            c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[1]);
-            c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[2]);
-            c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[3]);
+            c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(tex[0]);
+            c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(tex[1]);
+            c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(tex[2]);
+            c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_s().get(t1).f32x4mul().set(tex[3]);
           };
           if (!desc.anySrgbTex) {
             unpackLin();
@@ -2877,10 +2877,10 @@ function emitSMPixelShader(desc, env) {
       }
       const unpackLin = () => {
         c.f32x4const(inv255).set(t1);
-        if (outMask & 1) c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[0]);
-        if (outMask & 2) c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[1]);
-        if (outMask & 4) c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[2]);
-        if (outMask & 8) c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(dstVec[3]);
+        if (outMask & 1) c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(dstVec[0]);
+        if (outMask & 2) c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(dstVec[1]);
+        if (outMask & 4) c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(dstVec[2]);
+        if (outMask & 8) c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_s().get(t1).f32x4mul().set(dstVec[3]);
       };
       if (!desc.anySrgbTex) {
         unpackLin();
@@ -3214,10 +3214,10 @@ function emitSMPixelShader(desc, env) {
           const unpackOne = (pkLoc, stOff, dTok, outMask, sn) => {
             const doLin = () => {
               c.f32x4const(inv255).set(t1);
-              if (outMask & 1) c.get(pkLoc).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[0]);
-              if (outMask & 2) c.get(pkLoc).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[1]);
-              if (outMask & 4) c.get(pkLoc).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[2]);
-              if (outMask & 8) c.get(pkLoc).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[3]);
+              if (outMask & 1) c.get(pkLoc).i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[0]);
+              if (outMask & 2) c.get(pkLoc).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[1]);
+              if (outMask & 4) c.get(pkLoc).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[2]);
+              if (outMask & 8) c.get(pkLoc).i32(24).i32x4shr_u().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[3]);
             };
             if (!desc.anySrgbTex) doLin();
             else {
@@ -3237,10 +3237,10 @@ function emitSMPixelShader(desc, env) {
           const stOff = DRAW_PS.STAGES + earlyZeroMul.sn * 16;
           const doLin = () => {
             c.f32x4const(inv255).set(t1);
-            if (outMask & 1) c.get(earlyPk).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[0]);
-            if (outMask & 2) c.get(earlyPk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[1]);
-            if (outMask & 4) c.get(earlyPk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[2]);
-            if (outMask & 8) c.get(earlyPk).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(RES[3]);
+            if (outMask & 1) c.get(earlyPk).i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[0]);
+            if (outMask & 2) c.get(earlyPk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[1]);
+            if (outMask & 4) c.get(earlyPk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[2]);
+            if (outMask & 8) c.get(earlyPk).i32(24).i32x4shr_u().f32x4convert_i32x4_s().get(t1).f32x4mul().set(RES[3]);
           };
           if (!desc.anySrgbTex) doLin();
           else {
@@ -3603,10 +3603,10 @@ function emitColorBlendAndWrite(desc, env) {
 
   c.get(resR).f32x4sat().set(resR); c.get(resG).f32x4sat().set(resG);
   c.get(resB).f32x4sat().set(resB); c.get(resA).f32x4sat().set(resA);
-  c.get(dstPk).i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dR);
-  c.get(dstPk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dG);
-  c.get(dstPk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dB);
-  c.get(dstPk).i32(24).i32x4shr_u().f32x4convert_i32x4_u().f32x4const(inv255).f32x4mul().set(dA);
+  c.get(dstPk).i32x4const(0xff).v128and().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(dR);
+  c.get(dstPk).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(dG);
+  c.get(dstPk).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(dB);
+  c.get(dstPk).i32(24).i32x4shr_u().f32x4convert_i32x4_s().f32x4const(inv255).f32x4mul().set(dA);
 
   emitGenericFloatBlend(c, L, dsPtr, [resR, resG, resB, resA], [dR, dG, dB, dA], oC, true);
 
