@@ -279,14 +279,14 @@ test('net link: answers sharing the link, a long one beside small ones — the r
   }
 });
 
-test('net link: small answers heard of late do not make a fast link slow; a link that becomes slow is still found', () => {
+test('net link: small answers heard of late do not make a fast link thin; a link that becomes slow is still found', () => {
   const c = clock(), n = new NetLink(c);
   /** `count` answers one after the other: a 30 ms round trip, then `ms` of transfer */
   const serial = (count, bytes, ms) => { for (let i = 0; i < count; i++) { const t = n.begin('demand', bytes); c.advance(30); n.firstByte(t); c.advance(ms); n.end(t, bytes, bytes); c.advance(5); } };
   serial(10, 1 << 20, 100); // (10 MB/s)
   const fast = n.bw;
-  serial(2000, 6000, 20); // (the game's thread hears of each 20 ms late: 300 KB/s of "transfer")
-  assert.ok(n.bw > fast * 0.8, `${Math.round(fast)} -> ${Math.round(n.bw)} B/s`);
+  serial(2000, 6000, 40); // (the game's thread hears of each 40 ms late: 150 KB/s of "transfer")
+  assert.ok(!n.thin(), `${Math.round(fast)} -> ${Math.round(n.bw)} B/s`);
   serial(40, 65536, 770); // (85 KB/s)
   assert.ok(n.thin(), `measured ${Math.round(n.bw)} B/s`);
 });

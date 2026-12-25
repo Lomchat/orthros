@@ -54,8 +54,8 @@ const SAMPLE_BATCH_BYTES = 256 << 10;
 /** the rate is measured over the answers that ended within this much time (ms, see sample) */
 const HORIZON_MS = 20000;
 /**
- * A sample lowers the estimate only when the link set its pace (see sample): at least LIMITED_SHARE of its bytes in answers
- * whose own transfer lasted LIMITED_MS
+ * A sample takes the estimate below THIN_BPS only when the link set its pace (see sample): at least LIMITED_SHARE of its
+ * bytes in answers whose own transfer lasted LIMITED_MS
  */
 const LIMITED_MS = 100, LIMITED_SHARE = 0.5;
 /**
@@ -316,9 +316,9 @@ export class NetLink {
    * its whole time back — either way the rate of a thin link carrying a long game read beside small background answers
    * read 4 times too low (85 KB/s measured as 20-35).
    * Small answers one after the other say little of the bandwidth: their time is the server's and the game thread's, which
-   * hears of them late — thousands of small files read a 6 MB/s link as 0.4, "thin". So a sample below the estimate counts
-   * only when the link was the limit: most of the window's bytes in answers whose own transfer was long (LIMITED_MS), as
-   * large answers on a slow link are, and small ones sharing it. A higher one always counts.
+   * hears of them late — thousands of small files read a 6 MB/s link as 0.4, then "thin". So a sample counts for less than
+   * THIN_BPS only when the link was the limit: half of the window's bytes in answers whose own transfer was long
+   * (LIMITED_MS), as large answers on a slow link are, and small ones sharing it; else it counts as THIN_BPS at least.
    */
   sample(now) {
     if (this.fixed) return;
@@ -349,8 +349,8 @@ export class NetLink {
     }
     const span = busyOf(iv);
     if (span < (this.measured ? 300 : 20) || bytes <= 0) return;
-    const s = bytes / span * 1000;
-    if (!limited && this.bw !== null && s < this.bw) return;
+    let s = bytes / span * 1000;
+    if (!limited && this.bw !== null) s = Math.max(s, Math.min(this.bw, THIN_BPS));
     this.bw = this.measured && this.bw ? this.bw * 0.6 + s * 0.4 : s;
     this.measured = true;
   }
