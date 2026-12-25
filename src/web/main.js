@@ -268,10 +268,14 @@ async function start(name, language = null) {
   if (local) state.telemetry = false;
   // (the sources of the build this page runs: a snapshot of its own machine's — docs/builds.md)
   const sourcesReq = snapshotsOn() && !local ? fetch(withBuild('/api/snapshot-sources')).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+  // (the tree asked beside the manifest, not after it: dropped for a port, whose page reads its own)
+  const treeCtl = new AbortController();
+  const treeReq = local ? Promise.resolve(local.tree) : fetch(`/api/tree/${name}`, { signal: treeCtl.signal }).then((r) => r.json());
+  treeReq.catch(() => {});
   const manifest = local ? local.manifest : await (await fetch(`/api/manifest/${name}`)).json();
   // (the player's profile: the game's, shared by its versions unless this one keeps its own — docs/profiles.md)
   state.gameManifest = manifest; state.profileKey = profileKeyOf(manifest) ?? name;
-  if (manifest.launchUrl && !local) { const portUrl = new URL(manifest.languageLaunchUrls?.[language] ?? manifest.launchUrl, location.href); if (language) portUrl.searchParams.set('gameLang', language); location.href = portUrl.href; return; } // (a browser port: its own page, docs/browser-ports.md)
+  if (manifest.launchUrl && !local) { const portUrl = new URL(manifest.languageLaunchUrls?.[language] ?? manifest.launchUrl, location.href); if (language) portUrl.searchParams.set('gameLang', language); treeCtl.abort(); location.href = portUrl.href; return; } // (a browser port: its own page, docs/browser-ports.md)
   const options = manifest.languages ?? [];
   if (!options.includes(language)) {
     try { language = localStorage.getItem('orthros.gameLanguage.' + (manifest.gameId ?? name)); } catch { language = null; }
@@ -279,7 +283,6 @@ async function start(name, language = null) {
   if (!options.includes(language)) language = options.includes('en') ? 'en' : options[0] ?? null;
   state.gameLanguage = language;
   if (!headless) { const u = new URL(location.href); u.searchParams.delete('menu'); u.searchParams.delete('tags'); u.searchParams.set('manifest', name); if (language) u.searchParams.set('gameLang', language); history.replaceState(null, '', u.toString()); } // (a reload keeps the selected version and language)
-  const treeReq = local ? Promise.resolve(local.tree) : fetch(`/api/tree/${name}`).then((r) => r.json());
   preloadEngine();
   home?.destroy(); home = null; $('stage').classList.remove('hidden');
   state.title = manifest.name ?? name;
