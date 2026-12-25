@@ -195,8 +195,8 @@ export function analyzePsPipeline(desc) {
         const tb = texOff(desc, i);
         if (st.cube) { usesCube = true; addVec(tb, 3); }
         else if (st.volume) { usesVol = true; addVec(tb, 3); }
-        else if (st.projected) { uses2D = true; usesGen2D = true; addVec(tb, 4); }
-        else { uses2D = true; if (!desc.canIntFF) usesGen2D = true; addVec(tb, 2); }
+        else if (st.projected) { uses2D = true; if ((desc.ch?.[i] ?? 4) !== 4) usesGen2D = true; addVec(tb, 4); }
+        else { uses2D = true; if (!desc.canIntFF && (desc.ch?.[i] ?? 4) !== 4) usesGen2D = true; addVec(tb, 2); }
       }
       for (const a of [st.colorArg1, st.colorArg2, st.colorArg0, st.alphaArg1, st.alphaArg2, st.alphaArg0]) {
         if ((a & TA.SELECTMASK) === TA.SPECULAR) needSpec = true;
@@ -1154,6 +1154,15 @@ export function compilePsPipeline(desc, shared, log = null) {
       c.i32(1).set(blockZChanged);
     }
   } else {
+    // Early-reject quads where DESTALPHA==0 for blendMode==9 (DESTALPHA/INVDESTALPHA, e.g. BFME1 water bump reflection!)
+    // Exact when !zWrite && !stencilEnable && !alphaTest && !writesODepth && !usesTexKill (dstA==0 leaves color/Z/S unchanged!).
+    if (desc.blendMode === 9 && desc.rtFmt <= RT_FMT.RGBA8_T4 && !desc.zWrite && !desc.stencilEnable
+      && (!desc.alphaTest || desc.alphaTest === 8) && !writesODepth && !usesTexKill) {
+      c.get(1).i32(TILE_COLOR_OFF).add().get(qIdx).i32(4).shl().add().v128load(0)
+        .i32(24).i32x4shr_u().i32x4const(0).i32x4ne().get(liveMask).v128and().tee(liveMask);
+      c.v128anytrue().eqz().br_if(skipQuad);
+    }
+
     // 3. Interpolate active varyings (hoisted when <=6 or intFF; lazy on-demand from TriData otherwise!)
     if (needW) {
       if (hoistVaryings) {
@@ -1423,9 +1432,12 @@ function prepareIntFFLocals(desc, L, c, dsPtr, isRhwConst, varIndex, varTileV, v
       c.get(tmpD).i32load(TD.MAX_LEVEL).set(sMaxL);
       // Only hoist isotropic (aniso <= 1) — covers 99.9% of RHW_CONST (UI, bloom, clouds, sky!)
       c.get(sAniso).i32(1).le_s().if_();
-        // Compute constant LOD ONCE for the whole triangle!
+        // Compute constant LOD ONCE for the whole triangle (also when minF != magF without mipmaps!)
         c.f32c(0.0).set(fLod);
-        c.get(sMaxL).i32(0).gt_s().get(sMipF).i32(0).gt_s().and().if_();
+        c.get(sMaxL).i32(0).gt_s().get(sMipF).i32(0).gt_s().and()
+          .get(tmpF).i32(9).shr_u().i32(3).and().i32(2).ge_s()
+          .get(tmpF).i32(11).shr_u().i32(3).and().i32(2).ge_s().ne()
+          .or().if_();
           c.get(tmpD).i32load(TD.W0).f32convert_i32_s().set(fW0);
           c.get(tmpD).i32load(TD.H0).f32convert_i32_s().set(fH0);
           if (uIdx !== undefined) c.get(varDxF[uIdx]).get(fW0).f32mul().tee(tmpLogF).get(tmpLogF).f32mul(); else c.f32c(0);
@@ -2045,11 +2057,27 @@ function emitIntSMPixelShader(desc, env) {
 // ============================================================================
 function preparePsLocals(desc, L, c, dsPtr) {
   if (!desc.psCode) {
+    const stages = desc.stages ?? [];
+    let usesBump = false, usesTemp = false, usesSpec = !!desc.specular;
+    for (let i = 0; i < Math.min(MAX_STAGES, stages.length); i++) {
+      const st = stages[i];
+      if (!st || st.colorOp === TOP.DISABLE) break;
+      if (st.colorOp === TOP.BUMPENVMAP || st.colorOp === TOP.BUMPENVMAPLUMINANCE) usesBump = true;
+      if (st.resultTemp) usesTemp = true;
+      for (const a of [st.colorArg1, st.colorArg2, st.colorArg0, st.alphaArg1, st.alphaArg2, st.alphaArg0]) {
+        if ((a & TA.SELECTMASK) === TA.TEMP) usesTemp = true;
+        if ((a & TA.SELECTMASK) === TA.SPECULAR) usesSpec = true;
+      }
+    }
+    const bumpPtr = usesBump ? L.i32() : -1;
+    if (usesBump) c.get(dsPtr).i32load(DRAW_PS.BUMP_ENV_PTR).set(bumpPtr);
     return {
-      dif: L.vec4(), spec: desc.specular || (desc.stages ?? []).some((s) => s && [s.colorArg1, s.colorArg2, s.colorArg0, s.alphaArg1, s.alphaArg2, s.alphaArg0].some((a) => (a & TA.SELECTMASK) === TA.SPECULAR)) ? L.vec4() : null,
-      cur: L.vec4(), tmp: L.vec4(), tex: L.vec4(),
+      dif: L.vec4(), spec: usesSpec ? L.vec4() : null,
+      cur: L.vec4(), tmp: usesTemp ? L.vec4() : null, tex: L.vec4(),
       a1: L.vec4(), a2: L.vec4(), a0: L.vec4(),
-      bump: Array.from({ length: 8 }, () => [L.v128(), L.v128()]),
+      bump: usesBump ? Array.from({ length: 8 }, () => [L.v128(), L.v128()]) : null,
+      bumpPtr,
+      sFlagsTmp: L.i32(),
     };
   }
   const insns = foldUniformCmps(parsePsInstructions(desc.psCode), desc.psCode, desc.uSign);
@@ -2197,12 +2225,13 @@ function preparePsLocals(desc, L, c, dsPtr) {
 // Float32 Fixed-Function Pixel Shader Emitter (all 26 D3DTOP ops, fog, specular, bump, cube/vol!)
 // ============================================================================
 function emitFFPixelShader(desc, env) {
-  const { c, dsPtr, getVar, resR, resG, resB, resA, t0, t1, t2, t3, fnSample2D, fnSampleCube, fnSampleVol, psRes } = env;
-  const { dif, spec, cur, tmp, tex, a1, a2, a0, bump } = psRes;
+  const { c, dsPtr, getVar, resR, resG, resB, resA, t0, t1, t2, t3, fnLevel, fnPacked2D, fnUnpack, fnSample2D, fnSampleCube, fnSampleVol, psRes } = env;
+  const { dif, spec, cur, tmp, tex, a1, a2, a0, bump, bumpPtr, sFlagsTmp } = psRes;
+  const inv255 = 1 / 255;
 
   for (let m = 0; m < 4; m++) { getVar(OV.D0 + m * 4, 1.0); c.tee(dif[m]).set(cur[m]); }
   if (spec) for (let m = 0; m < 4; m++) { getVar(OV.D1 + m * 4, 0.0); c.set(spec[m]); }
-  for (let m = 0; m < 4; m++) c.f32x4const(0).set(tmp[m]);
+  if (tmp) for (let m = 0; m < 4; m++) c.f32x4const(0).set(tmp[m]);
 
   const emitReadArg = (arg, alphaOnly, dst) => {
     const sel = arg & TA.SELECTMASK;
@@ -2301,24 +2330,24 @@ function emitFFPixelShader(desc, env) {
       const tb = texOff(desc, i);
       getVar(tb, 0); c.set(t0);
       getVar(tb + 4, 0); c.set(t1);
-      if (i > 0 && (stages[i - 1].colorOp === TOP.BUMPENVMAP || stages[i - 1].colorOp === TOP.BUMPENVMAPLUMINANCE)) {
-        const bp = env.L.i32();
-        c.get(dsPtr).i32load(DRAW_PS.BUMP_ENV_PTR).set(bp);
-        c.get(bp).if_();
+      if (i > 0 && bump && (stages[i - 1].colorOp === TOP.BUMPENVMAP || stages[i - 1].colorOp === TOP.BUMPENVMAPLUMINANCE)) {
+        c.get(bumpPtr).if_();
           const bo = (i - 1) * 16;
-          c.fma(() => c.get(bp).v128load32splat(bo), () => c.get(bump[i - 1][0]), () => c.get(t0)).set(t0);
-          c.fma(() => c.get(bp).v128load32splat(bo + 4), () => c.get(bump[i - 1][1]), () => c.get(t0)).set(t0);
-          c.fma(() => c.get(bp).v128load32splat(bo + 8), () => c.get(bump[i - 1][0]), () => c.get(t1)).set(t1);
-          c.fma(() => c.get(bp).v128load32splat(bo + 12), () => c.get(bump[i - 1][1]), () => c.get(t1)).set(t1);
+          c.fma(() => c.get(bumpPtr).v128load32splat(bo), () => c.get(bump[i - 1][0]), () => c.get(t0)).set(t0);
+          c.fma(() => c.get(bumpPtr).v128load32splat(bo + 4), () => c.get(bump[i - 1][1]), () => c.get(t0)).set(t0);
+          c.fma(() => c.get(bumpPtr).v128load32splat(bo + 8), () => c.get(bump[i - 1][0]), () => c.get(t1)).set(t1);
+          c.fma(() => c.get(bumpPtr).v128load32splat(bo + 12), () => c.get(bump[i - 1][1]), () => c.get(t1)).set(t1);
         c.end();
       }
       const stageOff = DRAW_PS.STAGES + i * 16;
       if (st.cube) {
         getVar(tb + 8, 0); c.set(t2);
         c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).get(t2).call(fnSampleCube);
+        c.set(tex[3]).set(tex[2]).set(tex[1]).set(tex[0]);
       } else if (st.volume) {
         getVar(tb + 8, 0); c.set(t2);
         c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).get(t2).call(fnSampleVol);
+        c.set(tex[3]).set(tex[2]).set(tex[1]).set(tex[0]);
       } else {
         if (st.projected) {
           getVar(tb + 12, 1.0); c.set(t2);
@@ -2326,9 +2355,48 @@ function emitFFPixelShader(desc, env) {
           c.get(t0).get(t3).f32x4mul().set(t0);
           c.get(t1).get(t3).f32x4mul().set(t1);
         }
-        c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnSample2D);
+        const ch = desc.ch?.[i] ?? 4;
+        const isBumpSt = st.colorOp === TOP.BUMPENVMAP || st.colorOp === TOP.BUMPENVMAPLUMINANCE;
+        if (ch === 4 && fnPacked2D >= 0) {
+          if (fnLevel >= 0) {
+            c.get(dsPtr).i32load(stageOff + 4).tee(sFlagsTmp).i32(1 << 25).and().if_(T.v128);
+              c.get(dsPtr).i32load(stageOff).i32(TD.LEVELS).add()
+                .get(sFlagsTmp).i32(0x3f).and().get(sFlagsTmp).i32(20).shr_u().i32(192).and().or()
+                .get(dsPtr).i32load(stageOff + 12)
+                .get(t0).get(t1).call(fnLevel);
+            c.else_();
+              c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D);
+            c.end().set(t0);
+          } else {
+            c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnPacked2D).set(t0);
+          }
+          if (isBumpSt) {
+            c.f32x4const(2 / 255).set(t1);
+            c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().f32x4const(1.0).f32x4sub().set(bump[i][0]);
+            c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().f32x4const(1.0).f32x4sub().set(bump[i][1]);
+            continue;
+          }
+          const unpackLin = () => {
+            c.f32x4const(inv255).set(t1);
+            c.get(t0).i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[0]);
+            c.get(t0).i32(8).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[1]);
+            c.get(t0).i32(16).i32x4shr_u().i32x4const(0xff).v128and().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[2]);
+            c.get(t0).i32(24).i32x4shr_u().f32x4convert_i32x4_u().get(t1).f32x4mul().set(tex[3]);
+          };
+          if (!desc.anySrgbTex) {
+            unpackLin();
+          } else {
+            c.get(dsPtr).i32load(stageOff + 4).i32(1 << 24).and().eqz().if_();
+              unpackLin();
+            c.else_();
+              c.get(t0).i32(1).call(fnUnpack).set(tex[3]).set(tex[2]).set(tex[1]).set(tex[0]);
+            c.end();
+          }
+        } else {
+          c.get(dsPtr).i32(stageOff).add().get(t0).get(t1).f32c(0.0).i32(0).call(fnSample2D);
+          c.set(tex[3]).set(tex[2]).set(tex[1]).set(tex[0]);
+        }
       }
-      c.set(tex[3]).set(tex[2]).set(tex[1]).set(tex[0]);
     } else {
       c.f32x4const(0).set(tex[0]); c.f32x4const(0).set(tex[1]); c.f32x4const(0).set(tex[2]); c.f32x4const(1).set(tex[3]);
     }
@@ -3228,6 +3296,24 @@ function emitColorBlendAndWrite(desc, env) {
       c.get(srcPk).get(dstPk).get(t0).get(t1).i8x16narrow_i16x8_u().i8x16sub().i8x16add_sat_u().set(t0);
       storeFinal(t0);
     c.end();
+    return;
+  }
+
+  if (desc.blendMode === 9) {
+    // DESTALPHA / INVDESTALPHA (BFME1 water bump reflection!): dstA==0 leaves dst untouched!
+    c.get(cAddr).v128load(0).set(dstPk);
+    packSrc();
+    c.get(dstPk).get(dstPk).i8x16shuffle([3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15]).set(t3);
+    c.get(t3).i16x8extend_low_i8x16_u().set(t2);
+    c.get(srcPk).i16x8extend_low_i8x16_u().get(t2).i16x8mul()
+      .get(dstPk).i16x8extend_low_i8x16_u().i16x8const(255).get(t2).i16x8sub().i16x8mul().i16x8add();
+    emitDiv255(c, t0); c.set(t0);
+    c.get(t3).i16x8extend_high_i8x16_u().set(t2);
+    c.get(srcPk).i16x8extend_high_i8x16_u().get(t2).i16x8mul()
+      .get(dstPk).i16x8extend_high_i8x16_u().i16x8const(255).get(t2).i16x8sub().i16x8mul().i16x8add();
+    emitDiv255(c, t1); c.set(t1);
+    c.get(t0).get(t1).i8x16narrow_i16x8_u().set(t0);
+    storeFinal(t0);
     return;
   }
 

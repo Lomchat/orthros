@@ -69,6 +69,7 @@ function classifyBlend(blendOn, src, dst, op, sep, srcA, dstA, opA) {
   if (src === 9 && dst === 1) return 5; // DST_COLOR / ZERO
   if (src === 2 && dst === 4) return 6; // ONE / INV_SRC_COLOR (screen blend — all bloom passes!)
   if (src === 10 && dst === 2) return 7; // INV_DEST_COLOR / ONE (screen blend)
+  if (src === 7 && dst === 8) return 9; // DESTALPHA / INVDESTALPHA (BFME1 water bump reflection!)
   return 8;
 }
 
@@ -677,11 +678,13 @@ export class SoftDevice {
     const dstA = sepA ? rsGet(RS9.DESTBLENDALPHA, 1) : dstB;
     const opA = sepA ? rsGet(RS9.BLENDOPALPHA, 1) : opB;
     const blendMode = classifyBlend(blendOn, srcB, dstB, opB, sepA, srcA, dstA, opA);
-    const colorMask = rsGet(RS.COLORWRITEENABLE, 0xf) & 15;
     const srgbWrite = dev.api9 && rsGet(RS9.SRGBWRITEENABLE, 0) !== 0;
+    // ZERO/ONE/ADD with !sepA && !srgbWrite leaves color buffer 100% unchanged (depth/stencil-only pass!)
+    const rawColorMask = rsGet(RS.COLORWRITEENABLE, 0xf) & 15;
+    const colorMask = (blendOn && !sepA && !srgbWrite && srcB === 1 && dstB === 2 && opB === 1) ? 0 : rawColorMask;
 
     // Can this fixed-function pixel pipeline execute 100% in packed u8x16/i16x8 SIMD?
-    let canIntFF = !ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !specular && !anySrgbTex && !anyFloatTex && blendMode <= 7;
+    let canIntFF = !ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !specular && !anySrgbTex && !anyFloatTex && (blendMode <= 7 || blendMode === 9);
     if (canIntFF) {
       for (let i = 0; i < stageCount; i++) {
         const s = stages[i];
@@ -694,7 +697,7 @@ export class SoftDevice {
       }
     }
 
-    const canIntSM = !!ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !anySrgbTex && !anyFloatTex && blendMode <= 7;
+    const canIntSM = !!ps && tgt.fmt <= RT_FMT.RGBA8_T4 && !srgbWrite && fog === 0 && !anySrgbTex && !anyFloatTex && (blendMode <= 7 || blendMode === 9);
 
     // Fixed-function VS texcoord aliasing: stages with ttff===0 and identical TEXCOORDINDEX emit bit-identical UVs!
     // Deduplicating their varyings drops e.g. BFME1 terrain P#1 from 11 -> 7 varyings (unlocks hoistVaryings + tex pairing!).
@@ -1414,17 +1417,25 @@ export class SoftDevice {
   }
 
   deleteVertexShader(sh) {
-    if (this.ownsCaches) for (const [k, r] of this.vsCache) if (r.shaders.has(sh)) this.vsCache.delete(k);
+    if (!sh) return;
+    for (const [k, r] of this.vsCache) {
+      if (r.shaders.delete(sh) && r.shaders.size === 0) {
+        this.vsCache.delete(k);
+        for (const d of this.devices ?? [this]) { d.lastResolvedSig = ''; d.lastResolvedInfo = null; }
+      }
+    }
   }
   deletePixelShader(sh) {
-    if (this.ownsCaches) {
-      for (const [k, r] of this.psCache) {
-        if (r.shaders.has(sh)) {
-          this.flushPass(false, true);
-          this.pool.releasePipeline(r.pipeIdx);
-          if (r.varOffsPtr) this.arena.free(r.varOffsPtr, r.varOffs.length * 4);
-          this.psCache.delete(k);
-        }
+    if (!sh) return;
+    for (const [k, r] of this.psCache) {
+      if (r.shaders.delete(sh) && r.shaders.size === 0) {
+        if (this.owner.open) this.owner.open.flushPass(false, true);
+        if (this.owner.inFlight) this.owner.inFlight.waitInFlight();
+        else this.waitInFlight();
+        this.pool.releasePipeline(r.pipeIdx);
+        if (r.varOffsPtr) this.arena.free(r.varOffsPtr, r.varOffs.length * 4);
+        this.psCache.delete(k);
+        for (const d of this.devices ?? [this]) { d.lastResolvedSig = ''; d.lastResolvedInfo = null; }
       }
     }
   }
@@ -1625,7 +1636,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
   if (canvas && !ctx2d) { log('d3d-soft: 2D canvas context unavailable'); return null; }
   const arena = new SoftArena({ shared: opts.shared, initialPages: opts.initialPages, maxPages: opts.maxPages });
   const threads = opts.threads ?? defaultSoftThreads();
-  const pool = new TilePool(arena, { threads, log, waitTimeoutMs: opts.waitTimeoutMs });
+  const pool = new TilePool(arena, { threads, maxThreads: opts.maxThreads, log, waitTimeoutMs: opts.waitTimeoutMs, recoverDelayMs: opts.recoverDelayMs });
   await pool.start();
   const geomMod = new WebAssembly.Module(buildGeometryModule(arena.shared));
   const geomInst = new WebAssembly.Instance(geomMod, { env: { mem: arena.memory } });

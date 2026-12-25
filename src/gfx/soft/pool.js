@@ -26,7 +26,10 @@ export class TilePool {
     this.arena = arena;
     this.log = opts.log ?? (() => {});
     const req = opts.threads ?? defaultSoftThreads();
-    this.threads = arena.shared ? Math.max(1, Math.min(MAX_WORKERS, req)) : 1;
+    this.requestedThreads = arena.shared ? Math.max(1, Math.min(MAX_WORKERS, req)) : 1;
+    this.maxThreads = arena.shared ? Math.max(this.requestedThreads, Math.min(MAX_WORKERS, opts.maxThreads ?? this.requestedThreads)) : 1;
+    this.threads = this.requestedThreads;
+    this.activeThreads = this.requestedThreads;
     this.helpers = [];
     this.canCloneModule = true;
     this.table = new WebAssembly.Table({ element: 'anyfunc', initial: PIPE_TABLE_SIZE, maximum: PIPE_TABLE_SIZE });
@@ -47,9 +50,14 @@ export class TilePool {
     this.degraded = false;
     this.destroyed = false;
     this.waitTimeoutMs = opts.waitTimeoutMs ?? 5000;
+    this.recoverDelayMs = opts.recoverDelayMs ?? 2000;
+    this.maxRecoveries = opts.maxRecoveries ?? 3;
+    this.recoveries = 0;
+    this.recoverTimer = null;
+    this.recoverPromise = null;
   }
 
-  /** Degrade gracefully to single-threaded mode if any helper worker dies or stalls. */
+  /** Degrade gracefully to single-threaded mode if any helper worker dies or stalls, scheduling recovery. */
   onHelperFailed(reason) {
     if (this.degraded || this.destroyed) return;
     this.degraded = true;
@@ -57,14 +65,45 @@ export class TilePool {
     const old = this.helpers.splice(0);
     this.pending.length = 0;
     this.threads = 1;
+    this.activeThreads = 1;
     const A = this.arena; A.views();
     Atomics.store(A.i32, CTL.NUM_WORKERS, 1);
     Atomics.store(A.i32, CTL.PHASE, 2);
     Atomics.add(A.i32, CTL.JOB_SEQ, 1);
+    Atomics.add(A.i32, CTL.PARK_SEQ, 1);
     Atomics.notify(A.i32, CTL.JOB_SEQ);
+    Atomics.notify(A.i32, CTL.PARK_SEQ);
     for (const w of old) {
       try { w.terminate?.(); } catch { /* ignore */ }
     }
+    if (!this.destroyed && this.maxThreads > 1 && reason !== 'startup unavailable' && this.recoveries < this.maxRecoveries && !this.recoverTimer) {
+      this.recoverTimer = setTimeout(() => {
+        this.recoverTimer = null;
+        if (this.degraded && !this.destroyed && !this.passInFlight) this.recover().catch(() => {});
+      }, this.recoverDelayMs);
+    }
+  }
+
+  /** Attempt to respawn helper tile workers after a transient failure / suspend, re-syncing all pipelines. */
+  async recover() {
+    if (!this.degraded || this.destroyed || this.passInFlight || this.maxThreads <= 1) return false;
+    if (this.recoverPromise) return this.recoverPromise;
+    if (this.recoveries >= this.maxRecoveries) return false;
+    this.recoveries++;
+    this.recoverPromise = (async () => {
+      if (this.recoverTimer) { clearTimeout(this.recoverTimer); this.recoverTimer = null; }
+      this.degraded = false;
+      this.started = false;
+      this.threads = this.maxThreads;
+      this.activeThreads = this.requestedThreads;
+      await this.start();
+      if (!this.degraded && this.helpers.length > 0) {
+        this.log(`d3d-soft: recovered ${this.helpers.length} helper worker(s) (attempt ${this.recoveries})`);
+        return true;
+      }
+      return false;
+    })().finally(() => { this.recoverPromise = null; });
+    return this.recoverPromise;
   }
 
   packModules(list) {
@@ -85,13 +124,13 @@ export class TilePool {
     w.postMessage({ type: 'init', workerId, memory: this.arena.memory, tileEngineBytes: this.tileEngineBytes, modules: this.packModules(instList) });
   }
 
-  /** Spawn the N-1 helper tile workers and await their ready signal before any draw runs. */
+  /** Spawn the maxThreads-1 helper tile workers and await their ready signal before any draw runs. */
   async start() {
     if (this.started) return;
     this.started = true;
-    const nHelpers = this.threads - 1;
+    const nHelpers = this.maxThreads - 1;
     this.arena.views();
-    Atomics.store(this.arena.i32, CTL.NUM_WORKERS, this.threads);
+    Atomics.store(this.arena.i32, CTL.NUM_WORKERS, this.activeThreads);
     if (nHelpers <= 0) return;
 
     const workerUrl = new URL('./tile-worker.js', import.meta.url);
@@ -190,6 +229,63 @@ export class TilePool {
     this.freePipeIdxs.push(pipeIdx);
   }
 
+  /**
+   * Wait until `ctl[counterIdx] >= target` using bounded `Atomics.wait` slices and stall counting
+   * (NOT wall-clock deadline!), so system sleep/tab suspend mid-pass never falsely kills helpers.
+   * Any change in `counterIdx` or `progressIdx` (e.g. `NEXT_TILE` / `DXT.NEXT_ROW`) resets the stall counter.
+   */
+  waitForCounter(counterIdx, target, progressIdx, label) {
+    const A = this.arena; A.views();
+    const ctl = A.i32;
+    const stepMs = Math.min(50, Math.max(10, Math.floor(this.waitTimeoutMs / 4)));
+    const maxStalls = Math.max(4, Math.ceil(this.waitTimeoutMs / stepMs));
+    let stalls = 0;
+    let lastProgress = progressIdx >= 0 ? Atomics.load(ctl, progressIdx) : -1;
+    for (let v; (v = Atomics.load(ctl, counterIdx)) < target;) {
+      if (this.degraded || !this.helpers.length) return false;
+      const r = Atomics.wait(ctl, counterIdx, v, stepMs);
+      if (this.degraded || !this.helpers.length) return false;
+      const nv = Atomics.load(ctl, counterIdx);
+      const np = progressIdx >= 0 ? Atomics.load(ctl, progressIdx) : -1;
+      if (nv !== v || np !== lastProgress) {
+        stalls = 0;
+        lastProgress = np;
+      } else if (r === 'timed-out') {
+        if (++stalls >= maxStalls) {
+          this.onHelperFailed(`${label} timeout (${stalls} stalls)`);
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Dynamically change the active thread count (1..maxThreads) without destroying/recreating workers.
+   * Shrinking parks surplus helpers on CTL.PARK_SEQ (0% CPU); growing wakes and synchronizes them (~20 us).
+   */
+  setActiveThreads(n) {
+    const clamped = Math.max(1, Math.min(this.helpers.length + 1, n | 0));
+    if (clamped === this.activeThreads) return this.activeThreads;
+    if (this.passInFlight) this.waitPass();
+    const prev = this.activeThreads;
+    this.activeThreads = clamped;
+    this.threads = clamped;
+    const A = this.arena; A.views();
+    const ctl = A.i32;
+    Atomics.store(ctl, CTL.NUM_WORKERS, clamped);
+    if (clamped > prev && this.helpers.length > 0) {
+      Atomics.store(ctl, CTL.SYNC_DONE, 0);
+      Atomics.store(ctl, CTL.PHASE, 5);
+      Atomics.add(ctl, CTL.JOB_SEQ, 1);
+      Atomics.add(ctl, CTL.PARK_SEQ, 1);
+      Atomics.notify(ctl, CTL.JOB_SEQ);
+      Atomics.notify(ctl, CTL.PARK_SEQ);
+      this.waitForCounter(CTL.SYNC_DONE, this.helpers.length, -1, 'setActiveThreads');
+    }
+    return this.activeThreads;
+  }
+
   /** Sync any newly compiled pipeline modules to all helper workers before dispatching tiles. */
   syncModules() {
     if (!this.pending.length || !this.helpers.length) return;
@@ -200,6 +296,7 @@ export class TilePool {
     Atomics.store(ctl, CTL.SYNC_DONE, 0);
     Atomics.store(ctl, CTL.PHASE, 3);
     const seq = Atomics.add(ctl, CTL.JOB_SEQ, 1) + 1;
+    Atomics.add(ctl, CTL.PARK_SEQ, 1);
     let payload = this.packModules(raw);
     for (let i = 0; i < this.helpers.length; i++) {
       try {
@@ -221,15 +318,8 @@ export class TilePool {
       }
     }
     Atomics.notify(ctl, CTL.JOB_SEQ);
-    // Sleep in Atomics.wait until every helper finishes installing the modules (ZERO busy-wait, bounded timeout!)
-    const n = this.helpers.length;
-    const deadline = performance.now() + this.waitTimeoutMs;
-    for (let v; (v = Atomics.load(ctl, CTL.SYNC_DONE)) < n;) {
-      if (this.degraded || !this.helpers.length) return;
-      const rem = deadline - performance.now();
-      if (rem <= 0) { this.onHelperFailed('syncModules timeout'); return; }
-      Atomics.wait(ctl, CTL.SYNC_DONE, v, Math.min(50, Math.ceil(rem)));
-    }
+    Atomics.notify(ctl, CTL.PARK_SEQ);
+    this.waitForCounter(CTL.SYNC_DONE, this.helpers.length, -1, 'syncModules');
   }
 
   /**
@@ -241,11 +331,14 @@ export class TilePool {
     if (this.pending.length && this.helpers.length) this.syncModules();
     const A = this.arena; A.views();
     const ctl = A.i32;
-    if (!this.helpers.length) {
+    const activeHelpers = Math.min(this.helpers.length, Math.max(0, this.activeThreads - 1));
+    if (activeHelpers <= 0) {
       ctl[CTL.NEXT_TILE] = 0;
       this.runTiles(0);
       return;
     }
+    this._passExpectedHelpers = activeHelpers;
+    Atomics.store(ctl, CTL.NUM_WORKERS, activeHelpers + 1);
     Atomics.store(ctl, CTL.NEXT_TILE, 0);
     Atomics.store(ctl, CTL.DONE_WORKERS, 0);
     Atomics.store(ctl, CTL.PHASE, 1);
@@ -256,24 +349,15 @@ export class TilePool {
 
   /**
    * Finish any in-flight async render pass: Thread 0 steals any remaining tiles immediately as
-   * worker 0, then sleeps on Atomics.wait (ZERO busy-wait, bounded timeout) until all helpers complete.
+   * worker 0, then sleeps on Atomics.wait (ZERO busy-wait, progress-tracked stall detection).
    */
   waitPass() {
     if (!this.passInFlight) return;
     const A = this.arena; A.views();
-    const ctl = A.i32;
     this.runTiles(0);
-    const n = this.helpers.length;
-    const deadline = performance.now() + this.waitTimeoutMs;
-    for (let v; (v = Atomics.load(ctl, CTL.DONE_WORKERS)) < n;) {
-      if (this.degraded || !this.helpers.length) break;
-      const rem = deadline - performance.now();
-      if (rem <= 0) {
-        this.onHelperFailed('waitPass timeout');
-        this.runTiles(0);
-        break;
-      }
-      Atomics.wait(ctl, CTL.DONE_WORKERS, v, Math.min(50, Math.ceil(rem)));
+    const expected = this._passExpectedHelpers ?? this.helpers.length;
+    if (expected > 0 && !this.waitForCounter(CTL.DONE_WORKERS, expected, CTL.NEXT_TILE, 'waitPass')) {
+      this.runTiles(0);
     }
     this.passInFlight = false;
   }
@@ -283,7 +367,8 @@ export class TilePool {
    * Pass header (PASS.*) must already be written into SoftArena before calling.
    */
   dispatchPass() {
-    if (!this.helpers.length) {
+    const activeHelpers = Math.min(this.helpers.length, Math.max(0, this.activeThreads - 1));
+    if (activeHelpers <= 0) {
       const A = this.arena; A.views();
       A.i32[CTL.NEXT_TILE] = 0;
       this.runTiles(0);
@@ -295,7 +380,7 @@ export class TilePool {
 
   /**
    * Decode a DXT1/2/3/4/5 surface in WASM directly into `dstPtr` inside `SoftArena`.
-   * Dispatches across all helper tile workers (PHASE=4) for large textures (>= 128x128) when no
+   * Dispatches across active helper tile workers (PHASE=4) for large textures (>= 128x128) when no
    * render pass is in flight, or runs single-threaded WASM on Thread 0 for small mips / concurrent passes.
    * Returns true if decoded in WASM, false if scratch allocation could not be satisfied (caller falls back to JS).
    */
@@ -313,7 +398,8 @@ export class TilePool {
     A.views();
     A.u8.set(srcU8.subarray(srcOff, srcOff + srcLen), this.dxtScratchPtr);
     const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2);
-    if (!this.passInFlight && this.helpers.length > 0 && bh >= 16 && w * h >= 16384) {
+    const activeHelpers = Math.min(this.helpers.length, Math.max(0, this.activeThreads - 1));
+    if (!this.passInFlight && activeHelpers > 0 && bh >= 16 && w * h >= 16384) {
       const ctl = A.i32;
       ctl[DXT.FMT] = fmtCode;
       ctl[DXT.SRC_PTR] = this.dxtScratchPtr;
@@ -323,23 +409,15 @@ export class TilePool {
       ctl[DXT.BW] = bw;
       ctl[DXT.BH] = bh;
       ctl[DXT.DST_PITCH_WORDS] = dstPitchWords;
+      Atomics.store(ctl, CTL.NUM_WORKERS, activeHelpers + 1);
       Atomics.store(ctl, DXT.NEXT_ROW, 0);
       Atomics.store(ctl, CTL.DONE_WORKERS, 0);
       Atomics.store(ctl, CTL.PHASE, 4);
       Atomics.add(ctl, CTL.JOB_SEQ, 1);
       Atomics.notify(ctl, CTL.JOB_SEQ);
       this.runDxt(0);
-      const n = this.helpers.length;
-      const deadline = performance.now() + this.waitTimeoutMs;
-      for (let v; (v = Atomics.load(ctl, CTL.DONE_WORKERS)) < n;) {
-        if (this.degraded || !this.helpers.length) break;
-        const rem = deadline - performance.now();
-        if (rem <= 0) {
-          this.onHelperFailed('decodeDxt timeout');
-          this.runDxt(0);
-          break;
-        }
-        Atomics.wait(ctl, CTL.DONE_WORKERS, v, Math.min(50, Math.ceil(rem)));
+      if (!this.waitForCounter(CTL.DONE_WORKERS, activeHelpers, DXT.NEXT_ROW, 'decodeDxt')) {
+        this.runDxt(0);
       }
       return true;
     }
@@ -349,6 +427,7 @@ export class TilePool {
 
   /** Shut down helper tile workers cleanly. */
   destroy() {
+    if (this.recoverTimer) { clearTimeout(this.recoverTimer); this.recoverTimer = null; }
     if (this.passInFlight) this.waitPass();
     this.destroyed = true;
     if (this.dxtScratchPtr) {
@@ -359,7 +438,9 @@ export class TilePool {
     const A = this.arena; A.views();
     Atomics.store(A.i32, CTL.PHASE, 2);
     Atomics.add(A.i32, CTL.JOB_SEQ, 1);
+    Atomics.add(A.i32, CTL.PARK_SEQ, 1);
     Atomics.notify(A.i32, CTL.JOB_SEQ);
+    Atomics.notify(A.i32, CTL.PARK_SEQ);
     for (const w of this.helpers) {
       try { w.postMessage({ type: 'shutdown' }); w.terminate?.(); } catch { /* ignore */ }
     }

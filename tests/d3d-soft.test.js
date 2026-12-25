@@ -1282,3 +1282,143 @@ test('Parallel WASM DXT1/3/5 bit-exactness and off-path prewarm/predictPrograms 
     backend.destroy();
   }
 });
+
+test('Counter-review #3-#6: helper recovery & thread scaling, shared pipeIdx recycle, no-mip min!=mag, evicted tex safe reload', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 3, maxThreads: 3, waitTimeoutMs: 120, recoverDelayMs: 60000 });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = backend.createDevice(dev);
+
+    // #3a: Dynamic thread scaling (3 -> 2 -> 1 -> 3) parks/unparks helpers cleanly
+    assert.equal(backend.pool.setActiveThreads(2), 2);
+    assert.equal(backend.pool.setActiveThreads(1), 1);
+    assert.equal(backend.pool.setActiveThreads(3), 3);
+
+    // #3b: Helper death degrades to 1 thread, then pool.recover() cleanly respawns helpers & re-syncs pipelines
+    const fullQuad = makeRhwVerts([
+      { x: 0, y: 0, col: 0xff1188ff }, { x: 32, y: 0, col: 0xff1188ff }, { x: 32, y: 32, col: 0xff1188ff },
+      { x: 0, y: 0, col: 0xff1188ff }, { x: 32, y: 32, col: 0xff1188ff }, { x: 0, y: 32, col: 0xff1188ff },
+    ]);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.DIFFUSE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, fullQuad, 28);
+    await backend.pool.helpers[0].terminate();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(backend.pool.degraded, true, 'dead helper must degrade pool');
+    const recovered = await backend.pool.recover();
+    assert.equal(recovered, true, 'pool.recover() must respawn helpers');
+    assert.equal(backend.pool.degraded, false);
+    assert.equal(backend.pool.helpers.length, 2);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, fullQuad, 28);
+    let px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [0x11, 0x88, 0xff], 'recovered helpers must render exact color');
+
+    // #4: Real shared backend (ownsCaches=false) must recycle pipeIdx when pixel shader is deleted
+    assert.equal(soft.ownsCaches, false, 'shared backend device has ownsCaches=false');
+    const psConst = new Uint32Array([0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff]); // mov oC0, c0
+    const sh1 = { code: psConst };
+    dev.psObj = sh1; dev.psConst.set([1, 0, 0, 1], 0);
+    dev.programVersion++; dev.stateVersion++;
+    soft.drawPrimitiveUP(4, 2, fullQuad, 28);
+    const nextAfter1 = backend.pool.nextPipeIdx;
+    const freeBefore = backend.pool.freePipeIdxs.length;
+    soft.deletePixelShader(sh1);
+    assert.ok(backend.pool.freePipeIdxs.length > freeBefore, 'shared backend must recycle pipeIdx on deletePixelShader');
+    dev.psObj = { code: new Uint32Array(psConst) }; dev.psConst.set([0, 1, 0, 1], 0);
+    dev.programVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, fullQuad, 28);
+    assert.equal(backend.pool.nextPipeIdx, nextAfter1, 'recompiled shader must reuse recycled pipeIdx on shared backend');
+    px = soft.readBackBufferTopDown().px;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [0, 255, 0]);
+
+    // #5: Single-level texture (no mipmaps) with minF=LINEAR(2) and magF=POINT(1) on RHW quad must minify with LINEAR!
+    dev.psObj = null; dev.programVersion++;
+    const texAddr = allocMem(mem, 8 * 8 * 4);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const o = texAddr + (y * 8 + x) * 4;
+      const v = (x & 1) ? 255 : 0; // vertical 0/255 stripes
+      mem.u8[o] = v; mem.u8[o + 1] = v; mem.u8[o + 2] = v; mem.u8[o + 3] = 255;
+    }
+    const lv0 = { id: 9501, width: 8, height: 8, fmt: FMT.A8R8G8B8, usage: 0, pitch: 32, bytes: 256, mem: texAddr, dirty: true, uploaded: false, level: 0, owner: null };
+    const stripeTex = { id: 9500, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv0], levelsClean: false };
+    lv0.owner = stripeTex;
+    dev.textures[0] = dev.regCom(stripeTex);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); // CLAMP
+    dev.samplers[0].set(5, 1); // MAGFILTER = POINT
+    dev.samplers[0].set(6, 2); // MINFILTER = LINEAR
+    dev.samplers[0].set(7, 0); // MIPFILTER = NONE
+    dev.stateVersion++; dev.programVersion++;
+    // Draw 8x8 texture into a 4x4 screen quad (2x minification, rho=2 -> lod=1 > 0 -> must use MINFILTER=LINEAR!)
+    // Sample at u = (x + 0.5) * 2 / 8 => texel centers 1.0, 3.0, 5.0, 7.0 -> halfway between 0 and 255 => ~128!
+    const minQuad = makeRhwVerts([
+      { x: 0, y: 0, u: 0, v: 0 }, { x: 4, y: 0, u: 1, v: 0 }, { x: 4, y: 4, u: 1, v: 1 },
+      { x: 0, y: 0, u: 0, v: 0 }, { x: 4, y: 4, u: 1, v: 1 }, { x: 0, y: 4, u: 0, v: 1 },
+    ]);
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, minQuad, 28);
+    px = soft.readBackBufferTopDown().px;
+    const p11 = (1 * 32 + 1) * 4;
+    assert.ok(px[p11] >= 110 && px[p11] <= 145, `no-mip minF=LINEAR/magF=POINT must use LINEAR on minification (~128), got ${px[p11]}`);
+  } finally {
+    backend.destroy();
+  }
+
+  // #6: Evicted texture reloaded AFTER emulator overwrote guest RAM must still render original pixels!
+  const bSmall = await createSoftBackend(null, () => {}, null, { threads: 1, initialPages: 560, maxPages: 592 });
+  try {
+    const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
+    const soft = bSmall.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    const mkSolidTex = (id, r, g, b, w = 256, h = 256) => {
+      const addr = allocMem(mem, w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        const o = addr + i * 4;
+        mem.u8[o] = b; mem.u8[o + 1] = g; mem.u8[o + 2] = r; mem.u8[o + 3] = 255;
+      }
+      const lv = { id: id * 10 + 1, width: w, height: h, fmt: FMT.A8R8G8B8, usage: 0, pitch: w * 4, bytes: w * h * 4, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const tex = { id, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv], levelsClean: false };
+      lv.owner = tex;
+      return { tex, ptr: dev.regCom(tex), addr, bytes: w * h * 4 };
+    };
+    const tA = mkSolidTex(9601, 220, 40, 60);
+    const q = makeRhwVerts([
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 32, u: 0.5, v: 0.5 },
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 32, y: 32, u: 0.5, v: 0.5 }, { x: 0, y: 32, u: 0.5, v: 0.5 },
+    ]);
+    dev.textures[0] = tA.ptr; dev.stateVersion++; dev.programVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    soft.flushPass(false, true);
+    // Simulate emulator reusing/overwriting tA's guest RAM with black!
+    mem.u8.fill(0, tA.addr, tA.addr + tA.bytes);
+    // Allocate enough other textures to force tA to be evicted from the 4 MiB test heap
+    for (let k = 0; k < 16; k++) {
+      const tk = mkSolidTex(9610 + k, 10, 200, 10);
+      dev.textures[0] = tk.ptr; dev.stateVersion++;
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      soft.flushPass(false, true);
+      if (soft.res.stats.evictions > 0 && !soft.res.textures.has(tA.tex.id)) break;
+    }
+    assert.ok(soft.res.stats.evictions > 0 && !soft.res.textures.has(tA.tex.id), 'tA must be evicted under heap pressure');
+    // Now re-draw tA: must restore exact original (220, 40, 60), NOT overwritten black guest RAM!
+    dev.textures[0] = tA.ptr; dev.stateVersion++;
+    soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+    soft.drawPrimitiveUP(4, 2, q, 28);
+    const px = soft.readBackBufferTopDown().px;
+    const mid = (16 * 32 + 16) * 4;
+    assert.deepEqual([px[mid], px[mid + 1], px[mid + 2]], [220, 40, 60], 'evicted texture must restore snapshot, not overwritten guest RAM');
+  } finally {
+    bSmall.destroy();
+  }
+});

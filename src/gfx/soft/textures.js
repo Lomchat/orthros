@@ -327,6 +327,8 @@ export class SoftResources {
     this.depths = new Map();
     /** buffer id -> SoftBufRecord */
     this.buffers = new Map();
+    /** texture id -> Uint8Array[] detached copy of evicted WASM levels (avoids stale/overwritten guest RAM) */
+    this.evictedBackings = new Map();
     this.useTick = 0;
     this.stats = { uploads: 0, uploadBytes: 0, texConvMs: 0, bufBytes: 0, blits: 0, readbacks: 0, evictions: 0 };
     // Null 1x1 black (0,0,0,255) textures for unbound stages (2D, Cube, Volume)
@@ -351,24 +353,31 @@ export class SoftResources {
         const r = rec.res;
         if (!r || (r.usage & 1)) continue; // never evict render-target textures
         const surfs = r.faces ? r.faces.flat() : (r.levels ?? []);
-        let canReload = surfs.length > 0;
+        let canEvict = surfs.length > 0;
         for (let i = 0; i < surfs.length; i++) {
-          if (this.targets.has(surfs[i].id) || !surfs[i].mem) { canReload = false; break; }
+          if (this.targets.has(surfs[i].id)) { canEvict = false; break; }
         }
-        if (canReload) cands.push(rec);
+        if (canEvict) cands.push(rec);
       }
       if (!cands.length) return 0;
       cands.sort((a, b) => a.lastUsed - b.lastUsed);
       this.waitInFlight?.();
+      this.arena.views();
       for (let i = 0; i < cands.length; i++) {
         const rec = cands[i];
         const r = rec.res;
-        for (const la of rec.levels) this.arena.free(la.ptr, la.bytes);
+        // Snapshot already-decoded WASM level bytes into JS heap BEFORE freeing so reloading later
+        // never reads guest RAM that the emulator may have overwritten or freed!
+        const savedLevels = new Array(rec.levels.length);
+        for (let j = 0; j < rec.levels.length; j++) {
+          const la = rec.levels[j];
+          savedLevels[j] = this.arena.u8.slice(la.ptr, la.ptr + la.bytes);
+          this.arena.free(la.ptr, la.bytes);
+        }
+        this.evictedBackings.set(rec.id, savedLevels);
         this.arena.free(rec.descPtr, TEX_DESC_BYTES);
         this.textures.delete(rec.id);
         r.levelsClean = false;
-        const surfs = r.faces ? r.faces.flat() : (r.levels ?? []);
-        for (let j = 0; j < surfs.length; j++) { surfs[j].uploaded = false; surfs[j].dirty = true; }
         this.stats.evictions++;
         ptr = this.arena.malloc(bytes);
         if (ptr) return ptr;
@@ -434,6 +443,8 @@ export class SoftResources {
       const po2 = (w0Raw & (w0Raw - 1)) === 0 && (h0Raw & (h0Raw - 1)) === 0 ? 1 : 0;
       // +1 wrap-edge padding on non-RT PO2 RGBA8 2D textures: eliminates ALL WRAP/WRAP boundary checks & seam fallbacks!
       const useWrapPad = !isCube && !isVol && !(t.usage & 1) && tf === TEX_FMT.RGBA8_T4 && po2 === 1;
+      const evicted = this.evictedBackings.get(t.id);
+      if (evicted) this.evictedBackings.delete(t.id);
       const levelAllocs = [];
       for (let i = 0; i < nLevels; i++) {
         const s = levels[i];
@@ -445,12 +456,16 @@ export class SoftResources {
         if (!ptr) {
           for (let j = 0; j < levelAllocs.length; j++) A.free(levelAllocs[j].ptr, levelAllocs[j].bytes);
           A.free(descPtr, TEX_DESC_BYTES);
+          if (evicted) this.evictedBackings.set(t.id, evicted);
           throw new Error(`SoftArena OOM allocating texture #${t.id} level ${i} (${total} B)`);
         }
         A.views();
-        // Skip redundant zero-fill when all guest surface data will be uploaded immediately below!
+        // Restore detached backing if this texture was evicted earlier (immune to overwritten guest RAM!)
+        const saved = evicted && evicted[i] && evicted[i].byteLength === total ? evicted[i] : null;
         const willUpload = !isCube && !isVol && !(t.usage & 1) && !!s.mem && (s.dirty || !s.uploaded);
-        if (!willUpload) {
+        if (saved) {
+          A.u8.set(saved, ptr);
+        } else if (!willUpload) {
           if (tf === TEX_FMT.RGBA8_T4 || tf === TEX_FMT.RGBA8_LIN_3D) {
             A.u8.fill(0, ptr, ptr + total);
           } else {
@@ -663,6 +678,7 @@ export class SoftResources {
     if (!r) return;
     const b = this.buffers.get(r.id);
     if (b) { this.arena.free(b.ptr, b.len); this.buffers.delete(r.id); }
+    this.evictedBackings.delete(r.id);
     const t = this.textures.get(r.id);
     if (t) {
       // Remove any target wrappers referencing this texture's levels
@@ -691,6 +707,7 @@ export class SoftResources {
       this.arena.free(t.descPtr, TEX_DESC_BYTES);
     }
     this.textures.clear();
+    this.evictedBackings.clear();
     for (const n of this.nullAllocs) {
       this.arena.free(n.dataPtr, n.dataBytes);
       this.arena.free(n.descPtr, TEX_DESC_BYTES);

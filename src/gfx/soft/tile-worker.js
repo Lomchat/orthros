@@ -78,6 +78,44 @@ function waitLoop() {
       if (seq > handledSyncSeq) return;
       continue;
     }
+    if (phase === 5) {
+      // Dynamic thread-count barrier: every helper acks so main thread knows all active helpers are ready on JOB_SEQ.
+      Atomics.add(ctl, CTL.SYNC_DONE, 1);
+      Atomics.notify(ctl, CTL.SYNC_DONE);
+      if (workerId < Atomics.load(ctl, CTL.NUM_WORKERS)) continue;
+    }
+    const active = Atomics.load(ctl, CTL.NUM_WORKERS);
+    if (workerId >= active) {
+      // Parked by dynamic thread scaling: sleep on PARK_SEQ (0% CPU, zero wakeups per pass!)
+      while (!stopped && workerId >= Atomics.load(ctl, CTL.NUM_WORKERS)) {
+        const pseq = Atomics.load(ctl, CTL.PARK_SEQ);
+        const ph = Atomics.load(ctl, CTL.PHASE);
+        const curSeq = Atomics.load(ctl, CTL.JOB_SEQ);
+        if (ph === 2) { stopped = true; return; }
+        if (ph === 3 && curSeq > handledSyncSeq) return;
+        if (ph === 5 && curSeq > lastSeq) {
+          lastSeq = curSeq;
+          Atomics.add(ctl, CTL.SYNC_DONE, 1);
+          Atomics.notify(ctl, CTL.SYNC_DONE);
+        }
+        if (workerId < Atomics.load(ctl, CTL.NUM_WORKERS)) break;
+        Atomics.wait(ctl, CTL.PARK_SEQ, pseq);
+        if (ctl.buffer !== memory.buffer) ctl = new Int32Array(memory.buffer, 0, 128);
+      }
+      if (stopped) return;
+      const ph = Atomics.load(ctl, CTL.PHASE);
+      const curSeq = Atomics.load(ctl, CTL.JOB_SEQ);
+      if (ph === 2) { stopped = true; return; }
+      if (ph === 3 && curSeq > handledSyncSeq) return;
+      if (ph === 5 && curSeq > lastSeq) {
+        lastSeq = curSeq;
+        Atomics.add(ctl, CTL.SYNC_DONE, 1);
+        Atomics.notify(ctl, CTL.SYNC_DONE);
+      } else {
+        lastSeq = curSeq;
+      }
+      continue;
+    }
     if (phase === 1) {
       runTiles(workerId);
       Atomics.add(ctl, CTL.DONE_WORKERS, 1);
