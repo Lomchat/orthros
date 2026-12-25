@@ -93,6 +93,24 @@ export function languageFiles(files, overlays = {}, known = []) {
   return [...out, ...translated.values()];
 }
 
+// snapshot: cache (a directory's names by their lowercase form, made from the tree)
+const folded = new WeakMap();
+/**
+ * The name `p` of a tree directory's `entries` (its files, or its dirs), found without case: `p` itself when there, else
+ * the first in the listing's order that differs only by case; undefined when none. Indexed at the first other case (a
+ * directory of 31 000 files was walked at every lookup: 5 ms each): a tree's names do not change once it is read.
+ */
+function nameIn(entries, p) {
+  if (entries === undefined) return undefined;
+  if (entries[p] !== undefined) return p;
+  let index = folded.get(entries);
+  if (index === undefined) {
+    index = new Map();
+    for (const n of Object.keys(entries)) { const low = n.toLowerCase(); if (!index.has(low)) index.set(low, n); }
+    folded.set(entries, index);
+  }
+  return index.get(p.toLowerCase());
+}
 /**
  * The guest's view of a tree (every runtime's reader of it: HttpBackend, game-data.js PartsBackend): `rel` walked
  * without case — a directory before a file of the same name, either separator, empty parts skipped —: { file, name,
@@ -109,13 +127,12 @@ export function treeLookup(tree, rel) {
   let node = tree; const realParts = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i], last = i === parts.length - 1;
-    const dirs = node.dirs ?? {}, files = node.files ?? {};
-    let hit = dirs[p] !== undefined ? p : Object.keys(dirs).find((n) => n.toLowerCase() === p.toLowerCase());
-    if (hit !== undefined) { node = dirs[hit]; realParts.push(hit); continue; }
+    let hit = nameIn(node.dirs, p);
+    if (hit !== undefined) { node = node.dirs[hit]; realParts.push(hit); continue; }
     if (!last) return null;
-    hit = files[p] !== undefined ? p : Object.keys(files).find((n) => n.toLowerCase() === p.toLowerCase());
+    hit = nameIn(node.files, p);
     if (hit === undefined) return null;
-    return { file: files[hit], name: hit, path: [...realParts, hit].join('/') };
+    return { file: node.files[hit], name: hit, path: [...realParts, hit].join('/') };
   }
   return { dir: node, name: realParts[realParts.length - 1] ?? '', path: realParts.join('/') };
 }
@@ -140,13 +157,13 @@ export function treeFile(tree, rel) {
   let node = tree;
   const parts = rel.split('/').filter(Boolean), real = [];
   for (let i = 0; i < parts.length; i++) {
-    const p = parts[i], low = p.toLowerCase();
+    const p = parts[i];
     if (i < parts.length - 1) {
-      const name = node.dirs?.[p] !== undefined ? p : Object.keys(node.dirs ?? {}).find((n) => n.toLowerCase() === low);
+      const name = nameIn(node.dirs, p);
       if (name === undefined) return null;
       node = node.dirs[name]; real.push(name); continue;
     }
-    const name = node.files?.[p] !== undefined ? p : Object.keys(node.files ?? {}).find((n) => n.toLowerCase() === low);
+    const name = nameIn(node.files, p);
     if (name === undefined) return null;
     const f = node.files[name];
     return { path: [...real, name].join('/'), size: f.size, mtime: f.mtime ?? 0, ...(f.light ? { light: f.light } : {}), ...(f.owner ? { owner: f.owner } : {}), ...(f.op ? { op: f.op } : {}) };
