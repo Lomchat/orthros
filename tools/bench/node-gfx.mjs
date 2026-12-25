@@ -34,8 +34,8 @@ export function installNodeGfx(host, kind, o = {}) {
     host.gfx = { gl, programCache: pcache, createDevice: (d) => (dev = new WebGLDevice(gl, d, { programCache: pcache, log: o.log ? (m) => { if (typeof m === 'string' && /program built in|programs predicted|link error/.test(m)) o.log(m); } : undefined })) };
   }
   else if (kind === 'recorder') {
-    const words = new Int32Array(new SharedArrayBuffer(16 << 20));
-    link = new RenderLink({ words, replayer: { reader: { consumed: 0 }, run() { this.reader.consumed = link.w.produced; } } });
+    const ringMemory = new WebAssembly.Memory({ initial: 256, maximum: 256, shared: true }), words = new Int32Array(ringMemory.buffer);
+    link = new RenderLink({ words, ...(process.env.ORTHROS_RING_COPY === '0' ? {} : { ringMemory }), replayer: { reader: { consumed: 0 }, run() { this.reader.consumed = link.w.produced; } } });
     // (o.hash: every command word dropped is hashed first — FNV-1a over the words — for streamHash: two runs of the same
     // guest work under the virtual clock compare their render commands, e.g. before / after an API-layer change)
     const sh = o.hash ? { h: 0x811c9dc5, words: 0 } : null;

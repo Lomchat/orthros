@@ -52,11 +52,12 @@ const recOf = (r) => (r.owner ?? r).rec;
 
 export class RenderLink {
   /**
-   * @param {{ words: Int32Array, ctl?: Int32Array, ack?: Int32Array, replayer?: any, log?: (m: string) => void, onFail?: (reason: string) => void }} o
+   * @param {{ words: Int32Array, ringMemory?: WebAssembly.Memory, ctl?: Int32Array, ack?: Int32Array, replayer?: any, log?: (m: string) => void, onFail?: (reason: string) => void }} o
+   * `ringMemory`: the memory `words` is all of (render-host.js), written straight from the guest's (GuestMemory.copierTo).
    * `replayer`: inline mode (the commands replayed on this thread when needed); else `ctl`/`ack` are shared with a render worker.
    */
   constructor(o) {
-    this.w = new RingWriter(o.words, (need) => this.waitSpace(need));
+    this.w = new RingWriter(o.words, (need) => this.waitSpace(need)); this.ringMemory = o.ringMemory ?? null;
     this.ctl = o.ctl ?? null; this.ack = o.ack ?? null; this.replayer = o.replayer ?? null;
     this.log = o.log ?? (() => {}); this.onFail = o.onFail ?? null; this.stallMs = o.stallMs ?? STALL_MS;
     this.gen = 0; this.frames = 0; this.tickets = 0;
@@ -234,11 +235,12 @@ export class RenderLink {
   bufDataRaw(id, mem, len, start, size, kind) {
     const W = this.w, m = this.proc.mem, u8 = m.u8, end = len < start + size ? len : start + size;
     if (!(end > start)) return 0;
-    const total = end - start;
+    const total = end - start, copy = this.ringMemory !== null && mem + end <= m.size ? m.copierTo(this.ringMemory, W.U8.length / 65536) : null;
     if (total <= BUF_CHUNK) {
       const p = W.begin(OP.BUF_DATA, 4 + ((total + 3) >> 2)), I = W.I, a = (mem + start) >>> 0;
       I[p] = id; I[p + 1] = start; I[p + 2] = kind; I[p + 3] = total;
-      if (total <= 256 && ((a | total) & 3) === 0) {
+      if (copy !== null) copy((p + 4) * 4, a, total);
+      else if (total <= 256 && ((a | total) & 3) === 0) {
         const u32 = m.u32, s = a >>> 2, d = p + 4, nw = total >>> 2;
         for (let i = 0; i < nw; i++) I[d + i] = u32[s + i];
       } else {
@@ -250,7 +252,7 @@ export class RenderLink {
       const rem = end - o, n = rem < BUF_CHUNK ? rem : BUF_CHUNK;
       const p = W.begin(OP.BUF_DATA, 4 + ((n + 3) >> 2)), I = W.I, a = (mem + o) >>> 0;
       I[p] = id; I[p + 1] = o; I[p + 2] = kind; I[p + 3] = n;
-      W.U8.set(u8.subarray(a, a + n), (p + 4) * 4);
+      if (copy !== null) copy((p + 4) * 4, a, n); else W.U8.set(u8.subarray(a, a + n), (p + 4) * 4);
     }
     return total;
   }

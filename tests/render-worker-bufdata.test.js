@@ -68,9 +68,11 @@ for (const api9 of [true, false]) for (const lazy of [false, true]) {
       const A = fakeGl(800, 600, { reads: lazy }), B = fakeGl(800, 600, { reads: lazy });
       session({ createDevice: (dev) => new WebGLDevice(A.gl, dev, {}) }, seed, api9);
       // (the production ring size: a 1 MiB chunk must fit)
-      const words = new Int32Array(1 << 22), ack = new Int32Array(1 << 16).fill(-1);
+      // (every other seed as in the page: the ring a WebAssembly memory, the bytes copied into it from the guest's)
+      const ringMemory = seed & 1 ? new WebAssembly.Memory({ initial: 256, maximum: 256, shared: true }) : undefined;
+      const words = new Int32Array(ringMemory?.buffer ?? 1 << 22), ack = new Int32Array(1 << 16).fill(-1);
       const replayer = new Replayer(words, { mem: null, ack, createBackend: (m) => new WebGLDevice(B.gl, m, {}) });
-      const link = new RenderLink({ words, replayer, ack });
+      const link = new RenderLink({ words, ringMemory, replayer, ack });
       session({ createDevice: (dev) => { replayer.mem = dev.proc.mem; return new Recorder(link, dev); } }, seed, api9, (dev, com, ptrs) => {
         link.publish(true);
         for (const p of ptrs) {

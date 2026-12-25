@@ -134,6 +134,22 @@ export class GuestMemory {
     return this.bulk;
   }
 
+  /**
+   * copy(dst, src, n): `n` bytes at `src` of this memory to `dst` of the shared WebAssembly.Memory `to` (`pages` pages, no
+   * more), by one memory.copy across both — or null, kept (an engine without several memories in a module: before Chrome 120).
+   * Between shared memories a typed array copies one element at a time: 1 KB in 356 ns against 26, 16 KB in 3 814 against 245.
+   */
+  copierTo(to, pages) {
+    this.copiers ??= new WeakMap(); let f = this.copiers.get(to); if (f !== undefined) return f;
+    try {
+      const m = new ModuleBuilder(), own = this.size / WASM_PAGE;
+      m.importMemory('env', 'from', own, own, this.buffer instanceof SharedArrayBuffer); m.importMemory('env', 'to', pages, pages, true);
+      m.exportFunc('copy', m.func([T.i32, T.i32, T.i32], [], [], new Code().get(0).get(1).get(2).memcopy(1, 0)));
+      f = new WebAssembly.Instance(new WebAssembly.Module(m.build()), { env: { from: this.memory, to } }).exports.copy;
+    } catch { f = null; }
+    this.copiers.set(to, f); return f;
+  }
+
   // ---- strings ----
   /** NUL-terminated ANSI (Latin-1) string. @param {number} a @param {number} [max] */
   readCString(a, max = 0x10000) {
