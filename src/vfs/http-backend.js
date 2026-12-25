@@ -220,6 +220,8 @@ const UNIT_HIT_MIN = 0.66, UNIT_HIT_WEIGHT = 0.3, UNIT_PROBE_EVERY = 8;
  * takes 1024).
  */
 const BATCH_ITEM_MAX = 256 << 10, BATCH_RUNS = 256;
+/** Announced and predicted units wait this long for the others of their moment, to go as one batched request (pumpWant). */
+const WANT_GATHER_MS = 2;
 /** batches only on a link that never carried this many bytes/s (measured; see batching) */
 const BATCH_MAX_BPS = 2 << 20;
 
@@ -326,7 +328,7 @@ export class HttpBackend {
     /** the learned prefetch pass is over (prefetch); then the blocks missed per file (path -> Set of blocks; true: wanted whole) */
     this.learnedDone = false; this.missedAfter = new Map();
     /** announced units waiting for a request (see wantList), in the order announced; the requests of them in flight */
-    this.wantQ = []; this.wantInFlight = 0; this.wantLooseInFlight = 0;
+    this.wantQ = []; this.wantInFlight = 0; this.wantLooseInFlight = 0; this.wantTimer = null;
     /** a queued unit was marked urgent since pumpWant last looked */
     this.urgentQueued = false;
     /** a predicted place's units waiting for a request (wantList `prio: 'place'`), in order; their requests in flight */
@@ -923,6 +925,7 @@ export class HttpBackend {
     const reason = turn.reason ?? 'other';
     const total = runs.reduce((n, r) => n + r.end - r.start, 0), stream = total + 4 * runs.length;
     const tok = this.net.begin('bg', total, null, null, reason); tok.keep = true;
+    tok.wantBatch = reason === 'announced' || reason === 'predict';
     let wire = 0, ok = false, next = 0, alone = false;
     const rest = (d) => { for (; next < runs.length; next++) deliver(next, d); };
     try {
@@ -1143,11 +1146,74 @@ export class HttpBackend {
     // lists' units go past it)
     for (let i = 0; this.wantInFlight < max && i < this.wantQ.length; i++) {
       if (this.wantQ[i].loose && this.wantLooseInFlight >= looseMax) continue;
+      // (a small unit: left queued for flushWant; a parked read meanwhile starts it at once, alone — urgentQueued above)
+      if (this.gathers(this.wantQ[i])) { this.wantTimer ??= setTimeout(() => this.flushWant(), WANT_GATHER_MS); continue; }
       const [job] = this.wantQ.splice(i--, 1); this.runWant(job);
     }
     if (this.wantQ.length) return;
     const pmax = this.net.thin() ? PLACE_REQUESTS_THIN : PLACE_REQUESTS;
     while (this.placeInFlight < pmax && this.placeQ.length) this.runWant(this.placeQ.shift());
+  }
+  /** A queued announced unit that waits to share its request (batched, see batch): small, not waited for, the link not thin. */
+  gathers(job) {
+    if (job.w.u || job.place || Math.min(job.size, (job.c1 + 1) * CHUNK) - job.c0 * CHUNK > BATCH_ITEM_MAX) return false;
+    if (!this.encoded || this.batchOff || !this.batchUrl || this.net.thin()) return false;
+    const v = String(globalThis.ORTHROS_BATCH ?? '');
+    return v === '' || v === 'want' || (v !== 'pf' && v !== 'ahead' && Number(v) !== 0);
+  }
+  /**
+   * The units gathered since the first of them was queued, as batched requests in the queue's order (each one request of
+   * the window): a game that opens thousands of small files makes one fetch() for those of a moment, not one each, on
+   * its own thread. A batch of one is that unit's ordinary request.
+   */
+  flushWant() {
+    this.wantTimer = null;
+    const max = this.net.thin() ? WANT_REQUESTS_THIN : WANT_REQUESTS, looseMax = this.net.h1() ? Math.min(max, WANT_REQUESTS_H1_LOOSE) : max;
+    const groups = new Map(); // (a list's units and predicted ones: apart, counted apart) kind -> jobs
+    for (let i = 0; i < this.wantQ.length; i++) {
+      const job = this.wantQ[i];
+      if (!this.gathers(job)) continue;
+      // (here already — a read of the game's brought them meanwhile —: settled without a request)
+      let here = true; for (let c = job.c0; c <= job.c1 && here; c++) here = this.pieceHere(job.path, job.size, job.mtime, c);
+      if (here) { this.wantQ.splice(i--, 1); this.runWant(job); continue; }
+      const kind = `${job.loose ? 1 : 0}${job.predict ? 1 : 0}`;
+      let g = groups.get(kind);
+      const n = Math.min(job.size, (job.c1 + 1) * CHUNK) - job.c0 * CHUNK;
+      if (g && (g.jobs.length >= BATCH_RUNS || g.bytes + n > this.batchBytes())) { this.runWants(g.jobs); g = null; groups.delete(kind); }
+      if (!g) {
+        if (this.wantInFlight + groups.size >= max || (job.loose && this.wantLooseInFlight + [...groups.values()].filter((x) => x.jobs[0].loose).length >= looseMax)) continue;
+        groups.set(kind, g = { jobs: [], bytes: 0 });
+      }
+      this.wantQ.splice(i--, 1); g.jobs.push(job); g.bytes += n;
+    }
+    for (const g of groups.values()) this.runWants(g.jobs);
+    this.pumpWant();
+  }
+  /** Gathered units in one batched request; those it did not bring go alone (runWant: its retries). */
+  runWants(jobs) {
+    if (jobs.length === 1) { this.runWant(jobs[0]); return; }
+    const w = { forLoad: true, urgent: true }, predict = jobs[0].predict, loose = jobs[0].loose;
+    const B = this.batch({ prio: PRIO.announced, w, reason: predict ? 'predict' : 'announced', forLoad: true });
+    this.wantInFlight++; if (loose) this.wantLooseInFlight++;
+    const all = jobs.map((job) => {
+      const { path, size, mtime, c0, c1, whole } = job, P = BLOCK / CHUNK;
+      job.queued = false;
+      // (the batch's flights replace the unit's: a read of these pieces joins them; a promotion has nothing left to do)
+      return B.add(path, size, mtime, c0, c1, (d) => {
+        const bi = Math.floor(c0 / P);
+        if (whole && c0 % P === 0) { if (!this.cache.has(`${path}#${bi}`)) { this.installBlock(path, bi, d, `${path}#${size}#${mtime}#${bi}`); this.evict(); } }
+        else this.addPieces(path, c0, c1, d, { size, mtime });
+        const sk = predict ? 'predictBytes' : 'wantBytes';
+        this.stats[sk] = (this.stats[sk] ?? 0) + d.length;
+        return true;
+      }).then((ok) => ok === true, () => false);
+    });
+    B.send();
+    jobs.forEach((job, i) => all[i].then((ok) => {
+      if (ok) job.resolve(true);
+      else { job.queued = true; job.w.u = true; this.runWant(job).then(job.resolve); }
+    }));
+    Promise.all(all).then(() => { this.wantInFlight--; if (loose) this.wantLooseInFlight--; this.pumpWant(); });
   }
   /** An announced (or a predicted place's) unit's request (retried on a network failure): its pieces here, true; or false. */
   async runWant(job) {
