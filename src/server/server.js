@@ -53,7 +53,7 @@ import { portProfileDb } from '../vfs/profile-share.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withDefaults } from './manifest.js';
-import { listGameTree, dirsStamp, resolveGameFile, resolveLightFile, DirListings } from './game-files.js';
+import { listGameTree, dirsStamp, thisTurn, resolveGameFile, resolveLightFile, DirListings } from './game-files.js';
 import { LIGHT_DIR, readLight } from './light-copies.js';
 import { isLightContent } from '../vfs/game-tree.js';
 import { lightCovers } from './light-covers.js';
@@ -136,6 +136,8 @@ const DRAW_PROBES_PER_DAY = 100, DRAW_PROBES_PER_CLIENT = 2;
  * FLICKER_CLIENT_WINDOW_MS (the address kept in memory for that long only), DISPLAY_REPORTS_PER_DAY in all (~60 MB).
  */
 const DISPLAY_REPORTS_PER_DAY = 60, DISPLAY_REPORTS_PER_CLIENT = 4;
+/** `data` packed by one of zlib's asynchronous calls (null when it fails: sent as it is). */
+const compressed = (pack, data, options = {}) => new Promise((resolve) => { pack(data, options, (e, out) => resolve(e ? null : out)); });
 /**
  * The build the server serves, for telemetry: the git commit of the tree, '+' when tracked files under src/ differ
  * from it, and the newest modification time of the runtime's files (the page loads src/ directly: an edited tree
@@ -181,7 +183,11 @@ export function createServer(opts = {}) {
   const manifestDir = opts.manifests ? path.resolve(opts.manifests) : null;
   const gamesDir = path.resolve(opts.gamesDir ?? DEFAULT_GAMES_DIR);
   const enginesDir = path.resolve(opts.enginesDir ?? DEFAULT_ENGINES_DIR);
-  const readCatalog = () => manifestDir ? loadManifests(manifestDir, opts.extra) : loadGameCatalog(gamesDir, opts.extra, { enginesDir });
+  // (the folders' listings the requests resolve paths with, each checked by a stat of its folder: DirListings — the
+  // catalog's too: read again at each /api/manifests, it listed Morrowind's and its mods' folders each time, and the home
+  // held every player of the server 0.65 s)
+  const listings = new DirListings(opts.listingNames);
+  const readCatalog = () => manifestDir ? loadManifests(manifestDir, opts.extra) : loadGameCatalog(gamesDir, opts.extra, { enginesDir, memo: listings });
   let manifests = readCatalog();
   // (the game folders' shared bases, `<game>@base`: their files served and listed — /gamez, /game, /api/tree: dataManifest
   // — never a version of the home, of the learned orders or of the jobs that go through `manifests`)
@@ -221,7 +227,8 @@ export function createServer(opts = {}) {
   // the trees of the library 5.6 ms, against 0.5 s to list them)
   const gameTree = (id, man) => {
     const cached = treeObjs.get(id), contentLight = engineContentLight(man);
-    if (cached && dirsStamp(cached.dirs) === cached.stamp && cached.contentLight === contentLight) return cached.tree;
+    const seen = thisTurn(trees);
+    if (cached && cached.contentLight === contentLight && (seen.has(cached) || dirsStamp(cached.dirs) === cached.stamp)) { seen.set(cached, true); return cached.tree; }
     // (the files of the versions it requires marked with their owner: the browsers store and fetch them under it; its
     // content files' light copies marked when its engine reads them so — engineContentLight)
     const dirs = [], tree = listGameTree(man, dirs, anyManifest, { contentLight });
@@ -243,21 +250,20 @@ export function createServer(opts = {}) {
    */
   const treeEncoded = new Map(); // id -> { json, br, gz }
   const sendTree = (req, res, id, man) => sendJsonEncoded(req, res, id, gameTreeJson(id, man));
-  /** A JSON answer, brotli or gzip when the browser takes it, each made once per text under `key` (sendTree's). */
-  const sendJsonEncoded = (req, res, key, json) => {
+  /**
+   * A JSON answer, brotli or gzip when the browser takes it, each made once per text under `key` (sendTree's), off this
+   * thread (Morrowind's tree in brotli held every player 0.1 s): who asks meanwhile waits for the same one.
+   */
+  const sendJsonEncoded = async (req, res, key, json) => {
     const accept = String(req.headers['accept-encoding'] ?? '');
     let c = treeEncoded.get(key);
     if (c?.json !== json) treeEncoded.set(key, c = { json, br: null, gz: null });
     const type = { 'Content-Type': 'application/json', 'Vary': 'Accept-Encoding' };
-    if (/\bbr\b/.test(accept)) {
-      c.br ??= zlib.brotliCompressSync(json, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } });
-      return send(res, 200, c.br, { ...type, 'Content-Encoding': 'br', 'Content-Length': c.br.length });
-    }
-    if (/\bgzip\b/.test(accept)) { c.gz ??= zlib.gzipSync(json); return send(res, 200, c.gz, { ...type, 'Content-Encoding': 'gzip', 'Content-Length': c.gz.length }); }
-    return send(res, 200, json, type);
+    const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
+    if (!enc) return send(res, 200, json, type);
+    const body = await (enc === 'br' ? c.br ??= compressed(zlib.brotliCompress, json, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } }) : c.gz ??= compressed(zlib.gzip, json));
+    return !body ? send(res, 200, json, type) : send(res, 200, body, { ...type, 'Content-Encoding': enc, 'Content-Length': body.length });
   };
-  // (the folders' listings the requests resolve paths with, each checked by a stat of its folder: DirListings)
-  const listings = new DirListings(opts.listingNames);
   /**
    * Files identical by content (content-twins.js, /api/twins): opts.contentTwins — true, or { rate, delayMs, everyMs } —,
    * the hashes kept in opts.learnDir/content-hashes.json. A pass over every version's tree (its files' places: owner
@@ -301,7 +307,7 @@ export function createServer(opts = {}) {
   const dataManifest = (id) => bases.get(id) ?? getManifest(id) ?? bases.get(id);
   /** A version's owners and the stores they may be in before (/api/manifest(s) `owners`, `ownerLegacy`). */
   const ownersOf = (id, m) => (manifestDir ? { owners: (m.underlayOwners ?? []).map((o) => o.manifest), ownerLegacy: {} } : versionOwners(manifests, id));
-  const coverFile = (man) => man.coverPath ?? (man.cover && resolveGameFile(man, man.cover));
+  const coverFile = (man) => man.coverPath ?? (man.cover && resolveGameFile(man, man.cover, listings));
   // (the cover's version, in its address: a changed image is fetched again though the browser keeps covers a day)
   const coverStamp = (man) => { try { const f = coverFile(man); if (!f) return null; const st = fs.statSync(f); return `${Math.round(st.mtimeMs).toString(36)}${st.size.toString(36)}`; } catch { return null; } };
   const runtimeOf = (man) => man.runtime ?? 'win32';
@@ -501,10 +507,9 @@ export function createServer(opts = {}) {
    */
   let home = null; // { stamp, files, body, br, etag, mtimeMs }
   const homeStamp = (files) => files.map((f) => { try { const s = fs.statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return '-'; } }).join(',');
-  const pageBody = (text, mtimeMs) => {
-    const body = Buffer.from(text), br = zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT } });
-    return { body, br, etag: `W/"h${crypto.createHash('sha1').update(body).digest('hex').slice(0, 20)}"`, mtimeMs };
-  };
+  // (its brotli made at the first request that takes it, off this thread, one for all who wait: pageBrotli)
+  const pageBody = (text, mtimeMs) => { const body = Buffer.from(text); return { body, br: null, etag: `W/"h${crypto.createHash('sha1').update(body).digest('hex').slice(0, 20)}"`, mtimeMs }; };
+  const pageBrotli = (h) => h.br ??= compressed(zlib.brotliCompress, h.body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT } });
   const homePage = () => {
     if (home && homeStamp(home.files) === home.stamp) return home;
     const file = path.join(ROOT, 'src/web/index.html'), g = moduleGraph(ROOT, file), files = [file, ...g.level.keys()];
@@ -528,11 +533,12 @@ export function createServer(opts = {}) {
     }
     return pg;
   };
-  const sendPageBody = (req, res, h, extra = {}) => {
-    const br = /\bbr\b/.test(String(req.headers['accept-encoding'] ?? '')), body = br ? h.br : h.body;
-    const hd = headers({ 'Content-Type': MIME['.html'], 'Last-Modified': new Date(h.mtimeMs).toUTCString(), 'ETag': h.etag, 'Vary': 'Accept-Encoding', ...extra, ...(br ? { 'Content-Encoding': 'br' } : {}) });
-    if (notModified(req, { mtimeMs: h.mtimeMs }, h.etag)) return sendNotModified(res, hd);
-    res.writeHead(200, { ...hd, 'Content-Length': body.length });
+  const sendPageBody = async (req, res, h, extra = {}) => {
+    const hd = headers({ 'Content-Type': MIME['.html'], 'Last-Modified': new Date(h.mtimeMs).toUTCString(), 'ETag': h.etag, 'Vary': 'Accept-Encoding', ...extra }), encoded = { ...hd, 'Content-Encoding': 'br' };
+    const takes = /\bbr\b/.test(String(req.headers['accept-encoding'] ?? ''));
+    if (notModified(req, { mtimeMs: h.mtimeMs }, h.etag)) return sendNotModified(res, takes ? encoded : hd);
+    const br = takes ? await pageBrotli(h) : null, body = br ?? h.body;
+    res.writeHead(200, { ...(br ? encoded : hd), 'Content-Length': body.length });
     res.end(req.method === 'HEAD' ? undefined : body);
   };
   /**
@@ -2056,7 +2062,7 @@ export function createServer(opts = {}) {
   // (`ok`: openmwInstalled's answers by version, kept for one answer — /api/manifests asks it of each version for each
   // of its languages)
   const openmwOk = (target, man, memo, ok) => {
-    if (!ok) return openmwInstalled(man, enginesDir, memo);
+    if (!ok) return openmwInstalled(man, enginesDir, memo ?? listings);
     if (!ok.has(target)) ok.set(target, openmwInstalled(man, enginesDir, memo));
     return ok.get(target);
   };
@@ -2078,18 +2084,20 @@ export function createServer(opts = {}) {
   const rooms = roomsApi({ getManifest, identify, ...(opts.roomsRequest ? { request: opts.roomsRequest } : {}) });
   // (the Minecraft ports: the names players chose — kept beside the accounts —, their server's state, their connections)
   const mcNames = nameRegistry(namesFile(opts.accountsDir));
-  const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
+  const minecraft = minecraftApi({ getManifest, registry: mcNames, identify, player: identifyAny, ...(opts.minecraftStatus ? { status: opts.minecraftStatus } : {}) });
   // (the resource packs the Minecraft servers send, kept and served by this site: opts.minecraftPacksDir)
   const mcPacks = minecraftPacks({ getManifest, dir: opts.minecraftPacksDir ?? null, ...(opts.minecraftPacksFetch ? { fetchImpl: opts.minecraftPacksFetch } : {}) });
   // (an account's private worlds, a guest's too, on the game's own server: their manager's routes, and the gateway's way to them)
   const mcWorlds = minecraftWorlds({ getManifest, registry: mcNames, identify: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), ...(opts.minecraftWorldsRequest ? { request: opts.minecraftWorldsRequest } : {}) });
   // (Open to LAN: a player's world opened to the version's other players — a private world, or one of the browser's own)
-  const mcLan = minecraftLan({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, allowed: (req, version) => !access || mayPlay(req, version), worlds: mcWorlds, log: (m) => console.log(m) });
+  const mcLan = minecraftLan({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, player: identifyAny, allowed: (req, version) => !access || mayPlay(req, version), worlds: mcWorlds, log: (m) => console.log(m) });
   const mcGateway = minecraftGateway({ getManifest, accept: acceptWebSocket, registry: mcNames, identify, player: identifyAny, worlds: mcWorlds, lan: mcLan, log: (m) => console.log(m) });
-  // (an account merged into another or deleted: its private worlds follow — those of before this start too)
+  // (an account merged into another or deleted: its names and its private worlds follow — those of before this start too)
   if (accountApi) {
+    const names = () => { for (const { from, into } of accountApi.gone.all()) mcNames.follow(`u:${from}`, into && `u:${into}`); };
+    names(); mcNames.purge((owner) => accountApi.exists(owner.slice(2)));
     const follow = mcWorlds.followAccounts(accountApi.gone, () => [...manifests.keys()], { retryMs: opts.minecraftWorldsRetryMs });
-    accountApi.gone.listen(follow);
+    accountApi.gone.listen(() => { names(); follow(); });
     follow();
   }
   const openmw = openmwProxy({ getManifest, session: accountApi?.namedSession, ownsToken: accountApi?.ownsPortToken });
@@ -2118,12 +2126,18 @@ export function createServer(opts = {}) {
           const file = mapImageFile(getManifest(m[1]), m[2]); if (!file) return send(res, 404, 'no picture');
           // (compressed once, kept: an 8-bit bitmap of the game shrinks several times; the browser draws it)
           let st; try { st = fs.statSync(file); } catch { return send(res, 404, 'no picture'); }
-          const key = `${file}|${st.mtimeMs}`; let packed = mapImages.get(key);
-          if (!packed) { const raw = fs.readFileSync(file); packed = { raw, gzip: zlib.gzipSync(raw, { level: 9 }), zstd: zlib.zstdCompressSync?.(raw) ?? null }; mapImages.set(key, packed); if (mapImages.size > 200) mapImages.delete(mapImages.keys().next().value); }
-          const accept = String(req.headers['accept-encoding'] ?? ''), enc = packed.zstd && /\bzstd\b/.test(accept) ? 'zstd' : /\bgzip\b/.test(accept) ? 'gzip' : null;
-          const body = enc ? packed[enc] : packed.raw;
-          res.writeHead(200, headers({ 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=86400', 'Vary': 'Accept-Encoding', 'Content-Length': body.length, ...(enc ? { 'Content-Encoding': enc } : {}) }));
-          return res.end(req.method === 'HEAD' ? undefined : body);
+          const key = `${file}|${st.mtimeMs}`, accept = String(req.headers['accept-encoding'] ?? ''); let packed = mapImages.get(key);
+          if (!packed) {
+            packed = fs.promises.readFile(file).then(async (raw) => ({ raw, gzip: await compressed(zlib.gzip, raw, { level: 9 }), zstd: zlib.zstdCompress ? await compressed(zlib.zstdCompress, raw) : null }), () => null);
+            mapImages.set(key, packed); if (mapImages.size > 200) mapImages.delete(mapImages.keys().next().value);
+          }
+          return void packed.then((done) => {
+            if (!done) { mapImages.delete(key); return send(res, 404, 'no picture'); }
+            const enc = done.zstd && /\bzstd\b/.test(accept) ? 'zstd' : done.gzip && /\bgzip\b/.test(accept) ? 'gzip' : null;
+            const body = enc ? done[enc] : done.raw;
+            res.writeHead(200, headers({ 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'public, max-age=86400', 'Vary': 'Accept-Encoding', 'Content-Length': body.length, ...(enc ? { 'Content-Encoding': enc } : {}) }));
+            res.end(req.method === 'HEAD' ? undefined : body);
+          });
         } }
       if (p === '/api/account' || p.startsWith('/api/account/') || p === '/api/cloud' || p.startsWith('/api/cloud/') || p.startsWith('/api/admin/')) {
         if (!accountApi) return send(res, 503, 'accounts unavailable');
@@ -2239,7 +2253,7 @@ export function createServer(opts = {}) {
         refreshCatalog();
         const memo = listings, ok = new Map(); // (the folders' listings, the OpenMW versions' checks: shared by the versions)
         const games = gamesFor(req); // (the player's library: its games' versions only — nobody signed in: none)
-        const out = [...manifests].filter(([name, m]) => games === null || games.has(m.gameId ?? name)).map(([name, m]) => {
+        const describe = ([name, m]) => {
           let bytes = null;
           try { if (fs.existsSync(m.folder) && (!m.baseFolder || fs.existsSync(m.baseFolder))) bytes = treeBytes(gameTree(name, m)); } catch { /* folder missing */ }
           const runtime = runtimeOf(m), port = runtime !== 'win32';
@@ -2250,8 +2264,15 @@ export function createServer(opts = {}) {
             hidden: !!m.hidden, modified: !!m.modified, cover: !!coverFile(m), coverV: coverStamp(m), bytes, owners: ownersOf(name, m).owners, launch: bytes === null ? null : launchOf(name, m), saveKey: port ? m.saveKey ?? null : null, mmo: !!m.mmo,
             profileKey: m.profileKey ?? name, // (the player's profile: shared by the versions of the game — docs/profiles.md)
             available: bytes !== null && (runtime !== 'goldsrc' || goldsrcInstalled(m, enginesDir)) && (runtime !== 'openmw' || openmwOk(name, m, memo, ok)) && (runtime !== 're3' || re3Installed(m, enginesDir)) && (runtime !== 'minecraft' || minecraftInstalled(m, enginesDir)) };
-        });
-        return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json', ...(access ? { 'Cache-Control': 'private, no-store' } : {}) });
+        };
+        // (a few ms of them a turn of the event loop: the players' connections go on between two)
+        const due = [...manifests].filter(([name, m]) => games === null || games.has(m.gameId ?? name)), out = [];
+        const step = () => {
+          for (const until = performance.now() + 5; out.length < due.length && performance.now() < until;) out.push(describe(due[out.length]));
+          if (out.length < due.length) return void setImmediate(() => { try { step(); } catch (e) { console.error('/api/manifests:', e); if (!res.headersSent) send(res, 500, 'the games could not be listed'); } });
+          return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json', ...(access ? { 'Cache-Control': 'private, no-store' } : {}) });
+        };
+        return step();
       }
       // the administration's page (library.js): its administrators only, the others sent home
       if (p === '/admin') {

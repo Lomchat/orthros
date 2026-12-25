@@ -13,7 +13,7 @@ header lists the commands); the README's « Sauvegardes » section is the short 
 | `/var/lib/private/orthros` | the server's accounts (players' cloud saves, Google sign-in configuration), learned data (orders, GL programs, snapshots), telemetry, `minecraft-packs/` (the Minecraft servers' resource packs the manifests declare, kept as fetched: docs/browser-ports.md "Resource packs") | `brcache/` and `covers/`: precompressed copies of the games' files and light covers, remade on demand |
 | `/var/lib/private/orthros-goldsrc` | the GoldSrc dedicated servers' state | `*/game`: the linked game trees, rebuilt at each start |
 | `/var/lib/orthros-openmw` | the OpenMW gateways' worlds, accounts, operator credentials, configuration | `*/gamedata`: the linked game trees, rebuilt at each start |
-| `/var/lib/private/orthros-minecraft` | the Minecraft private worlds (each account's world folders: `orthros-world.json` and the game server's files; a deleted world, renamed `*.deleted-<time>`, until the manager's next start removes it). A world being played may be read while its server writes it (a torn chunk in that snapshot); a stopped one is read whole | |
+| `/var/lib/private/orthros-minecraft` | the Minecraft private worlds (each account's world folders: `orthros-world.json` and the game server's files; a deleted world, renamed `*.deleted-<time>`, until the manager's next start removes it). Read while nothing writes them: the manager holds the saves of the worlds being played (`POST /backup` on its loopback port, which it writes in its state folder's `control.json`: `save-off`, then `save-all flush`, on each) and gives them back on every way out of the script — by itself after 15 minutes, should the script be killed —; their players keep playing — the land they leave meanwhile is written later; the game still writes the creatures of a chunk they leave, its own limit: seen on 2026-12-24, 2 to 5 files in 15 s of flight against 10 to 14, none of them blocks —; a paused world is on the disk already | |
 | `/srv/minecraft_servers/server_pc` | FC2M2, the shared Minecraft server (Paper, `minecraft-pc.service`): its world, settings (`server.properties` with its RCON password: the repository is encrypted), plugins and their data, logs, `paper.jar` and its libraries. Read while the server writes nothing: `save-off`, then `save-all flush`, through its RCON, and `save-on` again on every way out of the script, a failure or Ctrl-C included — its players keep playing, what they do meanwhile is saved at `save-on`. A whole world in every snapshot; when the server is stopped its files are whole anyway, and when its RCON does not answer the files are read as they are (said in the log) | `cache/` (Paper's patched server jar, remade at start), `*.jar.bak` (the 1.21.11 jar, also in `../backups/server_pc-1.21.11-2026-12-10.tar.gz`) |
 | `/etc` | `orthros-openmw.env`, the `orthros*` systemd units and `minecraft-pc.service` | |
 
@@ -63,9 +63,22 @@ Restoring:
   `pre-restore` snapshot of the current state, and makes `<path>` exactly as it was — files added since are removed
   (`rsync -aHAX --delete`). `--yes` skips the question (scripts, agents: only after reading the change list). The
   stage is removed at the end. A restore can therefore always be undone with the newest `pre-restore` snapshot.
-- **A service's state** (e.g. an OpenMW world, a Minecraft private world): stop its unit first (`systemctl stop
-  orthros-openmw@<manifest>`, `systemctl stop orthros-minecraft@<manifest>` — its worlds saved as it stops —), restore,
+- **A service's state** (e.g. an OpenMW world): stop its unit first (`systemctl stop orthros-openmw@<manifest>`), restore,
   start it again — a running service would overwrite or not see the restored files.
+- **One player's Minecraft private world**, everybody else playing on (`M=http://127.0.0.1:25580`, the manifest's
+  `minecraft.worlds.control`; its worlds are in `/var/lib/private/orthros-minecraft/<manifest>/worlds/<account>/<world id>`):
+  1. Find it: `curl -s $M/inventory | python3 -m json.tool` lists every world with its name, its player's name, when it was
+     last played and its folder (`dir`). One its player deleted is not there: `tools/backup.sh mount`, then in another
+     terminal `grep -l '"player": "<name>"' backups/mnt/snapshots/<date>/var/lib/private/orthros-minecraft/*/worlds/*/*/orthros-world.json`.
+  2. Close it (its player, if in it, is told why; the world is saved, and for half an hour nothing is done in its folder: not
+     opened, optimized, exported, renamed nor deleted — `busy`):
+     `curl -s -X POST -d '{"begin":true}' $M/restore/<world id>` — not for a deleted one. `{"error":"running"}`: its server
+     has not ended yet, the same call again.
+  3. `tools/backup.sh restore <snapshot> <dir>`: the changes shown, then asked, and the present state kept in a
+     `pre-restore` snapshot. A deleted world: the same command on the folder it had.
+  4. `curl -s -X POST -d '{"begin":false}' $M/restore/<world id>`: the manager takes the folder in as it is now — for
+     the account that has the world today, should another have had it then —, and its player can open it. `{"error":"owner"}`: something there is not the service's to write (the account's folder made
+     again by the restore is root's): `chown -R --reference=<dir>/../.. <dir>/..`, then the same call again.
 - **FC2M2's world** (`/srv/minecraft_servers/server_pc/world`): see who plays first (`./rcon.py list` in its folder),
   `systemctl stop minecraft-pc`, `tools/backup.sh restore <id> /srv/minecraft_servers/server_pc/world`, then
   `systemctl start minecraft-pc` (owners and modes come back as they were: `minecraft`). Checked on 2026-12-20: the

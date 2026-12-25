@@ -14,6 +14,7 @@ import { escapeToGame } from '../../web/escape.js';
 import { onAccountChange } from '../../web/account.js';
 import { OWN_BUILD } from '../../shared/build-path.js';
 import { pageStorage } from '../../web/storage-persist.js';
+import { canvasGl, portEvents, portPerf } from '../../web/perf-page.js';
 
 const STRINGS = {
   en: {
@@ -36,6 +37,7 @@ const STRINGS = {
     capture: 'Click in the game to give it the mouse · Esc goes to the game (in full screen, twice releases the mouse)',
     soloWorlds: 'Single player: signed in, your worlds run on the game\'s own server and stay with your Orthros account; without an account, in this browser.',
     soloGuests: 'Single player: your worlds run on the game\'s own server and stay with your Orthros account, even a guest one.',
+    soloSigned: 'Single player: signed in, your worlds run on the game\'s own server and stay with your Orthros account.',
     ctrlW: 'Out of full screen, Ctrl+W closes the tab: go full screen (⛶ above), or double-tap Walk Forwards to sprint.',
     client: 'Client', clientNote: 'a web client of the game\'s protocol, MIT licence', notInstalled: 'The client is not installed on this server yet.', failed: 'The game could not start: ',
   },
@@ -59,6 +61,7 @@ const STRINGS = {
     capture: 'Clique dans le jeu pour lui donner la souris · Échap va au jeu (en plein écran, deux fois libère la souris)',
     soloWorlds: 'Solo : connecté, tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros ; sans compte, dans ce navigateur.',
     soloGuests: 'Solo : tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros, même invité.',
+    soloSigned: 'Solo : connecté, tes mondes tournent sur le vrai serveur du jeu et restent avec ton compte Orthros.',
     ctrlW: 'Hors plein écran, Ctrl+W ferme l’onglet : passe en plein écran (⛶ en haut), ou appuie deux fois sur Avancer pour sprinter.',
     client: 'Client', clientNote: 'un client web du protocole du jeu, licence MIT', notInstalled: 'Le client n’est pas encore installé sur ce serveur.', failed: 'Le jeu n’a pas pu démarrer : ',
   },
@@ -188,7 +191,7 @@ window.orthrosQuit = () => shell?.quit({ ask: false });
 // The browser's storage of this page's origin (storage-persist.js, as every Orthros game's): asked to be persistent by the
 // client when a world kept in this browser opens (src-patches: the client's localWorldSession.ts) — its worlds are
 // never evicted when the disk runs short.
-window.orthrosStorage = pageStorage();
+const storage = window.orthrosStorage = pageStorage();
 // (the client follows its full screen by fullscreenchange on its own document)
 document.addEventListener('fullscreenchange', () => {
   try { frame.contentDocument?.documentElement?.dispatchEvent(new frame.contentWindow.Event('fullscreenchange', { bubbles: true })); } catch { /* not the client's page */ }
@@ -210,6 +213,26 @@ async function ctrlHint(e, doc) {
   try { localStorage.setItem(CTRL_HINT, '1'); } catch { /* optional */ }
 }
 
+// ---------------------------------------------------------------- what the server learns of a session (/api/telemetry)
+// The passive record every game keeps (perf-page.js: frame times, the machine, its graphics card), and what the client
+// counts of its play (src-patches: its playStats.ts — the network's and the server's pace, blocks that came back, the
+// page's stalls), every 2 minutes and at the end. No name, place nor text.
+const telemetry = portEvents({ port: 'minecraft', state: () => session.state, storage, max: 160 });
+let perfRecord = null, playTimer = 0;
+const played = () => { try { return frame.contentWindow?.orthrosPlayStats ?? null; } catch { return null; } };
+function reportPlay() {
+  const stats = played(); if (!stats) return;
+  const kind = stats.phase(), counts = stats.take();
+  if (counts.joins || counts.tick || counts.breaks.n) telemetry.report('play', { engine: man?.minecraft.engine, kind, ...counts });
+}
+function measure(win) {
+  if (perfRecord) return;
+  perfRecord = portPerf({ runtime: 'minecraft', win, storage, game: id, session: telemetry.session, version: man?.minecraft.engine ?? null, callbacks: true,
+    phase: () => played()?.phase() ?? 'menu', draws: () => played()?.frames ?? 0, gl: () => canvasGl(win.document.getElementById('viewer-canvas')) });
+  playTimer = setInterval(reportPlay, 120000);
+  addEventListener('pagehide', () => { clearInterval(playTimer); reportPlay(); perfRecord.end(); }, { capture: true });
+}
+
 /** The client's page loaded: Orthros' keys and Escape rule in it, the mouse and the frames it shows followed. */
 frame.addEventListener('load', () => {
   if (session.state !== 'running') return;
@@ -229,6 +252,7 @@ frame.addEventListener('load', () => {
     win.requestAnimationFrame(tick);
   };
   win.requestAnimationFrame(tick);
+  measure(win);
 });
 
 try {
@@ -241,7 +265,7 @@ try {
   shell = createShell({
     title: man.name, version: man.version, cover: `/api/cover/${encodeURIComponent(id)}${man.coverV ? `?v=${man.coverV}` : ''}`, subtitle: S.subtitle,
     // (a version with private worlds: single player on the game's own server for a signed-in player, or any account)
-    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: man.minecraft.worlds ? S.tips.map((tip, i) => (i === 1 ? (man.minecraft.worlds.guest ? S.soloGuests : S.soloWorlds) : tip)) : S.tips,
+    steps: Object.entries(S.steps).map(([k, label]) => ({ k, label })), tips: man.minecraft.worlds ? S.tips.map((tip, i) => (i === 1 ? (man.minecraft.worlds.guest ? S.soloGuests : man.minecraft.worlds.browserWorlds === false ? S.soloSigned : S.soloWorlds) : tip)) : S.tips,
     onMouse: () => { frame.focus(); shell.toast(S.capture, 4000); },
     // (signed in now: the name the account keeps)
     onSignedIn: async () => { if (session.state === 'ready') { await loadName(); render(!!entry?.available); } },

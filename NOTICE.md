@@ -104,6 +104,8 @@ about the game that let the client behave as it does, no file of the game:
 - what a piston does to each block (moved, broken, only pushed, left where it is: the names of the blocks that are not
   simply moved), from the 26.4 server jar by `tools/minecraft/push-reactions.mjs` with `DumpPushReactions.java`, checked by
   `lock.json` `client.pushReactions` (`0168-pistons-push.patch`);
+- the outline boxes of the blocks aimed at (`BlockState.getShape`), from the 26.4 server jar by
+  `tools/minecraft/outline-shapes.mjs` with `DumpOutlineShapes.java` (`0216-evening-world-and-mobs.patch`);
 - what single player's redstone needs of each block state of 1.21.4 (conducting, the faces' support, signal sources and
   comparator outputs, a whole-block collision shape, replaceable, sky light, the note block instrument it gives, each
   block's class), the materials' redstone values (`BlockSetType`, `WoodType`, buttons' times, weighted plates'
