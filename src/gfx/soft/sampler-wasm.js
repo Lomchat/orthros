@@ -1585,16 +1585,20 @@ export function addSample2dF32(mod, fnPacked, fnUnpack) {
   c.get(sflags).i32(13).shr_u().i32(3).and().set(mipF);
   c.get(sflags).i32(20).shr_u().i32(15).and().set(minLod);
 
-  // Compute quad LOD for float textures (needed for min/mag selection and mipmaps!)
-  c.get(1).f32x4extractlane(1).get(1).f32x4extractlane(0).f32sub().f32abs()
-    .get(1).f32x4extractlane(2).get(1).f32x4extractlane(0).f32sub().f32abs().f32max()
-    .get(desc).i32load(TD.W0).f32convert_i32_s().f32mul().set(rho);
-  c.get(2).f32x4extractlane(1).get(2).f32x4extractlane(0).f32sub().f32abs()
-    .get(2).f32x4extractlane(2).get(2).f32x4extractlane(0).f32sub().f32abs().f32max()
-    .get(desc).i32load(TD.H0).f32convert_i32_s().f32mul().get(rho).f32max().set(rho);
-  c.get(rho).f32c(1e-10).f32max();
-  emitFastInlineLog2(c, tmpI, tmpF);
-  c.get(0).f32load(8).f32add().get(3).f32add().set(lod);
+  // Compute quad LOD for float textures (explicit LOD for lodMode==2 texldl, else log2(rho) + stageBias + opt bias)
+  c.get(4).i32(2).eq().if_(T.f32);
+    c.get(3);
+  c.else_();
+    c.get(1).f32x4extractlane(1).get(1).f32x4extractlane(0).f32sub().f32abs()
+      .get(1).f32x4extractlane(2).get(1).f32x4extractlane(0).f32sub().f32abs().f32max()
+      .get(desc).i32load(TD.W0).f32convert_i32_s().f32mul().set(rho);
+    c.get(2).f32x4extractlane(1).get(2).f32x4extractlane(0).f32sub().f32abs()
+      .get(2).f32x4extractlane(2).get(2).f32x4extractlane(0).f32sub().f32abs().f32max()
+      .get(desc).i32load(TD.H0).f32convert_i32_s().f32mul().get(rho).f32max().set(rho);
+    c.get(rho).f32c(1e-10).f32max();
+    emitFastInlineLog2(c, tmpI, tmpF);
+    c.get(0).f32load(8).f32add().get(3).f32add();
+  c.end().set(lod);
 
   c.get(lod).f32c(0.0).f32le().if_(T.i32);
     c.get(magF).i32(2).ge_s();

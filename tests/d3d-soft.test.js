@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSoftBackend, SoftThreadTuner } from '../src/gfx/soft/index.js';
 import { GuestMemory } from '../src/cpu/memory.js';
-import { FMT } from '../src/win32/d3d8.js';
+import { FMT, writeFloatTexels, surfacePitch } from '../src/win32/d3d8.js';
 import { RS, TSS, TOP, TA, FVF } from '../src/gfx/d3d8-shaders.js';
 
 const FVF_TEX1 = 0x100;
@@ -1423,10 +1423,11 @@ test('Counter-review #3-#6: helper recovery & thread scaling, shared pipeIdx rec
   }
 });
 
-test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black shroud skip & UV0 alias)', async () => {
+test('Review-4 #2: terrain fusion OFF by default; opt-in ORTHROS_SOFT_FUSE=1 bit-exact & guards UP/decl/dup', async () => {
   const mem = new GuestMemory({ shared: true });
-  const runScene = async (noFuse) => {
-    globalThis.ORTHROS_SOFT_NO_FUSE = noFuse ? 1 : 0;
+  const runScene = async (fuseOn, mode = 'normal') => {
+    if (fuseOn) globalThis.ORTHROS_SOFT_FUSE = 1;
+    else delete globalThis.ORTHROS_SOFT_FUSE;
     const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
     try {
       const dev = makeMockDevice(mem, { w: 32, h: 32, api9: true });
@@ -1434,7 +1435,6 @@ test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black s
       dev.fvf = FVF.XYZ | FVF.DIFFUSE | FVF_TEX1;
       dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 1); dev.rs.set(RS.ZWRITEENABLE, 1); dev.rs.set(RS.ZFUNC, 4);
       dev.rs.set(RS.LIGHTING, 0); dev.rs.set(RS.COLORWRITEENABLE, 7);
-      // 3D quad covering full 32x32 viewport (z = 0.5)
       const vb = new ArrayBuffer(4 * 24), vdv = new DataView(vb);
       const pts = [[-1, 1, 0, 0], [1, 1, 1, 0], [1, -1, 1, 1], [-1, -1, 0, 1]];
       for (let i = 0; i < 4; i++) {
@@ -1460,41 +1460,77 @@ test('Wave 14B: bit-exact dual-pass multiplicative terrain fusion (incl. black s
         return dev.regCom(t);
       };
       const tBase = mkTex(9701, (x, y) => [60 + x * 24, 40 + y * 24, 180]);
-      const tShroud = mkTex(9702, (x) => (x < 4 ? [0, 0, 0] : [200, 160, 120])); // left half pure black shroud!
+      const tAlt = mkTex(9704, () => [20, 240, 40]);
+      const tShroud = mkTex(9702, (x) => (x < 4 ? [0, 0, 0] : [200, 160, 120]));
       const tCloud = mkTex(9703, (x, y) => [220, 200 - y * 10, 240]);
-      // ps_1_1: tex t0; mov r0, t0; end
       const ps1 = { code: new Uint32Array([0xffff0101, 0x01000042, 0x800f0000 | 0x30000000, 0x02000001, 0x800f0000, 0xb0e40000, 0x0000ffff]) };
       soft.clear(0, 0, 3, 0xff112233, 1.0, 0);
-      // Pass 1: opaque intSM terrain
       dev.psObj = ps1; dev.textures[0] = tBase;
       dev.rs.set(RS.ALPHABLENDENABLE, 0);
       dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); dev.samplers[0].set(5, 2); dev.samplers[0].set(6, 2); dev.samplers[0].set(7, 0);
       dev.stateVersion++; dev.programVersion++;
-      soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
-      // Pass 2: multiplicative FF (DESTCOLOR * SRC = blendMode 5) with shroud + cloud
-      dev.psObj = null; dev.textures[0] = tShroud; dev.textures[1] = tCloud;
-      dev.rs.set(RS.ALPHABLENDENABLE, 1); dev.rs.set(RS.SRCBLEND, 9); dev.rs.set(RS.DESTBLEND, 1); // DESTCOLOR, ZERO
-      dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
-      dev.tss[1].set(TSS.COLOROP, TOP.MODULATE); dev.tss[1].set(TSS.COLORARG1, TA.TEXTURE); dev.tss[1].set(TSS.COLORARG2, TA.CURRENT);
-      dev.tss[2].set(TSS.COLOROP, TOP.DISABLE);
-      dev.samplers[1].set(1, 3); dev.samplers[1].set(2, 3); dev.samplers[1].set(5, 2); dev.samplers[1].set(6, 2); dev.samplers[1].set(7, 0);
-      dev.stateVersion++; dev.programVersion++;
-      soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+      if (mode === 'up') {
+        // DrawIndexedPrimitiveUP twice with different verts/textures -> must NEVER alias shared scratch!
+        soft.drawIndexedPrimitiveUP(4, 0, 4, 2, ibMem, FMT.INDEX16, vbMem, 24);
+        dev.textures[0] = tAlt; dev.stateVersion++;
+        const vb2 = new ArrayBuffer(4 * 24), v2 = new DataView(vb2);
+        const pts2 = [[-1, 1, 0, 0], [0, 1, 1, 0], [0, -1, 1, 1], [-1, -1, 0, 1]];
+        for (let i = 0; i < 4; i++) {
+          const o = i * 24;
+          v2.setFloat32(o, pts2[i][0], true); v2.setFloat32(o + 4, pts2[i][1], true); v2.setFloat32(o + 8, 0.25, true);
+          v2.setUint32(o + 12, 0xffffffff, true); v2.setFloat32(o + 16, pts2[i][2], true); v2.setFloat32(o + 20, pts2[i][3], true);
+        }
+        soft.drawIndexedPrimitiveUP(4, 0, 4, 2, new Uint8Array(mem.u8.buffer, ibMem, 12), FMT.INDEX16, new Uint8Array(vb2), 24);
+      } else {
+        soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+        if (mode === 'dup') {
+          // Same mesh drawn a second time with a different texture before P2 arrives!
+          dev.textures[0] = tAlt; dev.stateVersion++;
+          soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+        }
+        dev.psObj = null; dev.textures[0] = tShroud; dev.textures[1] = tCloud;
+        dev.rs.set(RS.ALPHABLENDENABLE, 1); dev.rs.set(RS.SRCBLEND, 9); dev.rs.set(RS.DESTBLEND, 1);
+        dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+        dev.tss[1].set(TSS.COLOROP, TOP.MODULATE); dev.tss[1].set(TSS.COLORARG1, TA.TEXTURE); dev.tss[1].set(TSS.COLORARG2, TA.CURRENT);
+        dev.tss[2].set(TSS.COLOROP, TOP.DISABLE);
+        dev.samplers[1].set(1, 3); dev.samplers[1].set(2, 3); dev.samplers[1].set(5, 2); dev.samplers[1].set(6, 2); dev.samplers[1].set(7, 0);
+        if (mode === 'decl') {
+          dev.fvf = 0;
+          dev.vertexDecl = { elements: [
+            { stream: 0, offset: 0, type: 2, usage: 0, idx: 0 },
+            { stream: 0, offset: 12, type: 4, usage: 10, idx: 0 },
+            { stream: 0, offset: 16, type: 1, usage: 5, idx: 0 },
+          ] };
+        }
+        dev.stateVersion++; dev.programVersion++;
+        soft.drawIndexedPrimitive(4, 0, 4, 0, 2, 0);
+      }
       return { px: soft.readBackBufferTopDown().px.slice(), fused: soft.fusedDraws };
     } finally {
-      delete globalThis.ORTHROS_SOFT_NO_FUSE;
+      delete globalThis.ORTHROS_SOFT_FUSE;
       backend.destroy();
     }
   };
-  const unfused = await runScene(true);
-  const fused = await runScene(false);
-  assert.equal(unfused.fused, 0);
-  assert.equal(fused.fused, 1, 'matching P1+P2 terrain draws must fuse');
-  assert.deepEqual(fused.px, unfused.px, 'fused P1+P2 output must be bit-identical to unfused');
-  // Verify black shroud left half is (0,0,0) and visible right half is non-zero
+  const defOff = await runScene(false, 'normal');
+  const fused = await runScene(true, 'normal');
+  assert.equal(defOff.fused, 0, 'terrain fusion must be OFF by default');
+  assert.equal(fused.fused, 1, 'ORTHROS_SOFT_FUSE=1 must fuse matching P1+P2');
+  assert.deepEqual(fused.px, defOff.px, 'fused P1+P2 output must be bit-identical to unfused');
   const left = (16 * 32 + 4) * 4, right = (16 * 32 + 24) * 4;
   assert.deepEqual([fused.px[left], fused.px[left + 1], fused.px[left + 2]], [0, 0, 0]);
   assert.ok(fused.px[right] > 50 && fused.px[right + 2] > 50);
+
+  // Guard 1: DrawIndexedPrimitiveUP must never queue/corrupt shared scratch
+  const upOff = await runScene(false, 'up'), upOn = await runScene(true, 'up');
+  assert.equal(upOn.fused, 0);
+  assert.deepEqual(upOn.px, upOff.px, 'DrawIndexedPrimitiveUP must match unfused');
+  // Guard 2: D3D9 vertexDecl mismatch must not fuse
+  const declOff = await runScene(false, 'decl'), declOn = await runScene(true, 'decl');
+  assert.equal(declOn.fused, 0, 'mismatched vertexDecl must not fuse');
+  assert.deepEqual(declOn.px, declOff.px);
+  // Guard 3: Same mesh drawn twice before P2 must match unfused (P2 modulates 2nd P1, not 1st!)
+  const dupOff = await runScene(false, 'dup'), dupOn = await runScene(true, 'dup');
+  assert.deepEqual(dupOn.px, dupOff.px, 'duplicate P1 mesh before P2 must match unfused');
 });
 
 test('Auto thread tuner (2/3/4): emu-bound downscale, render-bound upscale, and hill-climb revert', () => {
@@ -1658,6 +1694,106 @@ test('Review-4 #1 & #6: VS position invariance across lighting/fog/texgen/VS-sha
     ]) };
     checkPass2('FF Pass 1 -> vs_2_0 m4x4 Pass 2 (EQUAL)', () => { dev.vsObj = vsM4; }, 3);
     checkPass2('FF Pass 1 -> vs_2_0 4x dp4 Pass 2 (EQUAL)', () => { dev.vsObj = vsDp4; }, 3);
+  } finally {
+    backend.destroy();
+  }
+});
+
+test('Review-4 #4 & #5: all 6 float formats (FF + SM2) match WebGL channels & FF/SM cache keys isolate sRGB/float/ch', async () => {
+  const mem = new GuestMemory({ shared: true });
+  const backend = await createSoftBackend(null, () => {}, null, { threads: 1 });
+  try {
+    const dev = makeMockDevice(mem, { w: 16, h: 16, api9: true });
+    const soft = backend.createDevice(dev);
+    dev.fvf = FVF.XYZRHW | FVF.DIFFUSE | FVF_TEX1;
+    dev.rs.set(RS.CULLMODE, 1); dev.rs.set(RS.ZENABLE, 0);
+    // SPECULARENABLE=1 forces float-path FF (canIntFF=false) so RGBA8 vs sRGB vs float would collide if cache key omitted them!
+    dev.rs.set(RS.SPECULARENABLE, 1);
+    dev.tss[0].set(TSS.COLOROP, TOP.SELECTARG1); dev.tss[0].set(TSS.COLORARG1, TA.TEXTURE);
+    dev.tss[0].set(TSS.ALPHAOP, TOP.SELECTARG1); dev.tss[0].set(TSS.ALPHAARG1, TA.TEXTURE);
+    dev.tss[1].set(TSS.COLOROP, TOP.DISABLE);
+    dev.samplers[0].set(1, 3); dev.samplers[0].set(2, 3); dev.samplers[0].set(5, 1); dev.samplers[0].set(6, 1); dev.samplers[0].set(7, 0);
+
+    const q = makeRhwVerts([
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 16, y: 0, u: 0.5, v: 0.5 }, { x: 16, y: 16, u: 0.5, v: 0.5 },
+      { x: 0, y: 0, u: 0.5, v: 0.5 }, { x: 16, y: 16, u: 0.5, v: 0.5 }, { x: 0, y: 16, u: 0.5, v: 0.5 },
+    ]);
+    const mkRgba8 = (id, r, g, b, a) => {
+      const addr = allocMem(mem, 4 * 4 * 4);
+      for (let i = 0; i < 16; i++) {
+        const o = addr + i * 4;
+        mem.u8[o] = b; mem.u8[o + 1] = g; mem.u8[o + 2] = r; mem.u8[o + 3] = a;
+      }
+      const lv = { id: id * 10 + 1, width: 4, height: 4, fmt: FMT.A8R8G8B8, usage: 0, pitch: 16, bytes: 64, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const t = { id, fmt: FMT.A8R8G8B8, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+      return dev.regCom(t);
+    };
+    const mkFloatTex = (id, fmt, r, g, b, a) => {
+      const pitch = surfacePitch(fmt, 4);
+      const bytes = pitch * 4;
+      const addr = allocMem(mem, bytes);
+      const src = new Float32Array(4 * 4 * 4);
+      for (let i = 0; i < 16; i++) { src[i * 4] = r; src[i * 4 + 1] = g; src[i * 4 + 2] = b; src[i * 4 + 3] = a; }
+      writeFloatTexels(mem.u8, addr, 4, 4, pitch, fmt, src);
+      const lv = { id: id * 10 + 1, width: 4, height: 4, fmt, usage: 0, pitch, bytes, mem: addr, dirty: true, uploaded: false, level: 0, owner: null };
+      const t = { id, fmt, usage: 0, levels: [lv], levelsClean: false }; lv.owner = t;
+      return dev.regCom(t);
+    };
+    // ps_2_0: dcl t0.xy; dcl_2d s0; texld r0, t0, s0; mov oC0, r0; end
+    const psSample = { code: new Uint32Array([
+      0xffff0200,
+      0x0200001f, 0x80000000, 0xb0030000,
+      0x0200001f, 0x90000000, 0xa00f0800,
+      0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+      0x02000001, 0x800f0800, 0x80e40000,
+      0x0000ffff,
+    ]) };
+
+    const sampleMid = (texPtr, psObj, srgb = 0) => {
+      dev.psObj = psObj;
+      dev.textures[0] = texPtr;
+      dev.samplers[0].set(11, srgb); // Note: intentionally do NOT bump stateVersion/programVersion for sRGB toggle!
+      soft.clear(0, 0, 1, 0xff000000, 1.0, 0);
+      soft.drawPrimitiveUP(4, 2, q, 28);
+      const px = soft.readBackBufferTopDown().px;
+      const mid = (8 * 16 + 8) * 4;
+      return [px[mid], px[mid + 1], px[mid + 2], px[mid + 3]];
+    };
+
+    const tRgba = mkRgba8(9900, 128, 128, 128, 200);
+    const floatCases = [
+      { name: 'R16F', fmt: FMT.R16F, rgba: [0.25, 0.5, 0.75, 0.4], exp: [64, 255, 255, 255] },
+      { name: 'G16R16F', fmt: FMT.G16R16F, rgba: [0.25, 0.5, 0.75, 0.4], exp: [64, 128, 255, 255] },
+      { name: 'A16B16G16R16F', fmt: FMT.A16B16G16R16F, rgba: [0.25, 0.5, 0.75, 0.4], exp: [64, 128, 191, 102] },
+      { name: 'R32F', fmt: FMT.R32F, rgba: [0.3, 0.6, 0.8, 0.5], exp: [77, 255, 255, 255] },
+      { name: 'G32R32F', fmt: FMT.G32R32F, rgba: [0.3, 0.6, 0.8, 0.5], exp: [77, 153, 255, 255] },
+      { name: 'A32B32G32R32F', fmt: FMT.A32B32G32R32F, rgba: [0.3, 0.6, 0.8, 0.5], exp: [77, 153, 204, 128] },
+    ];
+    const floatPtrs = floatCases.map((fc, i) => ({ ...fc, ptr: mkFloatTex(9910 + i, fc.fmt, ...fc.rgba) }));
+
+    // 1) Fixed-function: warm cache with linear RGBA8 first, then toggle sRGB=1 (without version bump!) and test all 6 float formats!
+    const ffLin = sampleMid(tRgba, null, 0);
+    assert.deepEqual(ffLin, [128, 128, 128, 200], 'FF linear RGBA8');
+    const ffSrgb = sampleMid(tRgba, null, 1);
+    assert.ok(Math.abs(ffSrgb[0] - 55) <= 2 && ffSrgb[3] === 200, `FF sRGB RGBA8 must linearize 128 -> ~55, got ${ffSrgb}`);
+    for (const fc of floatPtrs) {
+      const got = sampleMid(fc.ptr, null, 0);
+      for (let ch = 0; ch < 4; ch++) {
+        assert.ok(Math.abs(got[ch] - fc.exp[ch]) <= 2, `FF ${fc.name} ch${ch}: expected ~${fc.exp[ch]}, got ${got}`);
+      }
+    }
+
+    // 2) Programmable SM 2.0: warm cache with linear RGBA8 first, then sRGB=1, then all 6 float formats (incl. 4-ch float!)
+    const smLin = sampleMid(tRgba, psSample, 0);
+    assert.deepEqual(smLin, [128, 128, 128, 200], 'SM2 linear RGBA8');
+    const smSrgb = sampleMid(tRgba, psSample, 1);
+    assert.ok(Math.abs(smSrgb[0] - 55) <= 2 && smSrgb[3] === 200, `SM2 sRGB RGBA8 must linearize 128 -> ~55, got ${smSrgb}`);
+    for (const fc of floatPtrs) {
+      const got = sampleMid(fc.ptr, psSample, 0);
+      for (let ch = 0; ch < 4; ch++) {
+        assert.ok(Math.abs(got[ch] - fc.exp[ch]) <= 2, `SM2 ${fc.name} ch${ch}: expected ~${fc.exp[ch]}, got ${got}`);
+      }
+    }
   } finally {
     backend.destroy();
   }

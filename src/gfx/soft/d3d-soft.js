@@ -165,9 +165,9 @@ export class SoftDevice {
       colorOp: 1, colorArg1: 2, colorArg2: 1, colorArg0: 1,
       alphaOp: 1, alphaArg1: 2, alphaArg2: 1, alphaArg0: 1,
       resultTemp: false, cube: false, volume: false, projected: false,
-      bound: false, ch: 4, tex: null, texPtr: 0, tci: 0, ttff: 0,
+      bound: false, ch: 4, fl: false, tex: null, texPtr: 0, tci: 0, ttff: 0,
     }));
-    this._drawInfo = { indexed: false, idxPtr: 0, idxIs32: false, startIdx: 0, baseVertex: 0, streamPtrs: this._ptrs16, streamStrides: this._strides16, vertCountDirect: 0 };
+    this._drawInfo = { indexed: false, isUP: false, idxPtr: 0, idxIs32: false, startIdx: 0, baseVertex: 0, streamPtrs: this._ptrs16, streamStrides: this._strides16, vertCountDirect: 0 };
     // Dual-pass multiplicative terrain fusion queue (e.g. BFME1 Pass 1 opaque ps_1_1 + Pass 2 DESTCOLOR*SRC FF)
     this.p1Queue = [];
     this.p1Pool = [];
@@ -515,7 +515,12 @@ export class SoftDevice {
         }
       }
     }
-    const fastSig = `${dev.stateVersion}|${dev.programVersion}|${dev.lightVersion}|${declOrVs}|${vsId}|${psId}|${uSign}|${tgt.fmt}|${ds ? (ds.hasStencil ? 2 : 1) : 0}|${t0},${t1},${t2},${t3}`;
+    let srgbMask = 0;
+    if (dev.api9 && dev.samplers) {
+      const sl = Math.min(16, dev.samplers.length);
+      for (let i = 0; i < sl; i++) if (dev.samplers[i]?.get(SAMP.SRGBTEXTURE)) srgbMask |= 1 << i;
+    }
+    const fastSig = `${dev.stateVersion}|${dev.programVersion}|${dev.lightVersion}|${declOrVs}|${vsId}|${psId}|${uSign}|${srgbMask}|${tgt.fmt}|${ds ? (ds.hasStencil ? 2 : 1) : 0}|${t0},${t1},${t2},${t3}`;
     if (fastSig === this.lastResolvedSig && this.lastResolvedInfo) {
       // Refresh tex objects on cached stages (only stages 4..15 could differ if ps uses them)
       const cached = this.lastResolvedInfo;
@@ -561,18 +566,19 @@ export class SoftDevice {
         const ttff = ((needTci || sm1Proj) && i < MAX_STAGES) ? this.tss(i, TSS.TEXTURETRANSFORMFLAGS, 0) : 0;
         const tci = (needTci && i < MAX_STAGES) ? this.tss(i, TSS.TEXCOORDINDEX, i) : i;
         if (!(usedMask & (1 << i))) {
-          s.bound = false; s.tex = null; s.texPtr = 0; s.cube = false; s.volume = false; s.projected = (ttff & 0x100) !== 0; s.ch = 4;
+          s.bound = false; s.tex = null; s.texPtr = 0; s.cube = false; s.volume = false; s.projected = (ttff & 0x100) !== 0; s.ch = 4; s.fl = false;
           s.tci = tci; s.ttff = ttff;
           continue;
         }
         const texPtr = dev.textures?.[i] ?? 0, texObj = texPtr ? this.comImpl(texPtr) : null;
         const ch = texObj ? texChannels(texObj.fmt) : 4;
+        const fl = !!(texObj && FLOAT_FORMATS.has(texObj.fmt));
         if (texObj) {
-          if (dev.api9 && this.samp(i, SAMP.SRGBTEXTURE, 0)) anySrgbTex = true;
-          if (FLOAT_FORMATS.has(texObj.fmt)) anyFloatTex = true;
+          if (dev.api9 && !fl && this.samp(i, SAMP.SRGBTEXTURE, 0)) anySrgbTex = true;
+          if (fl) anyFloatTex = true;
         }
         s.cube = !!texObj?.faces; s.volume = !!texObj?.depth; s.projected = (ttff & 0x100) !== 0;
-        s.bound = !!texObj; s.ch = ch; s.tex = texObj; s.texPtr = texPtr;
+        s.bound = !!texObj; s.ch = ch; s.fl = fl; s.tex = texObj; s.texPtr = texPtr;
         s.tci = tci; s.ttff = ttff;
       }
     } else {
@@ -580,22 +586,23 @@ export class SoftDevice {
         const colorOp = this.tss(i, TSS.COLOROP, i === 0 ? TOP.MODULATE : TOP.DISABLE);
         const s = stages[stageCount++];
         if (colorOp === TOP.DISABLE) {
-          s.colorOp = TOP.DISABLE; s.bound = false; s.tex = null; s.texPtr = 0; s.cube = false; s.volume = false; s.projected = false; s.ch = 4; s.tci = i; s.ttff = 0;
+          s.colorOp = TOP.DISABLE; s.bound = false; s.tex = null; s.texPtr = 0; s.cube = false; s.volume = false; s.projected = false; s.ch = 4; s.fl = false; s.tci = i; s.ttff = 0;
           break;
         }
         const texPtr = dev.textures?.[i] ?? 0, texObj = texPtr ? this.comImpl(texPtr) : null;
         const ttff = this.tss(i, TSS.TEXTURETRANSFORMFLAGS, 0);
         const ch = texObj ? texChannels(texObj.fmt) : 4;
+        const fl = !!(texObj && FLOAT_FORMATS.has(texObj.fmt));
         if (texObj) {
-          if (dev.api9 && this.samp(i, SAMP.SRGBTEXTURE, 0)) anySrgbTex = true;
-          if (FLOAT_FORMATS.has(texObj.fmt)) anyFloatTex = true;
+          if (dev.api9 && !fl && this.samp(i, SAMP.SRGBTEXTURE, 0)) anySrgbTex = true;
+          if (fl) anyFloatTex = true;
         }
         s.colorOp = colorOp; s.colorArg1 = this.tss(i, TSS.COLORARG1, 2); s.colorArg2 = this.tss(i, TSS.COLORARG2, 1); s.colorArg0 = this.tss(i, TSS.COLORARG0, 1);
         s.alphaOp = this.tss(i, TSS.ALPHAOP, i === 0 ? TOP.SELECTARG1 : TOP.DISABLE);
         s.alphaArg1 = this.tss(i, TSS.ALPHAARG1, 2); s.alphaArg2 = this.tss(i, TSS.ALPHAARG2, 1); s.alphaArg0 = this.tss(i, TSS.ALPHAARG0, 1);
         s.resultTemp = this.tss(i, TSS.RESULTARG, 1) === 5;
         s.cube = !!texObj?.faces; s.volume = !!texObj?.depth; s.projected = (ttff & 0x100) !== 0;
-        s.bound = !!texObj; s.ch = ch; s.tex = texObj; s.texPtr = texPtr;
+        s.bound = !!texObj; s.ch = ch; s.fl = fl; s.tex = texObj; s.texPtr = texPtr;
         s.tci = this.tss(i, TSS.TEXCOORDINDEX, i); s.ttff = ttff;
       }
     }
@@ -743,16 +750,18 @@ export class SoftDevice {
       for (let i = 0; i < stageCount; i++) {
         const s = stages[i];
         sKey += (s.cube ? 'c' : s.volume ? 'v' : s.projected ? 'p' : 't');
-        if (s.ch < 4) sKey += s.ch;
+        if (s.fl) sKey += (s.ch === 4 ? 'f4' : s.ch);
+        else if (s.ch < 4) sKey += s.ch;
       }
       psCoreKey = `ps${dev.api9 ? 9 : 8}:${hashCode(ps.code)}:${sKey}:${canIntSM ? 1 : 0}:${anySrgbTex ? 1 : 0}:u${uSign}`;
     } else {
       let sKey = '';
       for (let i = 0; i < stageCount; i++) {
         const s = stages[i];
-        sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},${s.volume ? 1 : 0},${s.projected ? 1 : 0},${s.bound ? 1 : 0};`;
+        const fmtTag = s.fl ? (',f' + s.ch) : (s.ch < 4 ? (',' + s.ch) : '');
+        sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},${s.volume ? 1 : 0},${s.projected ? 1 : 0},${s.bound ? 1 : 0}${fmtTag};`;
       }
-      psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}`;
+      psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}${anySrgbTex ? ':s1' : ''}`;
     }
     const is2D = !zEnable && !stencilEnable && fog === 0 && (canIntFF || canIntSM);
     const psKey = `${psCoreKey}|f${fog}|a${alphaTest}|fl${flat ? 1 : 0}|rt${tgt.fmt}|z${hasDepth ? 1 : 0}${zEnable ? 1 : 0}${zWrite ? 1 : 0}${zFunc}|st${stencilEnable ? 1 : 0}${twoSidedStencil ? 1 : 0}|b${blendMode}|cm${colorMask}|sr${srgbWrite ? 1 : 0}${texAlias ? '|ta' + texAlias.join('') : ''}${is2D ? '|2d' : ''}`;
@@ -775,7 +784,7 @@ export class SoftDevice {
         const compiled = compilePsPipeline({
           psCode: ps ? ps.code : null, dx9: dev.api9, stages: actStages, canIntFF, canIntSM, is2D, anySrgbTex, uSign, texAlias,
           cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
-          projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
+          projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch), fl: actStages.map((s) => s.fl),
           specular, flat, alphaTest, fog, rtFmt: tgt.fmt,
           hasDepth, zEnable, zWrite, zFunc, stencilEnable, twoSidedStencil,
           blendMode, colorMask, srgbWrite,
@@ -796,7 +805,7 @@ export class SoftDevice {
         psRec.psDesc = {
           psCode: ps.code, dx9: dev.api9, stages: actStages.map((s) => ({ ...s, tex: null })), canIntFF: false, canIntSM: true, is2D, anySrgbTex, uSign, texAlias,
           cube: actStages.map((s) => s.cube), volume: actStages.map((s) => s.volume),
-          projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch),
+          projected: actStages.map((s) => s.projected), ch: actStages.map((s) => s.ch), fl: actStages.map((s) => s.fl),
           specular, flat, alphaTest, fog, rtFmt: tgt.fmt,
           hasDepth, zEnable, zWrite, zFunc, stencilEnable, twoSidedStencil,
           blendMode, colorMask, srgbWrite,
@@ -1097,14 +1106,16 @@ export class SoftDevice {
     }
   }
 
-  /** Try to queue an opaque P1 terrain draw or fuse a matching P2 multiplicative terrain draw. */
+  /** Try to queue an opaque P1 terrain draw or fuse a matching P2 multiplicative terrain draw (opt-in: ORTHROS_SOFT_FUSE=1). */
   tryFuseTerrainDraw(tgt, ds, type, primCount, di, vp, clipL, clipT, clipR, clipB, cull, depthBias, slopeBias, pointSprite, info) {
-    if (this.p1Draining || globalThis.ORTHROS_SOFT_NO_FUSE === 1) return false;
+    if (this.p1Draining || globalThis.ORTHROS_SOFT_FUSE !== 1) return false;
     const dev = this.dev;
+    const curFvf = dev.api9 ? dev.fvf : dev.vertexShader;
+    const curDecl = dev.api9 ? dev.vertexDecl : null;
     // 1. Check if incoming draw matches the next queued P1 entry as a multiplicative P2 pass!
     if (this.p1Queue.length > this.p1MatchIdx && !info.ps && info.psRec.analysis.intFF && !info.L.code && !info.rhw
       && info.zEnable && info.zFunc === 4 && !info.stencilEnable && (info.blendMode === 4 || info.blendMode === 5) && !info.srgbWrite
-      && info.alphaTest === 0 && info.fog === 0 && !info.lighting && di.indexed) {
+      && info.alphaTest === 0 && info.fog === 0 && !info.lighting && di.indexed && !di.isUP) {
       let mulCount = 0;
       const checkAlpha = (info.colorMask & 8) !== 0;
       for (let i = 0; i < info.stageCount && i < 4; i++) {
@@ -1126,11 +1137,15 @@ export class SoftDevice {
         const pr = dev.transforms?.get(TS_PROJECTION) ?? IDENTITY;
         let same = e.tgt === tgt && e.ds === ds && e.type === type && e.primCount === primCount
           && e.di.idxPtr === di.idxPtr && e.di.idxIs32 === di.idxIs32 && e.di.startIdx === di.startIdx && e.di.baseVertex === di.baseVertex
-          && e.di.streamPtrs[0] === di.streamPtrs[0] && e.di.streamStrides[0] === di.streamStrides[0]
           && e.cull === cull && e.colorMask === info.colorMask && e.depthBias === depthBias && e.slopeBias === slopeBias
           && e.clipL === clipL && e.clipT === clipT && e.clipR === clipR && e.clipB === clipB
           && e.vp.x === vp.x && e.vp.y === vp.y && e.vp.w === vp.w && e.vp.h === vp.h && e.vp.minZ === vp.minZ && e.vp.maxZ === vp.maxZ
-          && e.fvf === dev.fvf && e.vsRec.vsOpts && e.psRec.psDesc;
+          && e.fvf === curFvf && e.decl === curDecl && e.vsRec.vsOpts && e.psRec.psDesc;
+        if (same) {
+          for (let s = 0; s < 16; s++) {
+            if (e.di.streamPtrs[s] !== di.streamPtrs[s] || e.di.streamStrides[s] !== di.streamStrides[s]) { same = false; break; }
+          }
+        }
         if (same) {
           for (let k = 0; k < 16; k++) {
             if (e.W[k] !== w0[k] || e.V[k] !== vw[k] || e.P[k] !== pr[k]) { same = false; break; }
@@ -1284,7 +1299,7 @@ export class SoftDevice {
 
     // 2. Check if incoming draw is a P1 opaque intSM terrain candidate to queue!
     if (this.p1MatchIdx > 0) this.drainP1Queue();
-    const isP1 = di.indexed && primCount > 0 && info.ps && info.psRec.analysis.intSM && !info.L.code && !info.rhw
+    const isP1 = di.indexed && !di.isUP && primCount > 0 && info.ps && info.psRec.analysis.intSM && !info.L.code && !info.rhw
       && info.zEnable && info.zWrite && info.zFunc === 4 && !info.stencilEnable && info.blendMode === 0 && !info.srgbWrite
       && (info.psRec.analysis.usedSamplers & 0xf0) === 0 && info.alphaTest === 0 && info.fog === 0 && !info.lighting
       && info.vsRec.vsOpts && info.psRec.psDesc && this.p1Queue.length < 256;
@@ -1293,6 +1308,16 @@ export class SoftDevice {
       return false;
     }
     if (this.p1Queue.length > 0 && (this.p1Queue[0].tgt !== tgt || this.p1Queue[0].ds !== ds)) this.drainP1Queue();
+    // If the exact same mesh is drawn a second time before P2 arrives, drain earlier queued P1 draws first
+    // so P2 fuses with the latest write rather than an earlier overwritten draw!
+    for (let i = 0; i < this.p1Queue.length; i++) {
+      const q = this.p1Queue[i];
+      if (q.di.idxPtr === di.idxPtr && q.di.startIdx === di.startIdx && q.di.baseVertex === di.baseVertex
+        && q.primCount === primCount && q.di.streamPtrs[0] === di.streamPtrs[0]) {
+        this.drainP1Queue();
+        break;
+      }
+    }
 
     // Pre-upload P1 textures BEFORE taking a Frame Arena snapshot (so packPSState cannot drain/flush mid-snapshot!)
     const usedMask = info.psRec.analysis.usedSamplers ?? 0;
@@ -1357,7 +1382,7 @@ export class SoftDevice {
     ent.vp.x = vp.x; ent.vp.y = vp.y; ent.vp.w = vp.w; ent.vp.h = vp.h; ent.vp.minZ = vp.minZ ?? 0; ent.vp.maxZ = vp.maxZ ?? 1;
     ent.clipL = clipL; ent.clipT = clipT; ent.clipR = clipR; ent.clipB = clipB;
     ent.cull = cull; ent.depthBias = depthBias; ent.slopeBias = slopeBias; ent.pointSprite = pointSprite;
-    ent.colorMask = info.colorMask; ent.fvf = dev.fvf; ent.vsKey = info.vsKey;
+    ent.colorMask = info.colorMask; ent.fvf = curFvf; ent.decl = curDecl; ent.vsKey = info.vsKey;
     ent.vsRec = info.vsRec; ent.psRec = info.psRec; ent.zEnable = info.zEnable; ent.zWrite = info.zWrite;
     ent.stencilEnable = false; ent.rhw = false; ent.flat = info.flat;
     ent.W.set(dev.transforms?.get(TS_WORLD) ?? IDENTITY);
@@ -1563,7 +1588,7 @@ export class SoftDevice {
   drawPrimitive(type, start, count) {
     if (count <= 0 || !this.bindStreams(-1)) return;
     const di = this._drawInfo;
-    di.indexed = false; di.idxPtr = 0; di.idxIs32 = false; di.startIdx = start; di.baseVertex = 0; di.vertCountDirect = this.vertexCount(type, count);
+    di.indexed = false; di.isUP = false; di.idxPtr = 0; di.idxIs32 = false; di.startIdx = start; di.baseVertex = 0; di.vertCountDirect = this.vertexCount(type, count);
     this.submitDraw(type, count, di);
   }
 
@@ -1577,7 +1602,7 @@ export class SoftDevice {
     const inst = dev.freqMask ? instanceCount(dev) : -1;
     if (inst === 0) return;
     const di = this._drawInfo;
-    di.indexed = true; di.idxPtr = ibRec.ptr; di.idxIs32 = idxIs32; di.startIdx = start; di.baseVertex = baseVertex; di.vertCountDirect = 0;
+    di.indexed = true; di.isUP = false; di.idxPtr = ibRec.ptr; di.idxIs32 = idxIs32; di.startIdx = start; di.baseVertex = baseVertex; di.vertCountDirect = 0;
     if (inst < 0) {
       if (!this.bindStreams(-1)) return;
       this.submitDraw(type, count, di);
@@ -1602,7 +1627,7 @@ export class SoftDevice {
     this._ptrs16.fill(0); this._strides16.fill(0);
     this._ptrs16[0] = vbPtr; this._strides16[0] = stride;
     const di = this._drawInfo;
-    di.indexed = false; di.idxPtr = 0; di.idxIs32 = false; di.startIdx = 0; di.baseVertex = 0; di.vertCountDirect = nv;
+    di.indexed = false; di.isUP = true; di.idxPtr = 0; di.idxIs32 = false; di.startIdx = 0; di.baseVertex = 0; di.vertCountDirect = nv;
     this.submitDraw(type, count, di);
   }
 
@@ -1622,7 +1647,7 @@ export class SoftDevice {
     this._ptrs16.fill(0); this._strides16.fill(0);
     this._ptrs16[0] = vbPtr; this._strides16[0] = stride;
     const di = this._drawInfo;
-    di.indexed = true; di.idxPtr = ibPtr; di.idxIs32 = idxIs32; di.startIdx = 0; di.baseVertex = 0; di.vertCountDirect = 0;
+    di.indexed = true; di.isUP = true; di.idxPtr = ibPtr; di.idxIs32 = idxIs32; di.startIdx = 0; di.baseVertex = 0; di.vertCountDirect = 0;
     this.submitDraw(type, count, di);
   }
 
@@ -1920,11 +1945,12 @@ function parseLearnedFFEntry(key) {
   for (let i = 0; i < tcs.length; i++) {
     const t = tcs[i].split('/'), x = fst[i].split(',').map(Number);
     if (t.length !== 2 || (x.length !== 12 && !(x.length === 13 && (x[12] === 1 || x[12] === 2)))) return null;
+    const ch = x[12] ?? 4;
     stages.push({
       colorOp: x[0], colorArg1: x[1], colorArg2: x[2], colorArg0: x[3],
       alphaOp: x[4], alphaArg1: x[5], alphaArg2: x[6], alphaArg0: x[7],
       resultTemp: x[8] === 1, cube: x[9] === 1, volume: false, projected: x[10] === 1,
-      bound: x[11] === 1, ch: x[12] ?? 4, tci: Number(t[0]), ttff: Number(t[1]),
+      bound: x[11] === 1, ch, fl: ch < 4, tci: Number(t[0]), ttff: Number(t[1]),
     });
   }
   const lighting = v[2] === '1', lights = v[3] ? v[3].split(',').map(Number) : [], specular = Number(v[9]) !== 0;
@@ -1946,7 +1972,7 @@ function parseLearnedFFEntry(key) {
     for (let i = 0; i < stages.length; i++) {
       const s = stages[i];
       if (s.colorOp === TOP.DISABLE) break;
-      if (s.cube || s.volume || s.projected || s.resultTemp || !INT_FF_OPS.has(s.colorOp) || !INT_FF_OPS.has(s.alphaOp)
+      if (s.fl || s.cube || s.volume || s.projected || s.resultTemp || !INT_FF_OPS.has(s.colorOp) || !INT_FF_OPS.has(s.alphaOp)
         || !INT_FF_ARGS.has(s.colorArg1 & 0xf) || !INT_FF_ARGS.has(s.colorArg2 & 0xf)
         || !INT_FF_ARGS.has(s.alphaArg1 & 0xf) || !INT_FF_ARGS.has(s.alphaArg2 & 0xf)) { canIntFF = false; break; }
     }
@@ -1966,7 +1992,8 @@ function parseLearnedFFEntry(key) {
   let sKey = '';
   for (let i = 0; i < stages.length; i++) {
     const s = stages[i];
-    sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},0,${s.projected ? 1 : 0},${s.bound ? 1 : 0};`;
+    const fmtTag = s.fl ? (',f' + s.ch) : (s.ch < 4 ? (',' + s.ch) : '');
+    sKey += `${s.colorOp},${s.colorArg1},${s.colorArg2},${s.colorArg0},${s.alphaOp},${s.alphaArg1},${s.alphaArg2},${s.alphaArg0},${s.resultTemp ? 1 : 0},${s.cube ? 1 : 0},0,${s.projected ? 1 : 0},${s.bound ? 1 : 0}${fmtTag};`;
   }
   const psCoreKey = `ff:${sKey}:${specular ? 1 : 0}:${canIntFF ? 1 : 0}`;
   return { vsKey, vsOpts, stages, canIntFF, texAlias, psCoreKey, fog, alphaTest, flat, specular, rhw };
@@ -2093,7 +2120,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
               psCode: null, dx9: true, stages: parsed.stages, canIntFF: parsed.canIntFF, canIntSM: false, is2D,
               anySrgbTex: false, uSign: 0, texAlias: parsed.texAlias,
               cube: parsed.stages.map((s) => s.cube), volume: parsed.stages.map(() => false),
-              projected: parsed.stages.map((s) => s.projected), ch: parsed.stages.map((s) => s.ch),
+              projected: parsed.stages.map((s) => s.projected), ch: parsed.stages.map((s) => s.ch), fl: parsed.stages.map((s) => !!s.fl),
               specular: parsed.specular, flat: parsed.flat, alphaTest: parsed.alphaTest, fog: parsed.fog, rtFmt: 0,
               hasDepth: true, zEnable: v.zEn, zWrite: v.zW, zFunc: v.zF,
               stencilEnable: v.st, twoSidedStencil: false, blendMode: v.b, colorMask: v.cm, srgbWrite: false,
@@ -2127,7 +2154,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
               desc: {
                 psCode, dx9: true, stages, canIntFF: false, canIntSM, is2D: false, anySrgbTex: false, uSign: 0, texAlias: null,
                 cube: stages.map((s) => s.cube), volume: stages.map((s) => s.volume),
-                projected: stages.map((s) => s.projected), ch: stages.map((s) => s.ch),
+                projected: stages.map((s) => s.projected), ch: stages.map((s) => s.ch), fl: stages.map((s) => s.ch < 4),
                 specular: false, flat: e.r.f === 1, alphaTest: e.r.at, fog: e.r.fog, rtFmt: 0,
                 hasDepth: true, zEnable: true, zWrite: true, zFunc: 4,
                 stencilEnable: st, twoSidedStencil: false, blendMode: 0, colorMask: 7, srgbWrite: false,
@@ -2161,7 +2188,7 @@ export async function createSoftBackend(canvas, log = () => {}, dump = null, opt
           desc: {
             psCode, dx9: p.dx9, stages, canIntFF: false, canIntSM, is2D: false, anySrgbTex: false, uSign: 0, texAlias: null,
             cube: stages.map(() => false), volume: stages.map(() => false),
-            projected: stages.map(() => false), ch: stages.map(() => 4),
+            projected: stages.map(() => false), ch: stages.map(() => 4), fl: stages.map(() => false),
             specular: false, flat: false, alphaTest: p.alphaTest, fog: p.fog, rtFmt: 0,
             hasDepth: true, zEnable: true, zWrite: true, zFunc: 4,
             stencilEnable: st, twoSidedStencil: false, blendMode: 0, colorMask: 7, srgbWrite: false,
