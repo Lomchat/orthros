@@ -327,6 +327,8 @@ export class HttpBackend {
     this.learnedDone = false; this.missedAfter = new Map();
     /** announced units waiting for a request (see wantList), in the order announced; the requests of them in flight */
     this.wantQ = []; this.wantInFlight = 0; this.wantLooseInFlight = 0;
+    /** a queued unit was marked urgent since pumpWant last looked */
+    this.urgentQueued = false;
     /** a predicted place's units waiting for a request (wantList `prio: 'place'`), in order; their requests in flight */
     this.placeQ = []; this.placeInFlight = 0;
     /** announced lists not all here yet (see wantList): meanwhile nothing is fetched ahead from the learned order (pumpAhead) */
@@ -1101,7 +1103,7 @@ export class HttpBackend {
   wantUnit(path, size, mtime, c0, c1, whole, place = false, loose = false) {
     const self = this;
     // (the turn's mark: urgent once a parked read waits for it — the queue starts it first, past the window)
-    const w = { forLoad: !place, u: false, get urgent() { return this.u; }, set urgent(v) { this.u = !!v; if (v && job.queued) self.pumpWant(); } };
+    const w = { forLoad: !place, u: false, get urgent() { return this.u; }, set urgent(v) { this.u = !!v; if (v && job.queued) { self.urgentQueued = true; self.pumpWant(); } } };
     const job = { path, size, mtime, c0, c1, whole, w, place, loose, predict: !!this.predicting, queued: true, resolve: null };
     const done = new Promise((res) => { job.resolve = res; });
     done.w = w; done.job = job;
@@ -1131,7 +1133,11 @@ export class HttpBackend {
    */
   pumpWant() {
     if (this.wantHeld) return; // (a list being queued: wantList pumps once it is)
-    for (const q of [this.wantQ, this.placeQ]) for (let i = 0; i < q.length; i++) if (q[i].w.u) { const [job] = q.splice(i--, 1); this.runWant(job); }
+    // (looked for only once one was marked: the queues hold hundreds of units while a load's opens are predicted)
+    if (this.urgentQueued) {
+      this.urgentQueued = false;
+      for (const q of [this.wantQ, this.placeQ]) for (let i = 0; i < q.length; i++) if (q[i].w.u) { const [job] = q.splice(i--, 1); this.runWant(job); }
+    }
     const max = this.net.thin() ? WANT_REQUESTS_THIN : WANT_REQUESTS, looseMax = this.net.h1() ? Math.min(max, WANT_REQUESTS_H1_LOOSE) : max;
     // (a unit of a list the engine waits for through its reads stays queued while its own window is full — the next
     // lists' units go past it)
