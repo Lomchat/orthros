@@ -125,13 +125,15 @@ function indexEntry(hv, at, len, ilen, mlen, used) {
 const MOVE_SPAN = 4 << 20;
 /** entries kept per entry address and x87 mode for other code there (another program at that address) */
 export const VARIANTS = 4;
+/** the persistent cache's bound for a game (shared by its translators, see translator-pool.js) */
+export const TRANSLATOR_CACHE_BYTES = 256 * 1024 * 1024;
 
 export class CodeCache {
   /**
    * `store` (see MemStore), `key` (translator and options), `maxBytes`: the file's bound (additions past it wait for an
    * idle moment to make room, up to 9/8 of it).
    */
-  constructor(store, key, maxBytes = 256 * 1024 * 1024) {
+  constructor(store, key, maxBytes = TRANSLATOR_CACHE_BYTES) {
     this.store = store; this.key = key; this.maxBytes = maxBytes;
     this.map = new Map(); // "eip:fpcIn" -> [entry]
     this.end = 0; this.flushedAt = 0;

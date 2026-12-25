@@ -18,7 +18,7 @@ import { ST, EXIT, F, SEG } from '../state.js';
 import { NULL_PAGE_END, USER_END, nullChecks, nullCheckApplies } from '../nullpage.js';
 import { LZ, REGION_PARAMS, REGION_RESULTS, HASH_ENTRY, HASH_PROBES, NEST_EPOCH, MATH_KERNELS, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, FAST_TABLE, FAST_PROF, PROC_CONSTS } from './runtime.js';
 import { THUNK_BASE, THUNK_END, THUNK_SIZE, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NULL, JIT_HASH_BASE, JIT_HASH_BITS, JIT_SCRATCH_BASE, JIT_ALT_BASE, JIT_ALT_SLOTS, MUTEX_HANDLES, MUTEX_HANDLE_END, BLOCK_COUNTS_BASE, BLOCK_COUNTS_SLOTS } from '../memory.js';
-import { LIB_KERNELS, LIB_CALLS, LIB_LIVE, LIB_INLINE_KINDS, matchLibKernel, libKernelDefs, emitLibInline } from './libkernels.js';
+import { LIB_KERNELS, LIB_CALLS, LIB_LIVE, LIB_INLINE_KINDS, matchLibKernel, libKernelDefs, linkedKernelDefs, emitLibInline } from './libkernels.js';
 
 // Locals 0..15 are the function parameters (REGION_PARAMS), declared locals start at 16.
 // the instruction budget travels as the last parameter (a chained transition would otherwise store it for the next
@@ -142,7 +142,7 @@ export function x87ModeOf(mem, base, top) {
   return top ? fpc | X87_MODE_TOP | (mem.read8(base + ST.FPU_TOP) & 7) : fpc;
 }
 
-export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
+export const JIT_DEFAULTS = { nullPage: 'writes', logicRes: true, maxBlocks: 96, maxInsns: 800, ifcvt: false, layout: true, coldExits: true, coldMin: 64, visit: false, x87Top: false, chainStub: false, dispatchBlock: false, bgCompile: true, swLocal: true, x87Cold: 'call', x87ExitRotate: false, exitShare: true, x87VecMask: true, x87Live: true, x87LiveStores: true, x87Fast: false, imulDead: true, lzaFree: true, lzaSub: true, memarg: false, jumpTables: false, libKernels: ["memcmp", "memcpy", "_stricmp", "tolower", "strtok", "decode", "dxt1", "dxt3", "dxt5", "floor", "ceil", "fabs"], libInline: true, loopBulk: true, strSmcOne: true, divFast: true, mmxTopOnce: true, smcGroup: true, smcEbp: false, apiInline: false, fastChain: true, x87Bounds: true, nestCalls: false, linkExits: false, packWarm: true, ...JSON.parse(globalThis.process?.env?.ORTHROS_JIT_DEFAULTS ?? '{}') };
 
 export const MAX_BLOCKS = 96;
 /** at most this many call-return sites compared inline at one RET (the first ones in address order; a return to another
@@ -957,6 +957,10 @@ export function discoverRegion(mem, entry, opts) {
     return i;
   };
   const termOf = (insn) => ((insn.inlineApi || insn.libInline) && insn.op === OP.CALL ? TERM_NONE : termOfInsn(insn)); // (a call run inline does not end its block)
+  // (a library linked into the program, run by a kernel — libkernels.js `linked` —: a direct call or jump to it leaves the
+  // region, and finds the kernel through the hash table; its code taken into the caller's region never would)
+  const linkedOn = opts.t2 ? null : linkedKernelDefs(opts.libKernels ?? JIT_DEFAULTS.libKernels);
+  const toKernel = (t) => linkedOn !== null && matchLibKernel(mem.u8, t >>> 0, linkedOn) !== null;
   // opts.coldExits with a heat (opts.heat, see heat.js: get(address) = executions, VISITED for the learned / visited
   // ranges): a successor of a branch that ran at least opts.coldMin times is left out of the region when it never ran
   // itself — that edge becomes an exit (exact whatever the heat says: only the region's extent changes)
@@ -989,9 +993,9 @@ export function discoverRegion(mem, entry, opts) {
       // (a library kernel's call run inline: its return site a block all the same — the ordinary call, taken until the
       // kernel is installed, returns there through the hash table instead of starting a region in the middle of a block)
       if (term === TERM_NONE) { a = insn.next; if (insn.libInline) addLeader(a); if (leaders.has(a)) break; continue; }
-      if (term === TERM_JMP) { addLeader(insn.ops[0].v); break; }
+      if (term === TERM_JMP) { if (!toKernel(insn.ops[0].v)) addLeader(insn.ops[0].v); break; }
       if (term === TERM_JCC || term === TERM_LOOP) { addLeader(insn.ops[0].v); addLeader(insn.next); break; }
-      if (term === TERM_CALL) { if (!callBounds?.has(insn.ops[0].v >>> 0)) addLeader(insn.ops[0].v); addLeader(insn.next); break; }
+      if (term === TERM_CALL) { if (!callBounds?.has(insn.ops[0].v >>> 0) && !toKernel(insn.ops[0].v)) addLeader(insn.ops[0].v); addLeader(insn.next); break; }
       if (term === TERM_INDIRECT && jtabs) { // (a jump table's targets: see jumpTableOf)
         if (insn.jtab === undefined) insn.jtab = jumpTableOf(mem, insn);
         if (insn.jtab) for (const t of new Set(insn.jtab.targets)) addLeader(t);

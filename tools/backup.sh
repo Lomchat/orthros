@@ -49,7 +49,7 @@ SOURCES=("$ROOT" /var/lib/private/orthros /var/lib/private/orthros-goldsrc /var/
   /etc/systemd/system/orthros-backup.service /etc/systemd/system/orthros-backup.timer)
 EXCLUDES=("$ROOT/build" "$ROOT/node_modules" "$ROOT/tests/generated" "$ROOT/.claude/worktrees"
   "$ROOT/backups/restic" "$ROOT/backups/cache" "$ROOT/backups/mnt" "$ROOT/backups/restore-*" "$ROOT/backups/restic-password"
-  /var/lib/private/orthros/brcache /var/lib/private/orthros/covers /var/lib/private/orthros/builds
+  /var/lib/private/orthros/brcache /var/lib/private/orthros/covers /var/lib/private/orthros/builds /var/lib/private/orthros/hotcode
   "$FC2M2/cache" "$FC2M2/*.jar.bak"
   '/var/lib/private/orthros-goldsrc/*/game' '/var/lib/orthros-openmw/*/gamedata')
 # Retention (owner, 2026-12-20, D199): every snapshot of the last 14 days (manual ones included), then one a day for 7

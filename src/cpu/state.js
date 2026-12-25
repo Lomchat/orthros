@@ -77,6 +77,11 @@ export const ST = Object.freeze({
  * speed of the registry (HARDWARE\DESCRIPTION\System\CentralProcessor\0 ~MHz) agree, as on a real machine.
  */
 export const CPU_MHZ = 3000;
+/** The processor announced (see interp.js defaultCpuid): CPUID leaf 1's signature, and its parts as the registry, the environment and GetSystemInfo say them. */
+export function cpuModel() {
+  const signature = globalThis.ORTHROS_CPUID === 'core2' ? 0x06f2 : 0x0f41, family = signature >> 8 & 15, model = signature >> 4 & 15, stepping = signature & 15;
+  return { signature, family, revision: model << 8 | stepping, text: `x86 Family ${family} Model ${model} Stepping ${stepping}` };
+}
 /** Processor brand string: CPUID 0x80000002..4 and the registry ProcessorNameString, as on a real machine. */
 export const CPU_BRAND = `Orthros Virtual CPU @ ${(CPU_MHZ / 1000).toFixed(2)}GHz`;
 // Register numbers (x86 encoding order).

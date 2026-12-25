@@ -4,6 +4,7 @@
 import { migrateProfile, profileDir, profileKeyOf, profileSourcesOf } from '../vfs/profile-share.js';
 import { contentHash } from './cloud-sync.js';
 import { sameData } from '../vfs/profile-merge.js';
+import { hotCodeSizes, clearHotCode } from '../cpu/jit/hot-store.js';
 
 const PROFILE_PREFIX = profileDir('');
 const CACHE_PREFIX = 'orthros-files-';
@@ -55,7 +56,7 @@ export async function scanStorage() {
     if (name === JIT_CACHE) {
       for await (const [file, h] of handle.entries()) {
         if (h.kind !== 'file' || !file.endsWith('.bin')) continue;
-        const row = rowOf(file.slice(0, -4));
+        const row = rowOf(file.replace(/(~\d)?\.bin$/, '')); // (<game>~1.bin: another translator's, cpu/jit/translator-pool.js)
         try { row.cache += (await h.getFile()).size; } catch { row.locked++; } // (a running game's: open)
       }
     } else if (OTHER_CACHES.includes(name)) {
@@ -75,6 +76,7 @@ export async function scanStorage() {
       }
     }
   }
+  for (const [game, bytes] of await hotCodeSizes().catch(() => new Map())) rowOf(game).cache += bytes; // (its hot code, in Cache Storage)
   const quota = await navigator.storage.estimate();
   return { games: [...games.values()].sort((a, b) => a.game.localeCompare(b.game)), asides, others,
     usage: quota.usage ?? 0, quota: quota.quota ?? 0, persistent: await navigator.storage.persisted?.() ?? false };
@@ -301,7 +303,8 @@ export async function removeCache(game, state) {
   // (the store first: one another context holds is refused — nothing else removed then)
   await root.removeEntry(CACHE_PREFIX + game, { recursive: true }).catch((e) => { if (e?.name !== 'NotFoundError') throw e; }); // (none: only translated code)
   await root.removeEntry(SNAPSHOT_PREFIX + game, { recursive: true }).catch(() => {}); // (often none)
-  await root.getDirectoryHandle(JIT_CACHE).then((d) => d.removeEntry(game + '.bin')).catch(() => {}); // (often none)
+  for (const t of ['', '~1', '~2', '~3']) await root.getDirectoryHandle(JIT_CACHE).then((d) => d.removeEntry(`${game}${t}.bin`)).catch(() => {}); // (often none)
+  await clearHotCode(game).catch(() => {});
 }
 /** One of the page's other folders (scanStorage's `others`), removed. */
 export async function removeOther(name) {

@@ -128,7 +128,20 @@ export function defineD3DXMath(X, mem) {
   X.D3DXVec3Transform = [3, (c) => { const v = readV(c.arg(1), 3); return writeV(c.arg(0), transform4([v[0], v[1], v[2], 1], readM(c.arg(2)))); }];
   X.D3DXVec3TransformCoord = [3, (c) => { const v = readV(c.arg(1), 3), r = transform4([v[0], v[1], v[2], 1], readM(c.arg(2))); const w = r[3] || 1; return writeV(c.arg(0), [r[0] / w, r[1] / w, r[2] / w]); }];
   X.D3DXVec3TransformNormal = [3, (c) => { const v = readV(c.arg(1), 3), r = transform4([v[0], v[1], v[2], 0], readM(c.arg(2))); return writeV(c.arg(0), [r[0], r[1], r[2]]); }];
-  const arrayOp = (c, inN, w, outN, div) => { const out = c.arg(0), os = c.arg(1), v = c.arg(2), vs = c.arg(3), m = readM(c.arg(4)), n = c.arg(5); for (let i = 0; i < n; i++) { const a = readV(v + i * vs, inN); const r = transform4([a[0], a[1], a[2] ?? 0, inN === 4 ? a[3] : w], m); const d = div ? (r[3] || 1) : 1; writeV(out + i * os, outN === 4 ? r : [r[0] / d, r[1] / d, r[2] / d]); } return out; };
+  // (thousands of vectors a frame: nothing allocated per vector; the vectors one after the other, as the output may be the input)
+  const arrayOp = (c, inN, w, outN, div) => {
+    const out = c.arg(0), os = c.arg(1), v = c.arg(2), vs = c.arg(3), n = c.arg(5), dv = mem.dv;
+    const [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15] = readM(c.arg(4));
+    for (let i = 0; i < n; i++) {
+      const p = (v + i * vs) >>> 0, x = dv.getFloat32(p, true), y = dv.getFloat32(p + 4, true), z = dv.getFloat32(p + 8, true), t = inN === 4 ? dv.getFloat32(p + 12, true) : w;
+      let a = x * m0 + y * m4 + z * m8 + t * m12, b = x * m1 + y * m5 + z * m9 + t * m13, e = x * m2 + y * m6 + z * m10 + t * m14;
+      const q = (out + i * os) >>> 0, h = outN === 4 || div ? x * m3 + y * m7 + z * m11 + t * m15 : 0;
+      if (div) { const d = h || 1; a /= d; b /= d; e /= d; }
+      dv.setFloat32(q, a, true); dv.setFloat32(q + 4, b, true); dv.setFloat32(q + 8, e, true);
+      if (outN === 4) dv.setFloat32(q + 12, h, true);
+    }
+    return out;
+  };
   X.D3DXVec3TransformArray = [6, (c) => arrayOp(c, 3, 1, 4, false)];
   X.D3DXVec3TransformCoordArray = [6, (c) => arrayOp(c, 3, 1, 3, true)];
   X.D3DXVec3TransformNormalArray = [6, (c) => arrayOp(c, 3, 0, 3, false)];

@@ -79,6 +79,12 @@ about it nor the codes it uses, not in the total. Settings, for both, in `/etc/o
 read by `orthros.service`): `ORTHROS_SIGNUP_NOTICE_URL` (a bot answering `POST /api/send` `{ chatId, text }`),
 `ORTHROS_SIGNUP_NOTICE_KEY`, `ORTHROS_SIGNUP_NOTICE_CHAT`; without them nothing is sent.
 
+## Hot packs
+
+The browsers of Windows games' players leave the pack of a game's hottest translated code they made here and read it back at
+their next visits ([hot-pack.md](hot-pack.md)): `--hot-code <dir>` (by default `<learn>/../hotcode`; none without `--learn`, or
+with `--hot-code off`), 1 GB at most. It can be emptied at any time: each browser leaves its own again.
+
 ## Frozen builds
 
 Every page loads all its code from one frozen version of the tree, `/b/<id>/src/...`, chosen when it loads

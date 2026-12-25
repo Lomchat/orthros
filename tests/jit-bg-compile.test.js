@@ -176,7 +176,7 @@ test('async off-thread consolidation packs pending regions on the background wor
   assert.equal(jit.stats.tConsolidate, 0, 'synchronous consolidation must not run on the game thread when bg is attached');
 });
 
-test('dead background worker falls back to synchronous consolidation and clears coldInflight', async () => {
+test('translators gone: what they were packing is packed on the game thread, nothing is waited for', async () => {
   const p = gen({ x87: false, smc: false });
   const regs = [val(), val(), val(), val(), val()];
   const ref = reference(p, regs);
@@ -184,19 +184,14 @@ test('dead background worker falls back to synchronous consolidation and clears 
   const jit = new Jit(m.mem, m.interp, { smc: true, maxBlocks: 2, maxInsns: 400, bgCompile: true, consolidateEvery: 2 });
   jit.cpu = m.cpu;
   const deadMain = { postMessage: () => {} };
-  const deadCold = { postMessage: () => {} };
-  jit.attachBackground(deadMain, null, deadCold);
-  // Queue an urgent cold batch on deadCold and verify detachBackgroundPort clears coldInflight
+  jit.attachBackground(deadMain);
   jit.bgPrewarm([[CODE, null]], true);
   assert.equal(jit.bgColdPending(), 1);
-  jit.detachBackgroundPort(deadCold);
-  assert.equal(jit.bgColdPending(), 0, 'detaching dead cold worker must reset coldInflight');
-  assert.equal(jit.bg.coldPort, null);
   // Trigger a consolidation sent to deadMain (never replies), then detach deadMain -> must recover r.code and consolidate synchronously
   let r;
   for (let n = 0; n < 50; n++) { r = jit.run({ stopAt: p.end, maxInsns: 13 }); if (r !== EXIT.TIMESLICE) break; }
-  jit.detachBackgroundPort(deadMain);
-  assert.equal(jit.bg, null, 'detaching last live worker clears jit.bg');
+  jit.detachBackground();
+  assert.equal(jit.bg, null); assert.equal(jit.bgColdPending(), 0);
   while (r === EXIT.TIMESLICE) r = jit.run({ stopAt: p.end, maxInsns: 13 });
   CpuState.foldLazyFlags?.(m.cpu);
   assert.equal(r, ref.r);
@@ -294,13 +289,10 @@ test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory wi
         assert.throws(() => fn(bad, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), /unreachable/, `L_BLK=${bad} must still trap`);
       }
     }
-    // 5) Off unless asked (no gain measured in Chrome), a cap lower at 4 cores than 8+, and global across urgent + consolidated
+    // 5) Off unless asked for; the global cap across urgent + consolidated
     {
-      const cores = (n) => ({ hardwareConcurrency: n });
-      assert.equal(warmConfig(undefined, undefined, cores(8)).warm, false);
-      const c4 = warmConfig(1, undefined, cores(4)), c8 = warmConfig('1', undefined, cores(8));
-      assert.ok(c4.warm && c8.warm);
-      assert.ok(c4.budget < c8.budget, `4-core budget (${c4.budget}) must be lower than 8-core (${c8.budget})`);
+      assert.equal(warmConfig(undefined, undefined, 8).warm, false); assert.equal(warmConfig(0, undefined, 8).warm, false); assert.equal(warmConfig('1', undefined, 8).warm, true);
+      assert.ok(warmConfig(1, undefined, 4).budget < warmConfig(1, undefined, 8).budget); assert.equal(warmConfig(1, '2', 8).budget, 2);
       // Global cap enforced across urgent + consolidated + learned
       const prevB = globalThis.ORTHROS_JIT_WARM_BUDGET;
       try {

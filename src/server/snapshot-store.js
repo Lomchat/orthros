@@ -199,7 +199,8 @@ export class SnapshotJobs {
     const url = this.url(), scratch = j.kind === 'learn' ? fs.mkdtempSync(path.join(fs.existsSync('/tmp/orthros-scratch') ? '/tmp/orthros-scratch' : os.tmpdir(), 'learn-')) : null;
     const args = scratch ? learnCommand(j.name, url, token, scratch, j.lang) : ['node', 'tools/snapshot-publish.mjs', j.name, '--url', url, '--lang', j.lang, '--key', j.key, '--token', token, ...(j.mode ? ['--screen', j.mode] : [])];
     const timeoutS = scratch ? Math.max(this.timeoutS, learnTimeout(this.root, j.name)) : this.timeoutS;
-    const child = spawn('timeout', [String(timeoutS), path.join(this.root, 'tools/with-browser-slot.sh'), ...args], { cwd: this.root, stdio: ['ignore', log, log] });
+    const child = spawn(path.join(this.root, 'tools/with-browser-slot.sh'), ['timeout', String(timeoutS), ...args], // (its time: from when it has its browser)
+      { cwd: this.root, stdio: ['ignore', log, log] });
     let ended = false;
     const done = () => { if (ended) return; ended = true; fs.closeSync(log); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); this.tokens.delete(token); this.running = null; this.next(); };
     child.on('exit', done); child.on('error', done);
@@ -209,12 +210,13 @@ export class SnapshotJobs {
 /**
  * The same requests kept in a file for a runner outside this server (tools/snapshot-jobs.mjs): a server that may not
  * start browsers itself — a sandboxed service, with no home nor the shared /tmp of the browser slots — only queues them,
- * each with its token. A request stays two hours (the runner's session posts meanwhile); the same key is not queued
- * again within `retryMs`.
+ * each with its token. A request stays two hours (the runner's session posts meanwhile), counted from when that session has
+ * its browser (report); the same key is not queued again within `retryMs`, but for one whose session ended without what it was
+ * for: `againMs` later, `tries` in all.
  */
 export class SnapshotQueue {
-  constructor(file, { retryMs = 6 * 3600e3, ttlMs = 2 * 3600e3, max = 32 } = {}) {
-    this.file = file; this.retryMs = retryMs; this.ttlMs = ttlMs; this.max = max;
+  constructor(file, { retryMs = 6 * 3600e3, ttlMs = 2 * 3600e3, max = 32, waitMs = 12 * 3600e3, againMs = 15 * 60e3, tries = 3 } = {}) {
+    this.file = file; this.retryMs = retryMs; this.ttlMs = ttlMs; this.max = max; this.waitMs = waitMs; this.againMs = againMs; this.tries = tries;
     try { this.jobs = JSON.parse(fs.readFileSync(file, 'utf8')).jobs ?? []; } catch { this.jobs = []; }
   }
   save() {
@@ -228,24 +230,45 @@ export class SnapshotQueue {
     // key is another one anyway); when full, the oldest past ttl go first: a few deploys a day of 11-16 jobs each must
     // not fill the queue and refuse a player's 404 for hours)
     this.jobs = this.jobs.filter((j) => now - j.at < Math.max(this.ttlMs, this.retryMs)
-      && !(now - j.at >= this.ttlMs && j.name === name && j.lang === lang && (j.kind ?? 'publish') === kind && (j.mode ?? '') === mode && j.key !== key));
-    if (this.jobs.some((j) => j.name === name && j.lang === lang && j.key === key && (j.kind ?? 'publish') === kind)) return false;
+      && !(this.over(j, now) && j.name === name && j.lang === lang && (j.kind ?? 'publish') === kind && (j.mode ?? '') === mode && j.key !== key));
+    const same = this.jobs.find((j) => j.name === name && j.lang === lang && j.key === key && (j.kind ?? 'publish') === kind);
+    if (same) { // (wanted still once its session is over — the server restarted under it, a page that crashed, nothing published —: run again, `tries` times in all)
+      if (!same.ended || now - same.ended < this.againMs || (same.tries ?? 1) >= this.tries) return false;
+      Object.assign(same, { token: crypto.randomBytes(16).toString('hex'), at: now, born: now, tries: (same.tries ?? 1) + 1 }); delete same.ended;
+      this.save(); return true;
+    }
     if (this.jobs.length >= this.max) {
-      const old = this.jobs.filter((j) => now - j.at >= this.ttlMs).sort((a, b) => a.at - b.at);
+      const old = this.jobs.filter((j) => this.over(j, now)).sort((a, b) => a.at - b.at);
       const drop = new Set(old.slice(0, this.jobs.length - this.max + 1));
       this.jobs = this.jobs.filter((j) => !drop.has(j));
       if (this.jobs.length >= this.max) return false;
     }
-    this.jobs.push({ name, lang, key, kind, ...(mode ? { mode } : {}), token: crypto.randomBytes(16).toString('hex'), at: now });
+    this.jobs.push({ name, lang, key, kind, ...(mode ? { mode } : {}), token: crypto.randomBytes(16).toString('hex'), at: now, born: now });
     this.save();
     return true;
   }
+  /** a job whose session is over or ran out of time */
+  over(j, now = Date.now()) { return !!j.ended || now - j.at >= this.ttlMs; }
+  /** Whether the job queued for `j` ({ name, lang, key, kind }) may still be done by the runner. */
+  pending(j) { const x = this.jobs.find((q) => q.name === j.name && q.lang === j.lang && q.key === j.key && (q.kind ?? 'publish') === (j.kind ?? 'publish')); return !!x && !this.over(x); }
+  /**
+   * What the runner says of the job of `token` (tools/snapshot-jobs.mjs): 'waiting' for a browser slot — the server is busy —,
+   * 'started': its time begins, 'running': as it goes on, 'ended': nothing more will come of its session, whatever it did (its
+   * goal not reached, it may be wanted again). While one waits or runs, the time of those behind it has not begun (`waitMs`
+   * at most). False: no such job.
+   */
+  report(token, state, now = Date.now()) {
+    const j = this.jobs.find((x) => x.token === token); if (!j) return false;
+    if (state === 'waiting' || state === 'running') { for (const x of this.jobs) { x.born ??= x.at; if (!this.over(x, now) && now - x.born < this.waitMs && !(state === 'running' && x === j)) x.at = now; } }
+    else if (state === 'started') j.at = now; else if (state === 'ended') j.ended = now; else return false;
+    this.save(); return true;
+  }
   job(token, name, lang, key) {
     const j = this.jobs.find((x) => x.token === token);
-    return j && (j.kind ?? 'publish') === 'publish' && j.name === name && j.lang === lang && j.key === key && Date.now() - j.at < this.ttlMs ? j : null;
+    return j && (j.kind ?? 'publish') === 'publish' && j.name === name && j.lang === lang && j.key === key && !this.over(j) ? j : null;
   }
   learnJob(token, name) {
     const j = this.jobs.find((x) => x.token === token);
-    return j && j.kind === 'learn' && j.name === name && Date.now() - j.at < this.ttlMs ? j : null;
+    return j && j.kind === 'learn' && j.name === name && !this.over(j) ? j : null;
   }
 }

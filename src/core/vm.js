@@ -321,6 +321,8 @@ export class Vm {
           // (a file read went to the network during this call: the host's event loop completes it, back to it soon)
           // (not for a read the data worker completes in shared memory — readsPolled: wakeBlocked sees it here)
           if (untilMs !== Infinity && this.readsInFlight > (this.readsPolled ?? 0) && t1 - tStart >= this.readSliceMs) return RUN_RUNNING;
+          // (code met before its translation, asked of the background translators: their answers come through the event loop too)
+          if (untilMs !== Infinity && this.jit?.coldDue() && t1 - tStart >= this.readSliceMs) return RUN_RUNNING;
           t0 = t1;
           continue;
         }
@@ -442,6 +444,7 @@ export class Vm {
   sliceEnd(thread, opts) {
     this.clock.tick?.(0.5);
     this.slices++;
+    if ((this.slices & 3) === 0 && this.jit !== null && this.jit.hotCounts !== null) this.jit.hotSample(thread.cpu.eip); // (which code the time goes to: hot-pack.js)
     if (this.profile) { const k = thread.cpu.eip >>> 6; this.profile.set(k, (this.profile.get(k) ?? 0) + 1); }
     if (this.deadline && performance.now() > this.deadline) throw new Error('time limit');
     if (this.progressAt && performance.now() > this.progressAt) { this.progressAt += this.progressEvery; this.onProgress?.(thread); }

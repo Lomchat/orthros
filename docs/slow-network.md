@@ -2679,7 +2679,10 @@ menu mark of `+3..+18: Escape, waitframe` scenarios, from the launch):
 - The data worker at 85 KB/s on BFME1's cold start: 722-723 s against 720 s for the old reader — the same; its gain is on
   the launches the old reader stalls (AotR's 400 s synchronous request, D121), which a cold start of AotR on such a
   link no longer is for a new player (the snapshot is chosen). Not measured: the 4-core A/B (ABBA) of the data worker
-  against the reader on the emulator's thread on a fast link — it stays off there (`THIN_BPS`).
+  against the reader on the emulator's thread on a fast link — it stays off there (`THIN_BPS`). A first look on
+  2026-12-25 (Chrome, 4 cores, BFME1's bench, a new profile, 30 ms / 3 MB/s; one run without, two with): the start 45.6 → 43.5,
+  43.1 s, play's p99 43.5 → 40.3, 41.2 ms (`late` 1.3 → 0.3 ms per frame), the map's load 11.8 → 16.0 (62 small reads that
+  waited for the network), 12.0 s. Promising in play, one load worse for a reason not found: unchanged for now.
 - Why the old reader used ~15 % of the link in AotR's launch (D121) is not settled: on BFME1 it used 87 %. A suspect in the
   code: before the link is measured, a synchronous read's `abortBackground` aborts nothing (`NetLink.abortLong` needs a
   rate), so requests in flight that the blocked worker cannot read share the link with it. The data worker on thin and

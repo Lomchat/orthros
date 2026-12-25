@@ -198,7 +198,7 @@ export class Warmer {
   }
   stop() { clearTimeout(this.timer); }
   /**
-   * What each version still lacks, by rank of language then in catalog order: [{ kind: 'publish' | 'learn', name, lang,
+   * What each version still lacks, by rank of language then the most played first: [{ kind: 'publish' | 'learn', name, lang,
    * key, mode }] — every version's first language (its snapshot, else its learn job, played in it) before any version's
    * second language (its snapshot only). A version whose new-player settings name the display mode: its snapshots at
    * WARM_MODE, then — once every version's WARM_MODE one of that language is planned — at the modes its new players
@@ -207,7 +207,9 @@ export class Warmer {
   async plan() {
     const ranks = [], more = [], src = this.sources();
     if (!src?.hash) return [];
-    for (const { name, man } of this.versions()) {
+    // (the versions played most first: what a deploy undoes comes back first where it is missed)
+    const uses = (n) => Object.values(this.langUse(n) ?? {}).reduce((a, x) => a + (Number(x) || 0), 0);
+    for (const { name, man } of this.versions().map((v) => [uses(v.name), v]).sort((a, b) => b[0] - a[0]).map((x) => x[1])) {
       let v; try { v = await this.fetchVersion(name); } catch { continue; }
       const langs = warmLanguages(man, this.langUse(name) ?? {}, this.prefer), byMode = profileIniUsesMode(v.manifest?.newProfileIni), mode = byMode ? WARM_MODE : '';
       for (let r = 0; r < langs.length; r++) {
@@ -232,7 +234,8 @@ export class Warmer {
     if (this.busy) return null;
     this.busy = true;
     try {
-      if (this.current && !this.met(this.current) && Date.now() - this.current.at < this.ttlMs) return null; // (the runner has not finished)
+      // (the runner has not finished: the queue says, when it can — a session waiting for a browser, or one that failed)
+      const c = this.current; if (c && !this.met(c) && (this.jobs.pending ? this.jobs.pending(c) : Date.now() - c.at < this.ttlMs)) return null;
       this.current = null;
       for (const j of await this.plan()) {
         if (this.jobs.want(j.name, j.lang, j.key, j.kind, { mode: j.mode ?? '' })) { this.current = { ...j, at: Date.now() }; this.log(`warm: queued ${j.kind} of ${j.name} (${j.lang || 'no language'}${j.mode ? `, ${j.mode}` : ''}) ${j.key}`); return this.current; }

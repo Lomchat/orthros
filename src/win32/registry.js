@@ -1,6 +1,6 @@
 // Registry emulation (advapi32 Reg* API): an in-memory key tree seeded with generic Windows
 // defaults and the manifest's `registry` section, persisted as JSON in the save directory.
-import { CPU_MHZ, CPU_BRAND } from '../cpu/state.js';
+import { CPU_MHZ, CPU_BRAND, cpuModel } from '../cpu/state.js';
 
 export const HKEY = { CLASSES_ROOT: 0x80000000, CURRENT_USER: 0x80000001, LOCAL_MACHINE: 0x80000002, USERS: 0x80000003, CURRENT_CONFIG: 0x80000005 };
 export const REG = { NONE: 0, SZ: 1, EXPAND_SZ: 2, BINARY: 3, DWORD: 4, MULTI_SZ: 7 };
@@ -82,7 +82,7 @@ export class Registry {
     this.setString('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0', 'ProcessorNameString', CPU_BRAND); // (the CPUID brand string)
     this.setDword('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0', '~MHz', CPU_MHZ); // (the RDTSC rate)
     this.setString('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0', 'VendorIdentifier', 'GenuineIntel');
-    this.setString('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0', 'Identifier', 'x86 Family 6 Model 15 Stepping 2');
+    this.setString('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0', 'Identifier', cpuModel().text);
     this.setString('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', 'PROCESSOR_ARCHITECTURE', 'x86');
     this.setString('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\ComputerName\\ComputerName', 'ComputerName', 'ORTHROS');
     this.dirty = false;
@@ -115,6 +115,7 @@ export class Registry {
   }
   load(json) {
     for (const [key, vals] of Object.entries(json)) {
+      if (/^HKEY_LOCAL_MACHINE\\HARDWARE(\\|$)/i.test(key)) continue; // (made at each start on Windows too: the machine as it is now, not as it was when the profile was kept)
       this.createKey(key);
       for (const [name, v] of Object.entries(vals)) this.setValue(key, name, v.type, Uint8Array.from(v.hex.match(/../g) ?? [], (h) => parseInt(h, 16)));
     }

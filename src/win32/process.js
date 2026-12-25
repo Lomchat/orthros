@@ -1,5 +1,5 @@
 // Guest process and threads: address space, handles, modules, TEB/PEB, stacks, TLS.
-import { CpuState, THREAD_STATES_BASE, ST, MAX_THREADS } from '../cpu/state.js';
+import { CpuState, THREAD_STATES_BASE, ST, MAX_THREADS, cpuModel } from '../cpu/state.js';
 import { VMem, PAGE_READWRITE, PAGE_EXECUTE_READ } from './vmem.js';
 import { HandleTable } from './handles.js';
 import { Heap } from './heap.js';
@@ -139,8 +139,8 @@ export class Process {
       TEMP: 'C:\\Users\\Player\\Temp', TMP: 'C:\\Users\\Player\\Temp', USERPROFILE: 'C:\\Users\\Player',
       USERNAME: 'Player', COMPUTERNAME: 'ORTHROS', OS: 'Windows_NT', PATH: 'C:\\Windows\\System32;C:\\Windows',
       PATHEXT: '.COM;.EXE;.BAT;.CMD', NUMBER_OF_PROCESSORS: '1', PROCESSOR_ARCHITECTURE: 'x86',
-      PROCESSOR_IDENTIFIER: 'x86 Family 6 Model 15 Stepping 2, GenuineIntel', PROCESSOR_LEVEL: '6',
-      PROCESSOR_REVISION: '0f02', HOMEDRIVE: 'C:', HOMEPATH: '\\Users\\Player',
+      PROCESSOR_IDENTIFIER: `${cpuModel().text}, GenuineIntel`, PROCESSOR_LEVEL: String(cpuModel().family),
+      PROCESSOR_REVISION: cpuModel().revision.toString(16).padStart(4, '0'), HOMEDRIVE: 'C:', HOMEPATH: '\\Users\\Player',
       APPDATA: 'C:\\Users\\Player\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\Player\\AppData\\Local',
       ProgramFiles: 'C:\\Program Files', CommonProgramFiles: 'C:\\Program Files\\Common Files',
       ...(opts.env ?? {}),

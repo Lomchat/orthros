@@ -26,3 +26,11 @@ test('CPUID: vendor, extended leaves and brand string agree with the registry', 
   assert.equal(new DataView(reg.getValue(cpu0, '~MHz').data.buffer).getUint32(0, true), CPU_MHZ);
   assert.match(brand, new RegExp(`@ ${(CPU_MHZ / 1000).toFixed(2)}GHz$`));
 });
+
+// A processor the programs of the 2000s know: the SAGE games time an unknown one with their own benchmark (BYTEmark, ~50 s
+// of real time) at a start without saved settings — as with the Core 2 announced until 2026-12-25.
+test('CPUID: a Pentium 4, as its cache descriptors say', () => {
+  const family = (defaultCpuid(1, 0)[0] >>> 8) & 15;
+  assert.equal(family, 15);
+  assert.ok([1, 2, 3].some((i) => { const r = defaultCpuid(2, 0)[i === 1 ? 0 : i]; return [0, 8, 16, 24].some((k) => ((r >>> k) & 0xff) === 0x70); }), 'the Pentium 4 trace cache');
+});

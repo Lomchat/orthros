@@ -11,9 +11,12 @@ import { GuestMemory, JIT_WARM_STATE_BG } from '../memory.js';
 import { ST } from '../state.js';
 import { ModuleBuilder, Code, T } from './wasm.js';
 import { buildRuntime, supportsReturnCall, MATH_KERNELS, REGION_PARAMS, REGION_RESULTS } from './runtime.js';
-import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS } from './translate.js';
+import { translateRegion, buildRegionModule, discoverRegion, patchAltSlot, patchVisitSlots, VisitSlots, JIT_DEFAULTS, X87_MODE_TOP } from './translate.js';
 import { CodeCache, inlineDeps, hashText, moduleClosureText, openOpfsStore } from './code-cache.js';
 import { RangeHeat } from './heat.js';
+import { PackBuilder } from './hot-pack.js';
+import { browserHotStore } from './hot-store.js';
+import { packBatch } from './block-table.js';
 import './translate-x87.js'; // (the translators register their handlers on import, as jit.js does)
 import './translate-sse-float.js';
 import './translate-sse-int.js';
@@ -81,10 +84,12 @@ function relocateVisits(list, h) {
   return { patch, visits: visits.length ? visits : undefined };
 }
 
-function translateBatch(items, over) {
-  const codes = [], names = [], out = [];
-  let hits = 0, emitMs = 0;
-  for (const it of items) {
+/** Translate `b`'s items (batch: { items, over, i: the next one, codes, names, out, hits, emitMs }), up to `n` of them now; true once all are. */
+function translateSome(b, n = Infinity) {
+  const { items, over, codes, names, out } = b;
+  let { hits, emitMs } = b;
+  for (const end = Math.min(items.length, b.i + n); b.i < end; b.i++) {
+    const it = items[b.i];
     const r = { eip: it.eip, fnIdx: it.fnIdx, fpc: it.fpc, k: -1 };
     out.push(r);
     if (covered.has(it.eip) && covered.get(it.eip) !== it.eip) { r.covered = true; continue; }
@@ -132,7 +137,8 @@ function translateBatch(items, over) {
       if (useCache) remember(it.eip, mode, found);
     } catch { /* undecodable: left to the emulator */ }
   }
-  return { codes, names, out, hits, emitMs };
+  b.hits = hits; b.emitMs = emitMs;
+  return b.i >= items.length;
 }
 
 /** A translation into the cache (see translateBatch); false when not kept. */
@@ -249,16 +255,74 @@ function refreshStep() {
 }
 
 /**
+ * What a translation is a function of besides the game's code and the heat (per entry, see flagsCover): the translator's
+ * own sources, the options as sent and the defaults they complete — layout, cold exits and their threshold, visit flags,
+ * region sizes...: every option changing the code. `c`: see openCache.
+ */
+async function translatorKey(c) {
+  return c.key ?? `${hashText(await moduleClosureText(c.sources, (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.text(); })))}|${JSON.stringify({ ...opts, warm: undefined })}|${JSON.stringify(JIT_DEFAULTS)}`;
+}
+
+// ---- The hot pack (hot-pack.js, hot-store.js): this game's, kept by an earlier visit, given to the emulator as the
+// translator starts; made again when the emulator says where the time goes (Jit.hot) — a region at a time, after what is
+// queued — and kept for the next visit.
+let hot = null; // { name, store, key }
+/** `p` = { name, sources, store?, key? (tests) } */
+async function openHotPack(p, reply) {
+  const store = p.store ?? browserHotStore(); if (!store || opts.profile || opts.blockCounts) return;
+  const h = hot = { name: p.name, store, key: null }, t0 = performance.now();
+  h.key = await translatorKey(p);
+  const pack = await store.load(p.name, h.key);
+  if (pack && hot === h) reply({ type: 'pack', module: pack.module, meta: pack.meta, from: pack.from, ms: performance.now() - t0 });
+}
+/** Work on the pack asked for by `m` ({ list, modules, fnBase }) a step further; true once it is made and on its way to the store. */
+function makePack(m, reply) {
+  const b = m.builder ??= new PackBuilder(mem, m.list, { opts, heat, modules: m.modules, key: hot.key, shared: mem.memory.buffer instanceof SharedArrayBuffer, fnBase: m.fnBase }), t0 = performance.now();
+  const done = b.step(1);
+  m.ms = (m.ms ?? 0) + performance.now() - t0;
+  if (!done) return false;
+  const h = hot, n = h.made = (h.made ?? 0) + 1, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
+  h.store.save(h.name, pack).then(async (url) => {
+    reply({ ...told, url });
+    const on = () => hot === h && h.made === n && mem !== null; // (not once another pack is made)
+    if (!url || !h.store.open || !(opts.packWarm ?? JIT_DEFAULTS.packWarm) || !on()) return;
+    const warm = await warmPack(await h.store.open(url), pack.meta, { on });
+    if (on()) reply({ type: 'pack-warm', ...warm });
+  }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
+  return true;
+}
+/** pause after each region warmed (ms): V8's optimizing compiler, ~10 ms a region, takes about a quarter of one core */
+const PACK_WARM_GAP = 40;
+/**
+ * The functions of a pack kept for the next visits run here, on this worker's state page (warmFunc below), until V8 has
+ * optimized them, the hottest first, one at a time while the game plays: V8 writes that code beside the module as it
+ * goes (hot-store.js), and the next visit starts with it instead of making it. `on()`: whether to go on. Kept
+ * referenced a few seconds after the last one (V8's own write comes ~2 s after the code).
+ */
+export function warmPack(module, meta, { on = () => true, gap = PACK_WARM_GAP } = {}) {
+  const env = getWarmEnv(mem.memory), inst = new WebAssembly.Instance(module, env.imports); let k = 0, ms = 0;
+  return new Promise((done) => {
+    const wait = (f, t) => { setTimeout(f, t).unref?.(); };
+    const step = () => {
+      if (!on() || k >= (meta.warm ?? meta.regions.length)) { wait(() => done({ regions: k, ms, module }), on() ? 5000 : 0); return; }
+      if (performance.now() - lastBatchAt < 200) { wait(step, 100); return; } // (the game's own regions first)
+      const t0 = performance.now(), r = meta.regions[k];
+      warmFunc(env, inst.exports['r' + k], r.s, r.f); k++;
+      ms += performance.now() - t0; wait(step, gap);
+    };
+    step();
+  });
+}
+
+/**
  * The persistent cache of this game's translations, or null: `c` = { name (the game), sources (module URLs whose
  * import closure is the translator: hashed into the key), store (tests: a store object instead of OPFS), key (tests:
  * the key itself) }.
  */
 async function openCache(c) {
   if (opts.profile || opts.blockCounts) return null; // (instrumented translations: not kept)
-  // (the options as sent and the defaults they complete — layout, cold exits and their threshold, visit flags, region
-  // sizes...: every option changing the code; the heat is per entry, see flagsCover)
-  const key = c.key ?? `${hashText(await moduleClosureText(c.sources, (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.text(); })))}|${JSON.stringify(opts)}|${JSON.stringify(JIT_DEFAULTS)}`;
-  const store = c.store ?? await openOpfsStore('orthros-jitcache', `${String(c.name).replace(/[^A-Za-z0-9._-]/g, '_')}.bin`);
+  const key = await translatorKey(c);
+  const store = c.store ?? await openOpfsStore('orthros-jitcache', `${String(c.name).replace(/[^A-Za-z0-9._~-]/g, '_')}.bin`);
   const cc = new CodeCache(store, key, c.maxBytes);
   if (c.idleMs !== undefined) cc.idleMs = c.idleMs; // (tests)
   if (c.refreshGapMs !== undefined) cc.refreshGapMs = c.refreshGapMs;
@@ -331,22 +395,18 @@ function getWarmEnv(memory) {
   } catch { return null; }
 }
 
+/** The x87 state a region translated for mode `fpc` (null: any) expects at its entry, on this worker's state page */
 function setWarmFpc(fpc) {
   mem.u32[(warmState + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
-  mem.u8[warmState + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+  mem.u8[warmState + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & X87_MODE_TOP) ? (fpc & 7) : 0;
 }
 
-function compileHere(module, fpcList) {
-  const env = getWarmEnv(mem.memory);
-  if (!env) return null;
-  let inst;
-  try { inst = new WebAssembly.Instance(module, env.imports); } catch { return null; }
-  for (let k = 0; k < fpcList.length; k++) {
-    setWarmFpc(fpcList[k]);
-    // L_BLK = -1 returns 0 cleanly at `def` after Liftoff compiles the function (zero traps).
-    try { inst.exports['r' + k](-1, warmState, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* safe guard */ }
-  }
-  return inst;
+/** Compile the functions of batch `b`'s module ({ codes, module, inst, compiled, fpcs: their x87 modes }) from b.compiled on, up to `n` of them now; true once all are. */
+function compileHere(b, n = Infinity) {
+  if (b.inst === null) { const env = getWarmEnv(mem.memory); if (!env) return true; try { b.inst = new WebAssembly.Instance(b.module, env.imports); } catch { return true; } }
+  // (L_BLK = -1: returns 0 cleanly at `def`, once Liftoff compiled the function — zero traps)
+  for (const end = Math.min(b.codes.length, b.compiled + n); b.compiled < end; b.compiled++) { setWarmFpc(b.fpcs[b.compiled]); try { b.inst.exports['r' + b.compiled](-1, warmState, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ } }
+  return b.compiled >= b.codes.length;
 }
 
 /**
@@ -480,26 +540,41 @@ function pickBatchWarmItems(codes, out, urgent) {
   return urgent ? cands : cands.slice(0, 6);
 }
 
-function batch(m, reply) {
-  const t0 = lastBatchAt = performance.now();
-  const { codes, names, out, hits, emitMs } = translateBatch(m.items, m.over ?? null);
-  const t1 = performance.now();
-  let module = null, inst = null;
-  if (codes.length) {
-    try { module = new WebAssembly.Module(buildRegionModule(codes, names, mem.memory.buffer instanceof SharedArrayBuffer)); }
-    catch { for (const r of out) { if (r.k >= 0) for (const b of r.blocks) if (covered.get(b.eip) === r.eip) covered.delete(b.eip); r.k = -1; } }
-    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) {
-      const fpcList = new Array(codes.length);
-      for (const r of out) if (r.k >= 0) fpcList[r.k] = r.fpc;
-      inst = compileHere(module, fpcList);
+const newBatch = (m) => ({ items: m.items, over: m.over ?? null, i: 0, codes: [], names: [], out: [], hits: 0, emitMs: 0, ms: 0, urgent: !!m.urgent, made: false, module: null, inst: null, compiled: 0, fpcs: null, compileMs: 0 });
+/** Batch `b` a step further: `n` regions translated, or their module made, or `n` of its functions compiled; true once all is done. */
+function workOn(b, n) {
+  do {
+    if (b.i < b.items.length) { translateSome(b, n); continue; }
+    const t0 = performance.now();
+    let done = false;
+    if (!b.made) {
+      b.made = true;
+      if (b.codes.length) {
+        try { b.module = new WebAssembly.Module(buildRegionModule(b.codes, b.names, mem.memory.buffer instanceof SharedArrayBuffer)); }
+        catch { for (const r of b.out) { if (r.k >= 0) for (const x of r.blocks) if (covered.get(x.eip) === r.eip) covered.delete(x.eip); r.k = -1; } }
+      }
+      const compile = opts.bgCompile ?? JIT_DEFAULTS.bgCompile;
+      done = b.module === null || !compile || (compile === 'asked' && !b.urgent);
+    } else {
+      if (b.fpcs === null) { b.fpcs = new Array(b.codes.length).fill(null); for (const r of b.out) if (r.k >= 0) b.fpcs[r.k] = r.fpc; }
+      done = compileHere(b, n);
     }
-  }
-  const t2 = performance.now();
+    b.compileMs += performance.now() - t0;
+    if (done) return true;
+  } while (n === Infinity);
+  return false;
+}
+/** A batch message answered: `b`: begun already (urgentFirst), else all of it here. */
+function batch(m, reply, b = newBatch(m)) {
+  const t0 = lastBatchAt = performance.now();
+  if (!b.finished) workOn(b, Infinity);
+  const { module, inst, codes, out, hits, emitMs, compileMs } = b, t2 = performance.now();
   // (written records reach the disk at the next flush — a costly sync: at most every 5 s; a session ended before
   // keeps what was flushed, a record cut short is dropped at the next load)
   if (cache && cache.stats.added && t2 - (cache.flushedAt ?? 0) > 5000) { cache.flush(); cache.flushedAt = performance.now(); }
   armIdle();
-  reply({ type: 'batch', id: m.id, module, items: out, ms: t2 - t0, compileMs: t2 - t1, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null });
+  const packed = packBatch(out);
+  reply({ type: 'batch', id: m.id, module, packed, ms: b.ms + t2 - t0, compileMs, translateMs: emitMs, cacheHits: hits, cache: cache ? { ...cache.stats } : null }, [packed.head.buffer, packed.words.buffer, packed.snap.buffer]);
   if (warmOn && module) {
     const wItems = pickBatchWarmItems(codes, out, !!m.urgent);
     if (wItems.length) enqueueWarm(module, inst, wItems, !!m.urgent);
@@ -526,7 +601,7 @@ function consolidateBatch(m, reply) {
   if (codes.length) {
     try { module = new WebAssembly.Module(buildRegionModule(codes, names, mem.memory.buffer instanceof SharedArrayBuffer)); }
     catch { module = null; }
-    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) inst = compileHere(module, m.items.map((it) => it.fpc ?? null));
+    if (module && (opts.bgCompile ?? JIT_DEFAULTS.bgCompile)) { const all = { codes, module, inst: null, compiled: 0, fpcs: m.items.map((it) => it.fpc ?? null) }; compileHere(all); inst = all.inst; }
   }
   const finish = () => {
     const t1 = performance.now();
@@ -574,7 +649,7 @@ function consolidateBatch(m, reply) {
   step();
 }
 
-/** A message from the emulator's worker; the answer (if any) goes through `reply` (tests call this directly). */
+/** A message from the emulator's worker; the answer (if any) goes through `reply(message, transfer)` (tests call this directly). */
 export function handleMessage(m, reply) {
   if (m.type === 'stop') {
     clearWarmQueues();
@@ -588,7 +663,9 @@ export function handleMessage(m, reply) {
     heat = null; visitSlots = new VisitSlots(); // (this thread's visit flags)
     answered = new Map(); heatAdded = 0; heatLog = []; refresh = null; clearTimeout(refreshTimer); refreshTimer = null; refreshDoneAt = 0; refreshNext = 0; lastBatchAt = 0; report = reply;
     clearWarmQueues();
-    warmOn = !!opts?.warm; warmPhase = 0; warmBudget = Number(opts?.warmBudget) > 0 ? Math.floor(Number(opts.warmBudget)) : 700;
+    warmOn = !!opts?.warm; warmPhase = 0; warmBudget = m.warmBudget > 0 ? Math.floor(m.warmBudget) : 700;
+    hot = null;
+    if (m.pack) openHotPack(m.pack, reply).catch((e) => reply({ type: 'pack-error', message: String(e?.message ?? e) }));
     if (m.cache) {
       // (batches wait for the cache, read once; without one — no OPFS, another tab holds it — nothing is kept)
       const ready = openCache(m.cache).then((c) => { cache = c; }, (e) => { cache = null; reply({ type: 'cache-error', message: String(e?.message ?? e) }); });
@@ -596,6 +673,7 @@ export function handleMessage(m, reply) {
     }
     return;
   }
+  if (m.type === 'warm') { warmOn = m.on && !!opts?.warm; if (!warmOn) { clearTimeout(warmTimer); warmTimer = null; warmUrgent = []; warmLearned = []; } return; }
   if (m.type === 'phase') {
     const prev = warmPhase;
     warmPhase = m.phase | 0;
@@ -608,7 +686,49 @@ export function handleMessage(m, reply) {
   if (m.type === 'cache-stats') { reply({ type: 'cache-stats', cache: cache ? { ...cache.stats } : null }); return; } // (tests)
   if (m.type === 'warm-stats') { reply({ type: 'warm-stats', warm: { ...warmStats } }); return; } // (tests)
   if (m.type === 'consolidate' && mem) { consolidateBatch(m, reply); return; }
+  if (m.type === 'pack' && mem) { if (hot?.key) while (!makePack(m, reply)); return; } // (all at once: tests; the worker's: urgentFirst)
   if (m.type !== 'batch' || !mem) return;
   if (cacheReady) cacheReady.then(() => batch(m, reply)); else batch(m, reply);
 }
-if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) globalThis.onmessage = (e) => handleMessage(e.data, (r) => globalThis.postMessage(r));
+/** regions of a learned batch translated between two looks at what the game waits for (1 to 2 ms each) */
+const PIECE = 1;
+/**
+ * The translator's message loop: a batch the game waits for (`urgent`: the cold tier's entries, interpreted meanwhile)
+ * goes before the learned ones queued before it, even one begun (a region at a time); every other
+ * message at once. `later(f)`: f called once the messages already arrived were delivered.
+ */
+export function urgentFirst(reply, later) {
+  const urgent = [], learned = [];
+  let armed = false;
+  let pack = null; // (a hot pack asked for: made when nothing else is waiting)
+  const arm = () => { if (!armed && (urgent.length || learned.length || pack !== null)) { armed = true; later(step); } };
+  let begun = null; // (learned[0]'s)
+  const step = () => {
+    armed = false;
+    if (cacheReady) { cacheReady.then(arm); return; }
+    if (pack !== null && !urgent.length && !learned.length) { if (!mem || !hot?.key || makePack(pack, reply)) pack = null; arm(); return; }
+    // (what the game waits for is in a region of the batch begun: that batch is finished first — its answer has it)
+    const held = begun !== null && urgent.length > 0 && urgent[0].items.some((it) => { const e = covered.get(it.eip); return e !== undefined && begun.out.some((r) => r.eip === e); });
+    if (urgent.length && !held) batch(urgent.shift(), reply);
+    else if (mem && learned[0]?.type === 'consolidate') handleMessage(learned.shift(), reply);
+    else if (mem && learned.length > 0) {
+      const t0 = performance.now(), b = begun ??= newBatch(learned[0]), done = workOn(b, held ? Infinity : PIECE);
+      b.ms += performance.now() - t0;
+      if (done) { begun = null; b.finished = true; batch(learned.shift(), reply, b); }
+    }
+    arm();
+  };
+  return (m) => {
+    if (m.type === 'stop') { urgent.length = learned.length = 0; begun = null; pack = null; }
+    if (m.type === 'pack') { pack = m; arm(); return; }
+    // (a module of the game thread's own regions packed here: with the learned batches, nothing waits for it)
+    if (m.type !== 'batch' && m.type !== 'consolidate') { handleMessage(m, reply); return; }
+    (m.urgent ? urgent : learned).push(m); arm();
+  };
+}
+if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) {
+  const ch = new MessageChannel(); let next = null;
+  ch.port1.onmessage = () => next();
+  const onMessage = urgentFirst((r, transfer = []) => globalThis.postMessage(r, transfer), (f) => { next = f; ch.port2.postMessage(0); });
+  globalThis.onmessage = (e) => onMessage(e.data);
+}

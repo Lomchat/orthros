@@ -26,6 +26,8 @@ import { jitMix, jitShape, stackSlotMix } from './jit-mix.mjs';
 import { NodeScenario } from './node-scenario.mjs';
 import { installNodeGfx, programsLine } from './node-gfx.mjs';
 import { LearnedHeat, RangeHeat } from '../../src/cpu/jit/heat.js';
+import { RegionFeed } from '../../src/cpu/jit/region-feed.js';
+import { TranslatorPool } from '../../src/cpu/jit/translator-pool.js';
 import { acct, C as ACCT, catsObject } from '../../src/core/frame-acct.js';
 import { VMem } from '../../src/win32/vmem.js';
 import { resHeapStats } from '../../src/win32/res-mem.js';
@@ -137,61 +139,65 @@ if (process.env.ORTHROS_PERF_FIFO) {
 // --regions <file>: learned region entries (the server's regions-<manifest>.json) translated ahead in the background
 // worker as the page worker does (feedBackground), in their order of first use
 const learnedRegions = opt('regions') ? JSON.parse(fs.readFileSync(opt('regions'), 'utf8')).sort((x, y) => x[1] - y[1]).map(([k]) => { const [m, rva, fpc] = k.split(':'); return [m, Number(rva), fpc === '' ? null : Number(fpc)]; }) : null;
+// --hot-pack <dir> (with --bg / --cold): the hot pack (src/cpu/jit/hot-pack.js) kept in that folder, made after --hot-windows
+// half seconds (default 240, the page's), its machine code kept at the end of a run that used it (hot-store-node.mjs)
+const hotDir = opt('hot-pack') ? path.resolve(opt('hot-pack')) : null, hotEvery = Number(opt('hot-windows') ?? 240);
+const hotTools = hotDir ? await import('./hot-store-node.mjs') : null;
+const hotName = (v) => `${path.basename(target)}${v === vm ? '' : '-child'}`;
+const hotMessage = (v, d) => {
+  if (d.type !== 'pack') { console.log(`[hot pack] ${JSON.stringify(d)}`); return; }
+  v.jit.attachPack(d.module, d.meta); hotUsed = { name: hotName(v), module: d.module, jit: v.jit, modules: v.proc.moduleList };
+  console.log(`[hot pack] ${d.meta.regions.length} regions here after ${d.ms.toFixed(0)} ms${d.meta.native ? ` with ${(d.meta.native / 1048576).toFixed(1)} MB of machine code` : ''}`);
+};
+let hotUsed = null, hotTickAt = 0, hotLook = hotEvery, hotMade = null;
 const bgThreads = bgWanted ? await import('node:worker_threads') : null;
+// --hot-eips <from s>:<to s>[:<lo>:<hi>] (with --bg / --cold; lo, hi: a code range in hexadecimal, for the slices ending in it the chain of return
+// addresses through EBP, inside the range << outside): where the time slices of those seconds end — each a fixed number of guest
+// instructions —, the 16 addresses met most with the code there: which loop a hot region (--cpu-prof) spends its time in
+const hotEips = opt('hot-eips') ? { from: Number(opt('hot-eips').split(':')[0]), to: Number(opt('hot-eips').split(':')[1] ?? 1e9), n: 0, at: new Map(), vm: null, lo: parseInt(opt('hot-eips').split(':')[2] ?? '0', 16), hi: parseInt(opt('hot-eips').split(':')[3] ?? '0', 16), in: 0, from2: new Map() } : null;
 /** a background translator for VM `v` (the process at start, and with --child each child process: its own worker) */
 const attachBg = (v) => {
   const { Worker, MessageChannel, receiveMessageOnPort } = bgThreads;
-  const spawnBg = () => {
-    const ch = new MessageChannel();
-    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
-      workerData.port.on('message', (m) => handleMessage(m, (r) => workerData.port.postMessage(r)));`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
+  const channels = [];
+  for (let i = 0; i < Number(opt('translators') ?? 1); i++) { // (--translators <n>: several, as the page has on a machine with threads to spare — translator-pool.js)
+    const ch = new MessageChannel(); channels.push(ch);
+    const w = new Worker(`import { workerData } from 'node:worker_threads'; import { handleMessage, urgentFirst } from ${JSON.stringify(new URL('../../src/cpu/jit/bg-translate.js', import.meta.url).href)};
+      import { nodeHotStore } from ${JSON.stringify(new URL('./hot-store-node.mjs', import.meta.url).href)};
+      const reply = (r, t = []) => workerData.port.postMessage(r, t);
+      const on = ${args.includes('--fifo')} ? (m) => handleMessage(m, reply) : urgentFirst(reply, setImmediate);
+      workerData.port.on('message', (m) => { if (m.type === 'init' && m.pack) m.pack.store = nodeHotStore(m.pack.dir); on(m); });`, { eval: true, workerData: { port: ch.port2 }, transferList: [ch.port2] });
     w.unref();
-    return ch.port1;
-  };
-  const port = spawnBg();
-  const coldPort = globalThis.ORTHROS_BG_WORKERS !== 1 && globalThis.ORTHROS_BG_WORKERS !== '1' ? spawnBg() : null;
-  v.jit.attachBackground({ postMessage: (m) => port.postMessage(m) }, null, coldPort ? { postMessage: (m) => coldPort.postMessage(m) } : null);
+  }
+  if (hotDir && v.jit.hotCounts === null) v.jit.enableHotPack();
+  v.jit.attachBackground(new TranslatorPool(channels.map((ch) => ch.port1)), null, hotDir ? { name: hotName(v), dir: hotDir, key: 'bench' } : null);
   v.jit.coldTier = args.includes('--cold');
-  let regionPos = 0, regionMods = -1, modMap = null, lastPhaseAt = 0, lastPhaseFrames = 0, lastPhaseDraws = 0;
-  const ready = [];
+  const shards = channels.length, feed = learnedRegions ? new RegionFeed(learnedRegions) : null;
+  if (args.includes('--miss-report')) v.jit.learned = [];
+  if (feed) v.jit.missed = [];
+  const ready = [[], []]; let lastPhaseAt = 0, lastPhaseFrames = 0, lastPhaseDraws = 0; // (ready: the answers, what the game waits for first — installed 3 ms at a time, as the page does)
   const sliceEnd = v.sliceEnd.bind(v);
   v.sliceEnd = (t, o) => {
-    for (let m; (m = receiveMessageOnPort(port)); ) {
-      if (m.message?.type === 'warm-stats') { if (v.jit?.bg) v.jit.bg.warm.main = m.message.warm; continue; }
-      ready.push(m.message);
-    }
-    if (coldPort) for (let m; (m = receiveMessageOnPort(coldPort)); ) {
-      if (m.message?.type === 'warm-stats') { if (v.jit?.bg) v.jit.bg.warm.cold = m.message.warm; continue; }
-      ready.unshift(m.message); // urgent cold & consolidated first
-    }
-    if (ready.length) {
-      const unlimited = globalThis.ORTHROS_BG_BUDGET === 0 || globalThis.ORTHROS_BG_BUDGET === '0';
-      const t0 = performance.now();
-      while (ready.length) {
-        v.jit.bgInstall(ready.shift());
-        if (!unlimited && performance.now() - t0 >= 3) break;
-      }
+    if (hotEips) { const s = (performance.now() - t0) / 1000; if (s >= hotEips.from && s < hotEips.to) { const a = t.cpu.eip >>> 0; hotEips.n++; hotEips.at.set(a, (hotEips.at.get(a) ?? 0) + 1); hotEips.vm = v; if (a >= hotEips.lo && a < hotEips.hi) { const m = v.mem, l = []; for (let b = t.cpu.ebp >>> 0, i = 0; i < 24 && b > 0x10000 && b < 0x7f000000; i++) { l.push(m.read32(b + 4) >>> 0); const nb = m.read32(b) >>> 0; if (nb <= b) break; b = nb; } const k = l.filter((x) => x < hotEips.lo || x >= hotEips.hi).slice(0, 4).map((x) => x.toString(16)).join(' < '), q = l.filter((x) => x >= hotEips.lo && x < hotEips.hi).map((x) => x.toString(16)).join(' < '); hotEips.in++; hotEips.from2.set(`${q} << ${k}`, (hotEips.from2.get(`${q} << ${k}`) ?? 0) + 1); } } }
+    if (feed && v.proc) {
+      feed.setModules(v.proc.moduleList);
+      if (!args.includes('--feed-in-order')) for (const eip of v.jit.missed) { const mod = v.proc.moduleByAddr(eip); if (mod) feed.miss(mod.name.toLowerCase(), eip - mod.base); }
+      v.jit.missed.length = 0;
+      while (v.jit.bgLeast() < 2 && v.jit.bgPending() < 4 * shards && ready[1].length < 4 * shards) { const list = feed.next(48 * shards); if (!list.length) break; v.jit.bgPrewarm(list); }
     }
     if (v.jit.coldQueue.length) v.jit.flushCold();
+    channels.forEach((ch, i) => { for (let m; (m = receiveMessageOnPort(ch.port1)); ) { const d = m.message; if (d.type === 'warm-stats') { if (v.jit.bg) v.jit.bg.warm[i] = d.warm; } else if (d.type.startsWith('pack')) hotMessage(v, d); else ready[d.type === 'consolidated' || v.jit.bgIsUrgent(d.id) ? 0 : 1].push(d); } });
+    if (ready[0].length || ready[1].length) { const t1 = performance.now(), all = globalThis.ORTHROS_BG_BUDGET === 0; do v.jit.bgInstall(ready[0].length ? ready[0].shift() : ready[1].shift()); while ((ready[0].length || ready[1].length) && (all || performance.now() - t1 < 3)); }
     const now = performance.now();
-    if (now - lastPhaseAt >= 500 && v.jit?.bg) {
+    if (now - lastPhaseAt >= 500 && v.jit.bg) { // (the session's phase, for the translators' pre-warming)
       lastPhaseAt = now;
       const d = v.d3dDevice;
       if (!d || d.frames === 0) v.jit.bgPhase(0);
-      else {
-        const df = d.frames - lastPhaseFrames, dd = d.draws - lastPhaseDraws;
-        lastPhaseFrames = d.frames; lastPhaseDraws = d.draws;
-        v.jit.bgPhase(df > 0 && dd / df >= 120 ? 2 : 1);
-      }
+      else { const df = d.frames - lastPhaseFrames, dd = d.draws - lastPhaseDraws; lastPhaseFrames = d.frames; lastPhaseDraws = d.draws; v.jit.bgPhase(df > 0 && dd / df >= 120 ? 2 : 1); }
     }
-    if (learnedRegions && v.proc) {
-      if (regionMods !== v.proc.moduleList.length) { regionMods = v.proc.moduleList.length; modMap = new Map(v.proc.moduleList.map((x) => [x.name.toLowerCase(), x])); regionPos = 0; }
-      const coldBlocked = !coldPort && v.jit.bgColdPending() > 0;
-      while (!coldBlocked && v.jit.bgPrewarmPending() < 2 && ready.length < 4 && regionPos < learnedRegions.length) {
-        const list = [];
-        while (list.length < 48 && regionPos < learnedRegions.length) { const [m, rva, fpc] = learnedRegions[regionPos++]; const mod = modMap.get(m); if (mod && rva < mod.size) list.push([mod.base + rva, fpc]); }
-        if (list.length) v.jit.bgPrewarm(list);
-      }
+    if (hotDir && v.jit.pack) v.jit.packStep(v.proc.moduleList, 2);
+    if (hotDir && performance.now() - hotTickAt >= 500) {
+      hotTickAt = performance.now(); v.jit.hotCounts.tick();
+      if (v.jit.hotCounts.windows >= hotLook) { hotLook = v.jit.hotCounts.windows + hotEvery; const made = v.jit.makePack(v.proc.moduleList, hotMade); console.log(`[hot pack] ${(100 * v.jit.hotCounts.held).toFixed(1)} % of the time in code kept${made ? `; ${made.entries.size} regions asked for a new pack` : ''}`); if (made) hotMade = made; }
     }
     return sliceEnd(t, o);
   };
@@ -201,6 +207,46 @@ globalThis.__vm = vm; // (wrappers: tools reading the VM after the run)
 // --d3dx-prof: D3DX image work timed by kind of operation (d3dx9.js prof, as the harness's --api-times), printed with
 // the surface lock patterns at each scenario mark ([d3dx] lines); a clock read per API call
 if (args.includes('--d3dx-prof')) vm.apiTimes = new Map();
+// --pack-out <prefix>: the regions the run's slices ended in, the most often first, translated into a hot pack
+// (src/cpu/jit/hot-pack.js) at the end: <prefix>.wasm, <prefix>.json and, compiled by TurboFan here, <prefix>.native — what
+// Chrome's code cache keeps of a pack streamed in an earlier visit. --pack-from <phase>: sampled from that scenario mark on.
+// --pack <prefix>: such a pack taken at the start (--pack-cold: without its native code, as on a first visit)
+const packOut = opt('pack-out'), packIn = opt('pack'), hotSamples = new Map(); let hotN = 0;
+const v8natives = async () => { const v8 = await import('node:v8'); v8.setFlagsFromString('--allow-natives-syntax'); return { ser: new Function('m', 'return %SerializeWasmModule(m)'), des: new Function('b', 'w', 'return %DeserializeWasmModule(b, w)'), up: new Function('f', '%WasmTierUpFunction(f)') }; };
+let packLoaded = null;
+if (packIn) {
+  const wire = fs.readFileSync(`${packIn}.wasm`), meta = JSON.parse(fs.readFileSync(`${packIn}.json`, 'utf8')), t = performance.now();
+  let module;
+  if (args.includes('--pack-cold')) module = new WebAssembly.Module(wire);
+  else { const nat = await v8natives(), b = fs.readFileSync(`${packIn}.native`); module = nat.des(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), new Uint8Array(wire)); if (!module) throw new Error('the pack\'s native code was refused'); }
+  packLoaded = { module, meta }; console.log(`[pack] ${meta.regions.length} regions, ${(wire.length / 1048576).toFixed(1)} MB of WebAssembly, loaded in ${(performance.now() - t).toFixed(0)} ms`);
+}
+const packSetup = (v) => {
+  if (packLoaded && v.jit) { if (!v.jit.reservePack(packLoaded.meta.regions.length)) throw new Error('pack: table indexes taken'); v.jit.attachPack(packLoaded.module, packLoaded.meta); }
+  if (!packLoaded && !packOut) return;
+  const sliceEnd = v.sliceEnd.bind(v);
+  v.sliceEnd = (t, o) => {
+    if (packLoaded && v.proc) v.jit.packStep(v.proc.moduleList);
+    if (packOut && v === vm && (!opt('pack-from') || scenario?.phase && (packOn ||= scenario.phase.label === opt('pack-from')))) {
+      const r = v.jit.blockMap.get(t.cpu.eip >>> 0)?.region; hotN++;
+      if (r) { const k = `${r.entry}:${r.fpc ?? ''}`; hotSamples.set(k, (hotSamples.get(k) ?? 0) + 1); }
+    }
+    return sliceEnd(t, o);
+  };
+};
+let packOn = false;
+const writePack = async () => {
+  const { buildHotPack } = await import('../../src/cpu/jit/hot-pack.js');
+  const list = [...hotSamples].sort((a, b) => b[1] - a[1]).map(([k]) => { const [e, f] = k.split(':'); return [Number(e), f === '' ? null : Number(f)]; });
+  const { heat, visitSlots, fnIdx, fpcAssume, countSlots, boundaries, ...o } = vm.jit.translateOptsBase(0, null), t = performance.now();
+  const { wasm, meta } = buildHotPack(vm.mem, list, { opts: o, heat: vm.jit.heat, modules: vm.proc.moduleList.map((m) => ({ name: m.name, base: m.base, size: m.size })), shared: vm.jit.shared, maxRegions: Number(opt('pack-regions', 4096)) });
+  const t1 = performance.now(), nat = await v8natives(), module = new WebAssembly.Module(wasm), inst = new WebAssembly.Instance(module, vm.jit.imports);
+  for (let k = 0; k < meta.regions.length; k++) nat.up(inst.exports['r' + k]);
+  const t2 = performance.now(), native = Buffer.from(nat.ser(module));
+  fs.writeFileSync(`${packOut}.wasm`, wasm); fs.writeFileSync(`${packOut}.json`, JSON.stringify(meta)); fs.writeFileSync(`${packOut}.native`, native);
+  let tot = 0, acc = 0; for (const n of hotSamples.values()) tot += n; const cov = new Map(meta.regions.map((r) => [`${meta.modules[r.m].base + r.e}:${r.a ?? ''}`, 1])); for (const [k, n] of hotSamples) if (cov.has(k)) acc += n;
+  console.log(`[pack] ${hotN} samples, ${hotSamples.size} regions seen; pack of ${meta.regions.length} regions (${(100 * acc / tot).toFixed(1)} % of the samples as entries): ${(wasm.length / 1048576).toFixed(1)} MB of WebAssembly in ${(t1 - t).toFixed(0)} ms, TurboFan ${((t2 - t1) / 1000).toFixed(1)} s, ${(native.length / 1048576).toFixed(1)} MB native`);
+};
 const jitSetup = (v) => {
   if (process.env.ORTHROS_JIT_OPTS && v.jit) Object.assign(v.jit.opts, JSON.parse(process.env.ORTHROS_JIT_OPTS));
   // --mix: translations count their blocks' executions; the report adds the dynamic instruction mix (tools/bench/jit-mix.mjs)
@@ -209,7 +255,7 @@ const jitSetup = (v) => {
   if (v.jit?.opts.consolidateEvery) v.jit.consolidateEvery = v.jit.opts.consolidateEvery; // (read by the constructor)
   if (opt('heat-out') && v.jit) v.jit.opts.visit = true;
 };
-jitSetup(vm);
+jitSetup(vm); packSetup(vm);
 if (process.env.ORTHROS_JIT_STATS && vm.jit) {
   vm.jit.stepHist = new Map();
   // a few samples per address: control word, ST(0), the memory operand (m64) and the interpreter's result
@@ -296,6 +342,34 @@ const report = (why) => {
   if (args.includes('--sleeps')) console.log(`[sleeps] threads: ${(vm.proc?.threads ?? []).map((t) => `t${t.id} prio ${t.priority ?? 0} ${['ready', 'running', 'blocked', 'suspended', 'done'][t.state] ?? t.state}${t.blockReason ? ` [${typeof t.blockReason === 'function' ? t.blockReason() : t.blockReason}]` : ''}`).join(', ')}`);
   for (const t of vm.proc?.threads ?? []) if (t.pollIdle) { const s = t.pollIdle; console.log(`[pollidle] t${t.id}: ${s.parks} waits (${s.longParks} long), polling ended ${s.ends} times (${s.cut} right after a wait), wait overshoot ${s.over.toFixed(2)} ms, interval min ${s.ivs.length ? Math.min(...s.ivs).toFixed(2) : '-'} of [${s.ivs.map((x) => x.toFixed(1)).join(' ')}] ms, spins near the expected end ${s.near}, ends after it ${s.late} (by ${(s.lateMs / Math.max(1, s.late)).toFixed(2)} ms), streaks broken by guest work ${s.loose}, no wait for a ready thread of its priority ${s.busy ?? 0}${s.hist ? `, guest instructions between calls (log2 histogram) ${s.hist.map((n, i) => n ? `2^${i}:${n}` : '').filter(Boolean).join(' ')}` : ''}`); }
   for (const l of vm.peekReport()) console.log(l);
+  if (hotEips?.vm) {
+    const v = hotEips.vm, page = new Map(); for (const [a, n] of hotEips.at) page.set(a >>> 6, (page.get(a >>> 6) ?? 0) + n);
+    console.log(`[hot-eips] ${hotEips.n} slices; by 64 bytes: ${[...page].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([p, n]) => `${v.proc.symbolize(p << 6 >>> 0)} ${(100 * n / hotEips.n).toFixed(1)} %`).join(', ')}`);
+    for (const [a, n] of [...hotEips.at].sort((x, y) => y[1] - x[1]).slice(0, 16)) {
+      const l = []; let e = a; for (let i = 0; i < 14; i++) { try { const d = decode(v.mem, e); l.push(fmtInsn(d)); if (d.next <= e) break; e = d.next; if (/^(ret|jmp)/i.test(l[l.length - 1])) break; } catch { break; } }
+      console.log(`  ${(100 * n / hotEips.n).toFixed(1).padStart(5)} %  ${v.proc.symbolize(a)}: ${l.join(' ; ')}`);
+    }
+  }
+  if (hotEips?.in) for (const [k, n] of [...hotEips.from2].sort((x, y) => y[1] - x[1]).slice(0, 24)) console.log(`[hot-eips] ${(100 * n / hotEips.in).toFixed(1).padStart(5)} %  ${k}`);
+  if (hotUsed) { hotUsed.jit.hotCounts.tick(); hotUsed.jit.makePack(hotUsed.modules, null, 0); console.log(`[hot pack] used: ${hotUsed.jit.pack.installed} regions in place in ${hotUsed.jit.pack.ms.toFixed(0)} ms; ${(100 * hotUsed.jit.hotCounts.held).toFixed(1)} % of the time in them; ${(hotTools.keepNative(hotDir, hotUsed.name, hotUsed.module) / 1048576).toFixed(1)} MB of machine code kept`); }
+  // --miss-report (with --regions): the entries met before their translation (translated here, or asked by the cold tier), by phase
+  if (args.includes('--miss-report') && learnedRegions) {
+    const known = new Set(learnedRegions.map(([m, rva]) => `${m}:${rva}`)), by = new Map();
+    for (const [eip, , t] of vm.jit.learned ?? []) {
+      const mod = vm.proc.moduleByAddr(eip), ph = scenario?.results.find((x) => t + performance.timeOrigin <= x.endMs)?.label ?? 'end';
+      const b = by.get(ph) ?? [0, 0]; by.set(ph, b); b[0]++; if (!mod || !known.has(`${mod.name.toLowerCase()}:${eip - mod.base}`)) b[1]++;
+    }
+    // (what the unknown ones are: after a call, or else; and how long the answers to the cold tier took)
+    const u8 = vm.mem.u8, kinds = {};
+    for (const [eip] of vm.jit.learned ?? []) {
+      const mod = vm.proc.moduleByAddr(eip); if (mod && known.has(`${mod.name.toLowerCase()}:${eip - mod.base}`)) continue;
+      const k = u8[eip - 5] === 0xe8 ? 'after call rel' : u8[eip - 6] === 0xff && u8[eip - 5] === 0x15 ? 'after call [imm]' : (u8[eip - 2] === 0xff && (u8[eip - 1] & 0x38) === 0x10) || (u8[eip - 3] === 0xff && (u8[eip - 2] & 0x38) === 0x10) ? 'after call reg/mem' : vm.jit.blockMap.has(eip) ? (vm.jit.byEntry.has(eip) ? 'a region entry' : 'a block of a region') : 'other';
+      kinds[k] = (kinds[k] ?? 0) + 1;
+    }
+    const lat = (vm.jit.bg.lat ?? []).sort((a, b) => a - b);
+    console.log(`[misses] not in the list: ${JSON.stringify(kinds)}; answers: ${lat.length}, ms p10 ${lat[Math.floor(lat.length * 0.1)]?.toFixed(1)} p50 ${lat[lat.length >> 1]?.toFixed(1)} p90 ${lat[Math.floor(lat.length * 0.9)]?.toFixed(1)}`);
+    console.log(`[misses] ${[...by].map(([ph, [n, u]]) => `${ph} ${n} (${u} not in the learned list)`).join(', ')}`);
+  }
   // (--bg: the background translator's work — the learned regions translated ahead, as the page's "regions:" line)
   for (const v of vm.group?.vms ?? [vm]) if (v.jit?.bg) { const b = v.jit.bg, wm = (b.warm?.main?.warmed ?? 0) + (b.warm?.cold?.warmed ?? 0), wc = (b.warm?.main?.consol ?? 0) + (b.warm?.cold?.consol ?? 0), wms = Math.round((b.warm?.main?.ms ?? 0) + (b.warm?.cold?.ms ?? 0)); console.log(`[bg] ${v.proc?.exe?.name ?? '?'}: ${b.sent} sent, ${b.installed} installed, ${b.rejected} dropped, ${b.covered} skipped; ${Math.round(b.bgMs)} ms there (${Math.round(b.translateMs)} translating, ${Math.round(b.compileMs)} compiling${wm ? `, ${wm} warmed (${wc} consol) in ${wms} ms` : ''}); misses here ${v.jit.stats.misses}, ${v.jit.stats.regions} regions translated here in ${Math.round(v.jit.stats.translateMs)} ms`); }
   console.log(`${why}: wall ${wall.toFixed(1)} s, CPU ${cpu.toFixed(1)} s, ~${minsns.toFixed(0)} M guest instructions (${(minsns / cpu).toFixed(0)} MIPS per CPU second), ${vm.jit?.stats.regions ?? 0} regions, translation ${(vm.jit?.stats.translateMs ?? 0).toFixed(0)} ms`);
@@ -439,10 +513,12 @@ if (threadInsns && scenario && opt('slow-threads')) {
 // --cpu-prof <file.cpuprofile> --cpu-prof-window <phase>:<from s>:<to s>[,<phase>:<from>:<to>...]: a V8 CPU profile of
 // this thread between those seconds of a scenario phase (e.g. play:120:180: one minute of play), for Chrome DevTools or
 // a summary script (tools/dev/guest-profile.mjs: per guest function); several windows (in their order of play) write
-// <file>.1, <file>.2...
+// <file>.1, <file>.2... --alloc-prof <file> with the same windows: this thread's allocations instead (the sampling heap
+// profiler), printed by allocating function and its caller, in KB per frame.
 let cpuProf = null;
-if (scenario && opt('cpu-prof')) {
-  const wins = (opt('cpu-prof-window') ?? 'play:60:120').split(',').map((w, i, all) => { const [label, from, to] = w.split(':'); return { label, from: Number(from), to: Number(to), file: all.length > 1 ? `${opt('cpu-prof')}.${i + 1}` : opt('cpu-prof') }; });
+const allocProf = opt('alloc-prof') !== undefined;
+if (scenario && (opt('cpu-prof') || allocProf)) {
+  const wins = (opt('cpu-prof-window') ?? 'play:60:120').split(',').map((w, i, all) => { const [label, from, to] = w.split(':'); return { label, from: Number(from), to: Number(to), file: all.length > 1 ? `${opt('cpu-prof') ?? opt('alloc-prof')}.${i + 1}` : opt('cpu-prof') ?? opt('alloc-prof') }; });
   const { Session } = await import('node:inspector');
   cpuProf = { wins, ...wins[0], session: new Session(), on: false, done: false };
   cpuProf.session.connect();
@@ -457,13 +533,28 @@ const cpuProfTick = () => {
   }
   p.seen = true;
   const s = scenario.now() - ph.t;
-  if (!p.on && s >= p.from) { p.on = true; p.session.post('Profiler.enable'); p.session.post('Profiler.setSamplingInterval', { interval: 200 }); p.session.post('Profiler.start'); p.frames0 = scenario.vm.d3dDevice?.frames ?? 0; console.log(`[cpuprof] started at ${p.label}+${s.toFixed(1)} s, ${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions`); }
+  if (!p.on && s >= p.from) { p.on = true;
+    if (allocProf) p.session.post('HeapProfiler.startSampling', { samplingInterval: 8192, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+    else { p.session.post('Profiler.enable'); p.session.post('Profiler.setSamplingInterval', { interval: 200 }); p.session.post('Profiler.start'); }
+    p.frames0 = scenario.vm.d3dDevice?.frames ?? 0; console.log(`[cpuprof] started at ${p.label}+${s.toFixed(1)} s, ${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions`); }
   else if (p.on && s >= p.to) stopCpuProf(p, `${p.label}+${s.toFixed(1)} s`);
 };
 function stopCpuProf(p, at) {
   const file = p.file, frames = (scenario.vm.d3dDevice?.frames ?? 0) - p.frames0; p.wins.shift(); p.on = false;
   if (p.wins.length) Object.assign(p, p.wins[0], { seen: false }); else p.done = true;
+  if (allocProf) { p.session.post('HeapProfiler.stopSampling', (err, r) => { if (err) console.log(`[allocprof] failed: ${err.message}`); else allocReport(r.profile, frames, at); }); return; }
   p.session.post('Profiler.stop', (err, r) => { if (!err) fs.writeFileSync(file, JSON.stringify(r.profile)); console.log(`[cpuprof] ${err ? 'failed: ' + err.message : 'written ' + file} at ${at}, ${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions, ${frames} frames`); });
+}
+function allocReport(profile, frames, at) {
+  const self = new Map(); let total = 0;
+  const walk = (n, parent) => {
+    const cf = n.callFrame, k = `${cf.functionName || '(anonymous)'} ${cf.url.replace(/^.*\/(src|tools)\//, '')}:${cf.lineNumber + 1}`, key = cf.url ? k : `${k} < ${parent}`;
+    if (n.selfSize) { self.set(key, (self.get(key) ?? 0) + n.selfSize); total += n.selfSize; }
+    for (const c of n.children ?? []) walk(c, k);
+  };
+  walk(profile.head, '');
+  const kb = (b) => (b / 1024 / Math.max(1, frames)).toFixed(2).padStart(9);
+  console.log(`[allocprof] until ${at}: ${frames} frames, ${(total / 1048576).toFixed(0)} MB allocated, KB per frame: ${kb(total).trim()}\n${[...self].sort((a, b) => b[1] - a[1]).slice(0, 45).map(([k, b]) => `  ${kb(b)}  ${k}`).join('\n')}`);
 }
 // (`v`: the machine whose thread called the thunk — the root, or with --child a child process)
 let memTick = null; // (--mem: every machine's API calls, the root's and with --child the game's)
@@ -485,7 +576,7 @@ const onThunk = (v, t, i) => {
   if (apiHist && th) { apiHist.set(th.name,(apiHist.get(th.name) ?? 0) + 1); if (th.name === 'Sleep') { const k = `Sleep(${vm.mem.read32((t.cpu.esp + 4) >>> 0)}) t${t.id} from ${(vm.mem.read32(t.cpu.esp >>> 0) >>> 0).toString(16)}`; apiHist.set(k, (apiHist.get(k) ?? 0) + 1); } }
   if (scenario) {
     scenario.tick();
-    if (scenario.finished) { if (opt('phases')) fs.writeFileSync(opt('phases'), JSON.stringify(scenario.results, null, 1)); report('scenario end'); process.exit(0); }
+    if (scenario.finished) { if (opt('phases')) fs.writeFileSync(opt('phases'), JSON.stringify(scenario.results, null, 1)); report('scenario end'); if (packOut) { const j = vm.jit; writePack().then(() => process.exit(0), (e) => { console.log(e.stack); process.exit(1); }); void j; throw new Error('pack: the run ends here'); } process.exit(0); }
   }
   if (th?.name === untilApi) { report(`${untilApi} reached`); if (!keepDir) fs.rmSync(saveDir, { recursive: true, force: true }); process.exit(0); }
   if (performance.now() - t0 > limit * 1000) { report('time limit'); process.exit(1); }
@@ -508,14 +599,17 @@ const onThunk = (v, t, i) => {
 vm.dispatchThunk = (t, i) => onThunk(rootVm, t, i);
 // --child: follow each child process the game starts (a launcher's game: CreateProcess, core/procs.js) — the learned
 // heat, the JIT options and the reports are the newest child's from its start on (its parent keeps running as before)
+const followChild = (c) => {
+  vm = c; globalThis.__vm = c; jitSetup(c); packSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
+  if (bgWanted && c.jit) attachBg(c); // (its own background translator, fed the learned regions of its modules)
+  c.dispatchThunk = (t, i) => onThunk(c, t, i);
+  if (threadInsns) countThreads(c);
+};
 if (args.includes('--child')) {
   const spawn = Vm.prototype.spawnProcess;
   Vm.prototype.spawnProcess = function (o) {
     const c = spawn.call(this, o);
-    vm = c; globalThis.__vm = c; jitSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
-    if (bgWanted && c.jit) attachBg(c); // (its own background translator, fed the learned regions of its modules)
-    c.dispatchThunk = (t, i) => onThunk(c, t, i);
-    if (threadInsns) countThreads(c);
+    followChild(c);
     console.log(`[child] following ${o?.exePath ?? 'a child process'}`);
     return c;
   };
@@ -562,11 +656,34 @@ if (opt('mem')) {
     if (h < heapAt.length && el >= heapAt[h] * 1000) { const f = path.join(keepDir ?? '.', `heap-${heapAt[h]}s.heapsnapshot`); v8.writeHeapSnapshot(f); console.log(`[mem] heap snapshot ${f}`); h++; }
   };
 }
-// (as the page and the CLI start it: the manifest's patches of the game's code and its working directory included)
+// --snap-out <file> --snap-at <mark>: the machine kept at that scenario mark (docs/snapshot.md: <file>, and the profile as it
+// was then in <file>.profile), then the run ends. --snap <file> (with --save a copy of its .profile): the run goes on
+// from there instead of starting the game, its --input played from its first step — a map load measured in the time it
+// takes, without the start and the menus before it. The JIT starts empty, as after a restore in the page; both runs need
+// the same tree (state-owning code) and the same kind of clock
+const snapIn = opt('snap'), snapOut = opt('snap-out');
+if (snapIn) {
+  const { restoreVm } = await import('../../src/core/vm-snapshot.js'), { decodeSnapshot } = await import('../../src/core/snapshot.js'), t = performance.now();
+  restoreVm(vm, decodeSnapshot(new Uint8Array(fs.readFileSync(snapIn))));
+  if (vm.restoring) await vm.restoring;
+  if (vm.group?.foreground && vm.group.foreground !== vm) followChild(vm.group.foreground);
+  console.log(`[snap] restored in ${(performance.now() - t).toFixed(0)} ms`);
+} else // (as the page and the CLI start it: the manifest's patches of the game's code and its working directory included)
 vm.createProcess({ exePath: normalizeWin(manifest.mount + '\\' + manifest.exe), args: manifest.args, env: manifest.env, dllOverrides: manifest.dllOverrides, patches: manifest.patches, cwd: manifest.cwd ? normalizeWin(manifest.mount + '\\' + manifest.cwd) : undefined });
 if (learnedHeat) { heatModules = vm.proc.moduleList.length; vm.jit.heatAdd(learnedHeat.apply(vm.proc.moduleList)); }
 acct.enter(ACCT.guest); // (as the browser worker's slices: the VM's own sections enter their categories)
 // (a failure exit — the game's own crash handler ending the process, as BFME1's exit 666 — prints the report the page
 // sends with its exit event: the exceptions raised last, the files opened, the threads' state; Vm.exitProcess)
-try { const r = vm.run(); if (vm.exitReport) console.log(vm.exitReport); report(Number.isFinite(r) ? `exited with code ${r}` : 'exited'); } catch (e) { if (e.report) console.log(e.report); report(`stopped (${String(e.message ?? e).split('\n')[0].slice(0, 120)})`); } // (a guest crash: its report first)
+const runToMark = async () => {
+  const { captureVm, notQuiet } = await import('../../src/core/vm-snapshot.js'), { encodeSnapshot } = await import('../../src/core/snapshot.js'), at = opt('snap-at');
+  for (;;) {
+    const r = rootVm.runFor(performance.now() + 20); if (r.state === 'exited') return r.code;
+    scenario.tick();
+    if (scenario.phase?.label !== at || notQuiet(rootVm)) continue;
+    const bytes = encodeSnapshot(captureVm(rootVm, { manifest: target }));
+    fs.writeFileSync(snapOut, bytes); fs.rmSync(snapOut + '.profile', { recursive: true, force: true }); fs.cpSync(saveDir, snapOut + '.profile', { recursive: true });
+    console.log(`[snap] ${snapOut}: ${(bytes.length / 1048576).toFixed(0)} MiB at the mark ${at}`); process.exit(0);
+  }
+};
+try { const r = snapOut ? await runToMark() : vm.run(); if (vm.exitReport) console.log(vm.exitReport); report(Number.isFinite(r) ? `exited with code ${r}` : 'exited'); } catch (e) { if (e.report) console.log(e.report); report(`stopped (${String(e.message ?? e).split('\n')[0].slice(0, 120)})`); } // (a guest crash: its report first)
 if (!keepDir) fs.rmSync(saveDir, { recursive: true, force: true });

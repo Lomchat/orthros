@@ -4,6 +4,8 @@
 // The full 2 GB user-mode space is reserved up front; pages are committed lazily by the OS,
 // so this is cheap. Reads of never-written memory return zero (no page-fault emulation in v1).
 
+import { ModuleBuilder, Code, T } from './jit/wasm.js';
+
 export const GUEST_SPACE = 0x80000000; // 2 GB user space (0x00000000 - 0x7FFFFFFF)
 export const PAGE_SIZE = 0x1000;
 export const WASM_PAGE = 0x10000;
@@ -35,10 +37,9 @@ export const SMC_MAP_BASE = 0x7fe00000;
 // leaves the region before the instruction (Emitter.smcCheck, see nullpage.js)
 export const SMC_CODE = 1, SMC_WATCH = 2, SMC_NEXT = 4, SMC_NULL = 8;
 export const JIT_SCRATCH_BASE = 0x7fd50000;
-// state blocks no guest thread uses (one 4 KiB page per thread/worker: emulator, primary bg worker, cold bg worker):
+// state blocks no guest thread uses (one 4 KiB page per thread: the emulator's, each background translator's — four at most):
 // compileHere / warmFunc pass L_BLK=-1 with their own page so no 2 GiB dummy memory is needed and workers never race
-export const JIT_WARM_STATE_COLD = JIT_SCRATCH_BASE + 0xac000;
-export const JIT_WARM_STATE_BG = JIT_SCRATCH_BASE + 0xad000;
+export const JIT_WARM_STATE_BG = JIT_SCRATCH_BASE + 0xad000; // (the translator i's: i pages below, translator-pool.js)
 export const JIT_WARM_STATE = JIT_SCRATCH_BASE + 0xae000;
 // Block execution counters of profiling translations (Jit opts.blockCounts): word 0 is the bump allocator (next free
 // counter index, shared by the background translator through the shared memory), then one u32 per translated block
@@ -64,6 +65,7 @@ export class GuestMemory {
       opts.memory ??
       new WebAssembly.Memory({ initial: pages, maximum: pages, shared: !!opts.shared });
     this.size = this.memory.buffer.byteLength;
+    this.bulk = undefined; // (see openBulk)
     this.refresh();
   }
 
@@ -104,9 +106,33 @@ export class GuestMemory {
   /** @param {number} a @param {Uint8Array|ArrayLike<number>} src */
   writeBytes(a, src) { this.u8.set(src, a >>> 0); }
   /** @param {number} a @param {number} n @param {number} [v] */
-  fill(a, n, v = 0) { this.u8.fill(v, a >>> 0, (a >>> 0) + n); }
+  fill(a, n, v = 0) {
+    a >>>= 0;
+    const w = this.bulk === undefined ? this.openBulk() : this.bulk;
+    if (w !== null && n > 0 && a + n <= this.size) w.fill(a, v, n); else this.u8.fill(v, a, a + n);
+  }
   /** @param {number} dst @param {number} src @param {number} n */
-  copy(dst, src, n) { this.u8.copyWithin(dst >>> 0, src >>> 0, (src >>> 0) + n); }
+  copy(dst, src, n) {
+    dst >>>= 0; src >>>= 0;
+    const w = this.bulk === undefined ? this.openBulk() : this.bulk;
+    if (w !== null && n > 0 && dst + n <= this.size && src + n <= this.size) w.copy(dst, src, n); else this.u8.copyWithin(dst, src, src + n);
+  }
+  /**
+   * memory.fill and memory.copy as functions (null: this memory does not take the module): on a shared memory (the browser's)
+   * a typed array fills one element at a time and copies slowly — 4 KB zeroed in 1 570 ns against 70, copied in 549
+   * against 95 (Node 24); the same bytes, overlapping copies included.
+   */
+  openBulk() {
+    this.bulk = null;
+    try {
+      const m = new ModuleBuilder(), pages = this.size / WASM_PAGE, args = [T.i32, T.i32, T.i32];
+      m.importMemory('env', 'memory', pages, pages, typeof SharedArrayBuffer !== 'undefined' && this.buffer instanceof SharedArrayBuffer);
+      m.exportFunc('fill', m.func(args, [], [], new Code().get(0).get(1).get(2).memfill()));
+      m.exportFunc('copy', m.func(args, [], [], new Code().get(0).get(1).get(2).memcopy()));
+      this.bulk = new WebAssembly.Instance(new WebAssembly.Module(m.build()), { env: { memory: this.memory } }).exports;
+    } catch { /* (another kind of memory: the typed arrays) */ }
+    return this.bulk;
+  }
 
   // ---- strings ----
   /** NUL-terminated ANSI (Latin-1) string. @param {number} a @param {number} [max] */

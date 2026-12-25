@@ -183,7 +183,7 @@ export function registerDirectSound(api, vm) {
   /** Mixer state shared by all DirectSound objects of the process (one audio device). */
   class Audio {
     constructor() {
-      this.buffers = new Set();
+      this.buffers = new Set(); this.tickedAt = -Infinity;
       this.format = { tag: 1, channels: 2, rate: 22050, bits: 16, align: 4, avg: 88200 };
       vm.audio = this;
     }
@@ -200,9 +200,21 @@ export function registerDirectSound(api, vm) {
       return out;
     }
     /** Advance play cursors to the VM clock (and publish them to the worklet mixer). */
-    tick() {
-      const now = vm.clock.now() / 1000, v = this.voices;
-      for (const b of this.buffers) if (b.playing) { b.advanceTo(now); if (v && b.slot >= 0) { const o = VOICE_BASE + b.slot * VOICE_INTS; v[o + 12] = b.pos; v[o + 13] = v[0]; if (!b.playing) b.publish(); } }
+    tick(at = vm.clock.now()) {
+      this.tickedAt = at;
+      for (const b of this.buffers) if (b.playing) this.advance(b, at / 1000);
+    }
+    advance(b, nowSec) {
+      const v = this.voices;
+      b.advanceTo(nowSec); if (v && b.slot >= 0) { const o = VOICE_BASE + b.slot * VOICE_INTS; v[o + 12] = b.pos; v[o + 13] = v[0]; if (!b.playing) b.publish(); }
+    }
+    /**
+     * Buffer `b`'s cursor asked for: every playing buffer brought to now (their notifications), at most once a
+     * millisecond of the clock — a sound library asks for its 16 to 64 buffers' cursors one after the other —, else this one.
+     */
+    tickFor(b) {
+      const at = vm.clock.now();
+      if (!(at - this.tickedAt < 1 && at >= this.tickedAt)) this.tick(at); else if (b.playing) this.advance(b, at / 1000);
     }
     /** The worklet mixes from now on: `sab` is the voice table (every buffer published). */
     attachVoices(sab) {
@@ -280,7 +292,7 @@ export function registerDirectSound(api, vm) {
       this.advanceFrames(whole);
       this.checkNotifications();
     }
-    cursor() { audio().tick(); return this.pos; }
+    cursor() { audio().tickFor(this); return this.pos; }
     writeCursor() { if (!this.playing) return this.pos; const lead = Math.ceil(this.bytesPerSec * 0.015 / this.fmt.align) * this.fmt.align; return (this.pos + lead) % this.size; }
     onStop() { for (const n of this.notifies) if (n.offset === 0xffffffff) signalEvent(n.event); }
     checkNotifications() {

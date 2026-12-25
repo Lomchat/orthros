@@ -335,8 +335,13 @@ and queues **one job at a time**:
   `--coords`; not run as learn jobs). BFME II's Create-a-Hero is not listed (its menu coordinates not known). (A publish session teaches the boot's lists as well, so a version without snapshot gets its
   learn job after the publish.)
 
-The next job is queued when the previous one reached its goal or after two hours (a failed key is not tried again for 6 h:
-the queue's usual dedup). While a job runs the server looks every minute (`--warm-poll`, 60 s) instead of every 10: the
+The next job is queued when the previous one reached its goal, ended, or after two hours. The runner tells the server where
+a queued session is (`POST /api/warm-job?token=&state=waiting|started|running|ended`, since 2026-12-25): its two hours, and the 25
+minutes it may take, count from when it has a browser, not from when it asks for one (it waits up to 12 h on a busy server);
+a session that ended without its snapshot — the server restarted under it, a page that crashed — is run again after 15
+minutes, three times in all, then not before 6 h. Before, the 25 minutes included the wait for a slot: on 2026-12-24, the load over the browsers'
+limit all day, every session ended there and none of that day's deploys got its snapshots back. The versions played most come
+first. While a job runs the server looks every minute (`--warm-poll`, 60 s) instead of every 10: the
 next job starts as soon as the previous one is done (until 2026-11-12 every job took at least one 10-minute look: a
 6-minute publish left the browser idle 4 minutes). `--warm-only a,b` restricts the versions (tests, a first deploy done
 step by step).

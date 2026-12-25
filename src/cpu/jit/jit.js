@@ -1,16 +1,19 @@
 // JIT executor: translates regions on demand, keeps the funcref table + hash table used by the
 // WASM dispatcher, and exposes the same run() interface as the interpreter.
 import { EXIT, ST, CpuState } from '../state.js';
-import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NEXT, SMC_NULL, JIT_ALT_BASE, JIT_ALT_SLOTS, JIT_WARM_STATE, JIT_WARM_STATE_BG, JIT_WARM_STATE_COLD } from '../memory.js';
+import { THUNK_BASE, THUNK_END, THUNK_SIZE, JIT_HASH_BASE, JIT_HASH_BITS, SMC_MAP_BASE, SMC_CODE, SMC_WATCH, SMC_NEXT, SMC_NULL, JIT_ALT_BASE, JIT_ALT_SLOTS, JIT_WARM_STATE } from '../memory.js';
 import { NULL_PAGE_END, USER_END } from '../nullpage.js';
 import { d3dxFastId } from './fast-d3dx.js';
 import { buildRuntime, materializeFlags, supportsReturnCall, EXIT_TRANSLATE, EXIT_FPUMODE, EXIT_STEP, EXIT_T2MODE, HASH_ENTRY, HASH_PROBES, FAST_TABLE, FAST_NAMES, PROC_CONSTS, NEST_EPOCH, MATH_KERNELS, FID_DEFER, DEFER_SPEC, DEFER_SPECS, FID_ADDREF, FID_RELEASE, FID_PARAM_DESC, FID_SURF_DESC, FID_SURF_LOCK, FID_SURF_UNLOCK, FID_GET_XFORM, DEFER_RAW, DEFER_QUEUE, DEFER_DRAWS, DEFER_FX_MASK, DEFER_FX_XFORM, DEFER_F_FORGET, DEFER_TECH, DEFER_BEGIN, DEFER_END } from './runtime.js';
+import { packItems, HotCounts, PACK_REGIONS } from './hot-pack.js';
+import { BlockList, BlockMap, unpackBatch } from './block-table.js';
 import { translateRegion, buildRegionModule, JIT_PROF, PROF_OPS_BASE, JIT_DEFAULTS, profOffset, VisitSlots, x87ModeOf, X87_MODE_TOP } from './translate.js';
 import { OP_NAMES, OP, OT, decode } from '../decoder.js';
 import { RangeHeat, VISITED } from './heat.js';
 import { HotWindow } from './hotcode.js';
 import { Tier2 } from './tier2.js';
 import { LIB_KERNELS, LIB_CALLS, LIB_LIVE, matchLibKernel, libKernelDefs, buildLibKernelModule } from './libkernels.js';
+import { shardOf } from './translator-pool.js';
 import { acct, C as ACCT } from '../../core/frame-acct.js';
 import './translate-x87.js';
 import './translate-sse-float.js';
@@ -22,6 +25,14 @@ const CONSOLIDATE_EVERY = 128;
  * (code that turns out hot); until then its translation is asked of the background worker.
  */
 const COLD_LIMIT = 1500;
+/**
+ * ... and until then while its translation is on its way (asked of a background worker, not answered): translating here
+ * costs milliseconds of the game thread (3 ms a region measured on a restored machine: the translator itself is cold in
+ * this worker), the answer usually comes sooner. Each COLD_LIMIT instructions the thread's slice ends: the answers come in.
+ */
+const COLD_LIMIT_ASKED = 16000;
+/** decodes the cold tier keeps (~0.4 KB each): code runs there until its translation comes, seldom again */
+const COLD_DECODES = 0x6000;
 const COLD_CONTINUE = -1, COLD_TRANSLATE = -2;
 /** instructions the cold tier never interprets (memory written outside their operands, or rare): translated */
 const COLD_NEVER = new Uint8Array(Object.keys(OP).length);
@@ -59,28 +70,20 @@ function foldLazyFlags(cpu) {
 }
 CpuState.foldLazyFlags = foldLazyFlags;
 
-/** does one of `blocks` overlap [lo, hi)? */
-function overlaps(blocks, lo, hi) {
-  for (const b of blocks) if (b.eip < hi && b.end > lo) return true;
-  return false;
+/** a region's visit flags [block, end, flag address] as words (harvestVisitsStep rewrites them: its own copy) */
+function visitWords(v) {
+  if (!v || v instanceof Uint32Array) return v ?? null;
+  const w = new Uint32Array(3 * v.length); v.forEach((x, i) => { w[3 * i] = x[0]; w[3 * i + 1] = x[1]; w[3 * i + 2] = x[2]; }); return w;
 }
 
 /**
- * Off-thread TurboFan pre-warm config: off unless asked (ORTHROS_JIT_WARM=1). It shortens the first minutes' slow frames in
- * Node (RotWK, 4 cores: 23 -> 5 over 50 ms in 2 min), but not in Chrome (RotWK in play, 4 cores, 2026-12-25: 24.7 fps without,
- * 24.4 with, the same slow frames; BFME1 without a GPU 15.2 -> 13.6). A global per-process cap (learned + urgent +
- * consolidated) scaled by core count (lower at 4 cores than 8+).
+ * The general pre-warming (bg-translate.js: V8 made to optimize the learned, urgent and consolidated regions ahead, off the
+ * game's thread): off unless ORTHROS_JIT_WARM asks for it — no gain measured (docs/jit-code-shape.md "Pre-warming the
+ * learned code"); the hot pack's own (warmPack) is another matter. `budget`: the functions warmed at most, by cores.
  */
-export function warmConfig(rawWarm, rawBudget, nav = globalThis.navigator) {
-  const envCores = Number(globalThis.ORTHROS_JIT_WARM_CORES ?? globalThis.process?.env?.ORTHROS_JIT_WARM_CORES) || 0;
-  const cores = envCores || (Number(nav?.hardwareConcurrency) || 0);
-  let warm;
-  if (rawWarm === undefined || rawWarm === '') warm = false;
-  else warm = !(rawWarm === 0 || rawWarm === '0' || rawWarm === false || rawWarm === 'false' || rawWarm === 'off');
-  const defaultBudget = cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700;
-  const parsedBudget = Number(rawBudget);
-  const budget = Number.isFinite(parsedBudget) && parsedBudget > 0 ? Math.floor(parsedBudget) : defaultBudget;
-  return { warm, budget };
+export function warmConfig(rawWarm, rawBudget, cores = Number(globalThis.navigator?.hardwareConcurrency) || 0) {
+  const warm = rawWarm !== undefined && !['', '0', 'false', 'off'].includes(String(rawWarm)), budget = Math.floor(Number(rawBudget));
+  return { warm, budget: budget > 0 ? budget : cores >= 8 ? 1600 : cores >= 6 ? 1100 : 700 };
 }
 
 export class Jit {
@@ -104,7 +107,8 @@ export class Jit {
     this.heat = null; this.visitSlots = new VisitSlots();
     const rh = globalThis.process?.env?.ORTHROS_JIT_RANDOM_HEAT;
     if (rh) { const k = Number(rh) | 0; const hot = (a) => ((Math.imul((a ^ k) >>> 0, 0x9e3779b1) >>> 29) & 3) !== 0; this.heat = { get: (a) => (hot(a) ? VISITED : 0), has: hot }; }
-    this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.cold = new Map(); this.coldDecodes = new Map(); this.coldQueue = [];
+    this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.coldLimitAsked = opts.coldLimitAsked ?? globalThis.ORTHROS_COLD_ASKED ?? COLD_LIMIT_ASKED; this.coldFrom = new Map(); this.coldLim = 0; this.coldAsked = false; // (coldFrom: addresses in an entry's region, where its interpretation went on from -> the entry)
+    this.cold = new Map(); this.coldDecodes = new Map(); this.coldRaw = null; this.coldGen = 0; this.coldQueue = [];
     this.table = new WebAssembly.Table({ initial: 4096, element: 'anyfunc' });
     this.shared = typeof SharedArrayBuffer !== 'undefined' && mem.memory.buffer instanceof SharedArrayBuffer; // (see bg-translate.js)
     const rtModule = new WebAssembly.Module(buildRuntime({ profile: !!opts.profile, shared: this.shared, countChains: opts.countChains, tailCalls: supportsReturnCall() }));
@@ -134,16 +138,16 @@ export class Jit {
     // (harvestVisitsStep: next to look at, kept so far — the list is compacted in place)
     this.visitRegions = []; this.harvestAt = 0; this.harvestKept = 0; this.harvestOut = null; this.harvestSeen = null;
     this.pending = []; // regions still living in their own single-function module
-    this.blockMap = new Map(); // block eip -> { region, block } for every live region (re-insertion after hash eviction)
+    this.byFn = new Map(); // table index -> live region
+    this.blockMap = new BlockMap(this.byFn); // block eip -> { region, block } for every live region (re-insertion after hash eviction)
     this.consolidateEvery = opts.consolidateEvery ?? CONSOLIDATE_EVERY;
     this.byEntry = new Map();
-    this.byFn = new Map(); // table index -> live region
     // block eips of regions that were entered under another x87 mode than the one they were specialized
     // for: translated from then on with the precision/rounding control tested at run time
     this.genericFpu = new Set();
     this.genericTop = new Set(); // (block addresses of regions translated testing the x87 stack top at run time: see EXIT_FPUMODE)
     /** region entries translated at a miss, [eip, x87 mode assumed (null: none / generic), ms since start] (learnRegions) */
-    this.learned = null;
+    this.learned = null; this.missed = null; // (missed: entries met before their translation, for RegionFeed — an array, emptied by who feeds the translator)
     this.nextFn = 0;
     // Direct-chained fast-API thunks (runtime.js ftDefer/ftAddRef/ftRelease/ftOther): fixed table slots kept across clearTables
     this.ftSlots = null;
@@ -158,7 +162,7 @@ export class Jit {
     this.pageRegions = new Map(); // page -> Set(region)
     // (fields set later, declared here: one hidden class for the dispatcher's loads, see Vm's constructor)
     this.refFast = null; this.refFastOff = false; this.lockFast = null; this.getXformFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
-    this.abOpts = null; this.abEpoch = 0; this.watches = null;
+    this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null; this.packBase = -1; this.hotCounts = null;
     /** tier 2 (tier2.js, opts.tier2: off by default): its profile window or its installed functions, and its last stats */
     this.t2 = null; this.t2Stats = null;
     /** hot-code experiment (hotcode.js, off by default): its profile window, the window's counts shaping the regions (hotOnly), its last stats */
@@ -168,6 +172,7 @@ export class Jit {
     // (libKernelSet) and the option value they were derived from
     this.libLive = null; this.libFns = null; this.libExports = null; this.libOff = null; this.libSet = null; this.libSetOf = undefined;
     this.clearTables();
+    if (opts.hotPack) this.enableHotPack();
   }
 
   /** Mark a thunk slot as having a WASM fast path (called for every created thunk). */
@@ -408,11 +413,11 @@ export class Jit {
     if (this.pending.length >= this.consolidateEvery) {
       // With a background translator attached, pack and pre-compile consolidated modules off the game thread
       // (avoids synchronous consolidation stalls and lazy-recompilation waves mid-frame; ORTHROS_BG_CONSOLIDATE=0 disables).
-      if (this.bg && (this.bg.port || this.bg.coldPort) && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
+      if (this.bg && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
       else { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
     }
     this.stats.bytes += bytes.length; this.stats.translateMs += performance.now() - t0;
-    if (this.learned && !version && assume === undefined && this.learned.length < 65536) this.learned.push([eip, fpc, Math.round(t0)]);
+    if (!version && assume === undefined) this.noteMiss(eip, fpc, t0);
     if (this.opts.log) this.opts.log(`jit: region ${eip.toString(16)} blocks=${blocks.length} native=${stats.native} fallback=${stats.fallback} bytes=${bytes.length}`);
     return region;
   }
@@ -521,7 +526,6 @@ export class Jit {
     this.heat.addPairs(pairs);
     const p = Int32Array.from(pairs);
     this.bg?.port?.postMessage({ type: 'heat', pairs: p });
-    this.bg?.coldPort?.postMessage({ type: 'heat', pairs: p });
   }
   /**
    * The blocks whose visit flag (opts.visit) was set since the last call, as pairs lo, hi, ... (added to the heat);
@@ -547,12 +551,15 @@ export class Jit {
     while (i < list.length) {
       const r = list[i++], v = r.visits;
       if (v) {
-        let k = v.length;
+        let k = r.visitsLeft; // (the first words of v: block, end, flag address of the blocks not seen yet)
         for (let j = 0; j < k;) {
-          const e = v[j];
-          if (u8[e[2]]) { if (!seen.has(e[0])) { seen.add(e[0]); out.push(e[0], e[1]); } v[j] = v[--k]; } else j++;
+          if (!u8[v[j + 2]]) { j += 3; continue; }
+          const a = v[j];
+          if (!seen.has(a)) { seen.add(a); out.push(a, v[j + 1]); }
+          k -= 3; v[j] = v[k]; v[j + 1] = v[k + 1]; v[j + 2] = v[k + 2];
         }
-        if (k) { v.length = k; list[w++] = r; } else r.visits = null;
+        r.visitsLeft = k;
+        if (k) list[w++] = r; else r.visits = null;
       }
       if ((++n & 63) === 0 && i < list.length && performance.now() - t0 >= budgetMs) { this.harvestAt = i; this.harvestKept = w; return null; }
     }
@@ -580,11 +587,12 @@ export class Jit {
    * Record a region whose function is at table index `fnIdx`: lookup structures, hash entries of its blocks (not for
    * an FPU-mode version, reached through its first version's guard), code pages flagged for SMC detection.
    */
-  register(eip, blocks, fnIdx, code, fpc, stats, version = null) {
+  register(eip, list, fnIdx, code, fpc, stats, version = null) {
+    const blocks = list instanceof BlockList ? list : new BlockList(list), w = blocks.w;
     // the code pages the blocks cover (a region can span distant functions: not every page in between)
     const pages = new Set();
-    for (const b of blocks) for (let p = b.eip >>> 12; p <= (b.end - 1) >>> 12; p++) pages.add(p);
-    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, loops: stats.loops ?? 0, calls: stats.calls, counters: stats.counters ?? -1, visits: stats.visits ?? null, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
+    for (let o = 0, last = -1; o < w.length; o += 3) for (let p = w[o] >>> 12; p <= (w[o + 1] - 1) >>> 12; p++) if (p !== last) { pages.add(p); last = p; }
+    const region = { entry: eip, pages: [...pages], blocks, fnIdx, code, fpc, loops: stats.loops ?? 0, calls: stats.calls, counters: stats.counters ?? -1, visits: visitWords(stats.visits), visitsLeft: stats.visits ? (stats.visits instanceof Uint32Array ? stats.visits.length : 3 * stats.visits.length) : 0, first: version?.first ?? null, versions: null, at: this.regions.length }; // (at: its index in this.regions, see dropOne)
     this.byFn.set(fnIdx, region);
     this.regions.push(region);
     if (region.visits) this.visitRegions.push(region);
@@ -596,7 +604,13 @@ export class Jit {
       // (a block at a library kernel's entry — a direct call into it translated with its caller — leaves its hash entry
       // to the kernel: the calls through the hash table run it)
       const lib = this.libKernelsOn();
-      for (const b of blocks) { if (!t2?.owns(b.eip) && (!lib || !this.libKernel(b.eip))) this.hashInsert(b.eip, fnIdx, b.index); this.blockMap.set(b.eip, { region, block: b.index }); }
+      // (a block a hot pack's region holds stays there: its machine code is the optimized one kept, hot-pack.js)
+      const p0 = this.pack !== null ? this.packBase : 0, p1 = this.pack !== null && !(fnIdx >= p0 && fnIdx < p0 + PACK_REGIONS) ? p0 + PACK_REGIONS : 0;
+      for (let o = 0; o < w.length; o += 3) {
+        const a = w[o], k = w[o + 2];
+        if (p1 > 0) { const f = this.blockMap.fnAt(a); if (f >= p0 && f < p1) continue; }
+        if (!t2?.owns(a) && (!lib || !this.libKernel(a))) this.hashInsert(a, fnIdx, k); this.blockMap.put(a, fnIdx, k);
+      }
     }
     // mark code pages for SMC detection (and the page before each: a store crossing into a code page, see smcCheck)
     for (const p of region.pages) {
@@ -633,7 +647,7 @@ export class Jit {
       const on = this.libKernelSet();
       if (on === null || this.libOff?.has(eip)) return null;
       const d = matchLibKernel(this.mem.u8, eip, on);
-      if (!d || (this.opts.libScope && !this.opts.libScope(eip))) return null;
+      if (!d || (!d.linked && this.opts.libScope && !this.opts.libScope(eip))) return null; // (`linked`: a static library, in the program's own image)
       const i = LIB_KERNELS.indexOf(d);
       if (!this.libExports) {
         const mod = new WebAssembly.Module(buildLibKernelModule({ shared: this.shared, chain: this.chaining }));
@@ -676,21 +690,17 @@ export class Jit {
    * come back compiled, in batches (one module each), and are installed by bgInstall() when their code bytes still
    * equal the ones translated.
    */
-  attachBackground(port, cache = null, coldPort = null) {
+  attachBackground(port, cache = null, pack = null) {
     const rawWarm = globalThis.ORTHROS_JIT_WARM ?? globalThis.process?.env?.ORTHROS_JIT_WARM;
     const rawBudget = globalThis.ORTHROS_JIT_WARM_BUDGET ?? globalThis.process?.env?.ORTHROS_JIT_WARM_BUDGET;
     const { warm, budget } = warmConfig(rawWarm, rawBudget);
-    const mainBudget = coldPort ? Math.floor(budget * 0.55) : budget;
-    const coldBudget = coldPort ? Math.max(1, budget - mainBudget) : 0;
-    this.bg = { port, coldPort, nextId: 1, inflight: new Map(), urgentIds: new Set(), portOf: new Map(), consolInflight: new Map(), coldInflight: 0, sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: { main: null, cold: null } };
-    // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null)
+    this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), consolInflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null, phase: 0, warm: [] };
+    // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null; `pack`: the hot pack kept, the same, see hot-pack.js)
     const bgOpts = { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, warm, ...this.codeOpts() };
-    port.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_BG, cache, opts: { ...bgOpts, warmBudget: mainBudget } });
-    if (coldPort) coldPort.postMessage({ type: 'init', memory: this.mem.memory, warmState: JIT_WARM_STATE_COLD, cache: null, opts: { ...bgOpts, warmBudget: coldBudget } });
+    port.postMessage({ type: 'init', memory: this.mem.memory, cache, pack: this.hotCounts === null ? null : pack, warmBudget: budget, opts: bgOpts });
     if (this.heat instanceof RangeHeat) {
       const pairs = this.heat.pairs();
       port.postMessage({ type: 'heat', pairs }); // (the heat known so far)
-      if (coldPort) coldPort.postMessage({ type: 'heat', pairs });
     }
   }
   /** Notify background workers of the current session phase (0 boot, 1 menu/load, 2 busy 3D play) for pre-warm pacing. */
@@ -699,48 +709,33 @@ export class Jit {
     if (!bg || bg.phase === phase) return;
     bg.phase = phase;
     try { bg.port?.postMessage({ type: 'phase', phase }); } catch {}
-    try { bg.coldPort?.postMessage({ type: 'phase', phase }); } catch {}
   }
-  /** Mark a background worker port dead (worker error or adoptForeground); clear its inflight batches and re-queue consolidations. */
-  detachBackgroundPort(port) {
-    const bg = this.bg;
-    if (!bg || !port) return;
-    if (bg.port === port) bg.port = null;
-    if (bg.coldPort === port) bg.coldPort = null;
-    for (const [id, p] of [...bg.portOf]) {
-      if (p !== port) continue;
-      bg.portOf.delete(id);
-      bg.inflight.delete(id);
-      bg.epochOf?.delete(id);
-      if (bg.urgentIds.delete(id)) bg.coldInflight = Math.max(0, bg.coldInflight - 1);
-    }
-    for (const [id, rec] of [...bg.consolInflight]) {
-      if (rec.port !== port) continue;
-      bg.consolInflight.delete(id);
-      if (rec.epoch === (this.abEpoch ?? 0)) {
-        for (const r of rec.live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
-      }
-    }
-    if (!bg.port && !bg.coldPort) this.bg = null;
-    if (this.pending.length >= this.consolidateEvery) {
-      if (this.bg && (this.bg.coldPort || this.bg.port) && globalThis.ORTHROS_BG_CONSOLIDATE !== 0 && globalThis.ORTHROS_BG_CONSOLIDATE !== '0') this.bgConsolidate();
-      else { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
-    }
+  /** The background translators are gone (the page follows another process, or one of them failed): everything is translated here again. */
+  detachBackground() {
+    const bg = this.bg; this.bg = null; this.coldQueue = [];
+    // (the regions being packed there: packed here)
+    for (const rec of bg?.consolInflight.values() ?? []) if (rec.epoch === (this.abEpoch ?? 0)) for (const r of rec.live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
+    if (this.pending.length >= this.consolidateEvery) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; }
   }
   /** batches sent and not answered yet */
   bgPending() { return this.bg ? this.bg.inflight.size : 0; }
-  /** urgent cold-tier batches sent and not answered yet */
-  bgColdPending() { return this.bg ? this.bg.coldInflight : 0; }
-  /** learned prewarm batches in flight on the primary background worker */
-  bgPrewarmPending() { return this.bg ? this.bg.inflight.size - this.bg.coldInflight : 0; }
+  /** batches waiting at the least busy translator (translator-pool.js) */
+  bgLeast() { if (this.bg === null) return 0; const l = this.bg.load; let m = l[0]; for (let i = 1; i < l.length; i++) if (l[i] < m) m = l[i]; return m; }
+  /** An entry met before its translation: reported to the server with the learned regions, and to the translator's feed. */
+  noteMiss(eip, fpc, t) {
+    if (this.learned && this.learned.length < 65536) this.learned.push([eip, fpc, Math.round(t)]);
+    if (this.missed && this.missed.length < 4096) this.missed.push(eip);
+  }
+  /** batches of the cold tier sent and not answered yet; is batch `id` one of them? (installed first) */
+  bgColdPending() { return this.bg ? this.bg.urgent : 0; }
+  bgIsUrgent(id) { return ((this.bg?.inflight.get(id) ?? 0) & 0x100) !== 0; }
   /**
    * Ask the background worker for regions [eip, x87 mode (null: generic)] not translated yet; table indexes are
-   * reserved now (an answer that is not installed leaves its index unused). Returns how many were sent.
+   * reserved now (an answer that is not installed leaves its index unused). `urgent`: the game runs them now (cold
+   * tier): before the learned ones waiting there. Returns how many were sent.
    */
   bgPrewarm(list, urgent = false) {
     const bg = this.bg; if (!bg) return 0;
-    const target = urgent && bg.coldPort ? bg.coldPort : bg.port;
-    if (!target) return 0;
     const items = [];
     for (const [eip0, fpc] of list) {
       const eip = eip0 >>> 0;
@@ -749,27 +744,34 @@ export class Jit {
       if (this.libKernel(eip)) continue; // (a library kernel's entry)
       let mode = this.opts.fpuSpecialize === false || this.genericFpu.has(eip) ? null : this.learnedMode(fpc);
       if (mode !== null && mode !== undefined && this.genericTop.has(eip)) mode &= 0xf00;
+      bg.asked.add(eip);
       items.push({ eip, fpc: mode === null ? null : fpc, mode, fnIdx: this.reserveFn() }); // (fpc: as learned, for the reports below)
     }
     if (!items.length) return 0;
-    const id = bg.nextId++;
-    bg.inflight.set(id, items.length); bg.sent += items.length;
-    bg.portOf.set(id, target);
-    if (urgent) { bg.urgentIds.add(id); bg.coldInflight++; }
-    (bg.epochOf ??= new Map()).set(id, this.abEpoch ?? 0); // (translated under the options of now: see switchOpts)
-    try {
-      target.postMessage({ type: 'batch', id, items, urgent, over: this.abOpts }); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
-    } catch {
-      this.detachBackgroundPort(target);
-      return 0;
-    }
+    if (bg.shards === 1) this.bgSend(items, 0, urgent);
+    else for (let s = 0; s < bg.shards; s++) { const l = items.filter((it) => shardOf(it.eip, bg.shards) === s); if (l.length) this.bgSend(l, s, urgent); }
     return items.length;
+  }
+  /** A batch to translator `shard`. */
+  bgSend(items, shard, urgent) {
+    const bg = this.bg, id = bg.nextId++;
+    bg.inflight.set(id, urgent ? shard | 0x100 : shard); bg.load[shard]++; if (urgent) { bg.urgent++; (bg.sentAt ??= new Map()).set(id, performance.now()); } bg.sent += items.length;
+    (bg.epochOf ??= new Map()).set(id, this.abEpoch ?? 0); // (translated under the options of now: see switchOpts)
+    bg.port.postMessage({ type: 'batch', id, items, urgent, over: this.abOpts }, shard); // (the in-session options too: one block numbering for the versions of a region, see EXIT_FPUMODE)
+  }
+  /** The cache's statistics of translator `shard`: bg.cache is their sum (one translator: its own). */
+  bgCacheStats(st, shard = 0) {
+    const bg = this.bg;
+    if (bg.shards === 1) { bg.cache = st; return; }
+    (bg.caches ??= [])[shard] = st;
+    const sum = {};
+    for (const c of bg.caches) for (const k in c ?? {}) { const v = c[k]; sum[k] = typeof v !== 'number' ? sum[k] || v : k === 'session' ? Math.max(sum[k] ?? 0, v) : (sum[k] ?? 0) + v; }
+    bg.cache = sum;
   }
   /** Pack pending single-region modules off the game thread (bg-translate.js consolidateBatch), pre-compiled with compileHere. */
   bgConsolidate() {
     const bg = this.bg;
-    const target = bg?.coldPort ?? bg?.port ?? null;
-    if (!target) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; return; }
+    if (!bg) { const tc = performance.now(); this.consolidate(); this.stats.tConsolidate += performance.now() - tc; return; }
     const live = this.pending.filter((r) => r.code && this.byEntry.get(r.entry) === r);
     this.pending = [];
     if (!live.length) return;
@@ -777,14 +779,9 @@ export class Jit {
     // Keep r.code until bgInstallConsolidated succeeds so dead-worker or compile failures can fall back cleanly.
     const items = live.map((r) => ({ fnIdx: r.fnIdx, entry: r.entry, fpc: r.fpc, code: r.code, hints: r.code.hints, loops: r.loops ?? 0, blocks: r.blocks?.length ?? 1 }));
     const id = bg.nextId++;
-    bg.consolInflight.set(id, { live, port: target, epoch });
-    try {
-      target.postMessage({ type: 'consolidate', id, epoch, items });
-    } catch {
-      bg.consolInflight.delete(id);
-      for (const r of live) if (r.code && this.byEntry.get(r.entry) === r) this.pending.push(r);
-      this.detachBackgroundPort(target);
-    }
+    let shard = 0; for (let s = 1; s < bg.shards; s++) if (bg.load[s] < bg.load[shard]) shard = s; // (any translator can: the least busy one)
+    bg.consolInflight.set(id, { live, epoch });
+    bg.port.postMessage({ type: 'consolidate', id, epoch, items }, shard);
   }
   /** Install a consolidated module compiled off the game thread. */
   bgInstallConsolidated(m) {
@@ -817,12 +814,12 @@ export class Jit {
   bgInstallNow(m) {
     if (m.type === 'consolidated') { this.bgInstallConsolidated(m); return; }
     const bg = this.bg; if (!bg || !bg.inflight.has(m.id)) return;
-    bg.inflight.delete(m.id);
-    bg.portOf?.delete(m.id);
-    if (bg.urgentIds.delete(m.id)) bg.coldInflight = Math.max(0, bg.coldInflight - 1);
-    bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) bg.cache = m.cache;
+    if (m.packed) m.items = unpackBatch(m.packed);
+    for (const it of m.items) bg.asked.delete(it.eip);
+    const flight = bg.inflight.get(m.id), shard = flight & 0xff; bg.inflight.delete(m.id); bg.load[shard]--; if (flight & 0x100) { bg.urgent--; (bg.lat ??= []).push(performance.now() - bg.sentAt.get(m.id)); }
+    bg.bgMs += m.ms ?? 0; bg.compileMs += m.compileMs ?? 0; bg.translateMs += m.translateMs ?? 0; bg.cacheHits += m.cacheHits ?? 0; if (m.cache) this.bgCacheStats(m.cache, shard);
     const epoch = bg.epochOf?.get(m.id) ?? 0; bg.epochOf?.delete(m.id);
-    const sendUncover = (l) => { if (!l?.length) return; try { bg.port?.postMessage({ type: 'uncover', regions: l }); } catch {} try { bg.coldPort?.postMessage({ type: 'uncover', regions: l }); } catch {} };
+    const sendUncover = (l) => { if (l?.length) bg.port.postMessage({ type: 'uncover', regions: l }); };
     // (a batch not installed as a whole: none of its regions covers its blocks for the worker any more)
     const dropAll = () => { const l = m.items.filter((it) => it.k >= 0).map((it) => [it.eip, it.blocks.map((b) => b.eip)]); sendUncover(l); };
     // Entries the worker skipped as blocks of a region it translated before (see bg-translate.js), looked at once this
@@ -843,26 +840,94 @@ export class Jit {
         }
       }
       sendUncover(uncover);
-      if (again) { bg.sent -= again.length; this.bgPrewarm(again); } // (after the 'uncover' above: the worker sees it first)
+      if (again) { bg.sent -= again.length; this.bgPrewarm(again, (flight & 0x100) !== 0); } // (after the 'uncover' above: the worker sees it first)
     };
     if (!m.module || epoch !== (this.abEpoch ?? 0)) { dropAll(); covered(null); return; }
     const t0 = performance.now();
     let inst;
     try { inst = new WebAssembly.Instance(m.module, this.imports); } catch (e) { dropAll(); covered(null); this.opts.warn?.(`jit: background batch failed: ${e.message}`); return; }
+    const uncover = this.installItems(inst, m.items);
+    covered(uncover);
+    this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
+  }
+  /**
+   * Install the regions of `items` ({ eip, fnIdx, fpc, k: the export rk of `inst`, blocks, snap: their code bytes, stats })
+   * whose bytes are in memory now and whose entry is not translated already; returns the others' blocks for the background
+   * translator ([entry, block addresses]), or null.
+   */
+  installItems(inst, items, bg = this.bg) {
     const u8 = this.mem.u8;
     let uncover = null;
-    for (const it of m.items) {
+    for (const it of items) {
       if (it.covered || it.k < 0) continue; // (skipped: see above; not translatable)
       // translated here meanwhile (at a miss), or its code changed since the background worker read it
       let same = !this.blockMap.has(it.eip);
-      for (let i = 0, o = 0; same && i < it.blocks.length; i++) { const b = it.blocks[i]; for (let a = b.eip; a < b.end; a++, o++) if (u8[a] !== it.snap[o]) { same = false; break; } }
-      if (!same) { bg.rejected++; (uncover ??= []).push([it.eip, it.blocks.map((b) => b.eip)]); continue; }
+      const w = it.blocks.w ?? new BlockList(it.blocks).w;
+      for (let i = 0, o = 0; same && i < w.length; i += 3) for (let a = w[i], end = w[i + 1]; a < end; a++, o++) if (u8[a] !== it.snap[o]) { same = false; break; }
+      if (!same) { if (bg) bg.rejected++; (uncover ??= []).push([it.eip, it.blocks.map((b) => b.eip)]); continue; }
       this.table.set(it.fnIdx, inst.exports['r' + it.k]);
       this.register(it.eip, it.blocks, it.fnIdx, null, it.fpc, it.stats);
-      bg.installed++;
+      if (bg) bg.installed++;
     }
-    covered(uncover);
-    this.stats.bgInstallMs = (this.stats.bgInstallMs ?? 0) + performance.now() - t0;
+    return uncover;
+  }
+
+  // ------------------------------------------------------------------ hot pack (hot-pack.js)
+  /**
+   * Keep table indexes 0 .. n - 1 for a hot pack's regions (their bodies name them), before anything is translated; false
+   * when an index was given out already.
+   */
+  reservePack(n) {
+    if (this.regions.length || this.packBase >= 0) return false;
+    this.packBase = this.nextFn;
+    while (this.table.length < this.nextFn + n) this.table.grow(Math.max(4096, this.table.length));
+    this.nextFn += n;
+    return true;
+  }
+  /** The hot pack of this game kept, made and used (hot-pack.js, hot-store.js): called before anything runs. */
+  enableHotPack() { if (this.reservePack(PACK_REGIONS)) this.hotCounts = new HotCounts(); }
+  /**
+   * A new pack asked of the background translator when the one in use, or the one made earlier in this session (`made`, this
+   * function's answer then: { entries, share }), holds less of where the time went than `least` of what a pack held when it was
+   * made (its `share`: some regions cannot be in one). `modules`: the process's. What it is made of: the regions seen, the
+   * most time first, then the former pack's in use. Returns { entries, share } of the new one, or null.
+   */
+  makePack(modules, made = null, least = 0.85) {
+    const p = this.pack, inModule = (a) => modules.some((m) => a >= m.base && a < m.base + m.size), list = this.hotCounts.list(this.byFn).filter((x) => inModule(x[0]));
+    const used = []; // (of the pack in use, the regions that are: not those refused — other bytes — or dropped since)
+    if (p) for (let k = 0; k < p.meta.regions.length; k++) { const r = this.byFn.get(this.packBase + k); if (r) used.push([r.entry, p.meta.regions[k].a]); }
+    const inUse = new Set(used.map((x) => x[0]));
+    let all = 0, have = 0, haveMade = 0;
+    for (const [entry, , s] of list) { all += s; if (inUse.has(entry)) have += s; if (made?.entries.has(entry)) haveMade += s; }
+    this.hotCounts.held = all > 0 ? Math.max(have, haveMade) / all : 0;
+    if (!this.bg || !(all > 0) || (p && have >= least * (p.meta.share ?? 1) * all) || (made && haveMade >= least * made.share * all)) return null;
+    const seen = new Set(list.map((x) => x[0])), l = list.slice(0, 2 * PACK_REGIONS);
+    for (const x of used) if (!seen.has(x[0])) l.push([x[0], x[1], 0]);
+    this.bg.port.postMessage({ type: 'pack', list: l, modules: modules.map((m) => ({ name: m.name, base: m.base, size: m.size })), fnBase: this.packBase }, 0);
+    return { entries: new Set(l.slice(0, PACK_REGIONS).map((x) => x[0])), share: 1 };
+  }
+  /** A time slice ended at `eip` (Vm.sliceEnd): the region there counted. */
+  hotSample(eip) { const f = this.blockMap.fnAt(eip); if (f >= 0) this.hotCounts.sample(f); }
+  /** A hot pack compiled (`module`, `meta`: hot-pack.js), its indexes reserved: its regions are installed as their modules load (packStep). */
+  // (`native`: it came with its machine code — what the pre-warming of the learned regions is for is there already, on nearly all the time)
+  attachPack(module, meta, native = false) { if ((meta.fnBase ?? 0) !== this.packBase || this.pack) return; if (native) this.bg?.port.postMessage({ type: 'warm', on: false }); this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
+  /**
+   * Install the pack's regions of the modules loaded (`moduleList`: the process's), the hottest first, for about
+   * `budgetMs` (thousands of them: a part at each call, until none is left for the modules there).
+   */
+  packStep(moduleList, budgetMs = Infinity) {
+    const p = this.pack; if (!p || p.mods === moduleList.length) return;
+    const t0 = performance.now(), prev = acct.enter(ACCT.install), loaded = new Map(moduleList.map((m) => [m.name.toLowerCase(), m]));
+    try {
+      for (;;) {
+        const items = packItems(this.mem, p.meta, loaded, p.done, budgetMs === Infinity ? Infinity : 16), n0 = this.stats.regions;
+        this.installItems(p.inst, items, null);
+        p.installed += this.stats.regions - n0;
+        if (!items.length || budgetMs === Infinity) { p.mods = moduleList.length; break; }
+        if (performance.now() - t0 >= budgetMs) break;
+      }
+    } finally { acct.leave(prev); }
+    p.ms += performance.now() - t0;
   }
 
   /**
@@ -920,7 +985,7 @@ export class Jit {
       for (let k = 0; k < regs.length; k++) {
         const fpc = regs[k].fpc;
         this.mem.u32[(JIT_WARM_STATE + ST.FPU_CW) >>> 2] = fpc === null || fpc === undefined ? 0x007f : (fpc & 0xf00) | 0x7f;
-        this.mem.u8[JIT_WARM_STATE + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & 0x8000) ? (fpc & 7) : 0;
+        this.mem.u8[JIT_WARM_STATE + ST.FPU_TOP] = fpc !== null && fpc !== undefined && (fpc & X87_MODE_TOP) ? (fpc & 7) : 0;
         try { inst.exports['r' + k](-1, JIT_WARM_STATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); } catch { /* (compiled) */ }
       }
       u.regions += regs.length; u.modules++; u.bytes += bytes.length;
@@ -1004,7 +1069,7 @@ export class Jit {
     for (let p = p0; p <= p1; p++) {
       const s = this.pageRegions.get(p); if (!s) continue;
       code = true;
-      for (const r of s) if (!exact || r.t2 || r.kernel || overlaps(r.blocks, lo, hi)) victims.add(r); // (tier 2's marker, library kernels: by page)
+      for (const r of s) if (!exact || r.t2 || r.kernel || r.blocks.overlaps(lo, hi)) victims.add(r); // (tier 2's marker, library kernels: by page)
     }
     if (victims.size) this.stats.invalidations++;
     else if (code) this.stats.smcKept++;
@@ -1033,7 +1098,7 @@ export class Jit {
     }
     if (r.fnIdx < JIT_ALT_SLOTS) this.mem.write32(JIT_ALT_BASE + 4 * r.fnIdx, 0);
     this.mem.u32[NEST_EPOCH >>> 2]++; // (a region call nested as a WASM call does not go on in a caller's code after a drop: translate.js nestCall)
-    for (const b of r.blocks) { if (!this.t2?.owns(b.eip)) this.hashRemove(b.eip); const k = this.blockMap.get(b.eip); if (k && k.region === r) this.blockMap.delete(b.eip); }
+    for (let o = 0, w = r.blocks.w; o < w.length; o += 3) { if (!this.t2?.owns(w[o])) this.hashRemove(w[o]); this.blockMap.release(w[o], r.fnIdx); }
     this.byEntry.delete(r.entry);
     // (out of the list in O(1): the last region takes its place — the list's order means nothing)
     const i = r.at, rs = this.regions;
@@ -1090,78 +1155,126 @@ export class Jit {
     try { return this.runColdNow(eip); } finally { acct.leave(p); }
   }
   runColdNow(eip) {
-    const cpu = this.cpu, m = this.mem, interp = this.interp, b4 = cpu.b4, cold = this.cold;
+    const cpu = this.cpu, m = this.mem, interp = this.interp, b4 = cpu.b4, cold = this.cold, coldFrom = this.coldFrom;
     interp.cpu = cpu; // (before coldSafe: its operand addresses are this thread's — not the last one the interpreter ran)
-    let n = cold.get(eip);
-    if (n === undefined) {
-      if (this.coldSafe(eip) === null) return COLD_TRANSLATE; // (nothing to ask of the background worker: translated here)
-      if (cold.size >= 0x40000) cold.clear();
-      n = 0; cold.set(eip, 0);
-      const fpc = x87ModeOf(m, cpu.base, this.x87Top());
-      this.coldQueue.push([eip, fpc]);
-      if (this.learned && this.learned.length < 65536) this.learned.push([eip, fpc, Math.round(performance.now())]);
-      this.stats.coldEntries = (this.stats.coldEntries ?? 0) + 1;
-    } else if (n >= this.coldLimit) { cold.delete(eip); this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
     const budget = m.i32[b4 + ST.ICOUNT / 4], stopAt = m.u32[b4 + ST.STOP_AT / 4];
-    let k = 0, s = EXIT.NONE;
+    let entry = this.coldEntry(eip, stopAt);
+    if (entry < 0) { const from = this.coldOwner(eip); cold.delete(from); if (this.coldSafe(eip) !== null) this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
+    if (coldFrom.size >= 0x10000) coldFrom.clear();
+    let n = cold.get(entry), lim = this.coldLim, asked = this.coldAsked;
+    let k = 0, k0 = 0, s = EXIT.NONE, d = null; // (instructions run; when this entry's began; d: the decode of the instruction just run)
     for (;;) {
-      const insn = this.coldSafe(cpu.eip >>> 0);
-      if (insn === null) break;
+      const a = cpu.eip >>> 0;
+      // (straight on from the instruction before: its decode's link, no lookup)
+      if (d !== null && a === d.insn.next) { let x = d.next; if (x === null || !this.coldSame(x, a)) x = d.next = this.coldDecode(a); d = x; } else d = this.coldDecode(a);
+      if (d === null || !this.coldMay(d)) break;
+      const insn = d.insn;
       cpu.exit = EXIT.NONE;
       s = interp.stepDecoded(insn); k++;
       if (s !== EXIT.NONE) break;
-      if (k >= budget || n + k >= this.coldLimit) break;
-      // (after a transfer: translated code, a thunk or the stop address end the interpretation; a fall-through into a
-      // translated block goes on interpreting, as exact)
-      const e = cpu.eip >>> 0;
-      if (e !== insn.next && (e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e))) break;
+      const e = cpu.eip >>> 0, op = insn.op;
+      // (where a call comes back to is in the caller's region)
+      if (op === OP.CALL && e !== insn.next) coldFrom.set(insn.next, entry);
+      if (k >= budget) break;
+      if (e === insn.next) continue; // (a fall-through into a translated block goes on interpreting, as exact)
+      // (after a transfer: translated code, a thunk or the stop address end the interpretation)
+      if (e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e)) break;
+      if (op === OP.CALL || op === OP.RET) {
+        // (the callee is an entry, asked for now — not once the caller's translation runs and meets it —; the return goes
+        // on with the caller's)
+        cold.set(entry, n + k - k0); k0 = k;
+        const to = this.coldEntry(e, stopAt);
+        if (to < 0) { entry = -1; break; } // (translated here, at the dispatcher's next miss)
+        entry = to; n = cold.get(entry); lim = this.coldLim; asked = this.coldAsked;
+      } else if (n + k - k0 >= lim) break;
     }
-    cold.set(eip, n + k);
     m.i32[b4 + ST.ICOUNT / 4] = budget - k;
     this.stats.coldSteps = (this.stats.coldSteps ?? 0) + k;
+    let over = false;
+    if (entry >= 0) {
+      cold.set(entry, n + k - k0); over = n + k - k0 >= lim;
+      if (s === EXIT.NONE && (k >= budget || over)) { const e = cpu.eip >>> 0; if ((d === null || (d.insn.op !== OP.RET && d.insn.op !== OP.CALL)) && e !== entry && !cold.has(e)) coldFrom.set(e, entry); }
+    }
     if (s !== EXIT.NONE) { this.lastFault = interp.lastFault; return s; }
     if (k === 0) return COLD_TRANSLATE; // (the first instruction is not for the cold tier)
-    if (k >= budget) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
+    if (k >= budget || (asked && over)) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
     return COLD_CONTINUE;
   }
-  /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null; its decode checked or redone. */
-  coldSafe(a) {
-    const u8 = this.mem.u8, decodes = this.coldDecodes;
-    // the cold tier's own decodes (not the interpreter's cache), each with the bytes it was made from
-    let d = decodes.get(a), insn = null;
-    if (d !== undefined) {
-      const r = d.raw;
-      let same = true;
-      for (let i = 0; i < r.length; i++) if (u8[a + i] !== r[i]) { same = false; break; }
-      if (same) insn = d.insn;
-    }
-    if (insn === null) {
-      try { insn = decode(this.mem, a); } catch { return null; } // (undecodable: the translation path reports it)
-      if (insn.next <= a || insn.next - a > 15) return null;
-      if (decodes.size >= 0x40000) decodes.clear(); // (bounded: decoded again)
-      decodes.set(a, { insn, raw: u8.slice(a, insn.next) });
-    }
-    const interp = this.interp;
-    const op = insn.op;
-    if (COLD_NEVER[op]) return null;
-    const map = SMC_MAP_BASE, bits = SMC_CODE | SMC_WATCH;
-    for (const o of insn.ops) {
-      if (o.t !== OT.MEM) continue;
-      if (COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM) return null;
-      const ea = interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
-      if (end >= SMC_MAP_LIMIT || end < ea || ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits)) return null; // (outside the map: a fault, reported by translated code)
-    }
-    if (COLD_PUSHES[op]) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return null; }
-    return insn;
+  /** the entry address `eip` is run for: the one its interpretation comes from while that one is not translated (a return, a stop at a limit), else itself */
+  coldOwner(eip) {
+    if (this.cold.has(eip)) return eip;
+    const from = this.coldFrom.get(eip);
+    return from !== undefined && !this.blockMap.has(from) && this.cold.has(from) ? from : eip; // (translated since, and this is not in its region, or not asked for any more: an entry of its own)
   }
+  /**
+   * The cold tier about to interpret from `eip` (`stopAt`: the run's stop address): the entry it counts for, asked of the
+   * background worker when new; coldLim: instructions counted when to stop, coldAsked: its translation is on its way.
+   * -1: to be translated here — it ran its share, or its first instruction is not for the cold tier.
+   */
+  coldEntry(eip, stopAt) {
+    const cold = this.cold, entry = this.coldOwner(eip);
+    let n = cold.get(entry);
+    if (n === undefined) {
+      if (this.coldSafe(eip) === null) return -1; // (nothing to ask of the background worker: translated here)
+      if (cold.size >= 0x40000) cold.clear();
+      n = 0; cold.set(eip, 0);
+      const fpc = x87ModeOf(this.mem, this.cpu.base, this.x87Top());
+      this.coldQueue.push([eip, fpc]);
+      this.noteMiss(eip, fpc, performance.now());
+      this.stats.coldEntries = (this.stats.coldEntries ?? 0) + 1;
+    }
+    // (on its way; not in a call from the emulator, which runs to its end without the event loop: no answer comes in)
+    const asked = this.coldAsked = stopAt === 0xffffffff && (this.bg.asked.has(entry) || (this.coldQueue.length > 0 && this.coldQueue.some((q) => q[0] === entry)));
+    if (n >= (asked ? this.coldLimitAsked : this.coldLimit)) return -1;
+    this.coldLim = n < this.coldLimit ? this.coldLimit : n + this.coldLimit; // (this time)
+    return entry;
+  }
+  /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null. */
+  coldSafe(a) { const d = this.coldDecode(a); return d !== null && this.coldMay(d) ? d.insn : null; }
+  /** is `d` (coldDecode's, for address `a`) still what the code there says? */
+  coldSame(d, a) { if (d.gen !== this.coldGen) return false; const u8 = this.mem.u8, r = this.coldRaw, at = d.raw, n = d.insn.next - a; for (let i = 0; i < n; i++) if (u8[a + i] !== r[at + i]) return false; return true; }
+  /**
+   * The cold tier's own decode at `a` (not the interpreter's cache), checked against the bytes it was made from or redone:
+   * { insn, raw: those bytes' place in coldRaw (16 each), never: not for the cold tier, mem: its memory operands (null: none), push, next: the decode of
+   * the instruction after it, once met }; null when undecodable (the translation path reports it).
+   */
+  coldDecode(a) {
+    const decodes = this.coldDecodes;
+    let d = decodes.get(a);
+    if (d !== undefined && this.coldSame(d, a)) return d;
+    let insn;
+    try { insn = decode(this.mem, a); } catch { return null; }
+    if (insn.next <= a || insn.next - a > 15) return null;
+    this.coldRaw ??= new Uint8Array(COLD_DECODES * 16);
+    if (d === undefined && decodes.size >= COLD_DECODES) { decodes.clear(); this.coldGen++; } // (bounded: decoded again; the decodes before, still linked to each other, no longer stand: their places in coldRaw are others')
+    const op = insn.op, mem = insn.ops.filter((o) => o.t === OT.MEM), raw = d === undefined ? decodes.size * 16 : d.raw;
+    this.coldRaw.set(this.mem.u8.subarray(a, insn.next), raw);
+    const never = !!COLD_NEVER[op] || (mem.length > 0 && COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM);
+    // (code rewritten: the same decode redone in place — the one before may be linked to it)
+    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, push: false, next: null, gen: this.coldGen });
+    d.insn = insn; d.never = never; d.mem = mem.length ? mem : null; d.push = !!COLD_PUSHES[op]; d.next = null;
+    return d;
+  }
+  /** may the instruction of decode `d` be interpreted now: no store into a page of translated code, nothing outside the map (a fault, reported by translated code) */
+  coldMay(d) {
+    if (d.never) return false;
+    const u8 = this.mem.u8, map = SMC_MAP_BASE, bits = SMC_CODE | SMC_WATCH;
+    if (d.mem !== null) for (const o of d.mem) {
+      const ea = this.interp.ea(o), end = (ea + Math.max(o.size, 16) - 1) >>> 0;
+      if (end >= SMC_MAP_LIMIT || end < ea || ((u8[map + (ea >>> 12)] | u8[map + (end >>> 12)]) & bits)) return false;
+    }
+    if (d.push) { const sp = this.cpu.esp >>> 0; if (sp < 32 || sp > SMC_MAP_LIMIT || ((u8[map + ((sp - 32) >>> 12)] | u8[map + ((sp - 1) >>> 12)]) & bits)) return false; }
+    return true;
+  }
+  /** Between two slices: the cold tier's entries sent; true while answers to them are due (the event loop is to run soon). */
+  coldDue() { if (this.bg === null) return false; if (this.coldQueue.length > 0) this.flushCold(); return this.bg.urgent > 0; }
   /** The cold tier's entries since the last call to the background worker (the worker calls this between slices). */
   flushCold() {
     const q = this.coldQueue;
     if (!q.length || !this.bg) return 0;
     this.coldQueue = [];
     let sent = 0;
-    // Small urgent chunks (16 regions) compile and return in a few ms rather than queuing behind 48-region prewarm batches.
-    for (let i = 0; i < q.length; i += 16) sent += this.bgPrewarm(q.slice(i, i + 16), true);
+    for (let i = 0; i < q.length; i += 48) sent += this.bgPrewarm(q.slice(i, i + 48), true);
     this.stats.coldRequests = (this.stats.coldRequests ?? 0) + sent;
     return sent;
   }
@@ -1315,7 +1428,7 @@ export class Jit {
             const v = this.translate(first.entry, { first, fpc: mode });
             // (the same blocks under the same numbers: the guard of one version passes the block index it was entered
             // with to the next)
-            if (v.blocks.length === first.blocks.length && v.blocks.every((b, i) => b.eip === first.blocks[i].eip && b.index === first.blocks[i].index)) {
+            if (v.blocks.sameAs(first.blocks)) {
               this.mem.write32(JIT_ALT_BASE + 4 * versions[versions.length - 1].fnIdx, v.fnIdx + 1);
               versions.push(v);
               this.stats.fpuVersions = (this.stats.fpuVersions ?? 0) + 1;

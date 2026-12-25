@@ -1359,6 +1359,46 @@ of a run that did not reach the menu.
   loop), `_CIpow` (7.1 % of BFME II's guest bytes: math, not a string function); loops other than a single block, the
   backward copies, `loop` / `jecxz` counters.
 
+### D3DX's DXT encoders, linked into the program (2026-12-24)
+
+Until 2004 D3DX was a static library: a game's executable holds its code. BFME 1.08 compresses its map's textures while a
+skirmish loads — 3.45 million DXT1 blocks, a few DXT5 — with the block encoder of that library, x87 code running mostly
+with results cut toward zero: a V8 profile of the load (Node, 38 s) puts 84 % of it in five functions of the encoder
+(`OptimizeRGB` 42 %: the "sums-of-products fitting loop" of "x87 regions: the stack cache by use" above). Three kernels
+(`d3dx!dxt1`, `dxt3`, `dxt5`; src/cpu/jit/dxt-kernels.js) stand for the encoders the surface codec calls through its
+function pointer.
+
+- **Recognised in the program's own image** (`linked` in libkernels.js: opts.libScope does not apply). Another program links
+  the same object code at another distance from its constants, so the fingerprint leaves the absolute addresses out and
+  holds what they point at (4 bytes each, a table's whole length); the functions the encoders share are at fixed
+  distances, as in the library's object file. `tools/gen/libkernel-linked-sigs.mjs <exe> d3dx --table …` prints the
+  relocations, tables and hashes (BFME1's executable is the reference build; no other game here links this library).
+- **The same method, other arithmetic.** The steps are the library's, its two slips in the alpha fit included; the
+  arithmetic is single precision to nearest, four texels at a time, where the x87 code truncates each result to 24 bits. On
+  random texture-like blocks 85-100 % come out the same bytes, and the squared error of all of them is the library's
+  within ±0.3 % (`tests/dxt-kernels.test.js`: the library's own code run beside the kernels; eax, esp, the saved registers and
+  the x87 state exact). Unlike the other kernels these are not exact: what they make is a texture's content (as with the
+  MP3 decoder, D122).
+- **Speed**: a block 17-30 µs translated (24-bit control word), 0.4-0.7 µs alone in a loop with the kernel. BFME 1.08's map
+  load (`fixes-bfme1-load.txt`, `--bg --cold`, both arms at once, the server at load 60-80): 49.3 → 19.1 s, the emulator
+  thread's CPU 45.8 → 16.2 s.
+
+### RefPack's decompressor, linked into the program (2026-12-24)
+
+Every file of a SAGE game's archives is compressed with Electronic Arts' RefPack; its decompressor is the same 444 bytes
+of code in the six programs here (BFME1, BFME2 1.06 and 1.09, RotWK 2.01 and 2.02, Age of the Ring), a byte copied at a
+time: 8.8 % of Age of the Ring's start (8.4 s of 95). The kernel (`refpack!decode`, libkernels.js emitRefpack) copies up
+to 16 bytes at once and is exact: the output, the consumed length, registers, flags and what the code leaves on the
+stack (the instructions charged are its count within a few percent); a stream it cannot follow (output past
+the announced length, a copy from before the output, a source inside it, an output page holding code) is left to the code
+from its entry, which writes the same bytes again. `tests/refpack-kernel.test.js`: random streams of every command, both
+headers, any alignment, output and source side by side, and streams of the kinds left to the code.
+
+A program calls such a library directly (`call rel32`), and a region takes its callees in: the caller's region then held
+a translated copy of the decompressor, and its calls never met the hash table where the kernel is (Age of the Ring's
+start: 7.1 s of a 22 s window in that copy, the kernel on). Region discovery now leaves a direct call or jump to a
+`linked` kernel's function out of the region (translate.js `toKernel`: `matchLibKernel` on the target, ~55 ns).
+
 ## The four 2026-11-12 branches combined, measured against main
 
 Merged together: the slot guard's pinning (Chrome against Node), exact SMC invalidation (on), the tier-2 prototype
@@ -2110,8 +2150,9 @@ player translates once again after the update; no server, manifest or data chang
     `bg-translate.js`, with automatic synchronous fallback if a worker dies or compilation fails).
   - `ORTHROS_BG_BUDGET=0` disables the per-frame background batch install budget (`drainBgReady(3)` ms during active
     frames, FIFO urgent queue before learned prewarm queue).
-  - `ORTHROS_BG_WORKERS=1` disables the dedicated second background worker (`bgColdTranslator`, enabled on >= 6 cores)
-    that serves urgent cold-tier chunks and async consolidation without queuing behind learned prewarm.
+  - Urgent cold-tier chunks do not queue behind learned prewarm: first a second worker of their own, since 2026-12-25 the
+    translator pool (docs/startup.md "The translator follows the game": `translator-pool.js`, `urgentFirst`); packing goes
+    to its least busy translator.
 - **Effect shadow filter & direct-chained fast APIs**:
   - `ORTHROS_FX_SHADOW=0` disables WASM-side `ID3DXEffect` numeric/texture shadow filtering and `REFS_SET` tracking.
   - `fastChain` (`JIT_DEFAULTS`, `ORTHROS_FAST_CHAIN=0` disables): translated regions tail-call directly into
@@ -2180,3 +2221,24 @@ player translates once again after the update; no server, manifest or data chang
   with the layout, slower first launch; see "Region size"), nested loops on top of the layout (neutral), `L_BLK` set before back edges (+3 %).
 - Dropping the lazy flags at exits entirely (an inexact experiment to bound the previous one): the games misbehave
   within seconds — exits do resume where flags are read.
+
+## Pre-warming the learned code (2026-12-25): no gain, off by default
+
+`ORTHROS_JIT_WARM=1` (bg-translate.js `warmStep`, `enqueueWarm`): the background translator calls each likely hot region of the
+learned list with a block index that returns at once until V8's tiering budget runs out, so that the optimizing compiler has it
+ready before the game runs it (`warmConfig`: 700 functions at 4 cores, 1 100 at 6, 1 600 from 8 on). It does what it says; the
+game does not notice, V8 having optimized what matters within a few runs anyway:
+
+| BFME1 1.08, first visit | without | with |
+|---|---|---|
+| Chrome, 4 cores, nothing drawn, both at once, two rounds: the map's load | 12.7, 12.9 s | 11.9, 12.9 s |
+| ... play (p99) | 30.1, 30.2 fps (40.7, 40.7 ms) | 30.2, 30.1 fps (41.6, 40.8 ms) |
+| Node, two V8 threads (one pair, a budget of 1 800): the load; the process's CPU during it | 14.3 s; 62.8 s | 16.8 s; 78.5 s |
+| ... the process's CPU over 35 s of play | 27.3 s | 50.9 s |
+| Chrome, 4 cores, the software renderer drawing (bfme-int's measurement): play | 15.2 fps | 13.6 fps |
+| RotWK 2.02 in play, Chrome, 4 cores, nothing drawn | 24.7 fps | 24.4 fps |
+| ... in Node: frames over 50 ms in 2 min | 23 | 5 |
+
+What the general list cannot know — which regions the time goes to — the hot pack does (docs/hot-pack.md): the same calls on its
+2 000 regions, once, kept by the browser with their machine code.
+

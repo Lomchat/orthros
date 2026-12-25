@@ -5,7 +5,7 @@
 // faulting instruction.
 
 import { OP, OT, decode, fmtInsn } from './decoder.js';
-import { F, EXIT, SEG, FLAGS_ARITH, CPU_MHZ, CPU_BRAND } from './state.js';
+import { F, EXIT, SEG, FLAGS_ARITH, CPU_MHZ, CPU_BRAND, cpuModel } from './state.js';
 import { THUNK_BASE, THUNK_END, THUNK_SIZE } from './memory.js';
 import { NULL_PAGE_END, unmapped, nullChecks, nullPageMode, nullCheckApplies } from './nullpage.js';
 
@@ -991,16 +991,22 @@ H[OP.AAD] = (I, insn) => {
   I.writeReg(2, 0, al); I.setLogic(al, 1);
 };
 
-/** Default CPUID: a generic SSE2-capable P6-class CPU. */
+/**
+ * Default CPUID: a Pentium 4 (family 15, model 4: SSE3), the processor of the 3 GHz clock and of the cache descriptors
+ * (leaf 2) announced here. Programs of the 2000s look the processor up in a table of those they know: until 2026-12-25 this
+ * said Core 2 (family 6, model 15), newer than their tables, and the SAGE games (The Battle for Middle-earth, its sequels,
+ * their mods), not knowing it, timed it with a benchmark of their own at a start without saved settings — BYTEmark, ten
+ * tests repeated for a fixed real time, ~50 s whatever the machine. ?dbg=ORTHROS_CPUID=core2: the former answer.
+ */
 export function defaultCpuid(leaf, sub) {
   switch (leaf) {
     case 0: return [0x2, 0x756e6547, 0x6c65746e, 0x49656e69]; // "GenuineIntel"
     case 1: {
-      // family 6, model 15 (Core 2), stepping 2; 1 logical cpu; features
+      // (signature below; 1 logical cpu; features)
       const edx = (1 << 0) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 11) | (1 << 15) | (1 << 19) | (1 << 23) | (1 << 24) | (1 << 25) | (1 << 26);
       // FPU TSC MSR CX8 SEP CMOV CLFSH MMX FXSR SSE SSE2
       const ecx = (1 << 0); // SSE3
-      return [0x06f2, 0x00010800, ecx, edx >>> 0];
+      return [cpuModel().signature, 0x00010800, ecx, edx >>> 0];
     }
     case 2: return [0x605b5001, 0, 0, 0x007a7000];
     // extended leaves, present on every CPU since the Pentium 4: brand string, L2 cache, address sizes

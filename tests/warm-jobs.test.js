@@ -126,3 +126,28 @@ test('the display modes new players ask for: made after every version\'s warm mo
     assert.deepEqual(use.used('a', 'fr'), [], 'not asked for since: no longer made');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a session waiting for a browser keeps its time, those behind it too; one that ended frees the next job and is run again, three times', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'warm-')), H = 3600e3;
+  try {
+    const q = new SnapshotQueue(path.join(dir, 'queue.json')), t0 = Date.now(), J = { name: 'a', lang: 'fr', key: 'k' };
+    assert.equal(q.want('a', 'fr', 'k'), true); assert.equal(q.want('b', 'fr', 'k'), true);
+    const [a, b] = q.jobs, age = (ms) => { for (const j of q.jobs) { j.at -= ms; if (j.born) j.born -= ms; } };
+    age(1.9 * H); assert.equal(q.report(a.token, 'waiting'), true);
+    assert.ok(a.at >= t0 && b.at >= t0);
+    q.report(a.token, 'started'); age(1.9 * H); q.report(a.token, 'running'); age(0.2 * H);
+    assert.equal(q.job(a.token, 'a', 'fr', 'k'), null, 'its own two hours, from its browser'); assert.ok(q.job(b.token, 'b', 'fr', 'k'));
+    age(9 * H); q.report(b.token, 'waiting'); assert.equal(q.pending({ ...J, name: 'b' }), false, 'not for ever');
+    delete b.born; b.at = Date.now() - H; q.report(b.token, 'waiting'); age(1.9 * H); assert.ok(b.born < t0 - 2 * H, 'a job of an earlier version: from its first time known');
+    q.jobs = []; q.want('a', 'fr', 'k');
+    for (let n = 1; n <= 3; n++) {
+      const old = q.jobs[0].token; q.report(old, 'ended');
+      assert.equal(q.pending(J), false); assert.equal(q.job(old, 'a', 'fr', 'k'), null); assert.equal(q.want('a', 'fr', 'k'), false, 'not at once');
+      q.jobs[0].ended -= 16 * 60e3; assert.equal(q.want('a', 'fr', 'k'), n < 3); assert.equal(q.pending(J), n < 3);
+    }
+    assert.equal(q.report('other', 'ended'), false);
+    // (done ones leave their place to new keys)
+    const f = new SnapshotQueue(path.join(dir, 'full.json'), { max: 3 }); for (const n of ['a', 'b', 'c']) f.want(n, 'fr', 'k');
+    for (const j of f.jobs) f.report(j.token, 'ended'); assert.equal(f.want('a', 'fr', 'k2'), true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

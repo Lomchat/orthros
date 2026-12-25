@@ -1,5 +1,6 @@
 // kernel32.dll: process, threads, synchronization, memory, modules, time, misc.
 // File/directory/environment/string APIs live in kernel32-file.js.
+import { cpuModel } from '../cpu/state.js';
 import { snapKnown } from '../core/snapshot.js';
 import { SIGNATURES } from './signatures.js';
 import { E } from './errors.js';
@@ -292,7 +293,7 @@ export function registerKernel32(api, vm) {
   K.GetSystemInfo = [1, (c) => {
     const p = c.arg(0);
     mem.write16(p, 0); mem.write16(p + 2, 0); mem.write32(p + 4, 0x1000); mem.write32(p + 8, 0x10000); mem.write32(p + 12, 0x7ffeffff);
-    mem.write32(p + 16, 1); mem.write32(p + 20, 1); mem.write32(p + 24, 586); mem.write32(p + 28, 0x10000); mem.write16(p + 32, 6); mem.write16(p + 34, 0x0f02);
+    mem.write32(p + 16, 1); mem.write32(p + 20, 1); mem.write32(p + 24, 586); mem.write32(p + 28, 0x10000); mem.write16(p + 32, cpuModel().family); mem.write16(p + 34, cpuModel().revision);
   }];
   K.GetNativeSystemInfo = K.GetSystemInfo;
   K.IsProcessorFeaturePresent = [1, (c) => ([2, 3, 6, 8, 10].includes(c.arg(0)) ? 1 : 0)];
