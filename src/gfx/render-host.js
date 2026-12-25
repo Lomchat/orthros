@@ -78,7 +78,7 @@ export function createInlineGfx(canvas, log, dump, { check = false, beforePresen
  * the worker then gives every device the in-thread backend (the emulator's device was the reference all along).
  */
 export function createRemoteGfx({ log, onFail, workerUrl }) {
-  // (the ring as a WebAssembly memory: a WebAssembly copy writes the guest's buffers into it, GuestMemory.copierTo)
+  // (the ring as a WebAssembly memory: a WebAssembly copy writes the guest's buffers into it, ring-copy.js)
   const ringPages = RING_WORDS * 4 / 65536, ringMemory = new WebAssembly.Memory({ initial: ringPages, maximum: ringPages, shared: true });
   const ringSab = ringMemory.buffer, ctlSab = new SharedArrayBuffer(CTL_WORDS * 4), ackSab = new SharedArrayBuffer(ACK_SLOTS * 4);
   const words = new Int32Array(ringSab), ctl = new Int32Array(ctlSab), ack = new Int32Array(ackSab).fill(-1);

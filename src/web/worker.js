@@ -577,8 +577,7 @@ function startBackground(v) {
         else if (d?.type === 'pack') {
           jit.attachPack(d.module, d.meta, d.from === 'cache');
           log('file', `hot code: ${d.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(d.ms)} ms${d.from === 'copy' ? ', without its machine code' : ''})`);
-        } else if (d?.type === 'pack-made') { if (hotMade) hotMade.share = d.share; log('file', `hot code: ${d.regions} regions (${(d.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(d.ms)} ms ${d.error ? `, not kept: ${d.error}` : 'and kept for the next visit'}`); }
-        else if (d?.type === 'pack-warm') log('file', `hot code: ${d.regions} regions optimized for the next visit (${Math.round(d.ms)} ms of the translator)`);
+        } else if (d?.type === 'pack-made') { if (hotMade) hotMade.share = d.share; log('file', `hot code: ${d.regions} regions (${(d.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(d.ms)} ms ${d.error ? `, not kept: ${d.error}` : `and kept for the next visit${d.url ? '' : ', here alone'}`}`); }
         else if (d?.type === 'pack-error') log('warn', `hot code: ${d.message}`);
         else if (d?.type === 'cache-error') log('warn', `translated code cache unavailable: ${d.message}`);
         else if (d?.type === 'cache-stats' && jit.bg && d.cache) jit.bgCacheStats(d.cache, i);

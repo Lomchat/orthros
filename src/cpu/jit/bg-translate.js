@@ -299,7 +299,7 @@ function makePack(m, reply) {
   m.ms = (m.ms ?? 0) + performance.now() - t0;
   if (!done) return false;
   const h = hot, n = h.made = (h.made ?? 0) + 1, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
-  h.store.save(h.name, pack).then((sha) => { reply(told); return finishPack(h, n, sha, pack.wasm, pack.meta, reply); }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
+  h.store.save(h.name, pack).then((sha) => { reply({ ...told, url: sha }); return finishPack(h, n, sha, pack.wasm, pack.meta, reply); }).catch((e) => reply({ ...told, error: String(e?.message ?? e) }));
   return true;
 }
 /** pause after each region warmed (ms): V8's optimizing compiler, ~10 ms a region, takes about a quarter of one core */

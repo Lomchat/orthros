@@ -1108,7 +1108,7 @@ d3d9 300 100`, two alternated runs each): backend 5.45 / 5.48 us base, 5.42 / 5.
 ## Buffer contents into the ring by one WebAssembly copy (2026-12-25)
 
 The bytes of the dynamic buffers travel in the command ring (docs/render-worker.md): shared memory to shared memory, which a
-typed array copies one element at a time. The ring is a WebAssembly memory of its own now and `GuestMemory.copierTo` a function
+typed array copies one element at a time. The ring is a WebAssembly memory of its own now and `ringCopier` (`src/gfx/ring-copy.js`) a function
 of a module that imports both (`memory.copy` from one to the other; Chrome 120 on; without it, the typed arrays as before):
 Node 24, `set` / a loop over words / this: 256 bytes 144 / 99 / 18 ns, 1 KB 356 / 235 / 26, 16 KB 3 814 / 3 896 / 245.
 
