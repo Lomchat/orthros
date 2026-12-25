@@ -137,6 +137,8 @@ export const LIB_KERNELS = Object.freeze([
   // instructions a block (`n`: charged, about that)
   // RefPack's decompressor (Electronic Arts' archives: every file of a SAGE game's .big), linked into the program: exact, integers only
   { name: 'refpack!decode', kind: 'refpack', linked: true, ref: 0xaa17e0, first: 0x51, quick: 0x67627d92, ranges: [[0, 0x1bc]], relocs: [], data: [], hash: [0xe75ca21f, 0xeb24ad30], k: {} },
+  // D3DX's codec of A8R8G8B8's X8 kin: a row of 32-bit pixels read into RGBA floats, alpha 1 (thiscall (x, y, out))
+  { name: 'd3dx!rowX8R8G8B8', kind: 'rowx8', linked: true, ref: 0xe38d4a, first: 0x55, quick: 0xbbcebf42, ranges: [[0, 0xa6]], relocs: [0x26, 0x5c], data: [], hash: [0x34e97d17, 0x4447713c], k: {} },
   dxtKernel('dxt1', ['color', 'fit', 'to565', 'from565'], { fn: 'bc1', n: 7300, quick: 0x95c8f033, hash: [0x6b100fc, 0x9803fb59] }),
   dxtKernel('dxt3', ['color', 'fit', 'to565', 'from565'], { fn: 'bc2', n: 7800, quick: 0x5c05ec2e, hash: [0xc00ab258, 0x440df726] }),
   dxtKernel('dxt5', ['color', 'fit', 'to565', 'from565', 'fitAlpha'], { fn: 'bc3', n: 10000, quick: 0x548227d5, hash: [0x1808ad8b, 0xdb6aa21f] }),
@@ -286,6 +288,7 @@ export function buildLibKernelModule(opts = {}) {
     else if (d.kind === 'strtok') emitStrtok(c, fallback, KERNEL_LOCALS, null, null, d.k);
     else if (d.kind === 'dxt') emitDxt(c, dxt[d.fn], d, fallback);
     else if (d.kind === 'refpack') emitRefpack(c, fallback);
+    else if (d.kind === 'rowx8') emitRowX8(c, fallback);
     else throw new Error(`libkernels: unknown kind ${d.kind}`);
     emitReturn(c, chainIdx, opts.chain !== false, d.linked ? 12 : 0); // (stdcall, three arguments)
     c.end(); // fallback: the original code from its entry (Jit.run: EXIT_STEP; the instruction stepped charged here, as a region charges its own)
@@ -357,6 +360,58 @@ function emitDxt(c, fn, d, fallback) {
   c.get(L_B1).get(L_B2).get(L_S).i32load(12).call(fn);
   c.i32(0).set(P.EAX);
   c.i32(d.n).set(L_N);
+}
+/**
+ * D3DX's row reader of X8R8G8B8 (a thiscall method of its pixel codec: (x, y, out)): the pixels of a row — from
+ * [this+0x20] + [this+0x60] * x + [this+0x64] * y, [this+0x68] of them — each as four floats, R, G, B times the
+ * library's 1/255 (in single precision: an exact product rounded once, whatever the precision control) and 1. The code
+ * leaves eax and edx past the last pixel, the flags of cmp [this+0x10], 0 (zero), the last blue in its third argument's
+ * slot, ebp / esi / edi below ESP, the constant and 1.0 in the two x87 registers below TOP. A codec with a color key or
+ * a second pass ([this+0x18], [this+0x10]), no pixel, a rounding other than to nearest, overlapping buffers: the exact way.
+ */
+function emitRowX8(c, fallback) {
+  const L = KERNEL_LOCALS, CODEC = L_B1, IN = L_B2, OUT = L_J, COUNT = L_LEN, END = L_U, I = L_I;
+  guardStack(c, fallback, 12, 16);
+  guardPushes(c, fallback, 2);
+  c.get(L.CW).i32(0xc3f).and().i32(0x3f).ne().br_if(fallback);
+  c.get(P.ECX).tee(CODEC).i32(0x10000).sub().i32(0x7eb00000 - 0x10000 - 0x70).gt_u().br_if(fallback);
+  c.get(CODEC).i32load(0x18).get(CODEC).i32load(0x10).or().br_if(fallback);
+  c.get(CODEC).i32load(0x68).tee(COUNT).i32(1).sub().i32(0x100000).ge_u().br_if(fallback);
+  c.get(CODEC).i32load(0x60).get(L_S).i32load(4).mul().get(CODEC).i32load(0x64).get(L_S).i32load(8).mul().add().get(CODEC).i32load(0x20).add().set(IN);
+  c.get(L_S).i32load(12).set(OUT);
+  c.get(IN).get(COUNT).i32(2).shl().add().set(END);
+  const user = (a, n) => c.get(a).i32(0x10000).sub().i32(0x7eb00000 - 0x10000).get(n).sub().gt_u().br_if(fallback);
+  c.get(COUNT).i32(4).shl().set(L_X_LEN);
+  c.get(IN).i32(0x10000).sub().i32(0x7e000000).gt_u().br_if(fallback);
+  user(OUT, L_X_LEN);
+  // the output apart from the source, the codec and the frame
+  const apart = (lo, hi) => { c.get(OUT); hi(); c.lt_u(); lo(); c.get(OUT).get(L_X_LEN).add().lt_u().and().br_if(fallback); };
+  apart(() => c.get(IN), () => c.get(END));
+  apart(() => c.get(CODEC), () => c.get(CODEC).i32(0x70).add());
+  apart(() => c.get(L_S).i32(12).sub(), () => c.get(L_S).i32(16).add());
+  c.get(IN).get(L_S).i32(16).add().lt_u().get(L_S).i32(12).sub().get(END).lt_u().and().br_if(fallback); // (the source apart from the frame)
+  c.get(OUT).i32(12).shr_u().set(I);
+  const pages = c.loop();
+  c.get(I).i32load8u(SMC_MAP_BASE).i32(SMC_CODE | SMC_WATCH | SMC_NULL).and().br_if(fallback);
+  c.get(I).i32(1).add().tee(I).get(OUT).get(L_X_LEN).add().i32(1).sub().i32(12).shr_u().le_u().br_if(pages);
+  c.end(); void pages;
+  // the frame and the registers below TOP
+  const st = (d, r) => { at(c, d); c.get(r).i32store(0); };
+  st(4, P.EBP); st(8, P.ESI); st(12, P.EDI);
+  setFprBelow(c, 1, () => c.get(P.ENTRY).i32load(0x26, 0).f32load(0).f64promote());
+  setFprBelow(c, 2, () => c.f64c(1));
+  clearC1(c, null);
+  c.i32(0).set(I);
+  const lp = c.loop();
+  c.get(OUT).get(I).i32(4).shl().add();
+  c.get(IN).get(I).i32(2).shl().add().v128load32zero(0).v128const(new Uint8Array(16)).i8x16shuffle([2, 16, 16, 16, 1, 16, 16, 16, 0, 16, 16, 16, 16, 16, 16, 16]);
+  c.f32x4convert_i32x4_u().get(P.ENTRY).i32load(0x26, 0).v128load32splat(0).f32x4mul().f32c(1).f32x4replacelane(3).v128store(0);
+  c.get(I).i32(1).add().tee(I).get(COUNT).lt_u().br_if(lp);
+  c.end(); void lp;
+  c.get(L_S).get(END).i32(4).sub().i32load8u(0).i32store(12);
+  c.get(COUNT).i32(24).mul().i32(25).add().set(L_N);
+  c.get(END).tee(P.EAX).set(P.EDX);
+  c.i32((LZ.SUB << 2) | 2).set(P.LZOP); c.i32(0).set(P.LZA); c.i32(0).set(P.LZB); c.i32(0).set(P.LZRES);
 }
 /**
  * RefPack: decode(dst, src, consumed*) — stdcall; eax = the length the stream announces, *consumed = the bytes read. After a header (two bytes of type, a compressed length when its bit 8 is set, the length: 3
@@ -1007,17 +1062,19 @@ function emitRoundSse(c, k, fallback, ret, L = KERNEL_LOCALS, x87 = null) {
 }
 
 /**
- * memcpy(dst, src, n) — the C runtime's, a memmove —, its forward path with a 4-aligned destination: push ebp / edi /
- * esi, the overlap test (dst > src and dst < src + n: the backward copy, left to the exact way), n / 4 words by rep movsd
- * (8 and more) or an unrolled table of moves, then n % 4 bytes from a jump table; eax = dst, ecx = 0 after rep movsd or
- * the word count, edx = n % 4, the flags of cmp ecx, 8 or of the unrolled path's add edi. A forward copy reads each
- * byte before anything overwrites it: memory.copy's result. A destination page holding translated code (or watched,
- * or never mapped) takes the exact way, which detects the write.
+ * memcpy(dst, src, n) — the C runtime's, a memmove —, its forward paths: push ebp / edi / esi, the overlap test (dst > src
+ * and dst < src + n: the backward copy, left to the exact way). A destination not 4-aligned: below 4 bytes, the byte moves
+ * alone (ecx = n - 4, edx = 3, the flags of sub ecx, 4); else h = 1..3 bytes up to the alignment, then as below with
+ * n - h. A 4-aligned one: n / 4 words by rep movsd (8 and more, or none) or an unrolled table of moves, then n % 4 bytes
+ * from a jump table; eax = dst, ecx = 0 after rep movsd or the word count, edx = the tail's count, the flags of cmp ecx, 8
+ * or of the unrolled path's add edi. A forward copy reads each byte before anything overwrites it: memory.copy's result.
+ * A destination page holding translated code (or watched, or never mapped) takes the exact way, which detects the write.
  */
 function emitMemcpy(c, fallback) {
   guardStack(c, fallback, 12, 16);
   c.get(P.EFL).i32(0x400).and().br_if(fallback); // (DF set: rep movsd backwards)
-  c.get(L_S).i32load(4).tee(L_B1).i32(3).and().br_if(fallback); // (an unaligned destination: its byte head)
+  c.get(L_S).i32load(4).set(L_B1);
+  c.i32(0).get(L_B1).sub().i32(3).and().set(L_U); // (the head: bytes up to the destination's alignment)
   c.get(L_S).i32load(8).set(L_B2); c.get(L_S).i32load(12).set(L_LEN);
   // the backward copy: dst > src and dst < src + n (mod 2^32, as the code compares)
   c.get(L_B1).get(L_B2).gt_u().get(L_B1).get(L_B2).get(L_LEN).add().lt_u().and().br_if(fallback);
@@ -1037,12 +1094,23 @@ function emitMemcpy(c, fallback) {
   c.get(L_I).i32(1).add().tee(L_I).get(L_B1).get(L_LEN).add().i32(1).sub().i32(12).shr_u().le_u().br_if(pages);
   c.end(); void pages;
   c.end(); void some;
-  // 18 instructions to the alignment test's jne (dst <= src: jbe taken), 20 otherwise; then shr, and, cmp, jb
+  // 14 instructions to the alignment test's jne (dst <= src: jbe taken), 16 otherwise; then 4 (aligned: shr, and, cmp,
+  // jb; unaligned: mov, mov, sub, jb)
   c.i32(18).i32(20).get(L_B1).get(L_B2).le_u().select().set(L_N);
   at(c, 4); c.get(P.EBP).i32store(0); at(c, 8); c.get(P.EDI).i32store(0); at(c, 12); c.get(P.ESI).i32store(0);
   c.get(L_B1).get(L_B2).get(L_LEN).memcopy();
-  c.get(L_LEN).i32(2).shr_u().set(L_J);
-  c.get(L_B1).set(P.EAX); c.get(L_LEN).i32(3).and().set(P.EDX);
+  c.get(L_B1).set(P.EAX);
+  c.get(L_U).i32(0).ne().get(L_LEN).i32(4).lt_u().and();
+  const short = c.if_(); // jmp [table] (n - 4 < 0: the tail's entries) ; n byte moves ; mov eax / pops / leave / ret
+  c.get(L_LEN).i32(4).sub().tee(P.ECX).set(P.LZRES); c.i32(3).set(P.EDX);
+  c.get(L_LEN).set(P.LZA); c.i32(4).set(P.LZB); c.i32((LZ.SUB << 2) | 2).set(P.LZOP);
+  c.get(L_N).i32(6).add().get(L_LEN).i32(1).shl().add().set(L_N);
+  c.else_();
+  // unaligned: and, add, jmp ; and, the h byte moves, shr, add, add, cmp, jb
+  c.get(L_N).get(L_U).i32(1).shl().i32(9).add().i32(0).get(L_U).select().add().set(L_N);
+  c.get(L_LEN).get(L_U).sub().tee(L_LEN).i32(2).shr_u().set(L_J);
+  c.get(L_LEN).i32(3).and().set(P.EDX);
+  c.get(L_B1).get(L_U).add().set(L_B1);
   c.get(L_J).i32(8).ge_u().get(L_J).eqz().or();
   const rep = c.if_(); // rep movsd ; jmp (or the table's entry 0: the jmp) — cmp ecx, 8's flags
   c.i32(0).set(P.ECX); c.get(L_N).i32(2).add().set(L_N);
@@ -1052,4 +1120,5 @@ function emitMemcpy(c, fallback) {
   c.get(L_B1).get(L_J).i32(2).shl().tee(P.LZB).add().set(P.LZRES); c.get(L_B1).set(P.LZA); c.i32((LZ.ADD << 2) | 2).set(P.LZOP);
   c.end(); void rep;
   c.get(L_N).i32(5).add().get(P.EDX).i32(1).shl().add().set(L_N); // (the tail: n % 4 byte moves, mov eax / pops / leave / ret)
+  c.end(); void short;
 }
