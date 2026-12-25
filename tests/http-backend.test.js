@@ -258,7 +258,10 @@ test('learned regions: listed by first use across sessions', async () => {
     // entries a session found to be blocks of learned regions listed before them: forgotten (malformed ones ignored)
     const post2 = (regions, covered) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ regions, covered }) });
     assert.equal((await post2([['game.exe', 0x3000, null, 700]], [['Game.exe', 0x2000, null], ['game.exe', 0x1000, 0x201], 'x', ['game.exe', -4, null]])).status, 204);
-    assert.deepEqual(await (await fetch(url)).json(), [['game.exe', 0x1000, 0x200], ['game.exe', 0x3000, null]]);
+    const last = await fetch(url);
+    assert.deepEqual(await last.json(), [['game.exe', 0x1000, 0x200], ['game.exe', 0x3000, null]]);
+    // (kept by the browser while the list is the same)
+    assert.equal((await fetch(url, { headers: { 'If-None-Match': last.headers.get('etag') } })).status, 304);
   } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

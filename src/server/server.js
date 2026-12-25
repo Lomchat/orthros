@@ -262,17 +262,32 @@ export function createServer(opts = {}) {
   const sendTree = (req, res, id, man) => sendJsonEncoded(req, res, id, gameTreeJson(id, man));
   /**
    * A JSON answer, brotli or gzip when the browser takes it, each made once per text under `key` (sendTree's), off this
-   * thread (Morrowind's tree in brotli held every player 0.1 s): who asks meanwhile waits for the same one.
+   * thread (Morrowind's tree in brotli held every player 0.1 s): who asks meanwhile waits for the same one. Its ETag is
+   * the text's: a browser that has it gets a 304. `best`: brotli 11 once made (brotliBest), 9 meanwhile.
    */
-  const sendJsonEncoded = async (req, res, key, json) => {
+  const sendJsonEncoded = async (req, res, key, json, best = false) => {
     const accept = String(req.headers['accept-encoding'] ?? '');
-    let c = treeEncoded.get(key);
-    if (c?.json !== json) treeEncoded.set(key, c = { json, br: null, gz: null });
-    const type = { 'Content-Type': 'application/json', 'Vary': 'Accept-Encoding' };
+    const c = encodedJson(key, json);
+    const type = { 'Content-Type': 'application/json', 'Vary': 'Accept-Encoding', 'ETag': c.etag };
+    if (String(req.headers['if-none-match'] ?? '').split(',').some((t) => t.trim() === c.etag)) return send(res, 304, '', type);
     const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
     if (!enc) return send(res, 200, json, type);
-    const body = await (enc === 'br' ? c.br ??= compressed(zlib.brotliCompress, json, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } }) : c.gz ??= compressed(zlib.gzip, json));
+    const made = enc === 'br' ? c.br ??= compressed(zlib.brotliCompress, json, brotliOf(json, 9)) : c.gz ??= compressed(zlib.gzip, json);
+    if (best && enc === 'br') brotliBest(c);
+    const body = await made;
     return !body ? send(res, 200, json, type) : send(res, 200, body, { ...type, 'Content-Encoding': enc, 'Content-Length': body.length });
+  };
+  const encodedJson = (key, json) => {
+    let c = treeEncoded.get(key);
+    if (c?.json !== json) treeEncoded.set(key, c = { json, br: null, gz: null, best: false, etag: `W/"${crypto.createHash('sha1').update(json).digest('base64url')}"` });
+    return c;
+  };
+  const brotliOf = (json, quality) => ({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: json.length } });
+  // (brotli 11 takes ~2 s for 1 MB, off this thread: one at a time — libuv's pool left to the game data)
+  let bestTurn = Promise.resolve();
+  const brotliBest = (c) => {
+    if (c.best) return; c.best = true;
+    bestTurn = bestTurn.then(async () => { const out = await compressed(zlib.brotliCompress, c.json, brotliOf(c.json, 11)); if (out) c.br = Promise.resolve(out); });
   };
   /**
    * Files identical by content (content-twins.js, /api/twins): opts.contentTwins — true, or { rate, delayMs, everyMs } —,
@@ -1789,6 +1804,30 @@ export function createServer(opts = {}) {
   // (the index made once ahead of the first session's request: hashing the libraries' pages takes a moment)
   if (codeShare) setTimeout(() => { try { codeShare.build(); } catch { /* at the first request */ } }, opts.codeShareWarmMs ?? 20000).unref?.();
 
+  /**
+   * The text of /api/regions or /api/heat, made again only once a session added to it or the code share's index was made
+   * again (`rev`: the reports taken). Sorting and writing 1 MB at each game's start held the thread.
+   */
+  const learnedRev = new Map(), learnedTexts = new Map(), learnedDue = new Map();
+  const learnedText = (kind, name, share) => {
+    const key = `${kind}\n${name}\n${share ? 1 : 0}`, rev = learnedRev.get(name) ?? 0, shared = share ? codeShare : null;
+    const t = learnedTexts.get(key);
+    if (t && t.rev === rev && (!shared || (shared.index && t.at === shared.index.at && Date.now() - t.at < shared.staleMs))) return t.json;
+    const json = JSON.stringify(kind === 'regions' ? regionsList(name, share) : share ? servedHeat(heatOf(name), lentTo(name)) : heatJson(name));
+    learnedTexts.set(key, { rev, at: shared?.index?.at, json });
+    return json;
+  };
+  /** A session added to `name`'s learned lists: the ones asked for before compressed again ahead of the next one. */
+  const learnedChanged = (kind, name) => {
+    learnedRev.set(name, (learnedRev.get(name) ?? 0) + 1);
+    const key = `${kind}\n${name}`;
+    if (learnedDue.has(key) || !treeEncoded.has(`${key}\n1`)) return;
+    learnedDue.set(key, setTimeout(() => {
+      learnedDue.delete(key);
+      try { brotliBest(encodedJson(`${key}\n1`, learnedText(kind, name, true))); } catch (e) { console.warn(`orthros: ${kind} of ${name}: ${e.message}`); }
+    }, opts.learnedPackMs ?? 30_000).unref());
+  };
+
   /** compressed range transport totals (requests, bytes read, bytes sent, encoding time) */
   // (split by kind: `demand` the game's own reads (&s=), `bg` the background downloads (&p=1); `ms` the time from the
   // request to the last byte handed to the socket, simulated link included)
@@ -2397,11 +2436,13 @@ export function createServer(opts = {}) {
             if (size > 8 * 1024 * 1024) return send(res, 413, 'too large');
             let rec; try { rec = JSON.parse(body); } catch { return send(res, 400, 'bad json'); }
             learnRegions(m[1], rec?.regions, rec?.covered);
+            learnedChanged('regions', m[1]);
             send(res, 204, '');
           });
           return;
         }
-        return send(res, 200, JSON.stringify(regionsList(m[1], url.searchParams.get('share') !== '0')), { 'Content-Type': 'application/json' });
+        const share = url.searchParams.get('share') !== '0';
+        return sendJsonEncoded(req, res, `regions\n${m[1]}\n${share ? 1 : 0}`, learnedText('regions', m[1], share), true);
       }
       // (the hot pack a browser made of a game's code, left here and read back at its next visits: hot-code-store.js. Its own
       // cache keeps it — the browser ties the machine code to that answer —; private: no copy on the way)
@@ -2437,11 +2478,13 @@ export function createServer(opts = {}) {
             if (size > 16 * 1024 * 1024) return send(res, 413, 'too large');
             let rec; try { rec = JSON.parse(body); } catch { return send(res, 400, 'bad json'); }
             learnHeat(m[1], rec?.heat);
+            learnedChanged('heat', m[1]);
             send(res, 204, '');
           });
           return;
         }
-        return send(res, 200, JSON.stringify(url.searchParams.get('share') === '0' ? heatJson(m[1]) : servedHeat(heatOf(m[1]), lentTo(m[1]))), { 'Content-Type': 'application/json' });
+        const share = url.searchParams.get('share') !== '0';
+        return sendJsonEncoded(req, res, `heat\n${m[1]}\n${share ? 1 : 0}`, learnedText('heat', m[1], share), true);
       }
       m = /^\/api\/programs\/([^/]+)$/.exec(p);
       if (m) {
