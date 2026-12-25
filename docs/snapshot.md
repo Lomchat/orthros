@@ -247,7 +247,12 @@ checks the piece's sum, which is of the machine's own bytes. The first pieces (q
 pages that do not ask. Made after each publish, at a server's start for the snapshots published in the last three days,
 and at the first piece asked of one that has none.
 
-Measured on samples (every 16th / 12th 4 MiB piece): brotli quality 9 alone −3 %, window 16 MiB with 16 MiB pieces
+Measured on the live snapshots of 2026-12-25 with `tighten` itself, every piece decoded back and compared (samples:
+19 of RotWK 2.02's 133 pieces, 24 of Age of the Ring's 94): wire bytes 96.1 → 77.9 MB (−19 %, 6 s less at 3 MB/s) and
+56.4 → 48.0 MB (−15 %); the decoding and the inverse in Node 1.5 → 1.9 s and 1.3 → 1.6 s for a whole snapshot (spread
+over the download); ~7 minutes of one core a snapshot (2.5-4 min on four threads at load 25-30).
+
+Compressors alone, on samples (every 16th / 12th 4 MiB piece): brotli quality 9 alone −3 %, window 16 MiB with 16 MiB pieces
 −1 %, quality 10 alone −13 %; zstd 19 (16 MiB, window 8 MiB) −12 %; byte planes or word deltas over the whole stream
 +11 to +39 %.
 

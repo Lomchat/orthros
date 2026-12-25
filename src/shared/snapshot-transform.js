@@ -38,7 +38,7 @@ export function inverseBlock(tag, src, dst) {
   // times faster than a byte at a time, 3 ms a 4 MiB piece; dst is 4-byte aligned, a block of its own or of its piece)
   const out = new Uint32Array(dst.buffer, dst.byteOffset, n), M = 0x00ff00ff;
   if (tag === DELTA) {
-    const w = src.byteOffset & 3 ? new Uint32Array(src.slice(0, n * 4).buffer) : new Uint32Array(src.buffer, src.byteOffset, n);
+    const w = src.byteOffset & 3 ? new Uint32Array(new Uint8Array(src.subarray(0, n * 4)).buffer) : new Uint32Array(src.buffer, src.byteOffset, n);
     let lo = 0, hi = 0;
     for (let i = 0; i < n; i++) {
       const v = w[i]; lo = (lo + (v & M)) & M; hi = (hi + ((v >>> 8) & M)) & M;
