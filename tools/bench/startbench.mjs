@@ -598,9 +598,6 @@ const onThunk = (v, t, i) => {
   if (untilInsns && vm.guestInsns >= untilInsns) { report(`${(vm.guestInsns / 1e6).toFixed(0)} M guest instructions`); process.exit(0); }
   return dispatch(v, t, i);
 };
-vm.dispatchThunk = (t, i) => onThunk(rootVm, t, i);
-// --child: follow each child process the game starts (a launcher's game: CreateProcess, core/procs.js) — the learned
-// heat, the JIT options and the reports are the newest child's from its start on (its parent keeps running as before)
 // --reads <file>: the first read of each 64 KiB of every game file, one JSON line each ({ ph, at: ms since the start, t: s since the phase began, f, b: piece }) — what a player whose browser lacks it waits for
 const readsOut = opt('reads'), readSeen = new Set(); if (readsOut) fs.rmSync(readsOut, { force: true });
 const watchReads = (v) => {
@@ -617,6 +614,10 @@ const watchReads = (v) => {
     return f;
   };
 };
+watchReads(vm);
+vm.dispatchThunk = (t, i) => onThunk(rootVm, t, i);
+// --child: follow each child process the game starts (a launcher's game: CreateProcess, core/procs.js) — the learned
+// heat, the JIT options and the reports are the newest child's from its start on (its parent keeps running as before)
 const followChild = (c) => {
   watchReads(c);
   vm = c; globalThis.__vm = c; jitSetup(c); packSetup(c); heatModules = -1; // (the scenario follows the foreground process by itself)
