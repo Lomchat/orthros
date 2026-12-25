@@ -292,6 +292,7 @@ test('ORTHROS_JIT_WARM pre-warms consolidated & batch modules on dummy memory wi
     // 5) Off unless asked for; the global cap across urgent + consolidated
     {
       assert.equal(warmConfig(undefined, undefined, 8).warm, false); assert.equal(warmConfig(0, undefined, 8).warm, false); assert.equal(warmConfig('1', undefined, 8).warm, true);
+      assert.ok(warmConfig(1, undefined, 4).budget < warmConfig(1, undefined, 8).budget); assert.equal(warmConfig(1, '2', 8).budget, 2);
       // Global cap enforced across urgent + consolidated + learned
       const prevB = globalThis.ORTHROS_JIT_WARM_BUDGET;
       try {

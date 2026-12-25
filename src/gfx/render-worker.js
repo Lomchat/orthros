@@ -16,6 +16,7 @@ import { refreshApiOpt } from '../core/api-opt.js';
 let ctl = null, port = null, replayer = null, backend = null, canvas = null;
 const lastSf = { frames: 0 };
 const replay = { ms: 0, frames: 0, commands: 0, waitMs: 0, reused: 0 };
+const share = { lastMs: 0, lastWaitMs: 0, lastFrames: 0, lastAt: 0, presents: 0, emuWaitHits: 0, qSum: 0, tickCount: 0, tickWaitHits: 0, tickQSum: 0 };
 // (the draw probe's request for the game's own values at each draw goes to the emulator, which records them: render-host.js)
 const log = (msg) => { if (msg?.event === 'draw-probe-stamp') self.postMessage({ type: 'stamp', on: !!msg.on }); else port?.postMessage({ type: 'log', kind: 'gfx', msg }); };
 
@@ -41,7 +42,7 @@ async function init(m) {
   const disableSoft = softFlag === 0 || softFlag === false || softFlag === '0' || softFlag === 'off';
   if (forceSoft) {
     try {
-      backend = await createSoftBackend(canvas, log, dump);
+      backend = await createSoftBackend(canvas, log, dump, { autoThreads: true });
     } catch (err) {
       log(`render worker: software backend failed (${err?.message ?? err}), falling back to WebGL2`);
       backend = null;
@@ -64,7 +65,7 @@ async function init(m) {
         const softCanvas = new OffscreenCanvas(w0, h0);
         let soft = null;
         try {
-          soft = await createSoftBackend(softCanvas, log, dump);
+          soft = await createSoftBackend(softCanvas, log, dump, { autoThreads: true });
         } catch (err) {
           log(`render worker: software backend failed (${err?.message ?? err})`);
         }
@@ -93,6 +94,10 @@ async function init(m) {
       // screen strip names: src/web/screen-report.js, frame-report.js)
       if (bitmap) { if (o.noPresent || globalThis.ORTHROS_RW_NO_PRESENT) bitmap.close(); else port.postMessage({ type: 'frame', layer: 'gl', bitmap, dframe: mirror.gfx ? mirror.gfx.frame - 1 : null }, [bitmap]); }
       replay.frames++;
+      const qDepth = Math.max(0, Atomics.load(ctl, CTL.FRAMES) - frame);
+      share.presents++;
+      share.qSum += qDepth;
+      if (Atomics.load(ctl, CTL.EMU_WAIT) || qDepth >= 2) share.emuWaitHits++;
       Atomics.store(ctl, CTL.SHOWN, frame); Atomics.notify(ctl, CTL.SHOWN);
     },
     // (static-frames.js: a frame equal to the ones before it, not rendered — the page keeps showing the same image)
@@ -104,16 +109,38 @@ async function init(m) {
   Atomics.store(ctl, CTL.READY, 1);
   const renderer = backend.renderer ?? (backend.gl ? String(backend.gl.getParameter(backend.gl.RENDERER)) : 'Orthros');
   self.postMessage({ type: 'ready', renderer });
+  share.lastAt = performance.now();
   setInterval(postStats, 500);
   replayLoop(ctl, replayer, backend, replay, () => false, log).catch((e) => { log(`render worker: replay loop stopped: ${e?.stack ?? e}`); });
 }
 
 function postStats() {
+  const now = performance.now();
+  if (ctl && backend?.isSoft) {
+    const qNow = Math.max(0, Atomics.load(ctl, CTL.FRAMES) - Atomics.load(ctl, CTL.SHOWN));
+    share.tickCount++;
+    share.tickQSum += qNow;
+    if (Atomics.load(ctl, CTL.EMU_WAIT) || qNow >= 2) share.tickWaitHits++;
+    const dtMs = now - share.lastAt;
+    if (dtMs >= 950) {
+      const dFrames = replay.frames - share.lastFrames;
+      const dRenderMs = replay.ms - share.lastMs;
+      const dWaitMs = replay.waitMs - share.lastWaitMs;
+      const samples = share.presents > 0 ? share.presents : share.tickCount;
+      const emuWaitFrac = samples > 0 ? (share.presents > 0 ? share.emuWaitHits : share.tickWaitHits) / samples : 0;
+      const avgQueueDepth = samples > 0 ? (share.presents > 0 ? share.qSum : share.tickQSum) / samples : 0;
+      backend.tuneThreads?.({ dtMs, dFrames, dRenderMs, dWaitMs, emuWaitFrac, avgQueueDepth, nowMs: now });
+      share.lastAt = now; share.lastFrames = replay.frames; share.lastMs = replay.ms; share.lastWaitMs = replay.waitMs;
+      share.presents = 0; share.emuWaitHits = 0; share.qSum = 0;
+      share.tickCount = 0; share.tickWaitHits = 0; share.tickQSum = 0;
+    }
+  }
   const pc = backend.programCache, devices = [];
   for (const [id, m] of replayer.devices) if (m.gfx) devices.push([id, { ...m.gfx.stats }]);
   const pcs = { queueLength: pc.queue.length, started: pc.started, hits: pc.hits, pending: pc.pending, resolved: pc.resolved ?? 0, caughtUp: pc.caughtUp ?? 0, resolveMs: pc.resolveMs ?? 0, resolveMaxMs: pc.resolveMaxMs ?? 0, polls: pc.polls ?? 0, pollMs: pc.pollMs ?? 0, startMs: pc.startMs ?? 0, resolvedHits: pc.resolvedHits ?? 0, parallel: pc.parallel, predicted: pc.predicted ?? 0, predictStarted: pc.predictStarted ?? 0, predictHits: pc.predictHits ?? 0 };
   const sf = replayer.staticFrames?.stats;
-  self.postMessage({ type: 'stats', devices, programCache: pcs, replay: { ...replay, commands: replayer.commands, staticFrames: sf ? { ...sf } : null } });
+  const softThreads = backend?.isSoft ? backend.pool.activeThreads : null;
+  self.postMessage({ type: 'stats', devices, programCache: pcs, replay: { ...replay, commands: replayer.commands, softThreads, staticFrames: sf ? { ...sf } : null } });
   // (static frames: logged every 10 s while frames are presented)
   if (sf && sf.frames !== lastSf.frames && (lastSf.at = (lastSf.at ?? 0) + 1) % 20 === 0) {
     const d = (k) => sf[k] - (lastSf[k] ?? 0);

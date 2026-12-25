@@ -11,10 +11,11 @@ export { d3dEnv };
 export function randomSession(gfx, seed, api9, after, shared = false) {
   const E = d3dEnv(gfx, shared), { mem, ctx, com } = E;
   let s = seed; const rnd = (n) => { s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0; return ((s >>> 0) % n); };
-  const pick = (a) => a[rnd(a.length)];
+  let s2 = (seed ^ 0x517cc1b7) | 0; const rnd2 = (n) => { s2 = (Math.imul(s2 ^ (s2 >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0; return ((s2 >>> 0) % n); };
+  const pick = (a, r = rnd) => a[r(a.length)];
   const scratch = E.alloc(4096), out = E.alloc(64);
   const words = (list) => { list.forEach((v, i) => mem.write32(scratch + 4 * i, v)); return scratch; };
-  const floats = (n) => { for (let i = 0; i < n; i++) mem.writeF32(scratch + 4 * i, rnd(5) === 0 ? 0 : (rnd(2001) - 1000) / 37); return scratch; };
+  const floats = (n, r = rnd) => { for (let i = 0; i < n; i++) mem.writeF32(scratch + 4 * i, r(5) === 0 ? 0 : (r(2001) - 1000) / 37); return scratch; };
   const pp = E.alloc(64); [320, 240, 22, 1, 0, 0, 1, 0, 1, 1, 75, 0, 0, 0].forEach((v, i) => mem.write32(pp + 4 * i, v));
   if (!api9) { mem.write32(pp + 20, 1); mem.write32(pp + 24, 0); mem.write32(pp + 28, 1); mem.write32(pp + 32, 1); mem.write32(pp + 36, 75); mem.write32(pp + 40, 0); }
   const d3dPtr = E.defs[api9 ? 'Direct3DCreate9' : 'Direct3DCreate8'][1](ctx([api9 ? 32 : 220]));
@@ -34,18 +35,18 @@ export function randomSession(gfx, seed, api9, after, shared = false) {
     else r = call('CreateTexture', w, h, levels, rnd(4) === 0 ? 1 : 0, fmt, pool, out);
     if (r === 0) textures.push(mem.read32(out));
   };
-  const lockTexture = () => {
-    if (!textures.length) return;
-    const p = pick(textures), t = com.implAt(p);
+  const lockTexture = (ptr = null, r = rnd) => {
+    if (!ptr && !textures.length) return;
+    const p = ptr ?? pick(textures, r), t = com.implAt(p);
     if (!t || !(t.levels || t.faces)) return; // (a state block's texture is not reference-counted: it may be gone)
-    if (t.depth) { const lvl = rnd(t.levels.length); if (t.LockBox(ctx([p, lvl, out, 0, 0])) !== 0) return; const a = mem.read32(out + 8); for (let i = 0; i < Math.min(64, t.levels[lvl].bytes); i++) mem.u8[a + i] = rnd(256); t.UnlockBox(ctx([p, lvl])); return; }
-    const face = t.faces ? rnd(6) : -1, list = t.faces ? t.faces[face] : t.levels, lvl = rnd(list.length), l = list[lvl];
-    const rect = rnd(3) === 0 ? 0 : words([rnd(l.width), rnd(l.height), rnd(l.width + 1), rnd(l.height + 1)]);
-    const flags = pick([0, 0, 0x10, 0x2000]);
+    if (t.depth) { const lvl = r(t.levels.length); if (t.LockBox(ctx([p, lvl, out, 0, 0])) !== 0) return; const a = mem.read32(out + 8); for (let i = 0; i < Math.min(64, t.levels[lvl].bytes); i++) mem.u8[a + i] = r(256); t.UnlockBox(ctx([p, lvl])); return; }
+    const face = t.faces ? r(6) : -1, list = t.faces ? t.faces[face] : t.levels, lvl = r(list.length), l = list[lvl];
+    const rect = r(3) === 0 ? 0 : words([r(l.width), r(l.height), r(l.width + 1), r(l.height + 1)]);
+    const flags = ptr ? 0 : pick([0, 0, 0x10, 0x2000], r);
     const args = t.faces ? [p, face, lvl, out, rect, flags] : [p, lvl, out, rect, flags];
     if (t.LockRect(ctx(args)) !== 0) return;
     const a = mem.read32(out + 4), room = l.mem + l.bytes - a; // (never past the level's memory)
-    if (!(flags & 0x10)) for (let i = 0; i < Math.min(48, room); i++) mem.u8[a + i] = rnd(256);
+    if (!(flags & 0x10)) for (let i = 0; i < Math.min(48, room); i++) mem.u8[a + i] = r(256);
     t.UnlockRect(ctx(t.faces ? [p, face, lvl] : [p, lvl]));
   };
   const createBuffer = (ib) => {
@@ -73,7 +74,21 @@ export function randomSession(gfx, seed, api9, after, shared = false) {
   const draw = () => {
     const k = rnd(5);
     if (k === 0) call('DrawPrimitive', pick([1, 2, 3, 4, 5, 6]), rnd(4), 1 + rnd(5));
-    else if (k === 1) { if (api9) call('DrawIndexedPrimitive', 4, rnd(3) - 1, 0, 8, rnd(4), 1 + rnd(3)); else call('DrawIndexedPrimitive', 4, 0, 8, rnd(4), 1 + rnd(3)); }
+    else if (k === 1) {
+      const bv = api9 ? rnd(3) - 1 : 0, st = rnd(4), cnt = 1 + rnd(3);
+      if (api9) call('DrawIndexedPrimitive', 4, bv, 0, 8, st, cnt); else call('DrawIndexedPrimitive', 4, 0, 8, st, cnt);
+      // Paired grouped draw: exercise texture rewrite between A and B (TexArray/StaticGeoPool) or vsConst tweak (InstVc)
+      if (rnd2(4) === 0) {
+        after(dev);
+        if (rnd2(2) === 0 && dev.textures[0]) {
+          lockTexture(dev.textures[0], rnd2);
+          if (textures.length && rnd2(2) === 0) call('SetTexture', 0, pick(textures, rnd2));
+        } else if (api9) {
+          floats(4, rnd2); call('SetVertexShaderConstantF', rnd2(4), scratch, 1);
+        }
+        if (api9) call('DrawIndexedPrimitive', 4, bv, 0, 8, st, cnt); else call('DrawIndexedPrimitive', 4, 0, 8, st, cnt);
+      }
+    }
     else if (k === 2) { const p = floats(64); call('DrawPrimitiveUP', pick([4, 5]), 1 + rnd(3), p, 24); }
     else if (k === 3) { const v = floats(96), ix = E.alloc(64); for (let i = 0; i < 12; i++) mem.write16(ix + 2 * i, rnd(6)); call('DrawIndexedPrimitiveUP', 4, 0, 6, 2, ix, 101, v, 24); }
     else call('Clear', rnd(2), rnd(2) ? words([1, 2, 30, 40, 5, 5, 9, 9]) : 0, 1 + rnd(7), rnd(1 << 30), u32of(rnd(100) / 100), rnd(256));
@@ -140,7 +155,7 @@ export function randomSession(gfx, seed, api9, after, shared = false) {
       case 29: if (rnd(2)) { if (call('BeginStateBlock') === 0) { for (let i = 0; i < 4; i++) call('SetRenderState', pick(RS), value()); call('SetTextureStageState', rnd(8), 1 + rnd(32), value()); call('SetTransform', 256, floats(16)); if (api9) call('SetSamplerState', rnd(4), 1 + rnd(13), value()); call('EndStateBlock', out); blocks.push(api9 ? mem.read32(out) : mem.read32(out)); } } else if (call('CreateStateBlock', 1 + rnd(2), out) === 0) blocks.push(mem.read32(out)); break; // (recorded blocks without textures)
       case 30: if (blocks.length) { const b = pick(blocks); if (api9) { const o = com.implAt(b); if (o) (rnd(3) ? o.Apply : o.Capture).call(o, ctx([b])); } else call(rnd(3) ? 'ApplyStateBlock' : 'CaptureStateBlock', b); } break;
       case 31: if (rnd(4) === 0 && textures.length) { const t = com.implAt(pick(textures)); if (t?.levels && t.usage & 1 && t.levels[0].width) { const sf = t.levels[0].ptrOf(ctx([])); if (api9) call('SetRenderTarget', 0, sf); else call('SetRenderTarget', sf, 0); } } else if (rnd(3) === 0) { const bb = dev.backBuffers[0].ptrOf(ctx([])); if (api9) call('SetRenderTarget', 0, bb); else call('SetRenderTarget', bb, 0); } break;
-      case 32: if (rnd(12) === 0) { assert.equal(call('Reset', pp), 0); } break;
+      case 32: if (rnd(12) === 0) { mem.write32(pp, pick([256, 320, 400], rnd2)); mem.write32(pp + 4, pick([192, 240, 300], rnd2)); assert.equal(call('Reset', pp), 0); } break;
       case 33: if (api9 && textures.length) { // effect-like direct constant writes (d3dx9-effect.js setConsts)
         const o = 4 * rnd(250), n = 4 * (1 + rnd(2)); for (let i = 0; i < n; i++) dev.vsConst[o + i] = rnd(100) / 3; dev.gfx?.constTouched?.(0, o, o + n); dev.constVersion++; dev.vsConstVersion++; // (as setConsts: both versions)
       } break;

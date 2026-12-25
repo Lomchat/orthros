@@ -162,7 +162,7 @@ export class RenderLink {
   // ---------------------------------------------------------------- resources: ids, fences, memory
   slot() { return this.freeSlots.length ? this.freeSlots.pop() : this.nextSlot < ACK_SLOTS ? this.nextSlot++ : -1; }
   // (recorded: the resource's surfaces leave the JIT's fast lock path, d3d8.js Surface.arm — a write must now go through beforeWrite)
-  newRec(r, slotted) { const gen = ++this.gen; r.rec = { id: r.id, slot: slotted ? this.slot() : -1, gen, gen0: gen, lastRef: 0, binds: 0, destroyed: false, eager: false }; r.recorded?.(); return r.rec; }
+  newRec(r, slotted) { const gen = ++this.gen; r.rec = { id: r.id, slot: slotted ? this.slot() : -1, gen, gen0: gen, lastRef: 0, binds: 0, destroyed: false, inMirror: true, eager: false }; r.recorded?.(); return r.rec; }
   /** latest ring position of a command that may read the resource's guest memory */
   lastRefOf(rr) { return rr.binds > 0 && this.lastWorkEnd > rr.lastRef ? this.lastWorkEnd : rr.lastRef; }
   /** may a command not yet replayed still read the resource's guest memory? */
@@ -504,22 +504,25 @@ export class Recorder {
   ensureRes(r) {
     if (!r) return 0;
     const o = r.owner ?? r;
-    if (o.rec) return r.id;
-    const L = this.link, W = this.w;
+    if (o.rec?.inMirror) return r.id;
+    const L = this.link, W = this.w, dead = !!o.rec;
     if (o.levels || o.faces) { // textures: their levels (with ids) and memory
-      const kind = o.faces ? 2 : o.depth ? 3 : 1, rr = L.newRec(o, true);
+      const kind = o.faces ? 2 : o.depth ? 3 : 1, rr = dead ? o.rec : L.newRec(o, true);
+      rr.inMirror = true;
       const list = o.faces ? o.faces.flat() : o.levels, lv = new Array(list.length * 5);
       for (let i = 0; i < list.length; i++) { const l = list[i]; lv[5 * i] = l.id ?? 0; lv[5 * i + 1] = l.width; lv[5 * i + 2] = l.height; lv[5 * i + 3] = l.depth ?? 1; lv[5 * i + 4] = l.mem; }
-      W.put(OP.TEX, o.id, kind, o.fmt, o.width, o.height, o.depth ?? 1, o.usage, o.pool, rr.slot >>> 0, rr.gen, lv);
+      W.put(OP.TEX, o.id, kind, o.fmt, o.width, o.height, o.depth ?? 1, o.usage, o.pool, (dead ? -1 : rr.slot) >>> 0, rr.gen, lv);
       if (o.lod) W.c2(OP.TEX_LOD, o.id, o.lod >>> 0);
     } else if (o.length !== undefined) { // buffers
-      const rr = L.newRec(o, true);
-      rr.buf = o; rr.wgen = 0; rr.lz = null; rr.ix = null; rr.model = null;
-      W.put(OP.BUF, o.id, o.type, o.length, o.usage, o.fmt, o.mem, rr.slot >>> 0, rr.gen);
+      const rr = dead ? o.rec : L.newRec(o, true);
+      rr.inMirror = true;
+      if (!dead) { rr.buf = o; rr.wgen = 0; rr.lz = null; rr.ix = null; rr.model = null; }
+      W.put(OP.BUF, o.id, o.type, o.length, o.usage, o.fmt, o.mem, (dead ? -1 : rr.slot) >>> 0, rr.gen);
       // (a dynamic buffer, rewritten while draws that read it are pending: its contents travel in the ring)
-      if (o.usage & DYNAMIC) { rr.eager = true; L.stats.eagerBufs++; L.bufData(o, 0, o.length, 1); }
+      if (!dead && (o.usage & DYNAMIC)) { rr.eager = true; L.stats.eagerBufs++; L.bufData(o, 0, o.length, 1); }
     } else { // standalone surfaces (render targets, back buffers, depth, offscreen): never read by the render worker
-      L.newRec(o, false);
+      const rr = dead ? o.rec : L.newRec(o, false);
+      rr.inMirror = true;
       W.put(OP.SURF, o.id, o.fmt, o.width, o.height, o.usage, o.pool, o.mem, o.lockable ? 1 : 0);
     }
     return r.id;
@@ -527,14 +530,33 @@ export class Recorder {
   destroyResource(r) {
     const rr = r.rec; if (!rr || rr.destroyed) return;
     rr.destroyed = true;
-    this.link.lazyDrop(rr);
-    if (rr.slot >= 0) this.link.freeSlots.push(rr.slot);
+    const L = this.link;
+    L.lazyDrop(rr);
+    if (rr.slot >= 0) L.freeSlots.push(rr.slot);
     // (destroyed while bound — a game releasing an object once too often — its pointer may come back as another object:
     // every binding is resolved again at the next flush)
-    if (rr.binds > 0) for (const x of this.link.recorders) { x.texHook = -1; x.streamHook = -1; x.s.ib = NaN; x.texHintPtr.fill(-1); x.sHintPtr.fill(-1); }
+    if (rr.binds > 0) for (const x of L.recorders) { x.texHook = -1; x.streamHook = -1; x.s.ib = NaN; x.texHintPtr.fill(-1); x.sHintPtr.fill(-1); }
     for (const l of r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : [])) if (l.id !== undefined) this.fbos.delete(l.id);
     this.lastTarget = null;
-    if (this.link.failed) return;
+    if (L.failed) { rr.inMirror = false; return; }
+    // (SetRenderTarget / SetDepthStencilSurface are not reference-counted by the Direct3D layer: if this resource or one
+    // of its levels became a device's pending target since the last flush, bind it in the mirror before OP.DESTROY removes
+    // its id from Replayer.res, so the mirror keeps the same surface reference as the device does)
+    for (const x of L.recorders) {
+      const rt = x.dev.renderTarget;
+      if (rt !== x.s.rt && rt && (rt === r || rt.owner === r)) {
+        x.sel(); x.s.rt = rt;
+        const nres = rt.owner ? rt.owner.rec : null;
+        if (x.s.rtRes !== nres) { L.unbind(x.s.rtRes); L.bind(nres); x.s.rtRes = nres; }
+        x.w.c1(OP.RT, rt.id);
+      }
+      const ds = x.dev.depthTarget ?? null;
+      if (ds !== x.s.ds && ds && (ds === r || ds.owner === r)) {
+        x.sel(); x.s.ds = ds;
+        x.w.c1(OP.DS, ds.id);
+      }
+    }
+    rr.inMirror = false;
     this.sel(); this.w.c1(OP.DESTROY, r.id);
   }
   shaderId(sh, dx9) {
@@ -578,7 +600,7 @@ export class Recorder {
     }
     if (d.pp !== s.pp) { s.pp = d.pp; W.put(OP.PP, d.pp.width >>> 0, d.pp.height >>> 0, d.pp.swap >>> 0, d.pp.count >>> 0); }
     if (d.backBuffers !== s.bb) {
-      for (const b of s.bb ?? []) if (!d.backBuffers.includes(b) && b.rec && !b.rec.destroyed) { b.rec.destroyed = true; W.c1(OP.FORGET_RES, b.id); } // (replaced by Reset)
+      for (const b of s.bb ?? []) if (!d.backBuffers.includes(b) && b.rec && !b.rec.destroyed) { b.rec.destroyed = true; b.rec.inMirror = false; W.c1(OP.FORGET_RES, b.id); } // (replaced by Reset)
       s.bb = d.backBuffers; for (const b of d.backBuffers) this.ensureRes(b); W.put(OP.BACKBUFFERS, d.backBuffers.map((b) => b.id));
     }
     if (d.renderTarget !== s.rt) {

@@ -7,14 +7,89 @@ import { buildTileEngineModule, PIPE_TABLE_SIZE } from './tile-engine.js';
 
 const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
 
-/** Default thread count for software rendering. */
+/** Default thread count for software rendering (4 on 4-core CPUs when not explicitly pinned). */
 export function defaultSoftThreads() {
   const env = Number(globalThis.ORTHROS_SOFT_THREADS);
   if (env >= 1 && env <= MAX_WORKERS) return env | 0;
   const hw = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-  // (up to 4 cores: all of them — the emulator's thread waits for the frame most of the time, BFME1 in play on 4 cores:
-  // 58 of 72 ms; 4 threads 15.2 fps, 3 threads 13.8. Beyond, one core left to it)
-  return Math.max(1, Math.min(MAX_WORKERS, hw <= 4 ? hw : hw - 1));
+  return Math.max(1, Math.min(MAX_WORKERS, hw <= 2 ? 1 : hw <= 4 ? hw : hw - 2));
+}
+
+/** Max helper ceiling for dynamic auto-tuning (4 on 4-core CPUs when not explicitly pinned). */
+export function defaultMaxSoftThreads(initialThreads = defaultSoftThreads()) {
+  const env = Number(globalThis.ORTHROS_SOFT_THREADS);
+  if (env >= 1 && env <= MAX_WORKERS) return env | 0;
+  const auto = globalThis.ORTHROS_SOFT_AUTO_THREADS;
+  if (auto === 0 || auto === false || auto === '0' || auto === 'off') return initialThreads;
+  const hw = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  if (hw <= 2) return initialThreads;
+  return Math.max(initialThreads, Math.min(MAX_WORKERS, hw <= 4 ? hw : hw - 1));
+}
+
+/**
+ * Simple two-state thread-count controller (e.g. 2 <-> 4 threads on a 4-core CPU).
+ *  - Emulator waiting on frames (gameplay): switch straight to maxThreads (4) with no 3-vs-4 trial-and-error.
+ *  - Emulator working, renderer idle (loading / light menus): drop to minThreads (2) so loading stays uncontended.
+ */
+export class SoftThreadTuner {
+  /**
+   * @param {{ activeThreads: number, maxThreads: number, setActiveThreads: (n: number) => number, degraded?: boolean }} pool
+   * @param {{ minThreads?: number, maxThreads?: number, log?: (m: string) => void }} [opts]
+   */
+  constructor(pool, opts = {}) {
+    this.pool = pool;
+    this.minThreads = Math.max(1, Math.min(pool.maxThreads, opts.minThreads ?? Math.min(2, pool.maxThreads)));
+    this.maxThreads = Math.max(this.minThreads, Math.min(pool.maxThreads, opts.maxThreads ?? pool.maxThreads));
+    this.log = opts.log ?? (() => {});
+    this.upStreak = 0;
+    this.downStreak = 0;
+    this.lastBusyPct = 0;
+    this.lastEmuWaitPct = 0;
+    this.transitions = 0;
+  }
+
+  /**
+   * Feed one measurement window (~1 s) from the render worker.
+   * @param {{ dtMs: number, dFrames: number, dRenderMs: number, dWaitMs: number, emuWaitFrac: number, avgQueueDepth: number }} s
+   * @returns {number} active thread count after update
+   */
+  update(s) {
+    const pool = this.pool;
+    if (!pool || pool.degraded || this.maxThreads <= this.minThreads) return pool?.activeThreads ?? 1;
+    const totalMs = (s.dRenderMs ?? 0) + (s.dWaitMs ?? 0);
+    if (totalMs < 200 || (s.dtMs ?? 0) < 200) return pool.activeThreads;
+    const busyFrac = s.dRenderMs / totalMs;
+    const emuWaitFrac = Math.max(0, Math.min(1, s.emuWaitFrac ?? 0));
+    const qDepth = Math.max(0, s.avgQueueDepth ?? 0);
+    this.lastBusyPct = Math.round(busyFrac * 100);
+    this.lastEmuWaitPct = Math.round(emuWaitFrac * 100);
+
+    const cur = pool.activeThreads;
+    const emuWaitingNow = emuWaitFrac >= 0.25 || qDepth >= 1.5;
+    const renderBusy = emuWaitingNow || (busyFrac >= 0.80 && (emuWaitFrac >= 0.15 || qDepth >= 1.0 || (s.dFrames ?? 0) >= 2));
+    const emuBound = busyFrac <= 0.45 && emuWaitFrac <= 0.10 && qDepth <= 0.5;
+
+    if (renderBusy && cur < this.maxThreads) {
+      this.upStreak++; this.downStreak = 0;
+      if (emuWaitingNow || this.upStreak >= 2) {
+        this.upStreak = 0;
+        pool.setActiveThreads(this.maxThreads);
+        this.transitions++;
+        this.log(`d3d-soft: auto-threads ${cur} -> ${this.maxThreads} (render ${this.lastBusyPct}% busy, emuWait ${this.lastEmuWaitPct}%)`);
+      }
+    } else if (emuBound && cur > this.minThreads) {
+      this.downStreak++; this.upStreak = 0;
+      if (this.downStreak >= 2) {
+        this.downStreak = 0;
+        pool.setActiveThreads(this.minThreads);
+        this.transitions++;
+        this.log(`d3d-soft: auto-threads ${cur} -> ${this.minThreads} (render ${this.lastBusyPct}% busy, emuWait ${this.lastEmuWaitPct}%, emu-bound)`);
+      }
+    } else {
+      this.upStreak = 0; this.downStreak = 0;
+    }
+    return pool.activeThreads;
+  }
 }
 
 export class TilePool {
@@ -28,9 +103,12 @@ export class TilePool {
     const req = opts.threads ?? defaultSoftThreads();
     this.requestedThreads = arena.shared ? Math.max(1, Math.min(MAX_WORKERS, req)) : 1;
     this.maxThreads = arena.shared ? Math.max(this.requestedThreads, Math.min(MAX_WORKERS, opts.maxThreads ?? this.requestedThreads)) : 1;
-    this.threads = this.requestedThreads;
-    this.activeThreads = this.requestedThreads;
+    this.threads = 1;
+    this.activeThreads = 1;
+    this.targetThreads = this.requestedThreads;
     this.helpers = [];
+    this.staging = null;
+    this.workerFactory = opts.workerFactory ?? null;
     this.canCloneModule = true;
     this.table = new WebAssembly.Table({ element: 'anyfunc', initial: PIPE_TABLE_SIZE, maximum: PIPE_TABLE_SIZE });
     this.tileEngineBytes = buildTileEngineModule(arena.shared);
@@ -50,6 +128,7 @@ export class TilePool {
     this.degraded = false;
     this.destroyed = false;
     this.waitTimeoutMs = opts.waitTimeoutMs ?? 5000;
+    this.initTimeoutMs = opts.initTimeoutMs ?? Math.max(this.waitTimeoutMs, 5000);
     this.recoverDelayMs = opts.recoverDelayMs ?? 2000;
     this.maxRecoveries = opts.maxRecoveries ?? 3;
     this.recoveries = 0;
@@ -57,9 +136,19 @@ export class TilePool {
     this.recoverPromise = null;
   }
 
+  /** Schedule a background recovery attempt after helper failure (bounded by maxRecoveries). */
+  scheduleRecovery() {
+    if (this.destroyed || this.maxThreads <= 1 || this.recoveries >= this.maxRecoveries || this.recoverTimer) return;
+    this.recoverTimer = setTimeout(() => {
+      this.recoverTimer = null;
+      if (this.degraded && !this.destroyed && !this.passInFlight) this.recover().catch(() => {});
+    }, this.recoverDelayMs);
+  }
+
   /** Degrade gracefully to single-threaded mode if any helper worker dies or stalls, scheduling recovery. */
   onHelperFailed(reason) {
     if (this.degraded || this.destroyed) return;
+    if (this.activeThreads > 1) this.targetThreads = this.activeThreads;
     this.degraded = true;
     this.log(`d3d-soft: helper worker failed (${reason}), falling back to single-threaded`);
     const old = this.helpers.splice(0);
@@ -76,31 +165,152 @@ export class TilePool {
     for (const w of old) {
       try { w.terminate?.(); } catch { /* ignore */ }
     }
-    if (!this.destroyed && this.maxThreads > 1 && reason !== 'startup unavailable' && this.recoveries < this.maxRecoveries && !this.recoverTimer) {
-      this.recoverTimer = setTimeout(() => {
-        this.recoverTimer = null;
-        if (this.degraded && !this.destroyed && !this.passInFlight) this.recover().catch(() => {});
-      }, this.recoverDelayMs);
+    if (reason !== 'startup unavailable') this.scheduleRecovery();
+  }
+
+  /**
+   * Spawn `maxThreads - 1` helper workers in an isolated staging list, awaiting ALL `ready` replies
+   * (with bounded init timeout) BEFORE exposing `this.helpers`, `this.activeThreads`, or `CTL.NUM_WORKERS`.
+   * While helpers boot (including during async `recover()`), Thread 0 keeps rendering single-threaded
+   * with ZERO stalls; any pipelines compiled during boot are queued into `this.pending` upon atomic promotion.
+   */
+  async spawnStagedHelpers(targetActive) {
+    const nHelpers = this.maxThreads - 1;
+    if (nHelpers <= 0) {
+      this.arena.views();
+      Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
+      this.threads = 1; this.activeThreads = 1;
+      return true;
+    }
+    if (!this.workerFactory && !IS_NODE && typeof Worker === 'undefined') {
+      this.arena.views();
+      Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
+      this.threads = 1; this.activeThreads = 1;
+      return false;
+    }
+
+    const workerUrl = new URL('./tile-worker.js', import.meta.url);
+    const staged = [];
+    const timers = [];
+    this.staging = staged;
+    let promoted = false;
+    const sentModules = new Map();
+    for (const [idx, rec] of this.installedByIdx) sentModules.set(idx, rec.mod);
+    const instList = [...this.installedByIdx.values()];
+
+    const terminateStaged = () => {
+      for (const t of timers) clearTimeout(t);
+      timers.length = 0;
+      if (this.staging === staged) this.staging = null;
+      for (const w of staged) {
+        try { w.terminate?.(); } catch { /* ignore */ }
+      }
+      staged.length = 0;
+    };
+
+    try {
+      const NodeWorker = (!this.workerFactory && IS_NODE) ? (await import('node:worker_threads')).Worker : null;
+      const readyPromises = [];
+      for (let i = 1; i <= nHelpers; i++) {
+        if (this.destroyed) throw new Error('pool destroyed during init');
+        const w = this.workerFactory
+          ? this.workerFactory(workerUrl, i)
+          : NodeWorker ? new NodeWorker(workerUrl) : new Worker(workerUrl, { type: 'module' });
+        staged.push(w);
+        const isNodeStyle = typeof w.on === 'function';
+        readyPromises.push(new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (err) reject(err); else resolve();
+          };
+          const timer = setTimeout(() => finish(new Error(`helper #${i} init timeout`)), this.initTimeoutMs);
+          timers.push(timer);
+          if (isNodeStyle) {
+            const onMsg = (m) => { if (m?.type === 'ready') { w.off?.('message', onMsg); finish(null); } };
+            w.on('message', onMsg);
+            w.on('error', (err) => {
+              if (!settled) finish(err instanceof Error ? err : new Error(String(err || 'worker error')));
+              else if (promoted && this.helpers === staged) this.onHelperFailed(err?.message || 'worker error');
+            });
+            w.on('exit', (code) => {
+              if (!settled) finish(new Error(`helper exited during init (${code})`));
+              else if (promoted && this.helpers === staged && !this.destroyed) this.onHelperFailed(`worker exited (${code})`);
+            });
+          } else {
+            const onMsg = (e) => { if (e.data?.type === 'ready') { w.removeEventListener?.('message', onMsg); finish(null); } };
+            w.addEventListener('message', onMsg);
+            w.addEventListener('error', (e) => {
+              const msg = e?.message || 'worker error';
+              if (!settled) finish(new Error(msg));
+              else if (promoted && this.helpers === staged) this.onHelperFailed(msg);
+            });
+            w.addEventListener('messageerror', () => {
+              if (!settled) finish(new Error('worker messageerror'));
+              else if (promoted && this.helpers === staged) this.onHelperFailed('worker messageerror');
+            });
+          }
+        }));
+        this.postInit(w, i, instList);
+      }
+      await Promise.all(readyPromises);
+      for (const t of timers) clearTimeout(t);
+      timers.length = 0;
+
+      if (this.destroyed) {
+        terminateStaged();
+        return false;
+      }
+      if (this.passInFlight) this.waitPass();
+
+      // Atomic promotion: all helpers are ready and sleeping on JOB_SEQ!
+      const clampedActive = Math.max(1, Math.min(staged.length + 1, targetActive | 0));
+      const A = this.arena; A.views();
+      Atomics.store(A.i32, CTL.PHASE, 0);
+      Atomics.store(A.i32, CTL.NUM_WORKERS, clampedActive);
+      // Queue any pipelines registered or recycled on Thread 0 while staged workers were booting.
+      this.pending.length = 0;
+      for (const [idx, rec] of this.installedByIdx) {
+        if (sentModules.get(idx) !== rec.mod) this.pending.push(rec);
+      }
+      if (this.staging === staged) this.staging = null;
+      this.helpers = staged;
+      this.degraded = false;
+      this.threads = clampedActive;
+      this.activeThreads = clampedActive;
+      promoted = true;
+      return true;
+    } catch (err) {
+      terminateStaged();
+      if (!this.destroyed) {
+        this.log(`d3d-soft: helper worker startup failed (${err?.message || err}), staying single-threaded`);
+        this.degraded = true;
+        this.threads = 1;
+        this.activeThreads = 1;
+        const A = this.arena; A.views();
+        Atomics.store(A.i32, CTL.NUM_WORKERS, 1);
+      }
+      return false;
     }
   }
 
-  /** Attempt to respawn helper tile workers after a transient failure / suspend, re-syncing all pipelines. */
+  /** Attempt to respawn helper tile workers after a transient failure / suspend, staying single-threaded until ALL are ready. */
   async recover() {
-    if (!this.degraded || this.destroyed || this.passInFlight || this.maxThreads <= 1) return false;
+    if (!this.degraded || this.destroyed || this.maxThreads <= 1) return false;
     if (this.recoverPromise) return this.recoverPromise;
     if (this.recoveries >= this.maxRecoveries) return false;
     this.recoveries++;
     this.recoverPromise = (async () => {
       if (this.recoverTimer) { clearTimeout(this.recoverTimer); this.recoverTimer = null; }
-      this.degraded = false;
-      this.started = false;
-      this.threads = this.maxThreads;
-      this.activeThreads = this.requestedThreads;
-      await this.start();
-      if (!this.degraded && this.helpers.length > 0) {
+      const target = Math.max(1, Math.min(this.maxThreads, this.targetThreads || this.requestedThreads));
+      const ok = await this.spawnStagedHelpers(target);
+      if (ok && this.helpers.length > 0) {
         this.log(`d3d-soft: recovered ${this.helpers.length} helper worker(s) (attempt ${this.recoveries})`);
         return true;
       }
+      if (!this.destroyed) this.scheduleRecovery();
       return false;
     })().finally(() => { this.recoverPromise = null; });
     return this.recoverPromise;
@@ -111,8 +321,7 @@ export class TilePool {
     return list.map((r) => ({ pipeIdx: r.pipeIdx, bytes: r.bytes }));
   }
 
-  postInit(w, workerId) {
-    const instList = [...this.installedByIdx.values()];
+  postInit(w, workerId, instList = [...this.installedByIdx.values()]) {
     if (this.canCloneModule) {
       try {
         w.postMessage({ type: 'init', workerId, memory: this.arena.memory, tileEngineMod: this.tileEngineMod, modules: this.packModules(instList) });
@@ -128,74 +337,7 @@ export class TilePool {
   async start() {
     if (this.started) return;
     this.started = true;
-    const nHelpers = this.maxThreads - 1;
-    this.arena.views();
-    Atomics.store(this.arena.i32, CTL.NUM_WORKERS, this.activeThreads);
-    if (nHelpers <= 0) return;
-
-    const workerUrl = new URL('./tile-worker.js', import.meta.url);
-    const readyPromises = [];
-
-    if (IS_NODE) {
-      const { Worker } = await import('node:worker_threads');
-      try {
-        for (let i = 1; i <= nHelpers; i++) {
-          const w = new Worker(workerUrl);
-          this.helpers.push(w);
-          readyPromises.push(new Promise((resolve, reject) => {
-            let settled = false;
-            const onMsg = (m) => {
-              if (m?.type === 'ready' && !settled) { settled = true; w.off('message', onMsg); resolve(); }
-            };
-            w.on('message', onMsg);
-            w.on('error', (err) => {
-              if (!settled) { settled = true; reject(err); }
-              else this.onHelperFailed(err?.message || 'worker error');
-            });
-            w.on('exit', (code) => {
-              if (!settled) { settled = true; reject(new Error(`helper exited during init (${code})`)); }
-              else if (!this.destroyed) this.onHelperFailed(`worker exited (${code})`);
-            });
-          }));
-          this.postInit(w, i);
-        }
-        await Promise.all(readyPromises);
-      } catch (err) {
-        this.onHelperFailed(err?.message || 'startup error');
-      }
-    } else if (typeof Worker !== 'undefined') {
-      try {
-        for (let i = 1; i <= nHelpers; i++) {
-          const w = new Worker(workerUrl, { type: 'module' });
-          this.helpers.push(w);
-          readyPromises.push(new Promise((resolve, reject) => {
-            let settled = false;
-            const onMsg = (e) => {
-              if (e.data?.type === 'ready' && !settled) { settled = true; w.removeEventListener('message', onMsg); resolve(); }
-            };
-            w.addEventListener('message', onMsg);
-            w.addEventListener('error', (e) => {
-              const msg = e?.message || 'worker error';
-              if (!settled) { settled = true; reject(new Error(msg)); }
-              else this.onHelperFailed(msg);
-            });
-            w.addEventListener('messageerror', () => {
-              if (!settled) { settled = true; reject(new Error('worker messageerror')); }
-              else this.onHelperFailed('worker messageerror');
-            });
-          }));
-          this.postInit(w, i);
-        }
-        await Promise.all(readyPromises);
-      } catch (err) {
-        this.log(`d3d-soft: helper workers unavailable (${err.message}), running single-threaded`);
-        this.onHelperFailed(err?.message || 'startup unavailable');
-      }
-    } else {
-      this.threads = 1;
-      Atomics.store(this.arena.i32, CTL.NUM_WORKERS, 1);
-    }
-    this.pending.length = 0;
+    await this.spawnStagedHelpers(this.requestedThreads);
   }
 
   /**
@@ -433,6 +575,12 @@ export class TilePool {
     if (this.dxtScratchPtr) {
       this.arena.free(this.dxtScratchPtr, this.dxtScratchLen);
       this.dxtScratchPtr = 0; this.dxtScratchLen = 0;
+    }
+    if (this.staging) {
+      for (const w of this.staging) {
+        try { w.terminate?.(); } catch { /* ignore */ }
+      }
+      this.staging = null;
     }
     if (!this.helpers.length) return;
     const A = this.arena; A.views();

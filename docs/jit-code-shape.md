@@ -2236,6 +2236,8 @@ game does not notice, V8 having optimized what matters within a few runs anyway:
 | Node, two V8 threads (one pair, a budget of 1 800): the load; the process's CPU during it | 14.3 s; 62.8 s | 16.8 s; 78.5 s |
 | ... the process's CPU over 35 s of play | 27.3 s | 50.9 s |
 | Chrome, 4 cores, the software renderer drawing (bfme-int's measurement): play | 15.2 fps | 13.6 fps |
+| RotWK 2.02 in play, Chrome, 4 cores, nothing drawn | 24.7 fps | 24.4 fps |
+| ... in Node: frames over 50 ms in 2 min | 23 | 5 |
 
 What the general list cannot know — which regions the time goes to — the hot pack does (docs/hot-pack.md): the same calls on its
 2 000 regions, once, kept by the browser with their machine code.

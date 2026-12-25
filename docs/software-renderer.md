@@ -17,8 +17,10 @@ fallback (announced), after which such a machine would show nothing. `?dbg=ORTHR
 - **Exactness.** Direct3D's fill rules; depth and stencil written back at the end of a pass; stencil after the discard. A
   scene cut into any number of passes gives the same bits (tests/d3d-soft.test.js).
 - **Memory.** One arena (`SoftArena`), at most 1 GiB, least recently used textures evicted; at most 4 096 pipelines, recycled.
-- **Threads.** Every core up to 4 (the emulator waits for the frame most of the time), all but one beyond, 8 at most;
-  `ORTHROS_SOFT_THREADS`. No busy waiting. A helper that dies or stalls is left out, then started again.
+- **Threads.** `SoftThreadTuner` (pool.js): on 4 cores 2 threads while the emulator is what the frame waits for (a map load), 4
+  while the emulator waits for the picture (in play, 85 % of the time); beyond 4 cores, all but one, 8 at most.
+  `ORTHROS_SOFT_THREADS` fixes the number. A parked helper sleeps, none busy-waits; one that dies or stalls is left out, then
+  started again.
 - **Modules ahead.** The learned and predicted programs are compiled in the background; a draw whose module is not ready
   compiles it on the spot: no draw is skipped.
 

@@ -261,7 +261,7 @@ export class Replayer {
       case OP.BUF_DIRTY: { const b = this.res.get(a[0]); if (!b) break; g?.lockBuffer?.(b, 0); b.mem = a[4]; b.gen = a[1] | 0; b.dirty = true; g?.bufferUpdated(b, a[2], a[3]); break; }
       case OP.BUF_DATA: {
         const b = this.res.get(a[0]); if (!b) break;
-        g?.lockBuffer?.(b, 0);
+        if (a[2] === 0) g?.lockBuffer?.(b, 0);
         const bytes = a[3], sh = b.shadow ??= new Uint8Array(b.length);
         sh.set(bytes, a[1]);
         if (a[2] === 0) { b.dirty = true; g?.bufferUpdated(b, a[1], bytes.length); }
