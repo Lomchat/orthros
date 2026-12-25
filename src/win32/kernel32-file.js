@@ -3,7 +3,7 @@ import { utcZone } from './timezone.js';
 import { E } from './errors.js';
 import { snapKnown } from '../core/snapshot.js';
 import { releaseMapping, acquireMapping, growMapping } from './mappings.js';
-import { decodeBytes, encodeString, CP_UTF8, caseMap } from './strings.js';
+import { decodeBytes, encodeString, CP_UTF8, caseMap, singleByte, widenBytes, narrowUnits } from './strings.js';
 import { msToFiletime, filetimeToMs, allocString, allocWString } from './kernel32.js';
 import { normalizeWin } from '../vfs/vfs.js';
 import { localeInfo, localeOfLcid, lcidOf, oemCodePage, formatDate, formatTime } from './locale.js';
@@ -583,8 +583,18 @@ export function registerKernel32File(api, vm, k) {
   K.MultiByteToWideChar = [6, (c) => {
     const cp = c.arg(0), src = c.arg(2), srcLen = c.sarg(3), dst = c.arg(4), dstLen = c.arg(5);
     let bytes;
-    if (srcLen < 0) { const s = mem.readCString(src); bytes = mem.bytes(src, s.length + 1); }
-    else bytes = mem.bytes(src, srcLen);
+    if (srcLen < 0) { // (up to and with the NUL, at most 64 Ki characters and it, as readCString finds them)
+      const u8 = mem.u8, lim = Math.min(src + 0x10000, mem.size);
+      let end = src;
+      while (end < lim && u8[end] !== 0) end++;
+      bytes = mem.bytes(src, end - src + 1);
+    } else bytes = mem.bytes(src, srcLen);
+    if (singleByte(cp)) { // (a character per byte)
+      const n = bytes.length;
+      if (dstLen === 0) return n;
+      if (n > dstLen) return c.fail(E.INSUFFICIENT_BUFFER);
+      if (dst + 2 * n <= mem.size && (dst >= src + n || dst + 2 * n <= src)) { widenBytes(mem, src, n, dst, cp); return n; }
+    }
     const s = decodeBytes(bytes, cp);
     if (dstLen === 0) return s.length;
     if (s.length > dstLen) return c.fail(E.INSUFFICIENT_BUFFER);
@@ -593,9 +603,12 @@ export function registerKernel32File(api, vm, k) {
   }];
   K.WideCharToMultiByte = [8, (c) => {
     const cp = c.arg(0), src = c.arg(2), srcLen = c.sarg(3), dst = c.arg(4), dstLen = c.arg(5), defUsed = c.arg(7);
-    const s = srcLen < 0 ? mem.readWString(src) + '\0' : mem.readWString(src, srcLen).padEnd(0) ;
-    let str = srcLen < 0 ? s : (() => { let t = ''; for (let i = 0; i < srcLen; i++) t += String.fromCharCode(mem.read16(src + 2 * i)); return t; })();
-    const { bytes, lossy } = encodeString(str, cp);
+    // (the units to convert: the given count, or up to and with the NUL — a string without one within 64 Ki units, or
+    // one running past the memory, goes through the strings below)
+    let n = srcLen;
+    if (n < 0) { const dv = mem.dv, lim = Math.min(0x10000, (mem.size - src) >>> 1); n = 0; while (n < lim && dv.getUint16(src + 2 * n, true) !== 0) n++; n = n < lim ? n + 1 : -1; }
+    const { bytes, lossy } = n >= 0 && src + 2 * n <= mem.size && singleByte(cp) ? narrowUnits(mem, src, n, cp)
+      : encodeString(srcLen < 0 ? mem.readWString(src) + '\0' : mem.readWStringN(src, srcLen), cp);
     if (defUsed) mem.write32(defUsed, lossy ? 1 : 0);
     if (dstLen === 0) return bytes.length;
     if (bytes.length > dstLen) return c.fail(E.INSUFFICIENT_BUFFER);
