@@ -95,7 +95,7 @@ test("D3DX's DXT encoders linked into a program: the kernels against its own cod
 
 // The X8R8G8B8 row reader (kind rowx8): exact — everything compared with the interpreter running the library's code.
 test("D3DX's X8R8G8B8 row reader linked into a program: the kernel against the interpreter", { skip }, () => {
-  const def = LIB_KERNELS.find((d) => d.kind === 'rowx8'), A = machine({ libKernels: false }), B = machine({ libKernels: true });
+  const def = LIB_KERNELS.find((d) => d.kind === 'rowx8'), A = machine({ libKernels: false }), B = machine({}); // (B: the default list, which names it)
   const CODEC = 0x20400000, SRC = 0x20500000, n = depth(2000, 150);
   let taken = 0;
   for (let i = 0; i < n; i++) {
