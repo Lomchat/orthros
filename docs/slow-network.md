@@ -2682,7 +2682,10 @@ menu mark of `+3..+18: Escape, waitframe` scenarios, from the launch):
   against the reader on the emulator's thread on a fast link — it stays off there (`THIN_BPS`). A first look on
   2026-12-25 (Chrome, 4 cores, BFME1's bench, a new profile, 30 ms / 3 MB/s; one run without, two with): the start 45.6 → 43.5,
   43.1 s, play's p99 43.5 → 40.3, 41.2 ms (`late` 1.3 → 0.3 ms per frame), the map's load 11.8 → 16.0 (62 small reads that
-  waited for the network), 12.0 s. Promising in play, one load worse for a reason not found: unchanged for now.
+  waited for the network), 12.0 s. On a fast link
+  (30 ms / 12 MB/s, RotWK 2.02, both at once, one run each) it was worse: the start 42.7 → 67.6 s, the map's load and its screen 10.9
+  → 33.6 s, play 29.2 → 25.2 fps (p99 55 → 162 ms), the texture helpers and the translators waiting for a core (`tex` 239 ms and
+  `jit` 86 ms per frame of the loading screen): on 4 cores a thread more is one too many. It stays for thin and unmeasured links.
 - Why the old reader used ~15 % of the link in AotR's launch (D121) is not settled: on BFME1 it used 87 %. A suspect in the
   code: before the link is measured, a synchronous read's `abortBackground` aborts nothing (`NetLink.abortLong` needs a
   rate), so requests in flight that the blocked worker cannot read share the link with it. The data worker on thin and
