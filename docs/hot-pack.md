@@ -24,3 +24,24 @@ So the page keeps one such module per game, of the regions the game spends its t
   4 096 kept for it from the first (`Jit.packBase`: a body names its own index).
 - Off: `?dbg=ORTHROS_HOTPACK=0`, `?codecache=0`; on machines that report 4 GB or less (it costs ~80 MB of memory).
 - Tests: `tests/hot-pack.test.js`. In Node: `startbench --hot-pack <dir>` (hot-store-node.mjs keeps V8's code itself).
+
+## Measured (Node, 2026-12-25)
+
+BFME1 1.08 from a machine kept at the start of a map's load (startbench `--snap`), the learned regions and heat as in the
+page, two translators, V8 limited to two compiler threads (`--v8-pool-size=2`, a laptop's share), both arms at once on a
+busy server, two rounds; the pack made by an earlier run, its machine code kept at the end of another (24-31 MB):
+
+| | without | with |
+|---|---|---|
+| the map's load | 15.8, 15.8 s | 14.6, 14.3 s (−8 to −10 %) |
+| the whole process's CPU during it | 68.5, 68.4 s | 56.7, 54.1 s |
+| first 5 s of play: frames over 40 ms | 20, 19 | 5, 9 |
+| ... the whole process's CPU | 19.1, 18.0 s | 7.8, 7.0 s |
+| the next 35 s: frames over 40 ms | 43, 37 | 46, 31 |
+| time spent in the pack | — | 98.9 % |
+
+Before the last change a learned region installed later took over the blocks it shared with the pack: 56 % of the time in it.
+Blocks a pack's region holds now stay there (`Jit.register`).
+
+Tried before (2026-12-24): the pack made on the server from a recorded session and served as a file: the same gain, one more
+job to run at every change of the translator, the same code for every player; the page's own needs neither.
