@@ -135,6 +135,17 @@ frame down, all generic (no game-specific code), and how to switch them off with
   issued-state filter off until the next call handled in JavaScript. Every redundant state, texture, stream or index set
   after a transform (in practice: after the first object's world matrix of every draw) reached JavaScript.
 
+## A mutex stays on the fast paths (MX_WAITERS, 2026-12-25)
+
+`WaitForSingleObject` / `ReleaseMutex` leave the translated code when a mutex's `MX_WAITERS` flag is set. A release in
+JavaScript recomputed it as "some thread is parked in a wait on *a* mutex, or in any multiple wait": one thread parked
+in a `WaitForMultipleObjects` on its events (a worker, for the whole run) kept every mutex it met off the fast paths
+for good. It now asks whether a parked thread waits on *this* mutex (`mutexParked`, kernel32.js; `Thread.waitObjs`,
+`MsgWaitForMultipleObjects` included). Age of the Ring, `startbench --virtual` from boot, 300 virtual s, same guest
+instructions (60 061 M) and `--gfx-hash` (six words only: the boot draws almost nothing) in both arms: JavaScript `WaitForSingleObject` 333 990 → 91 454,
+`ReleaseMutex` 243 489 → 952; API time, two simultaneous pairs, 0.51 → 0.25 and 0.38 → 0.24 s (first 150 s), 2.56 → 2.19 and 2.26 → 2.09 s (next 150 s). Test:
+`mutex-waiters.test.js`.
+
 ## Sleep(0): pacing, not work
 
 In play, `Sleep` is the second item of the API time ranking (BFME2: 1.1-1.4 s of API time per 20 s, 30-40 k calls/s).
