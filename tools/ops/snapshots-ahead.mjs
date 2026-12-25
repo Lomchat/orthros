@@ -6,7 +6,7 @@
 // profiles and the same keys the deployed server will compute), several at once; --install then puts their snapshots into
 // the site's store, where the running server does not see them (another key) and the restarted one finds them.
 //   node tools/ops/snapshots-ahead.mjs --learn /var/lib/orthros/learn --out /tmp/orthros-scratch/<task>
-//     [--games-dir <dir>] [--langs fr] [--only <manifest,...>] [--parallel 2] [--port 8980] [--plan] [--install]
+//     [--games-dir <dir>] [--langs fr] [--only <manifest,...>] [--parallel 2] [--plan] [--install]
 //   --langs: the languages made (the others are made after the deploy, by the site); --plan: only say what is missing (its keys), against the site's own store; --install: put what is ready there (on its
 //   own too, after a run without it); --parallel: sessions at once (each waits for its browser slot).
 // Exit code 1 when one of them could not be made (the site then makes it after the deploy, as before).
@@ -29,7 +29,7 @@ for (const f of fs.readdirSync(site, { withFileTypes: true })) if (f.isFile() &&
 for (const f of ['learned-scenarios.json', 'mode-use.json']) if (fs.existsSync(path.join(siteStore, f))) fs.copyFileSync(path.join(siteStore, f), path.join(store, f));
 
 const server = createServer({ gamesDir: opt('games-dir'), learnDir: learn, snapshotJobs: 'queue', warmJobs: { delayMs: 1e9, langs, only: only ?? undefined }, prewarmSrc: false, contentTwins: false, access: false });
-await new Promise((r) => server.listen(Number(opt('port', 8980)), '127.0.0.1', r));
+await new Promise((r) => server.listen(Number(opt('port', 0)), '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}`, baseOf = (dir, j) => path.join(dir, j.name, `${j.lang || 'none'}-${j.key}`);
 let failed = 0;
 try {
