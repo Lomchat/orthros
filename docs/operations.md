@@ -150,4 +150,4 @@ that does not parse is reported in the journal and the last good one stays. Dele
 
 The learned GL programs are converted at a change of `PROGRAM_GLSL_VERSION` with the service stopped (running, it writes its
 own list over the converted one): `node tools/dev/migrate-programs.mjs /var/lib/orthros/learn --corpus <captures> --write`, then no
-`*.tmp` left there and the files given back to the service's user (its start does it).
+`*.tmp` left there and the files given back to the service's user (`chown --reference=<an untouched file there> programs2-*.json`).
