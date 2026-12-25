@@ -2,8 +2,8 @@
 
 A Direct3D 8/9 device in WebAssembly SIMD, drawing on the CPU's own threads: the render worker uses it in place of the WebGL
 backend when the machine has no GPU (the browser's WebGL is a software rasterizer: `gpuClass` 'software') or no WebGL2 at all.
-Chrome through SwiftShader drew the Battle for Middle-earth games at 2-4 fps at full quality; it is also removing that
-fallback, after which such a machine would show nothing. `?dbg=ORTHROS_SOFT_RENDER=1` forces it, `=0` keeps WebGL.
+Chrome through SwiftShader drew the Battle for Middle-earth games at 2-4 fps at full quality; it is also to remove that
+fallback (announced), after which such a machine would show nothing. `?dbg=ORTHROS_SOFT_RENDER=1` forces it, `=0` keeps WebGL.
 
 - **Place.** `createSoftBackend(canvas, log, dump, opts)` (index.js) gives what `createWebGLBackend` gives, `gl` null; the
   replayer (d3d-mirror.js) drives either. Selected in render-worker.js; a creation that fails keeps WebGL2, and a page that can
