@@ -350,7 +350,7 @@ export function machineLine(env) {
   const ua = env.ua ?? '', chrome = /Chrome\/(\d+)/.exec(ua)?.[1], os = /Windows NT [\d.]+|Mac OS X [\d_]+|Android [\d.]+|CrOS|Linux/.exec(ua)?.[0];
   const wg = env.webgpu ? (env.webgpu.state ? `WebGPU ${env.webgpu.state}` : `WebGPU ${[env.webgpu.vendor, env.webgpu.architecture, env.webgpu.description].filter(Boolean).join(' ') || 'adapter'}`) : null;
   return [env.gpu ?? 'GPU ?', env.gpuVendor && !String(env.gpu ?? '').includes(env.gpuVendor) ? `(${env.gpuVendor})` : null, env.cores ? `${env.cores} cores` : null, env.memGB ? `${env.memGB} GB` : null,
-    env.screen ? `screen ${env.screen}` : null, chrome ? `Chrome ${chrome}` : null, os, env.coi === false ? 'NOT cross-origin isolated' : null, wg].filter(Boolean).join(', ');
+    env.screen ? `screen ${env.screen}` : null, chrome ? `Chrome ${chrome}` : null, os, env.gl ? `GL ${env.gl}` : null, env.coi === false ? 'NOT cross-origin isolated' : null, wg].filter(Boolean).join(', ');
 }
 const renderModeOf = (s) => s.summaries.findLast?.((x) => x.renderMode)?.renderMode ?? (s.options ? (s.options.renderWorker ? 'worker' : `glworker=${s.options.glWorker ?? '?'}`) : null);
 
@@ -658,7 +658,7 @@ function playFigures(s, classes, summaries = null, samples = null) {
   const pcts = sh ? { pct: 'summaries', hist: sh.hist, p50: q(0.5), p90: q(0.9), p99: q(0.99) } : { pct: 'bound', hist: null, p50: null, p90: null, p99: null, bound: { p50: top('p50'), p90: top('p90'), p99: top('p99') } };
   return { ...base, windows, ...pcts, seconds: Math.round(a.sec), fps: a.sec ? Math.round(a.n / a.sec * 10) / 10 : null, max: a.max || null,
     per40: per(a.f40, a.sec), per100: per(a.f100, a.sec), work: a.wN ? r2(a.work / a.wN) : null, wait: a.wN ? r2(a.wait / a.wN) : null,
-    gpu: sr('gpu'), gpuRun: sr('run'), gpuFence: sr('fence'), dataMsPerMin: a.data ? per(a.data.ms, a.sec) : null, dataWaits: a.data?.n ?? null };
+    gpu: sr('gpu'), gpuRun: sr('run'), gpuFence: sr('fence'), optFallbacks: s.tot?.gpu?.optFallbacks ?? 0, glErrors: s.tot?.gpu?.glErrors ?? 0, lastGlError: s.tot?.gpu?.lastGlError ?? 0, gl: s.env?.gl ?? null, dataMsPerMin: a.data ? per(a.data.ms, a.sec) : null, dataWaits: a.data?.n ?? null };
 }
 
 /**
@@ -722,7 +722,7 @@ export function formatPerf(groups) {
     if (g.extra) L.push(`  other minute fields (mean over the play frames): ${pairs(g.extra)}`);
     for (const w of g.worst) L.push(`  worst play minute: ${w.session} t=${w.t}s ${w.ph ?? '-'} ${w.fps} fps p99 ${v(w.p99)} >40 ms ${w.per40}/min${w.work !== undefined ? ` work ${w.work} wait ${w.wait}` : ''}${w.gpu?.n ? ` gpu ${w.gpu.mean}` : ''}${w.data?.ms ? ` data ${w.data.ms} ms` : ''}${w.slow ? ` slow: ${Object.entries(w.slow).map(([k, x]) => `${k} ${x}`).join(', ')}` : ''}`);
     if (g.probe) L.push(`  host timing: Atomics.wait(1) late p50 ${v(g.probe.atomicsWait1P50)} ms, setTimeout(1) ${v(g.probe.setTimeout1P50)} ms (median of ${g.probe.n}); ${g.probe.onBattery} on battery`);
-    for (const s of g.perSession) L.push(`    ${(s.at ?? '').slice(0, 16).replace('T', ' ')} ${s.session} ${s.seconds} s of play${apart(s.windows, 's') ? ` (set apart: ${apart(s.windows, 's')})` : ''}${s.visible !== null && s.visible < 0.99 ? ` (visible ${Math.round(s.visible * 100)}%)` : ''}${s.final ? '' : ' (no end record)'}: ${v(s.fps)} fps p99 ${s.pct === 'bound' ? `≤${v(s.bound.p99)}` : `${v(s.p99)}${s.pct === 'summaries' ? ' (summaries)' : ''}`} >40 ${v(s.per40)}/min work ${v(s.work)} gpu ${s.gpu ? s.gpu.mean : v(s.gpuState)}${s.gpuRun ? ` run ${s.gpuRun.mean}` : ''}${s.gpuFence ? ` fence ${s.gpuFence.mean}` : ''}${s.pace?.jud !== null && s.pace?.jud !== undefined ? ` judder ${s.pace.jud}` : ''}${s.tier ? ` tier ${s.tier}` : ''} | ${s.machine}${s.build ? ` | build ${s.build}` : ''}`);
+    for (const s of g.perSession) L.push(`    ${(s.at ?? '').slice(0, 16).replace('T', ' ')} ${s.session} ${s.seconds} s of play${apart(s.windows, 's') ? ` (set apart: ${apart(s.windows, 's')})` : ''}${s.visible !== null && s.visible < 0.99 ? ` (visible ${Math.round(s.visible * 100)}%)` : ''}${s.final ? '' : ' (no end record)'}: ${v(s.fps)} fps p99 ${s.pct === 'bound' ? `≤${v(s.bound.p99)}` : `${v(s.p99)}${s.pct === 'summaries' ? ' (summaries)' : ''}`} >40 ${v(s.per40)}/min work ${v(s.work)} gpu ${s.gpu ? s.gpu.mean : v(s.gpuState)}${s.gpuRun ? ` run ${s.gpuRun.mean}` : ''}${s.gpuFence ? ` fence ${s.gpuFence.mean}` : ''}${s.optFallbacks ? ` optFB ${s.optFallbacks}` : ''}${s.glErrors ? ` glErr ${s.glErrors}${s.lastGlError ? `(0x${s.lastGlError.toString(16)})` : ''}` : ''}${s.pace?.jud !== null && s.pace?.jud !== undefined ? ` judder ${s.pace.jud}` : ''}${s.tier ? ` tier ${s.tier}` : ''} | ${s.machine}${s.build ? ` | build ${s.build}` : ''}`);
   }
   return L.join('\n');
 }

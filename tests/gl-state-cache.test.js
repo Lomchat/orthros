@@ -27,12 +27,18 @@ function stateGl() {
   // (the state sorted as Array.prototype.sort() sorts it — by each entry's string — with that string computed once per entry)
   const sorted = () => [...st].map((e) => [String(e), e]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map((x) => x[1]);
   const set = (k, ...a) => st.set(k, JSON.stringify(a.map(val)));
+  const uboIndex = { UboGlobal: 0, UboFF: 1, UboInst: 2, UboVC: 3, UboPC: 4 };
+  const uboBindingOfBuf = new WeakMap();
+  let curUboBuf = null;
   const own = {
     shaderSource: (sh, s) => { src.set(sh, s); },
     attachShader: (p, sh) => { (attached.get(p) ?? attached.set(p, []).get(p)).push(sh); },
     getProgramParameter: (p, q) => (q === E('ACTIVE_UNIFORMS') ? uniforms(p).length : q === E('ACTIVE_ATTRIBUTES') ? 0 : true),
     getActiveUniform: (p, i) => ({ name: uniforms(p)[i], size: 1, type: 0 }),
-    getShaderParameter: () => true, getExtension: () => null, getParameter: () => 0, getError: () => 0,
+    getUniformBlockIndex: (p, n) => (n in uboIndex ? uboIndex[n] : 0xffffffff),
+    getShaderParameter: () => true, getExtension: () => null,
+    getParameter: (p) => (p === E('MAX_UNIFORM_BUFFER_BINDINGS') ? 16 : p === E('MAX_ARRAY_TEXTURE_LAYERS') ? 256 : p === E('MAX_VERTEX_UNIFORM_VECTORS') ? 256 : p === E('MAX_COMBINED_TEXTURE_IMAGE_UNITS') ? 32 : p === E('MAX_TEXTURE_SIZE') ? 4096 : 0),
+    getError: () => 0,
     getUniformLocation: (p, n) => ({ n }), getProgramInfoLog: () => '', getShaderInfoLog: () => '', checkFramebufferStatus: () => E('FRAMEBUFFER_COMPLETE'),
     getSyncParameter: () => E('SIGNALED'), isEnabled: () => false,
     enable: (c) => st.set(`en${c}`, true), disable: (c) => st.set(`en${c}`, false),
@@ -42,7 +48,8 @@ function stateGl() {
     stencilFunc: (...a) => { set(`stencilFunc${E('FRONT')}`, ...a); set(`stencilFunc${E('BACK')}`, ...a); },
     stencilOp: (...a) => { set(`stencilOp${E('FRONT')}`, ...a); set(`stencilOp${E('BACK')}`, ...a); },
     vertexAttribPointer: (i, ...a) => set(`vap${id(vao)}:${i}`, ...a),
-    bindBuffer: (t, b) => { if (t === E('ELEMENT_ARRAY_BUFFER')) set(`ib${id(vao)}`, b); else set(`buf${t}`, b); },
+    bindBufferBase: (t, idx, b) => { if (t === E('UNIFORM_BUFFER') && b) uboBindingOfBuf.set(b, idx); },
+    bindBuffer: (t, b) => { if (t === E('ELEMENT_ARRAY_BUFFER')) set(`ib${id(vao)}`, b); else if (t === E('UNIFORM_BUFFER')) curUboBuf = b; else set(`buf${t}`, b); },
     drawElements: (...a) => draws.push(JSON.stringify(['dE', ...a, ...sorted()])),
     drawArrays: (...a) => draws.push(JSON.stringify(['dA', ...a, ...sorted()])),
   };
@@ -64,7 +71,16 @@ function stateGl() {
         };
       }
       else if (STATEFUL.test(k)) v = (...a) => set(k, ...a);
-      else if (/^(compressedT|t)ex(Sub)?Image[23]D$|^bufferS?u?b?Data$/.test(k)) v = (...a) => { const tex = st.get(`tex${unit}:${a[0]}`); uploads.push(JSON.stringify([k, tex, ...a.map((x, i) => (!ArrayBuffer.isView(x) ? val(x) : x.byteLength > (1 << 20) ? hash(x.subarray(a[i + (k === 'bufferData' ? 2 : 1)], a[i + (k === 'bufferData' ? 2 : 1)] + a[i + (k === 'bufferData' ? 3 : 2)])) : hash(x)))]));  st.set('uploads', uploads.length); }; // (the guest memory: the range given)
+      else if (/^(compressedT|t)ex(Sub)?Image[23]D$|^bufferS?u?b?Data$/.test(k)) v = (...a) => {
+        if ((k === 'bufferData' || k === 'bufferSubData') && a[0] === E('UNIFORM_BUFFER')) {
+          const bind = curUboBuf ? uboBindingOfBuf.get(curUboBuf) : undefined;
+          if (bind !== undefined && ArrayBuffer.isView(a[1])) st.set(`ubo${bind}`, hash(a.length >= 5 ? a[1].subarray(a[3], a[3] + a[4]) : a[1]));
+          return;
+        }
+        const tex = st.get(`tex${unit}:${a[0]}`);
+        uploads.push(JSON.stringify([k, tex, ...a.map((x, i) => (!ArrayBuffer.isView(x) ? val(x) : x.byteLength > (1 << 20) ? hash(x.subarray(a[i + (k === 'bufferData' ? 2 : 1)], a[i + (k === 'bufferData' ? 2 : 1)] + a[i + (k === 'bufferData' ? 3 : 2)])) : hash(x)))]));
+        st.set('uploads', uploads.length);
+      }; // (the guest memory: the range given)
       else if (k.startsWith('create') || k === 'fenceSync') v = () => created({}); // (numbered at creation: the same in both runs)
       else v = () => ({});
       Object.defineProperty(recv, k, { value: v, writable: true });

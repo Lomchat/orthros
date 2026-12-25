@@ -162,7 +162,7 @@ export class RenderLink {
   // ---------------------------------------------------------------- resources: ids, fences, memory
   slot() { return this.freeSlots.length ? this.freeSlots.pop() : this.nextSlot < ACK_SLOTS ? this.nextSlot++ : -1; }
   // (recorded: the resource's surfaces leave the JIT's fast lock path, d3d8.js Surface.arm — a write must now go through beforeWrite)
-  newRec(r, slotted) { const gen = ++this.gen; r.rec = { id: r.id, slot: slotted ? this.slot() : -1, gen, gen0: gen, lastRef: 0, binds: 0, destroyed: false, eager: false }; r.recorded?.(); return r.rec; }
+  newRec(r, slotted) { const gen = ++this.gen; r.rec = { id: r.id, slot: slotted ? this.slot() : -1, gen, gen0: gen, lastRef: 0, binds: 0, destroyed: false, inMirror: true, eager: false }; r.recorded?.(); return r.rec; }
   /** latest ring position of a command that may read the resource's guest memory */
   lastRefOf(rr) { return rr.binds > 0 && this.lastWorkEnd > rr.lastRef ? this.lastWorkEnd : rr.lastRef; }
   /** may a command not yet replayed still read the resource's guest memory? */
@@ -228,21 +228,47 @@ export class RenderLink {
     this.bufData(b, 0, b.length, 1);
   }
   /**
+   * Monomorphic primitive worker for bufData: avoids polymorphic Buffer shapes stalling in Sparkplug and copies small
+   * 4-byte-aligned chunks inline via Int32Array/Uint32Array without allocating a subarray or crossing into TypedArray.set.
+   */
+  bufDataRaw(id, mem, len, start, size, kind) {
+    const W = this.w, m = this.proc.mem, u8 = m.u8, end = len < start + size ? len : start + size;
+    if (!(end > start)) return 0;
+    const total = end - start;
+    if (total <= BUF_CHUNK) {
+      const p = W.begin(OP.BUF_DATA, 4 + ((total + 3) >> 2)), I = W.I, a = (mem + start) >>> 0;
+      I[p] = id; I[p + 1] = start; I[p + 2] = kind; I[p + 3] = total;
+      if (total <= 256 && ((a | total) & 3) === 0) {
+        const u32 = m.u32, s = a >>> 2, d = p + 4, nw = total >>> 2;
+        for (let i = 0; i < nw; i++) I[d + i] = u32[s + i];
+      } else {
+        W.U8.set(u8.subarray(a, a + total), (p + 4) * 4);
+      }
+      return total;
+    }
+    for (let o = start; o < end; o += BUF_CHUNK) {
+      const rem = end - o, n = rem < BUF_CHUNK ? rem : BUF_CHUNK;
+      const p = W.begin(OP.BUF_DATA, 4 + ((n + 3) >> 2)), I = W.I, a = (mem + o) >>> 0;
+      I[p] = id; I[p + 1] = o; I[p + 2] = kind; I[p + 3] = n;
+      W.U8.set(u8.subarray(a, a + n), (p + 4) * 4);
+    }
+    return total;
+  }
+  /**
    * Copy guest bytes [start, start + size) of a buffer into the ring (BUF_DATA, in chunks): kind 0 written by the
    * guest (dirty in the mirror), 1 its contents as they are.
    */
   bufData(b, start, size, kind) {
-    const W = this.w, u8 = this.proc.mem.u8, end = Math.min(b.length, start + size);
-    for (let o = start; o < end; o += BUF_CHUNK) {
-      const n = Math.min(BUF_CHUNK, end - o), p = W.begin(OP.BUF_DATA, 4 + ((n + 3) >> 2)), I = W.I, a = (b.mem + o) >>> 0;
-      I[p] = b.id; I[p + 1] = o; I[p + 2] = kind; I[p + 3] = n;
-      W.U8.set(u8.subarray(a, a + n), (p + 4) * 4);
-    }
-    if (end > start) { this.stats.bufDataBytes += end - start; this.stats.bufDataCalls++; }
-    const rr = b.rec;
-    if (this.vbCheck !== null && rr) { // (the check's copy of what the mirror buffer holds: its whole contents at the switch, then each copy)
-      if (!rr.model && kind === 1 && start === 0 && end >= b.length) rr.model = new Uint8Array(b.length);
-      if (rr.model && end > start) rr.model.set(u8.subarray((b.mem + start) >>> 0, (b.mem + end) >>> 0), start);
+    const len = b.length, mem = b.mem;
+    const copied = this.bufDataRaw(b.id, mem, len, start, size, kind);
+    if (copied > 0) { this.stats.bufDataBytes += copied; this.stats.bufDataCalls++; }
+    if (this.vbCheck !== null) {
+      const rr = b.rec;
+      if (rr) { // (the check's copy of what the mirror buffer holds: its whole contents at the switch, then each copy)
+        const end = len < start + size ? len : start + size;
+        if (!rr.model && kind === 1 && start === 0 && end >= len) rr.model = new Uint8Array(len);
+        if (rr.model && end > start) rr.model.set(this.proc.mem.u8.subarray((mem + start) >>> 0, (mem + end) >>> 0), start);
+      }
     }
   }
   /**
@@ -387,12 +413,14 @@ export class Recorder {
     link.recorders.add(this); link.proc ??= dev.proc;
     this.mem = dev.proc.mem;
     this.dirtyT = []; this.dirtyK = []; this.nDirty = 0; // state table sets since the last flush (table, key): a count, not the arrays' length (shrinking an array costs)
-    this.texHook = 0; this.streamHook = 0; this.shaderHook = false; this.xfDirty = []; this.nXf = 0;
+    this.texHook = 0; this.streamHook = 0; this.constHook = 0; this.shaderHook = false;
+    this.texHint = []; this.texHintPtr = []; this.sHint = []; this.sHintPtr = [];
+    this.xfDirty = []; this.xfWords = []; this.xfVers = []; this.nXf = 0;
     this.srKey = undefined; this.sr = null; // (streamsRead: the last layout's streams)
     this.fbos = new Set(); // surfaces the backend holds a framebuffer for (its `fbos` keys): StretchRect's GPU path
     this.s = { api9: !!dev.api9, rs: null, tss: null, samplers: null, pp: null, bb: null, rt: undefined, rtRes: null, ds: undefined, vp: null, sc: undefined, fvf: undefined, decl: undefined, vs: undefined, ps: undefined, vs8: undefined, vs8o: undefined, ps8: undefined, ps8o: undefined,
-      texArr: null, tex: [], texRes: [], streamsArr: null, sVb: [], sStride: [], sOff: [], sFreq: [], sRes: [], indices: null, ib: undefined, ibase: undefined, ibRes: null,
-      versions: new Array(VERSION_FIELDS.length).fill(NaN), xf: null, xfSlots: null, xfVer: NaN, lights: null, lightVer: NaN, lightSize: -1, lightShadow: new Map(), enabled: [], enabledSet: null, material: null, matArr: null, matW: null,
+      texArr: null, tex: [], texRes: [], texObj: [], streamsArr: null, sVb: [], sStride: [], sOff: [], sFreq: [], sRes: [], indices: null, ib: undefined, ibase: undefined, ibRes: null,
+      versions: new Float64Array(VERSION_FIELDS.length).fill(NaN), xf: null, xfSlots: null, xfVer: NaN, lights: null, lightVer: NaN, lightSize: -1, lightShadow: new Map(), enabled: [], enabledSet: null, material: null, matArr: null, matW: null,
       consts: CONST_FIELDS.map(() => null), cWords: CONST_FIELDS.map(() => null), cLo: new Array(6).fill(Infinity), cHi: new Array(6).fill(-1) };
     link.curDev = this.id;
     const pp = dev.pp;
@@ -406,8 +434,16 @@ export class Recorder {
     if (k < t.v.length) { if (t.recMark[k]) return; t.recMark[k] = 1; }
     const n = this.nDirty++; this.dirtyT[n] = t; this.dirtyK[n] = k;
   }
-  setTexture(st) { this.texHook |= 1 << st; }
-  setStreamSource(n) { this.streamHook |= 1 << n; }
+  setTexture(st, obj) {
+    this.texHook |= 1 << st;
+    if (obj !== undefined) { this.texHint[st] = obj; this.texHintPtr[st] = this.dev.textures[st]; }
+    else this.texHintPtr[st] = -1;
+  }
+  setStreamSource(n, obj) {
+    this.streamHook |= 1 << n;
+    if (obj !== undefined) { this.sHint[n] = obj; this.sHintPtr[n] = this.dev.streams[n].vb; }
+    else this.sHintPtr[n] = -1;
+  }
   setStreamSourceFreq(n) { this.streamHook |= 1 << n; }
   setIndices() { this.s.ib = NaN; }
   createVertexShader() { this.shaderHook = true; }
@@ -427,7 +463,7 @@ export class Recorder {
     if (!vs.length || !ps.length) return;
     this.sel(); this.w.put(OP.PREDICT, h.at >>> 0, h.af >>> 0, h.fog >>> 0, h.table >>> 0, vs, ps);
   }
-  constTouched(k, lo, hi) { const s = this.s; if (lo < s.cLo[k]) s.cLo[k] = lo; if (hi > s.cHi[k]) s.cHi[k] = hi; }
+  constTouched(k, lo, hi) { const s = this.s; this.constHook |= 1 << k; if (lo < s.cLo[k]) s.cLo[k] = lo; if (hi > s.cHi[k]) s.cHi[k] = hi; }
   surfaceDirty(sf, rect) {
     const rr = recOf(sf); if (!rr || rr.destroyed || this.link.failed) return;
     if (sf.texJob) this.texHook = -1; // (a D3DX texture job writes it: the next draw's bindings wait for the job, syncTexture)
@@ -468,22 +504,25 @@ export class Recorder {
   ensureRes(r) {
     if (!r) return 0;
     const o = r.owner ?? r;
-    if (o.rec) return r.id;
-    const L = this.link, W = this.w;
+    if (o.rec?.inMirror) return r.id;
+    const L = this.link, W = this.w, dead = !!o.rec;
     if (o.levels || o.faces) { // textures: their levels (with ids) and memory
-      const kind = o.faces ? 2 : o.depth ? 3 : 1, rr = L.newRec(o, true);
+      const kind = o.faces ? 2 : o.depth ? 3 : 1, rr = dead ? o.rec : L.newRec(o, true);
+      rr.inMirror = true;
       const list = o.faces ? o.faces.flat() : o.levels, lv = new Array(list.length * 5);
       for (let i = 0; i < list.length; i++) { const l = list[i]; lv[5 * i] = l.id ?? 0; lv[5 * i + 1] = l.width; lv[5 * i + 2] = l.height; lv[5 * i + 3] = l.depth ?? 1; lv[5 * i + 4] = l.mem; }
-      W.put(OP.TEX, o.id, kind, o.fmt, o.width, o.height, o.depth ?? 1, o.usage, o.pool, rr.slot >>> 0, rr.gen, lv);
+      W.put(OP.TEX, o.id, kind, o.fmt, o.width, o.height, o.depth ?? 1, o.usage, o.pool, (dead ? -1 : rr.slot) >>> 0, rr.gen, lv);
       if (o.lod) W.c2(OP.TEX_LOD, o.id, o.lod >>> 0);
     } else if (o.length !== undefined) { // buffers
-      const rr = L.newRec(o, true);
-      rr.buf = o; rr.wgen = 0; rr.lz = null; rr.ix = null; rr.model = null;
-      W.put(OP.BUF, o.id, o.type, o.length, o.usage, o.fmt, o.mem, rr.slot >>> 0, rr.gen);
+      const rr = dead ? o.rec : L.newRec(o, true);
+      rr.inMirror = true;
+      if (!dead) { rr.buf = o; rr.wgen = 0; rr.lz = null; rr.ix = null; rr.model = null; }
+      W.put(OP.BUF, o.id, o.type, o.length, o.usage, o.fmt, o.mem, (dead ? -1 : rr.slot) >>> 0, rr.gen);
       // (a dynamic buffer, rewritten while draws that read it are pending: its contents travel in the ring)
-      if (o.usage & DYNAMIC) { rr.eager = true; L.stats.eagerBufs++; L.bufData(o, 0, o.length, 1); }
+      if (!dead && (o.usage & DYNAMIC)) { rr.eager = true; L.stats.eagerBufs++; L.bufData(o, 0, o.length, 1); }
     } else { // standalone surfaces (render targets, back buffers, depth, offscreen): never read by the render worker
-      L.newRec(o, false);
+      const rr = dead ? o.rec : L.newRec(o, false);
+      rr.inMirror = true;
       W.put(OP.SURF, o.id, o.fmt, o.width, o.height, o.usage, o.pool, o.mem, o.lockable ? 1 : 0);
     }
     return r.id;
@@ -491,14 +530,33 @@ export class Recorder {
   destroyResource(r) {
     const rr = r.rec; if (!rr || rr.destroyed) return;
     rr.destroyed = true;
-    this.link.lazyDrop(rr);
-    if (rr.slot >= 0) this.link.freeSlots.push(rr.slot);
+    const L = this.link;
+    L.lazyDrop(rr);
+    if (rr.slot >= 0) L.freeSlots.push(rr.slot);
     // (destroyed while bound — a game releasing an object once too often — its pointer may come back as another object:
     // every binding is resolved again at the next flush)
-    if (rr.binds > 0) for (const x of this.link.recorders) { x.texHook = -1; x.streamHook = -1; x.s.ib = NaN; }
+    if (rr.binds > 0) for (const x of L.recorders) { x.texHook = -1; x.streamHook = -1; x.s.ib = NaN; x.texHintPtr.fill(-1); x.sHintPtr.fill(-1); }
     for (const l of r.levels ?? (r.faces ? r.faces.flat() : r.type === 1 ? [r] : [])) if (l.id !== undefined) this.fbos.delete(l.id);
     this.lastTarget = null;
-    if (this.link.failed) return;
+    if (L.failed) { rr.inMirror = false; return; }
+    // (SetRenderTarget / SetDepthStencilSurface are not reference-counted by the Direct3D layer: if this resource or one
+    // of its levels became a device's pending target since the last flush, bind it in the mirror before OP.DESTROY removes
+    // its id from Replayer.res, so the mirror keeps the same surface reference as the device does)
+    for (const x of L.recorders) {
+      const rt = x.dev.renderTarget;
+      if (rt !== x.s.rt && rt && (rt === r || rt.owner === r)) {
+        x.sel(); x.s.rt = rt;
+        const nres = rt.owner ? rt.owner.rec : null;
+        if (x.s.rtRes !== nres) { L.unbind(x.s.rtRes); L.bind(nres); x.s.rtRes = nres; }
+        x.w.c1(OP.RT, rt.id);
+      }
+      const ds = x.dev.depthTarget ?? null;
+      if (ds !== x.s.ds && ds && (ds === r || ds.owner === r)) {
+        x.sel(); x.s.ds = ds;
+        x.w.c1(OP.DS, ds.id);
+      }
+    }
+    rr.inMirror = false;
     this.sel(); this.w.c1(OP.DESTROY, r.id);
   }
   shaderId(sh, dx9) {
@@ -521,7 +579,7 @@ export class Recorder {
   /** Record every backend-visible change of the device since the last flush (before each command that reads them). */
   flush() {
     const d = this.dev, s = this.s, L = this.link, W = this.w;
-    this.sel();
+    if (L.curDev !== this.id) this.sel();
     // render / stage / sampler state tables
     if (!!d.api9 !== s.api9) { s.api9 = !!d.api9; W.c1(OP.API9, s.api9 ? 1 : 0); }
     if (d.rs !== s.rs || d.tss !== s.tss || d.samplers !== s.samplers) this.syncTables();
@@ -542,7 +600,7 @@ export class Recorder {
     }
     if (d.pp !== s.pp) { s.pp = d.pp; W.put(OP.PP, d.pp.width >>> 0, d.pp.height >>> 0, d.pp.swap >>> 0, d.pp.count >>> 0); }
     if (d.backBuffers !== s.bb) {
-      for (const b of s.bb ?? []) if (!d.backBuffers.includes(b) && b.rec && !b.rec.destroyed) { b.rec.destroyed = true; W.c1(OP.FORGET_RES, b.id); } // (replaced by Reset)
+      for (const b of s.bb ?? []) if (!d.backBuffers.includes(b) && b.rec && !b.rec.destroyed) { b.rec.destroyed = true; b.rec.inMirror = false; W.c1(OP.FORGET_RES, b.id); } // (replaced by Reset)
       s.bb = d.backBuffers; for (const b of d.backBuffers) this.ensureRes(b); W.put(OP.BACKBUFFERS, d.backBuffers.map((b) => b.id));
     }
     if (d.renderTarget !== s.rt) {
@@ -571,7 +629,9 @@ export class Recorder {
     if (tx !== s.texArr) {
       s.texArr = tx; W.c1(OP.TEXTURES, tx.length);
       for (const r of s.texRes) L.unbind(r);
-      s.tex = new Array(tx.length).fill(0); s.texRes = new Array(tx.length).fill(null); this.texHook = -1;
+      s.tex = new Array(tx.length).fill(0); s.texRes = new Array(tx.length).fill(null); s.texObj = new Array(tx.length).fill(null);
+      this.texHint = new Array(tx.length).fill(null); this.texHintPtr = new Array(tx.length).fill(-1);
+      this.texHook = -1;
     }
     // (every change of a stage's texture goes through gfx.setTexture — SetTexture, state blocks — or replaces the array)
     if (this.texHook) { // (the stages it names, lowest first)
@@ -584,6 +644,7 @@ export class Recorder {
       s.streamsArr = st; W.c1(OP.STREAMS, st.length);
       for (const r of s.sRes) L.unbind(r);
       s.sVb = new Array(st.length).fill(0); s.sStride = new Array(st.length).fill(0); s.sOff = new Array(st.length).fill(d.api9 ? 0 : undefined); s.sFreq = new Array(st.length).fill(d.api9 ? 1 : undefined); s.sRes = new Array(st.length).fill(null);
+      this.sHint = new Array(st.length).fill(null); this.sHintPtr = new Array(st.length).fill(-1);
       this.streamHook = -1;
     }
     // (every change of a stream goes through gfx.setStreamSource / setStreamSourceFreq, or replaces the array)
@@ -593,7 +654,7 @@ export class Recorder {
     }
     if (d.indices !== s.indices || d.indices.ib !== s.ib || d.indices.base !== s.ibase) {
       const ix = d.indices; s.indices = ix; s.ib = ix.ib; s.ibase = ix.base;
-      const r = ix.ib ? d.com.implAt(ix.ib) : null, nres = r ? (this.ensureRes(r), r.rec) : null;
+      const r = ix.ib ? d.com.implAt(ix.ib) : null, nres = r ? (r.rec ?? (this.ensureRes(r), r.rec)) : null;
       if (nres !== s.ibRes) { L.unbind(s.ibRes); L.bind(nres); s.ibRes = nres; }
       const base = ix.base;
       if ((base >>> 0) === base) { const p = W.begin(OP.INDICES, 3), I = W.I; I[p] = r ? r.id : 0; I[p + 1] = 0; I[p + 2] = base; } else W.put(OP.INDICES, r ? r.id : 0, base);
@@ -601,7 +662,7 @@ export class Recorder {
     // transforms, lights, material, constants
     if (d.transformVersion !== s.xfVer || d.transforms !== s.xf || d.transformSlotVersion !== s.xfSlots) this.syncTransforms();
     if (d.lightVersion !== s.lightVer || d.lights !== s.lights || d.lights.size !== s.lightSize || d.lightEnabled !== s.enabledSet || d.lightEnabled.size !== s.enabled.length) this.syncLights();
-    this.syncConsts();
+    if (this.constHook !== 0 || d.vsConst !== s.consts[0] || d.psConst !== s.consts[1]) this.syncConsts();
     // version counters, as they are (the mirror never recomputes them; fields read by name: VERSION_FIELDS order)
     const V = s.versions;
     if (d.stateVersion !== V[0]) this.putVersion(0, d.stateVersion);
@@ -631,29 +692,53 @@ export class Recorder {
     this.nDirty = 0;
   }
   syncTexture(i) {
-    const d = this.dev, s = this.s, L = this.link, ptr = d.textures[i];
-    const r = ptr ? d.com.implAt(ptr) : null, old = s.texRes[i];
+    const d = this.dev, s = this.s, L = this.link, ptr = d.textures[i], old = s.texRes[i];
+    if (ptr === 0) {
+      s.tex[i] = 0;
+      if (old === null) return;
+      L.unbind(old); s.texRes[i] = null; s.texObj[i] = null;
+      this.w.c2(OP.TEXTURE, i, 0);
+      return;
+    }
+    if (ptr === s.tex[i] && old !== null && !old.destroyed) {
+      const ro = s.texObj[i];
+      if (ro.texJob) ro.settleJobs();
+      return;
+    }
+    const h = this.texHint[i];
+    const r = (this.texHintPtr[i] === ptr && h && !h.gone && (!h.rec || !h.rec.destroyed)) ? h : d.com.implAt(ptr);
     if (r?.texJob) r.settleJobs(); // (D3DX texture jobs on its levels, d3dx9-tex-jobs.js: done before a draw may read them)
-    const nres = r ? (this.ensureRes(r), r.rec) : null;
+    const nres = r ? (r.rec ?? (this.ensureRes(r), r.rec)) : null;
     s.tex[i] = ptr;
-    if (nres === old && ptr) return;
-    L.unbind(old); L.bind(nres); s.texRes[i] = nres;
+    if (nres === old && nres !== null) { s.texObj[i] = r; return; }
+    L.unbind(old); L.bind(nres); s.texRes[i] = nres; s.texObj[i] = r;
     this.w.c2(OP.TEXTURE, i, r ? r.id : 0);
   }
   syncStream(i, x) {
-    const d = this.dev, s = this.s, L = this.link;
-    const r = x.vb ? d.com.implAt(x.vb) : null, nres = r ? (this.ensureRes(r), r.rec) : null;
+    const d = this.dev, s = this.s, L = this.link, vb = x.vb;
     if (x.freq !== s.sFreq[i]) { s.sFreq[i] = x.freq; this.w.c2(OP.STREAM_FREQ, i, x.freq); } // (Direct3D 9 instancing; a Direct3D 8 stream has none)
-    if (nres === s.sRes[i] && x.vb === s.sVb[i] && x.stride === s.sStride[i] && x.offset === s.sOff[i]) return; // (set again: nothing the mirror does not hold)
-    s.sVb[i] = x.vb; s.sStride[i] = x.stride; s.sOff[i] = x.offset;
-    if (nres !== s.sRes[i]) { L.unbind(s.sRes[i]); L.bind(nres); s.sRes[i] = nres; }
+    const old = s.sRes[i];
+    if (vb === s.sVb[i] && x.stride === s.sStride[i] && x.offset === s.sOff[i] && (vb === 0 ? old === null : (old !== null && !old.destroyed))) return;
+    let r = null;
+    if (vb) {
+      const h = this.sHint[i];
+      r = (this.sHintPtr[i] === vb && h && !h.gone && (!h.rec || !h.rec.destroyed)) ? h : d.com.implAt(vb);
+    }
+    const nres = r ? (r.rec ?? (this.ensureRes(r), r.rec)) : null;
+    if (nres === old && vb === s.sVb[i] && x.stride === s.sStride[i] && x.offset === s.sOff[i]) return; // (set again: nothing the mirror does not hold)
+    s.sVb[i] = vb; s.sStride[i] = x.stride; s.sOff[i] = x.offset;
+    if (nres !== old) { L.unbind(old); L.bind(nres); s.sRes[i] = nres; }
     const W = this.w, stride = x.stride, off = x.offset;
     if ((stride >>> 0) === stride && (off >>> 0) === off) { const p = W.begin(OP.STREAM, 6), I = W.I; I[p] = i; I[p + 1] = r ? r.id : 0; I[p + 2] = 0; I[p + 3] = stride; I[p + 4] = 0; I[p + 5] = off; } // (the common cases, encoded in place)
     else if ((stride >>> 0) === stride && off === undefined) { const p = W.begin(OP.STREAM, 5), I = W.I; I[p] = i; I[p + 1] = r ? r.id : 0; I[p + 2] = 0; I[p + 3] = stride; I[p + 4] = 3; } // (Direct3D 8: no offset)
     else W.put(OP.STREAM, i, r ? r.id : 0, stride, off);
   }
   /** a transform slot changed (Device.touchTransform: every change of a matrix goes through it) */
-  transformTouched(slot) { const x = this.xfDirty, n = this.nXf; for (let i = 0; i < n; i++) if (x[i] === slot) return; x[n] = slot; this.nXf = n + 1; }
+  transformTouched(slot, mw, ver) {
+    const x = this.xfDirty, n = this.nXf;
+    for (let i = 0; i < n; i++) if (x[i] === slot) { this.xfWords[i] = mw; this.xfVers[i] = ver; return; }
+    x[n] = slot; this.xfWords[n] = mw; this.xfVers[n] = ver; this.nXf = n + 1;
+  }
   syncTransforms() {
     const d = this.dev, s = this.s, W = this.w, x = this.xfDirty;
     if (d.transforms !== s.xf || d.transformSlotVersion !== s.xfSlots) {
@@ -661,19 +746,35 @@ export class Recorder {
       W.c0(OP.XFORMS);
       const slots = new Set([...d.transforms.keys(), ...d.transformSlotVersion.keys()]);
       for (const k of slots) this.putXform(k);
-    } else for (let i = 0, n = this.nXf; i < n; i++) this.putXform(x[i]);
+    } else {
+      const fw = this.xfWords, fv = this.xfVers;
+      for (let i = 0, n = this.nXf; i < n; i++) {
+        this.putXform(x[i], fw[i], fv[i]);
+        fw[i] = undefined;
+      }
+    }
     this.nXf = 0;
     s.xfVer = d.transformVersion;
   }
-  putXform(slot) {
-    const d = this.dev, m = d.transforms.get(slot), ver = d.transformSlotVersion.get(slot), W = this.w;
-    if (m && m.length === 16 && (ver >>> 0) === ver) { // (the common case, encoded in place)
+  putXform(slot, mw, ver) {
+    const W = this.w;
+    if (mw !== undefined && (ver >>> 0) === ver) { // (fast path from Device.SetTransform: zero Map.get, inline 16-word bit copy)
       const p = W.begin(OP.XFORM, 20), I = W.I;
       I[p] = slot; I[p + 1] = 0; I[p + 2] = ver; I[p + 3] = 16;
+      I[p + 4] = mw[0]; I[p + 5] = mw[1]; I[p + 6] = mw[2]; I[p + 7] = mw[3];
+      I[p + 8] = mw[4]; I[p + 9] = mw[5]; I[p + 10] = mw[6]; I[p + 11] = mw[7];
+      I[p + 12] = mw[8]; I[p + 13] = mw[9]; I[p + 14] = mw[10]; I[p + 15] = mw[11];
+      I[p + 16] = mw[12]; I[p + 17] = mw[13]; I[p + 18] = mw[14]; I[p + 19] = mw[15];
+      return;
+    }
+    const d = this.dev, m = d.transforms.get(slot), v = d.transformSlotVersion.get(slot);
+    if (m && m.length === 16 && (v >>> 0) === v) { // (the common case, encoded in place)
+      const p = W.begin(OP.XFORM, 20), I = W.I;
+      I[p] = slot; I[p + 1] = 0; I[p + 2] = v; I[p + 3] = 16;
       W.F.set(m, p + 4); // (same element type: a copy of the bytes, bit-exact)
       return;
     }
-    W.put(OP.XFORM, slot >>> 0, ver, m ? new Int32Array(m.buffer, m.byteOffset, m.length) : null);
+    W.put(OP.XFORM, slot >>> 0, v, m ? new Int32Array(m.buffer, m.byteOffset, m.length) : null);
   }
   syncLights() {
     const d = this.dev, s = this.s, W = this.w;
@@ -712,13 +813,17 @@ export class Recorder {
     if (d.vsConst !== s.consts[0] || d.psConst !== s.consts[1] || d.vsConstI !== s.consts[2] || d.psConstI !== s.consts[3] || d.vsConstB !== s.consts[4] || d.psConstB !== s.consts[5]) {
       for (let k = 0; k < 6; k++) { const a = s.consts[k] = d[CONST_FIELDS[k]]; s.cLo[k] = 0; s.cHi[k] = a ? a.length : -1; s.cWords[k] = a && k < 2 ? new Int32Array(a.buffer, a.byteOffset, a.length) : a; }
       W.put(OP.CONSTS, d.vsConst.length, d.psConst.length, d.vsConstI?.length ?? 0, d.psConstI?.length ?? 0, d.vsConstB?.length ?? 0, d.psConstB?.length ?? 0);
+      this.constHook = 0x3f;
     }
-    for (let k = 0; k < 6; k++) {
+    let m = this.constHook;
+    this.constHook = 0;
+    for (; m !== 0; m &= m - 1) {
+      const k = 31 - Math.clz32(m & -m);
       const hi = s.cHi[k]; if (hi < 0) continue;
       const lo = s.cLo[k], a = s.consts[k];
       s.cLo[k] = Infinity; s.cHi[k] = -1;
       if (!a || hi <= lo) continue;
-      const n = Math.min(hi, a.length) - lo;
+      const n = (hi < a.length ? hi : a.length) - lo;
       const p = W.begin(OP.CONST, 3 + n), I = W.I;
       I[p] = k; I[p + 1] = lo; I[p + 2] = n;
       const src = s.cWords[k]; // (floats as their bits)
@@ -748,18 +853,34 @@ export class Recorder {
   }
   drawPrimitive(type, start, count) {
     this.flush();
-    this.noteTarget(this.dev.renderTarget ?? this.dev.backBuffers[0]);
-    if (this.link.lazyN !== 0 || this.link.vbCheck !== null) this.readBuffers(-1, this.vertexCount(type, count), start, 0);
-    if (this.link.stampDraws) this.stamp();
+    const d = this.dev, L = this.link;
+    this.noteTarget(d.renderTarget ?? d.backBuffers[0]);
+    if (L.lazyN !== 0 || L.vbCheck !== null) {
+      const sr = L.vbCheck === null ? this.streamsRead() : null;
+      if (sr === null || sr.length !== 2 || (this.s.sRes[sr[0]]?.lz?.length ?? 0) !== 0) {
+        this.readBuffers(-1, this.vertexCount(type, count), start, 0);
+      }
+    }
+    if (L.stampDraws) this.stamp();
     this.w.c3(OP.DRAW, type, start, count);
     this.workDone();
   }
   drawIndexedPrimitive(type, minIdx, numV, start, count, base = this.dev.indices.base) {
     this.flush();
-    const d = this.dev;
-    if (this.s.ibRes) this.noteTarget(d.renderTarget ?? d.backBuffers[0]); // (the backend draws nothing without indices)
-    if (this.s.ibRes && (this.link.lazyN !== 0 || this.link.vbCheck !== null)) this.readBuffers(start, this.vertexCount(type, count), 0, base);
-    if (this.link.stampDraws) this.stamp();
+    const d = this.dev, L = this.link, ibr = this.s.ibRes;
+    if (ibr) {
+      this.noteTarget(d.renderTarget ?? d.backBuffers[0]); // (the backend draws nothing without indices)
+      if (L.lazyN !== 0 || L.vbCheck !== null) {
+        let need = L.vbCheck !== null || (ibr.lz !== null && ibr.lz.length !== 0);
+        if (!need) {
+          const sr = this.streamsRead();
+          if (sr.length === 2) { const rr0 = this.s.sRes[sr[0]]; need = rr0 !== null && rr0 !== undefined && rr0.lz !== null && rr0.lz.length !== 0; }
+          else need = true;
+        }
+        if (need) this.readBuffers(start, this.vertexCount(type, count), 0, base);
+      }
+    }
+    if (L.stampDraws) this.stamp();
     const W = this.w;
     if ((base >>> 0) === base || (base | 0) === base) { const p = W.begin(OP.DRAW_INDEXED, 7), I = W.I; I[p] = type; I[p + 1] = minIdx; I[p + 2] = numV; I[p + 3] = start; I[p + 4] = count; I[p + 5] = (base >>> 0) === base ? 0 : 1; I[p + 6] = base; }
     else W.put(OP.DRAW_INDEXED, type, minIdx, numV, start, count, base);
@@ -772,7 +893,7 @@ export class Recorder {
    */
   streamsRead() {
     const d = this.dev, L = this.link;
-    const key = d.api9 ? (d.vertexDecl ?? d.fvf) : (d.vertexShaders?.get(d.vertexShader) ?? d.vertexShader);
+    const key = d.api9 ? (d.vertexDecl ?? d.fvf) : (this.s.vs8o ?? d.vertexShader);
     if (key === this.srKey) return this.sr; // (the last draw's layout)
     let r = typeof key === 'object' ? L.layoutsByObj.get(key) : L.layoutsByFvf.get(key);
     if (r !== undefined) { this.srKey = key; this.sr = r; return r; }

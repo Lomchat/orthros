@@ -308,3 +308,41 @@ for (const api9 of [true, false]) {
     assert.equal(cpu.esp, STACK - 4 - 4 * 1, 'the queued calls returned (stdcall): only the pending call\'s argument and return address on the stack');
   });
 }
+
+test('GetTransform fast path reads queued SetTransform directly from shadow without draining, falls back on unset/NaN/unslotted', () => {
+  const W = d3dWorld(true), { mem } = W;
+  const cpu = new CpuState(mem, THREAD_STATES_BASE); cpu.reset();
+  const jit = new Jit(mem, new Interp(mem, cpu), { smc: true }); jit.cpu = cpu;
+  const I = 'com.dll!IDirect3DDevice9::';
+  const methods = [[I + 'SetTransform', 2], [I + 'GetTransform', 2]];
+  methods.forEach(([k], i) => { jit.markFast(i, k, true); mem.write32(SLOTS + 4 * i, THUNK_BASE + i * THUNK_SIZE); });
+  const IN = 0x10006000, OUT = 0x10006100, NAN_IN = 0x10006200;
+  for (let i = 0; i < 16; i++) mem.writeF32(IN + 4 * i, i === 0 ? -0 : (i + 1) * 1.25);
+  for (let i = 0; i < 16; i++) mem.write32(NAN_IN + 4 * i, i === 5 ? 0x7fc01234 : 0x3f800000);
+  const run = (emitAll) => {
+    const code = [];
+    const emit = (m, args) => { for (let i = args.length - 1; i >= 0; i--) code.push(...push(args[i])); code.push(...callSlot(m)); };
+    emitAll(emit); code.push(0xf4);
+    mem.writeBytes(CODE, Uint8Array.from(code)); jit.invalidate?.(CODE, code.length);
+    cpu.eip = CODE; cpu.esp = STACK; cpu.eflags = F.RESERVED1 | F.IF;
+    return jit.run({ maxInsns: 1e6 });
+  };
+  // 1) Unset slot (world 0 = 256): falls back to JS without touching OUT
+  mem.fill(OUT, 64, 0xaa);
+  assert.equal(run((e) => e(1, [W.devPtr, 256, OUT])), EXIT.THUNK);
+  assert.equal(mem.read32(OUT), 0xaaaaaaaa);
+  // 2) Queued SetTransform(256, IN) then GetTransform(256, OUT): answered in WASM, queue NOT drained, bits identical (incl -0)
+  assert.equal(run((e) => { e(0, [W.devPtr, 256, IN]); e(1, [W.devPtr, 256, OUT]); }), EXIT.HALT);
+  assert.ok(mem.read32(DEFER_QUEUE) > 0, 'queue stays un-drained across GetTransform');
+  for (let i = 0; i < 16; i++) assert.equal(mem.read32(OUT + 4 * i), mem.read32(IN + 4 * i), `word ${i}`);
+  // 3) Queued SetTransform with NaN: GetTransform falls back to JS cleanly
+  mem.fill(OUT, 64, 0xbb);
+  assert.equal(run((e) => { e(0, [W.devPtr, 256, NAN_IN]); e(1, [W.devPtr, 256, OUT]); }), EXIT.THUNK);
+  assert.equal(cpu.exitArg, 1);
+  assert.equal(mem.read32(OUT), 0xbbbbbbbb, 'OUT untouched on NaN fallback');
+  // 4) Switching xformFilter off disables GetTransform fast path immediately
+  mem.write32(DEFER_QUEUE, 0);
+  jit.setXformFilter(false);
+  assert.equal(run((e) => { e(0, [W.devPtr, 2, IN]); e(1, [W.devPtr, 2, OUT]); }), EXIT.THUNK);
+  assert.equal(cpu.exitArg, 1);
+});

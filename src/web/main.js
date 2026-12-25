@@ -19,7 +19,9 @@ import { linkRate } from '../vfs/data-client.js';
 import { dataWorkerWanted } from '../vfs/net-link.js';
 import { gpuInfo, gpuClass } from './gpu-class.js';
 import { vkOfCode } from '../win32/vk-scan.js';
-import { largestMode, parseMode as screenParam } from '../win32/display-modes.js';
+import { displayModes, parseMode as screenParam } from '../win32/display-modes.js';
+import { pickCappedMode } from '../gfx/render-scale.js';
+import { resolveGlOverrides } from '../gfx/gl-overrides.js';
 import { profileIniUsesMode } from '../vfs/profile-ini.js';
 import { PerfSession } from './perf-page.js';
 import { TimerHelper, browserVariants, createWaitProbe } from './timer-helper.js';
@@ -156,7 +158,12 @@ async function setProfileAside(key) {
 /** What Orthros needs from the browser; the first missing piece, or null. */
 function missingFeature() {
   if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') return TEXT.noIsolation;
-  if (typeof OffscreenCanvas === 'undefined' || !new OffscreenCanvas(1, 1).getContext('webgl2')) return TEXT.noWebgl;
+  if (typeof OffscreenCanvas === 'undefined') return TEXT.noWebgl;
+  const hasWebgl2 = !!new OffscreenCanvas(1, 1).getContext('webgl2');
+  // Without WebGL2, the WASM SIMD software renderer runs on a 2D OffscreenCanvas
+  const simd = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 22, 1, 20, 0, 253, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11]);
+  const hasSoft = !!new OffscreenCanvas(1, 1).getContext('2d') && WebAssembly.validate(simd);
+  if (!hasWebgl2 && !hasSoft) return TEXT.noWebgl;
   // WASM tail calls (return_call_indirect): a module using one validates only where they are supported
   const tail = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 4, 4, 1, 112, 0, 1, 10, 9, 1, 7, 0, 65, 0, 19, 0, 0, 11]);
   if (!WebAssembly.validate(tail)) return TEXT.noTail;
@@ -169,6 +176,7 @@ async function main() {
   const config = await fetch(withBuild('/api/config')).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   state.telemetry = !!config.telemetry && !headless;
   state.version = config.version ?? null; // (the served build: telemetry is read with it)
+  state.glOverrides = config.glOverrides ?? null; // (remote WebGL kill-switch, no redeploy needed: src/gfx/gl-overrides.js)
   state.encodedRanges = !!config.encodedRanges && params.get('encoded') !== '0';
   state.programCache = !!config.programCache && params.get('programs') !== '0';
   state.regionCache = !!config.regionCache && params.get('regions') !== '0'; // (code regions of earlier sessions translated while the game waits; ?regions=0: off) // (GL programs of earlier sessions compiled ahead; ?programs=0: off)
@@ -315,12 +323,20 @@ async function start(name, language = null) {
   // screen, the harness's runs keeping the resolution their scenarios were written for)
   const screenPx = screenParam(params.get('screen')) ?? [Math.round(screen.width * (devicePixelRatio || 1)), Math.round(screen.height * (devicePixelRatio || 1))];
   const { width: gw, height: gh } = manifest.display;
-  // Cap automatic first-launch resolution by GPU class so integrated/software GPUs never start in 1440p/4K
-  const gpuKind = gpuClass(gpuInfo().renderer);
-  const autoScreenPx = !params.has('screen') && (gpuKind === 'software' || gpuKind === 'integrated')
-    ? [Math.min(screenPx[0], gpuKind === 'software' ? 1024 : 1920), Math.min(screenPx[1], gpuKind === 'software' ? 768 : 1080)]
-    : screenPx;
-  opts.displayMode = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? largestMode({ width: gw, height: gh, nominal: [gw, gh], screenSize: autoScreenPx }).join('x') : '';
+  // Cap automatic first-launch display mode on software (~1024x768) and integrated (~1920x1080) GPUs while preferring
+  // a comparable-area mode matching the player's screen aspect ratio; discrete GPUs stay uncapped (opt-out: ?capres=0 / ORTHROS_CAP_AUTO_RES=0).
+  const capAutoRes = params.get('capres') !== '0' && !/(?:^|,)ORTHROS_CAP_AUTO_RES=0(?:,|$)/.test(opts.dbg);
+  // (no renderer name: no WebGL2 at all, the software renderer draws)
+  const gInfo = gpuInfo(), detectedGpuClass = gInfo.renderer ? gpuClass(gInfo.renderer) : 'software';
+  const gpuKind = capAutoRes && !params.has('screen') ? detectedGpuClass : 'discrete';
+  // Apply remote WebGL kill-switch rules from /api/config (all flags are HOST_ONLY_DBG, so snapshots stay valid).
+  const glOv = resolveGlOverrides(state.glOverrides, { renderer: gInfo.renderer, vendor: gInfo.vendor, gpuClass: detectedGpuClass, ua: navigator.userAgent }, opts.dbg);
+  if (glOv.dbg) opts.dbg = [opts.dbg, glOv.dbg].filter(Boolean).join(',');
+  state.glSummary = glOv.summary;
+  if (state.env) state.env.gl = glOv.summary;
+  if (glOv.matched.length) log('loader', `GL overrides (${glOv.matched.join(', ')}): ${glOv.dbg || 'unchanged'}`);
+  const availModes = profileIniUsesMode(manifest.newProfileIni) && (!headless || params.has('screen')) ? displayModes({ width: gw, height: gh, nominal: [gw, gh], screenSize: screenPx }) : null;
+  opts.displayMode = availModes ? pickCappedMode(availModes, screenPx, gpuKind).join('x') : '';
   // (this browser's snapshot of the game, docs/snapshot.md: the machine goes on from it)
   let snapshot = null;
   const sources = await sourcesReq;
@@ -571,6 +587,8 @@ function onWorkerMessage(m) {
     case 'cursor-set': state.cursor = m.id !== undefined ? { id: m.id } : { system: m.system }; applyCursor(); break;
     case 'gl': state.screenRec?.note('gl', !!m.active); $('gl').style.zIndex = m.active ? '2' : '0'; $('c2d').style.zIndex = m.active ? '1' : '2'; $('gl').style.visibility = m.active ? 'visible' : 'hidden'; break;
     case 'audio-voices': state.audioVoices = { type: 'voices', memory: m.memory, voices: m.voices }; state.audioNode?.port.postMessage(state.audioVoices); break; // (the AudioWorklet mixes the game's sound buffers itself)
+    // (nothing can draw the game: no WebGL2 and the software renderer did not start — said, not a black picture)
+    case 'norender': $('busy').classList.add('hidden'); hideLoader(true); telemetryEvent({ event: 'norender', reason: m.reason ?? null }); showStatus(TEXT.cannotRun, TEXT.noWebgl, null, true, true); break;
     case 'exit': $('busy').classList.add('hidden'); hideLoader(true); releaseGuestCursor(); sendCompat(true); telemetryEvent({ event: 'exit', code: m.code, reason: m.reason ?? null, report: m.report ? String(m.report).slice(0, 30000) : null, log: state.logs.slice(-80).map((l) => l.slice(0, 600)) }); if (m.report) log('crash', m.report); state.status = 'exited'; state.exitCode = m.code; state.perf?.end(); log('crash', `process exited with code ${m.code}${m.reason ? ` (${m.reason})` : ''}`); if (!headless) showStatus(TEXT.exited(state.title), TEXT.exitCode(m.code, m.reason), null, m.code !== 0, true); cloud?.push(); break;
     case 'crash': $('busy').classList.add('hidden'); hideLoader(true); releaseGuestCursor(); sendCompat(true); telemetryEvent({ event: 'crash', report: String(m.report).slice(0, 30000), log: state.logs.slice(-80).map((l) => l.slice(0, 600)) }); state.status = 'crashed'; state.crash = m.report; state.perf?.end(); log('crash', m.report); if (!headless) showStatus(TEXT.crashed(state.title), TEXT.crashDetail, m.report, true, true); break;
     case 'report': state.report = m.text; log('report', m.text); break;
@@ -910,14 +928,19 @@ function flushTelemetry() {
   if (!state.envSent) { state.envSent = true; body.env = withStorage(state.env ?? environment(), state.storage?.state); }
   return fetch('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).then((r) => r.ok, () => false);
 }
-addEventListener('pagehide', () => { if (state.telemetry) { sendCompat(true); flushTelemetry(); } });
+addEventListener('pagehide', (e) => {
+  if (state.telemetry) { sendCompat(true); flushTelemetry(); }
+  if (e.persisted) return; // bfcache: keep worker alive so Back resumes the session intact
+  if (state.ctl) Atomics.store(state.ctl, CTL.STOP, 1);
+  if (state.worker) { try { state.worker.terminate(); } catch {} state.worker = null; }
+});
 /**
  * What the measurements depend on: browser, GPU (WebGL's unmasked renderer and vendor), screen, cores, memory,
  * cross-origin isolation, the browser's audio decoder and AudioWorklet. Nothing else is collected.
  */
 function environment() {
   const { renderer: gpu, vendor: gpuVendor } = gpuInfo();
-  return { version: state.version ?? null, ua: navigator.userAgent, gpu, gpuVendor, cores: navigator.hardwareConcurrency ?? null, memGB: navigator.deviceMemory ?? null, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, window: `${innerWidth}x${innerHeight}`, coi: !!globalThis.crossOriginIsolated, audioDecoder: typeof globalThis.AudioDecoder === 'function', audioWorklet: typeof globalThis.AudioWorkletNode === 'function' }; // (audioDecoder: WebCodecs, the MP3 of movies and streams)
+  return { version: state.version ?? null, ua: navigator.userAgent, gpu, gpuVendor, cores: navigator.hardwareConcurrency ?? null, memGB: navigator.deviceMemory ?? null, screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, window: `${innerWidth}x${innerHeight}`, coi: !!globalThis.crossOriginIsolated, audioDecoder: typeof globalThis.AudioDecoder === 'function', audioWorklet: typeof globalThis.AudioWorkletNode === 'function', ...(state.glSummary ? { gl: state.glSummary } : {}) }; // (audioDecoder: WebCodecs, the MP3 of movies and streams)
 }
 /** environment() with the WebGPU adapter's description when the browser has one (asked once, 2 s at most). */
 async function machine() {

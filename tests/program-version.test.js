@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { WebGLDevice } from '../src/gfx/d3d8-webgl.js';
+import { WebGLDevice, applyUboBlocks } from '../src/gfx/d3d8-webgl.js';
+import { optimizeProgramSources } from '../src/gfx/gl-shader-opt.js';
 import { RS, TSS, PROGRAM_RS, PROGRAM_TSS, ffProgramFromKey, translateVertexShader, translatePixelShader, declLayout } from '../src/gfx/d3d8-shaders.js';
 import { translateVertexShader9, translatePixelShader9 } from '../src/gfx/d3d9-shaders.js';
 import { PROGRAM_GLSL_VERSION, ffKeyRegenerable } from '../src/gfx/program-id.js';
@@ -91,23 +92,37 @@ function corpusHash() {
   for (const api9 of [true, false]) randomDevices(api9, 99 + (api9 ? 1 : 0), 1500, (key, vs, fs, attrs) => { h.update(key + '\0' + vs + '\0' + fs + '\0' + attrs.join(',') + '\0'); });
   // vs_2_0: dcl_position v0, dcl_texcoord v1, dp4 oPos.xyzw, mov oT0, v1
   const vs20 = new Uint32Array([0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001, 0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000, 0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001, 0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002, 0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003, 0x02000001, 0xe00f0000, 0x90e40001, 0xffff]);
-  h.update(translateVertexShader9(vs20, new Set()).glsl);
+  const vs20Src = translateVertexShader9(vs20, new Set()).glsl;
+  h.update(vs20Src);
   // ps_2_0: dcl t0, dcl_2d s0, texld r0, t0, s0; mul r0, r0, c0; mov oC0, r0
   const ps20 = new Uint32Array([0xffff0200, 0x0200001f, 0x80000000, 0xb00f0000, 0x0200001f, 0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000005, 0x800f0000, 0x80e40000, 0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff]);
-  for (const fog of [0, -1, 3]) for (const alphaTest of [0, 5]) h.update(translatePixelShader9(ps20, { cube: [], volume: [], projected: [], fog, alphaTest }).glsl);
+  for (const fog of [0, -1, 3]) for (const alphaTest of [0, 5]) {
+    const ps20Src = translatePixelShader9(ps20, { cube: [], volume: [], projected: [], fog, alphaTest }).glsl;
+    h.update(ps20Src);
+    const u = applyUboBlocks(vs20Src, ps20Src, false);
+    const o = optimizeProgramSources(u.vs, u.fs, { pruneVary: true, shaderOpt: true, quadOpt: false, lazyTex: false });
+    h.update(o.vs + '\0' + o.fs + '\0');
+  }
   // vs_1_1 (DX8): m4x4 oPos, v0, c0; mov oD0, v5; mov oT0, v7 over a declaration of v0, v5 (color), v7
   const decl = new Uint32Array([0x20000000, 0x40020000, 0x40040005, 0x40010007, 0xffffffff]);
   const vs11 = new Uint32Array([0xfffe0101, 0x00000014, 0xc00f0000, 0x90e40000, 0xa0e40000, 0x00000001, 0xd00f0000, 0x90e40005, 0x00000001, 0xe00f0000, 0x90e40007, 0xffff]);
-  h.update(translateVertexShader(vs11, declLayout(decl)));
+  const vs11Src = translateVertexShader(vs11, declLayout(decl));
+  h.update(vs11Src);
   // ps_1_1 (DX8): tex t0; mul r0, t0, v0
   const ps11 = new Uint32Array([0xffff0101, 0x00000042, 0xb00f0000, 0x00000005, 0x800f0000, 0xb0e40000, 0x90e40000, 0xffff]);
-  for (const fog of [0, -1]) h.update(translatePixelShader(ps11, { cube: [], volume: [], projected: [], fog, alphaTest: 0 }));
+  for (const fog of [0, -1]) {
+    const ps11Src = translatePixelShader(ps11, { cube: [], volume: [], projected: [], fog, alphaTest: 0 });
+    h.update(ps11Src);
+    const u = applyUboBlocks(vs11Src, ps11Src, false);
+    const o = optimizeProgramSources(u.vs, u.fs, { pruneVary: true, shaderOpt: true, quadOpt: false, lazyTex: false });
+    h.update(o.vs + '\0' + o.fs + '\0');
+  }
   return h.digest('hex').slice(0, 16);
 }
 
 // The hash of the corpus for each version: a translator change that alters it needs a new PROGRAM_GLSL_VERSION and its
 // hash added here (the learned programs of older versions are then left out of the lists sessions compile ahead).
-const CORPUS = { 1: '0de594aa20df8326', 2: 'dfadc21c7e34eb5a' };
+const CORPUS = { 1: '0de594aa20df8326', 2: 'dfadc21c7e34eb5a', 3: 'de2a84ce2b5f0f5e' };
 
 test('program GLSL version: the corpus of generated GLSL matches the version', () => {
   const h = corpusHash();
@@ -174,4 +189,38 @@ test('program cache: fixed-function programs regenerated from their key, other v
   assert.equal(c2.started, 1, 'the fixed-function one only'); assert.equal(c2.stale, 1); assert.equal(c2.regenerated, 1);
   assert.equal(b.program().p.key, key);
   assert.equal(b.stats.programs, 0, 'no build at the draw'); assert.deepEqual(c2.used, ['old']);
+});
+
+test('migrate-programs tool converts legacy v2 entries, recipes, and FF keys to v3 without duplicates and skips old texkill', async () => {
+  const { migrateProgramsData, prewarmSrcKeysForV3 } = await import('../tools/dev/migrate-programs.mjs');
+  const { codeToText, programSourceKey } = await import('../src/gfx/program-id.js');
+  const { upgradeProgramSources } = await import('../src/gfx/d3d8-webgl.js');
+  const vs20 = new Uint32Array([0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001, 0x03000009, 0xc0010000, 0x90e40000, 0xa0e40000, 0x03000009, 0xc0020000, 0x90e40000, 0xa0e40001, 0x03000009, 0xc0040000, 0x90e40000, 0xa0e40002, 0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003, 0x02000001, 0xe00f0000, 0x90e40001, 0xffff]);
+  const ps20 = new Uint32Array([0xffff0200, 0x0200001f, 0x80000000, 0xb00f0000, 0x0200001f, 0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000005, 0x800f0000, 0x80e40000, 0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff]);
+  const vsRaw = translateVertexShader9(vs20, new Set()).glsl;
+  const fsRaw = translatePixelShader9(ps20, { cube: [], volume: [], projected: [], fog: 0, alphaTest: 0 }).glsl;
+  const fsOldTexkill = fsRaw.replace('fragColor =', 'if (any(lessThan((t0).xyz, vec3(0.0)))) discard;\n  fragColor =');
+  const ffKey = 'ff:f324:0::1:1:0:0:0:0:1:0:0:1:0/0,1/0:0|ff:3,2,0,1,3,2,0,1,0,0,0,0;1,2,1,1,1,2,1,1,0,0,0,0:0:0:0';
+  const recipe = { vs: codeToText(vs20), ps: codeToText(ps20), c: '', e: '', fog: 0, at: 0, f: 0 };
+  const input = {
+    sessions: 20,
+    programs: [
+      ['id-v2', 'vs9:1|ps9:2', vsRaw, fsRaw, ['a_s0_0', 'a_s5_0'], 100, 2, 20, 2],
+      ['id-tk', 'vs9:3|ps9:4', vsRaw, fsOldTexkill, ['a_s0_0', 'a_s5_0'], 120, 1, 20, 2],
+      ['id-ff', ffKey, 'old-vs', 'old-fs', ['a_pos'], 50, 3, 20, 1],
+      ['id-rec', 'vs9:5|ps9:6', 'old-vs', 'old-fs', ['a_s0_0', 'a_s5_0'], 60, 4, 20, 2, recipe],
+    ],
+  };
+  const { data: out, stats } = migrateProgramsData(input);
+  assert.equal(stats.fromRecipe, 1);
+  assert.equal(stats.fromFf, 1);
+  assert.equal(stats.fromFfZ0, 1, 'untextured FF pass also gets |z0 companion');
+  assert.equal(stats.skippedTexkill, 1, 'stale pre-fix texkill skipped without recipe');
+  const keys = prewarmSrcKeysForV3(out);
+  const up = upgradeProgramSources(vsRaw, fsRaw);
+  assert.ok(keys.has(programSourceKey(up.vs, up.fs, ['a_s0_0', 'a_s5_0'])), 'migrated v2 shader matches v3 source key');
+  // Re-running is idempotent
+  const { data: out2, stats: stats2 } = migrateProgramsData(out);
+  assert.equal(out2.programs.length, out.programs.length);
+  assert.equal(stats2.fromRecipe + stats2.fromFf + stats2.fromFfZ0 + stats2.fromLegacySrc, 0);
 });

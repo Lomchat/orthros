@@ -1056,6 +1056,11 @@ promote the register array themselves).
 
 ## 10. Software rendering: adaptive internal resolution (2026-11-09)
 
+**Off by default since 2026-12-25** (it had been on without a GPU and on integrated ones since 2026-12-14, with lighter filtering, smaller
+and reused shadow maps: at High the whole scene of BFME II and RotWK was drawn in shadow). `ORTHROS_RENDER_SCALE=auto`,
+`ORTHROS_SCALE_RT=1`, `ORTHROS_SW_LIGHT_FILTER=1`, `ORTHROS_SW_SHADOW_SKIP=1` bring each back. Without a GPU the frames are drawn by
+docs/software-renderer.md.
+
 Owner's decision: without a GPU, render the Direct3D 8/9 frames at a lower internal resolution when the render is what
 holds the frame; never on a real GPU; the game must see exactly the same API results — only the picture's sharpness may
 drop. `src/gfx/render-scale.js` (mapping and controller), `src/gfx/d3d8-webgl.js` (scaled storage), tests
@@ -1523,3 +1528,19 @@ the emulator's critical path; rotwk is bound by the render worker's own 115-140 
 flush or many does not shorten (SwiftShader rasterizes on the same cores either way). The present path has no other
 cheap latency to remove: `getError` runs only for the first 64 draws, there is no `finish`, and the only readbacks are
 the guest's own surface reads.
+
+## 14. Less work per frame for WebGL (2026-12-25)
+
+Same picture, fewer calls: `src/gfx/gl-batch-pools.js` (static vertex buffers of one stride packed into slabs with merged
+indices, equal textures into `TEXTURE_2D_ARRAY` layers, consecutive draws of one mesh instanced), uniform buffers shared by the
+programs, vertex array objects by base, dynamic buffers streamed in slices, and `src/gfx/gl-shader-opt.js` (varyings and constants no
+one reads removed, scalar arithmetic, an empty fragment shader for depth-only draws). A refused optimised program is
+rebuilt from its plain sources in the same frame (`optFallbacks` in the telemetry, expected 0). Pools read a resource's bytes when
+the backend uploads it, never later: the emulator may rewrite them once acknowledged.
+
+Recorded frames of the four games in play (Node counters): GL calls -42 to -46 %, draws -53 to -64 %; SwiftShader -5 to -12 %
+(p50, both arms in one run); every one of 36 pictures within 1/255. Texture filtering alone is 29-40 % of a SwiftShader frame:
+WebGL cannot do much more there. **Never run on a Windows GPU here**: docs/operations.md, "Turning the WebGL optimisations off".
+
+`texkill` tested the texture coordinate of its register's number instead of the register (`clip()` on r0): the foliage shadows of
+BFME II, RotWK and Age of the Ring were solid quads until this day.

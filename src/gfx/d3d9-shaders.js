@@ -364,7 +364,9 @@ export function translatePixelShader9(code, env, lean = leanShaders()) {
       case 64: // texcoord / texcrd
         if (is14 || sm2) body.push(assign(d, S[0] ?? `v_tex${dn}`)); else body.push(`  t${dn} = clamp(v_tex${dn}, 0.0, 1.0);`);
         break;
-      case 65: body.push(`  if (any(lessThan((${S[0] ?? `t${dn}`}).xyz, vec3(0.0)))) discard;`); break;
+      // texkill: its one operand is a destination token — r# (what HLSL's clip() compiles to) or t# —, x y z tested by
+      // ps_1_x, the components of its mask from ps_2_0
+      case 65: { const k = dst(args[0]), m = sm2 ? k.mask : 'xyz'; body.push(m.length === 1 ? `  if (${k.name}.${m} < 0.0) discard;` : `  if (any(lessThan(${k.name}.${m}, vec${m.length}(0.0)))) discard;`); break; }
       case 66: { // tex / texld: ps2 form is texld dst, coord, sampler
         if (sm2) { const sn = args[2] & 0xf; const proj = (ctrl & 1) !== 0, bias = (ctrl & 2) !== 0; body.push(assign(d, sample(sn, S[0], proj, bias))); }
         else if (is14) body.push(assign(d, sample(dn, S[0] ?? `v_tex${dn}`)));
