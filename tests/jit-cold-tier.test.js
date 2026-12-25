@@ -202,3 +202,51 @@ test('a new entry is checked with the running thread\'s registers, whatever thre
   assert.equal(runAll(b), EXIT.HALT);
   assert.deepEqual(regs(b.cpu), regs(a.cpu));
 });
+
+test('reading from a page holding translated code is interpreted, writing it is not', () => {
+  const FN = CODE + 0x3000;
+  const s = setup(hex('a100300020 8d0d00300020 a300300020 f4')); // mov eax, [FN]; lea ecx, [FN]; mov [FN], eax; hlt
+  s.mem.writeBytes(FN, hex('b801000000c3'));
+  s.jit.translate(FN, null, null);
+  assert.notEqual(s.jit.coldSafe(CODE), null, 'a read');
+  assert.notEqual(s.jit.coldSafe(CODE + 5), null, 'an address only');
+  assert.equal(s.jit.coldSafe(CODE + 11), null, 'a write');
+});
+
+test('MOVS / STOS over ordinary memory are run by the cold tier as translated code and the interpreter do (random cases)', () => {
+  let seed = 7; const rnd = (n) => (seed = (Math.imul(seed, 48271) >>> 0) % 0x7fffffff) % n;
+  const BUF = DATA + 0x10000, LEN = 0x6000;
+  // cld; [rep] movs/stos (byte, word, dword); hlt
+  const forms = ['a4', 'a5', '66a5', 'aa', 'ab', '66ab', 'f3a4', 'f3a5', 'f366a5', 'f3aa', 'f3ab', 'f366ab'];
+  const image = Uint8Array.from({ length: LEN }, () => rnd(256));
+  const run = (s, st) => {
+    s.mem.writeBytes(BUF, image);
+    Object.assign(s.cpu, st); s.cpu.eip = CODE; s.cpu.eflags = F.RESERVED1 | F.IF;
+    assert.equal(runAll(s), EXIT.HALT);
+    return { regs: regs(s.cpu), flags: s.cpu.eflags, buf: Buffer.from(s.mem.bytes(BUF, LEN)) };
+  };
+  let bulk = 0;
+  for (const f of forms) {
+    const code = hex('fc' + f + 'f4');
+    const t = setup(code, { cold: false }), c = setup(code);
+    for (let n = 0; n < 25; n++) {
+      const src = BUF + 0x100 + rnd(0x2000);
+      const st = { eax: (rnd(2) ? 0x5a5a5a5a : rnd(0x7ffffffe)) >>> 0, ecx: rnd(4) ? rnd(600) : rnd(3), esi: src, edi: rnd(2) ? (src + rnd(33) - 16) >>> 0 : BUF + 0x3000 + rnd(0x1000) };
+      const a = run(t, st), b = run(c, st);
+      assert.deepEqual(b, a, `${f} ${JSON.stringify(st)}`);
+    }
+    bulk += c.jit.stats.coldReps ?? 0;
+  }
+  assert.ok(bulk > 100, `${bulk} run by the cold tier`);
+  // left to translation: backward, a source or a destination page holding translated code, the null page
+  const s = setup(hex('f3a5'));
+  s.jit.translate(CODE + 0x3000 + 0, null, null);
+  const may = (st, df = 0) => { Object.assign(s.cpu, { ecx: 4, esi: BUF, edi: BUF + 0x100 }, st); s.cpu.eflags = F.RESERVED1 | F.IF | df; return s.jit.coldSafe(CODE) !== null; };
+  assert.ok(may({}));
+  assert.ok(!may({}, F.DF));
+  assert.ok(!may({ edi: BUF + 4 }), 'the copy would replicate');
+  assert.ok(!may({ edi: CODE + 0x3000 - 8 }), 'runs into translated code');
+  assert.ok(!may({ esi: CODE + 0x3000 }));
+  assert.ok(!may({ esi: 0x100 }));
+  assert.ok(may({ ecx: 0, edi: 0 }), 'nothing accessed');
+});
