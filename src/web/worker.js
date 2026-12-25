@@ -572,6 +572,8 @@ function startBackground(v) {
       };
       w.onerror = (e) => { log('warn', `background translation unavailable: ${e.message ?? e}`); if (bgTranslator === translator) stopBackground(v); else { translator.terminate(); jit.detachBackground(); } };
     });
+    // (little memory: the learned regions compiled when they first run, not ahead — most never do — docs/startup.md)
+    if (navigator.deviceMemory <= 4) jit.opts.bgCompile ??= 'asked';
     // (translations kept across sessions in OPFS, keyed by the translator's own sources: ?codecache=0, off)
     const jitUrl = (f) => new URL(`../cpu/jit/${f}`, import.meta.url).href;
     jit.attachBackground(translator, codeCacheOn(m.opts) ? { name: manifestName, sources: [jitUrl('bg-translate.js'), jitUrl('jit.js'), jitUrl('runtime.js')] } : null);

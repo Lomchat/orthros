@@ -97,7 +97,7 @@ export class Jit {
     this.heat = null; this.visitSlots = new VisitSlots();
     const rh = globalThis.process?.env?.ORTHROS_JIT_RANDOM_HEAT;
     if (rh) { const k = Number(rh) | 0; const hot = (a) => ((Math.imul((a ^ k) >>> 0, 0x9e3779b1) >>> 29) & 3) !== 0; this.heat = { get: (a) => (hot(a) ? VISITED : 0), has: hot }; }
-    this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.coldLimitAsked = opts.coldLimitAsked ?? globalThis.ORTHROS_COLD_ASKED ?? COLD_LIMIT_ASKED; this.coldFrom = new Map(); // (coldFrom: addresses in an entry's region, where its interpretation went on from -> the entry)
+    this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.coldLimitAsked = opts.coldLimitAsked ?? globalThis.ORTHROS_COLD_ASKED ?? COLD_LIMIT_ASKED; this.coldFrom = new Map(); this.coldLim = 0; this.coldAsked = false; // (coldFrom: addresses in an entry's region, where its interpretation went on from -> the entry)
     this.cold = new Map(); this.coldDecodes = new Map(); this.coldRaw = null; this.coldQueue = [];
     this.table = new WebAssembly.Table({ initial: 4096, element: 'anyfunc' });
     this.shared = typeof SharedArrayBuffer !== 'undefined' && mem.memory.buffer instanceof SharedArrayBuffer; // (see bg-translate.js)
@@ -1096,28 +1096,14 @@ export class Jit {
     try { return this.runColdNow(eip); } finally { acct.leave(p); }
   }
   runColdNow(eip) {
-    const cpu = this.cpu, m = this.mem, interp = this.interp, b4 = cpu.b4, cold = this.cold;
+    const cpu = this.cpu, m = this.mem, interp = this.interp, b4 = cpu.b4, cold = this.cold, coldFrom = this.coldFrom;
     interp.cpu = cpu; // (before coldSafe: its operand addresses are this thread's — not the last one the interpreter ran)
-    let n = cold.get(eip), entry = eip;
-    if (n === undefined) { // (going on from where an entry's interpretation stopped: still that entry, not one more to ask for)
-      const from = this.coldFrom.get(eip);
-      if (from !== undefined && !this.blockMap.has(from) && cold.has(from)) { entry = from; n = cold.get(from); } // (translated since, and this is not in its region, or not asked for any more: an entry of its own)
-    }
-    if (n === undefined) {
-      if (this.coldSafe(eip) === null) return COLD_TRANSLATE; // (nothing to ask of the background worker: translated here)
-      if (cold.size >= 0x40000) cold.clear();
-      n = 0; cold.set(eip, 0);
-      const fpc = x87ModeOf(m, cpu.base, this.x87Top());
-      this.coldQueue.push([eip, fpc]);
-      this.noteMiss(eip, fpc, performance.now());
-      this.stats.coldEntries = (this.stats.coldEntries ?? 0) + 1;
-    }
     const budget = m.i32[b4 + ST.ICOUNT / 4], stopAt = m.u32[b4 + ST.STOP_AT / 4];
-    // (on its way; not in a call from the emulator, which runs to its end without the event loop: no answer comes in)
-    const asked = stopAt === 0xffffffff && (this.bg.asked.has(entry) || (this.coldQueue.length > 0 && this.coldQueue.some((q) => q[0] === entry)));
-    if (n >= (asked ? this.coldLimitAsked : this.coldLimit)) { cold.delete(entry); this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
-    const lim = n < this.coldLimit ? this.coldLimit : n + this.coldLimit; // (this time)
-    let k = 0, s = EXIT.NONE, d = null; // (d: the decode of the instruction just run)
+    let entry = this.coldEntry(eip, stopAt);
+    if (entry < 0) { const from = this.coldOwner(eip); cold.delete(from); if (this.coldSafe(eip) !== null) this.stats.coldHot = (this.stats.coldHot ?? 0) + 1; return COLD_TRANSLATE; }
+    if (coldFrom.size >= 0x10000) coldFrom.clear();
+    let n = cold.get(entry), lim = this.coldLim, asked = this.coldAsked;
+    let k = 0, k0 = 0, s = EXIT.NONE, d = null; // (instructions run; when this entry's began; d: the decode of the instruction just run)
     for (;;) {
       const a = cpu.eip >>> 0;
       // (straight on from the instruction before: its decode's link, no lookup)
@@ -1126,27 +1112,63 @@ export class Jit {
       const insn = d.insn;
       cpu.exit = EXIT.NONE;
       s = interp.stepDecoded(insn); k++;
-      if (s !== EXIT.NONE) break;
-      if (k >= budget) break;
-      // (after a transfer: translated code, a thunk or the stop address end the interpretation; a fall-through into a
-      // translated block goes on interpreting, as exact)
+      if (s !== EXIT.NONE || k >= budget) break;
       const e = cpu.eip >>> 0;
-      if (e !== insn.next && (n + k >= lim || insn.op === OP.CALL || insn.op === OP.RET || e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e))) break;
-    }
-    cold.set(entry, n + k);
-    if (s === EXIT.NONE && d !== null) {
-      if (this.coldFrom.size >= 0x10000) this.coldFrom.clear();
-      // (where a call comes back to is in the caller's region; the callee is an entry, asked for now — not once the
-      // caller's translation runs and meets it)
-      if (d.insn.op === OP.CALL) this.coldFrom.set(d.insn.next, entry);
-      else if (k >= budget || n + k >= lim) { const e = cpu.eip >>> 0; if (d.insn.op !== OP.RET && !cold.has(e)) this.coldFrom.set(e, entry); }
+      if (e === insn.next) continue; // (a fall-through into a translated block goes on interpreting, as exact)
+      // (after a transfer: translated code, a thunk or the stop address end the interpretation)
+      const op = insn.op;
+      // (where a call comes back to is in the caller's region)
+      if (op === OP.CALL) coldFrom.set(insn.next, entry);
+      if (e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e)) break;
+      if (op === OP.CALL || op === OP.RET) {
+        // (the callee is an entry, asked for now — not once the caller's translation runs and meets it —; the return goes
+        // on with the caller's)
+        cold.set(entry, n + k - k0); k0 = k;
+        const to = this.coldEntry(e, stopAt);
+        if (to < 0) { entry = -1; break; } // (translated here, at the dispatcher's next miss)
+        entry = to; n = cold.get(entry); lim = this.coldLim; asked = this.coldAsked;
+      } else if (n + k - k0 >= lim) break;
     }
     m.i32[b4 + ST.ICOUNT / 4] = budget - k;
     this.stats.coldSteps = (this.stats.coldSteps ?? 0) + k;
+    let over = false;
+    if (entry >= 0) {
+      cold.set(entry, n + k - k0); over = n + k - k0 >= lim;
+      if (s === EXIT.NONE && (k >= budget || over)) { const e = cpu.eip >>> 0; if (d === null || d.insn.op !== OP.RET) if (e !== entry && !cold.has(e)) coldFrom.set(e, entry); }
+    }
     if (s !== EXIT.NONE) { this.lastFault = interp.lastFault; return s; }
     if (k === 0) return COLD_TRANSLATE; // (the first instruction is not for the cold tier)
-    if (k >= budget || (asked && n + k >= lim)) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
+    if (k >= budget || (asked && over)) { cpu.exit = EXIT.TIMESLICE; return EXIT.TIMESLICE; }
     return COLD_CONTINUE;
+  }
+  /** the entry address `eip` is run for: the one its interpretation comes from while that one is not translated (a return, a stop at a limit), else itself */
+  coldOwner(eip) {
+    if (this.cold.has(eip)) return eip;
+    const from = this.coldFrom.get(eip);
+    return from !== undefined && !this.blockMap.has(from) && this.cold.has(from) ? from : eip; // (translated since, and this is not in its region, or not asked for any more: an entry of its own)
+  }
+  /**
+   * The cold tier about to interpret from `eip` (`stopAt`: the run's stop address): the entry it counts for, asked of the
+   * background worker when new; coldLim: instructions counted when to stop, coldAsked: its translation is on its way.
+   * -1: to be translated here — it ran its share, or its first instruction is not for the cold tier.
+   */
+  coldEntry(eip, stopAt) {
+    const cold = this.cold, entry = this.coldOwner(eip);
+    let n = cold.get(entry);
+    if (n === undefined) {
+      if (this.coldSafe(eip) === null) return -1; // (nothing to ask of the background worker: translated here)
+      if (cold.size >= 0x40000) cold.clear();
+      n = 0; cold.set(eip, 0);
+      const fpc = x87ModeOf(this.mem, this.cpu.base, this.x87Top());
+      this.coldQueue.push([eip, fpc]);
+      this.noteMiss(eip, fpc, performance.now());
+      this.stats.coldEntries = (this.stats.coldEntries ?? 0) + 1;
+    }
+    // (on its way; not in a call from the emulator, which runs to its end without the event loop: no answer comes in)
+    const asked = this.coldAsked = stopAt === 0xffffffff && (this.bg.asked.has(entry) || (this.coldQueue.length > 0 && this.coldQueue.some((q) => q[0] === entry)));
+    if (n >= (asked ? this.coldLimitAsked : this.coldLimit)) return -1;
+    this.coldLim = n < this.coldLimit ? this.coldLimit : n + this.coldLimit; // (this time)
+    return entry;
   }
   /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null. */
   coldSafe(a) { const d = this.coldDecode(a); return d !== null && this.coldMay(d) ? d.insn : null; }
