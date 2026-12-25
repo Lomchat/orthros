@@ -98,7 +98,7 @@ export class Jit {
     const rh = globalThis.process?.env?.ORTHROS_JIT_RANDOM_HEAT;
     if (rh) { const k = Number(rh) | 0; const hot = (a) => ((Math.imul((a ^ k) >>> 0, 0x9e3779b1) >>> 29) & 3) !== 0; this.heat = { get: (a) => (hot(a) ? VISITED : 0), has: hot }; }
     this.coldTier = !!opts.coldTier; this.coldLimit = opts.coldLimit ?? COLD_LIMIT; this.coldLimitAsked = opts.coldLimitAsked ?? globalThis.ORTHROS_COLD_ASKED ?? COLD_LIMIT_ASKED; this.coldFrom = new Map(); this.coldLim = 0; this.coldAsked = false; // (coldFrom: addresses in an entry's region, where its interpretation went on from -> the entry)
-    this.cold = new Map(); this.coldDecodes = new Map(); this.coldRaw = null; this.coldQueue = [];
+    this.cold = new Map(); this.coldDecodes = new Map(); this.coldRaw = null; this.coldGen = 0; this.coldQueue = [];
     this.table = new WebAssembly.Table({ initial: 4096, element: 'anyfunc' });
     this.shared = typeof SharedArrayBuffer !== 'undefined' && mem.memory.buffer instanceof SharedArrayBuffer; // (see bg-translate.js)
     const rtModule = new WebAssembly.Module(buildRuntime({ profile: !!opts.profile, shared: this.shared, countChains: opts.countChains, tailCalls: supportsReturnCall() }));
@@ -146,7 +146,7 @@ export class Jit {
     this.pageRegions = new Map(); // page -> Set(region)
     // (fields set later, declared here: one hidden class for the dispatcher's loads, see Vm's constructor)
     this.refFast = null; this.refFastOff = false; this.lockFast = null; this.drawFast = null; this.fxSpecs = null; this.drawOptPending = false; this.xformOff = globalThis.ORTHROS_XFORM_FILTER === 0; this.xformPending = false; this.optFast = null; this.bg = null; this.stormAt = 0; this.stormCount = 0; this.fxDefer = null; this.fxDeferOff = false; // (xformOff: SetTransform filter, on by default; ORTHROS_XFORM_FILTER=0 disables)
-    this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null; this.packBase = -1; this.hot = null;
+    this.abOpts = null; this.abEpoch = 0; this.watches = null; this.pack = null; this.packBase = -1; this.hotCounts = null;
     /** tier 2 (tier2.js, opts.tier2: off by default): its profile window or its installed functions, and its last stats */
     this.t2 = null; this.t2Stats = null;
     /** hot-code experiment (hotcode.js, off by default): its profile window, the window's counts shaping the regions (hotOnly), its last stats */
@@ -638,7 +638,7 @@ export class Jit {
   attachBackground(port, cache = null, pack = null) {
     this.bg = { port, shards: port.shards ?? 1, load: new Int32Array(port.shards ?? 1), asked: new Set(), urgent: 0, nextId: 1, inflight: new Map(), sent: 0, installed: 0, rejected: 0, covered: 0, bgMs: 0, compileMs: 0, translateMs: 0, cacheHits: 0, cache: null };
     // (`cache`: the persistent cache of translations, see code-cache.js — { name, sources }, or null; `pack`: the hot pack kept, the same, see hot-pack.js)
-    port.postMessage({ type: 'init', memory: this.mem.memory, cache, pack: this.hot === null ? null : pack, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
+    port.postMessage({ type: 'init', memory: this.mem.memory, cache, pack: this.hotCounts === null ? null : pack, opts: { smc: this.opts.smc !== false, chain: this.chaining, profile: !!this.opts.profile, nestLoops: this.opts.nestLoops, countChains: this.opts.countChains, inlineApi: this.opts.inlineApi, interpRanges: this.opts.interpRanges, blockCounts: this.opts.blockCounts, deadExitFlags: this.opts.deadExitFlags, ...this.codeOpts() } });
     if (this.heat instanceof RangeHeat) port.postMessage({ type: 'heat', pairs: this.heat.pairs() }); // (the heat known so far)
   }
   /** The background translators are gone (the page follows another process, or one of them failed): everything is translated here again. */
@@ -768,25 +768,29 @@ export class Jit {
     return true;
   }
   /** The hot pack of this game kept, made and used (hot-pack.js, hot-store.js): called before anything runs. */
-  enableHotPack() { if (this.reservePack(PACK_REGIONS)) this.hot = new HotCounts(); }
+  enableHotPack() { if (this.reservePack(PACK_REGIONS)) this.hotCounts = new HotCounts(); }
   /**
-   * A new pack asked of the background translator when the one in use holds too little of where the time went (`least`: the
-   * share wanted; `modules`: the process's): the regions seen, the most time first, then the former pack's. `made`: the
-   * entries of the pack made earlier in this session. Returns those of the new one, or null.
+   * A new pack asked of the background translator when the one in use, or the one made earlier in this session (`made`, this
+   * function's answer then: { entries, share }), holds less of where the time went than `least` of what a pack held when it was
+   * made (its `share`: some regions cannot be in one). `modules`: the process's. What it is made of: the regions seen, the
+   * most time first, then the former pack's in use. Returns { entries, share } of the new one, or null.
    */
   makePack(modules, made = null, least = 0.85) {
-    const list = this.hot.list(this.byFn), used = this.pack ? new Set(this.pack.meta.regions.map((r) => this.pack.meta.modules[r.m].base + r.e)) : null;
-    let all = 0, have = 0;
-    for (const [entry, , s] of list) { all += s; if (made?.has(entry) || used?.has(entry)) have += s; }
-    this.hot.held = all > 0 ? have / all : 0;
-    if (!this.bg || !list.length || have >= least * all) return null;
-    const seen = new Set(list.map((x) => x[0])), l = list.slice(0, PACK_REGIONS).map(([entry, fpc]) => [entry, fpc]);
-    for (const r of this.pack?.meta.regions ?? []) { const e = this.pack.meta.modules[r.m].base + r.e; if (!seen.has(e)) l.push([e, r.a]); }
+    const p = this.pack, inModule = (a) => modules.some((m) => a >= m.base && a < m.base + m.size), list = this.hotCounts.list(this.byFn).filter((x) => inModule(x[0]));
+    const used = []; // (of the pack in use, the regions that are: not those refused — other bytes — or dropped since)
+    if (p) for (let k = 0; k < p.meta.regions.length; k++) { const r = this.byFn.get(this.packBase + k); if (r) used.push([r.entry, p.meta.regions[k].a]); }
+    const inUse = new Set(used.map((x) => x[0]));
+    let all = 0, have = 0, haveMade = 0;
+    for (const [entry, , s] of list) { all += s; if (inUse.has(entry)) have += s; if (made?.entries.has(entry)) haveMade += s; }
+    this.hotCounts.held = all > 0 ? Math.max(have, haveMade) / all : 0;
+    if (!this.bg || !(all > 0) || (p && have >= least * (p.meta.share ?? 1) * all) || (made && haveMade >= least * made.share * all)) return null;
+    const seen = new Set(list.map((x) => x[0])), l = list.slice(0, 2 * PACK_REGIONS);
+    for (const x of used) if (!seen.has(x[0])) l.push([x[0], x[1], 0]);
     this.bg.port.postMessage({ type: 'pack', list: l, modules: modules.map((m) => ({ name: m.name, base: m.base, size: m.size })), fnBase: this.packBase }, 0);
-    return new Set(l.map((x) => x[0]));
+    return { entries: new Set(l.slice(0, PACK_REGIONS).map((x) => x[0])), share: 1 };
   }
   /** A time slice ended at `eip` (Vm.sliceEnd): the region there counted. */
-  hotSample(eip) { const f = this.blockMap.fnAt(eip); if (f >= 0) this.hot.sample(f); }
+  hotSample(eip) { const f = this.blockMap.fnAt(eip); if (f >= 0) this.hotCounts.sample(f); }
   /** A hot pack compiled (`module`, `meta`: hot-pack.js), its indexes reserved: its regions are installed as their modules load (packStep). */
   attachPack(module, meta) { if ((meta.fnBase ?? 0) !== this.packBase || this.pack) return; this.pack = { inst: new WebAssembly.Instance(module, this.imports), meta, done: new Uint8Array(meta.regions.length), mods: -1, installed: 0, ms: 0 }; }
   /**
@@ -1044,13 +1048,13 @@ export class Jit {
       const insn = d.insn;
       cpu.exit = EXIT.NONE;
       s = interp.stepDecoded(insn); k++;
-      if (s !== EXIT.NONE || k >= budget) break;
-      const e = cpu.eip >>> 0;
+      if (s !== EXIT.NONE) break;
+      const e = cpu.eip >>> 0, op = insn.op;
+      // (where a call comes back to is in the caller's region)
+      if (op === OP.CALL && e !== insn.next) coldFrom.set(insn.next, entry);
+      if (k >= budget) break;
       if (e === insn.next) continue; // (a fall-through into a translated block goes on interpreting, as exact)
       // (after a transfer: translated code, a thunk or the stop address end the interpretation)
-      const op = insn.op;
-      // (where a call comes back to is in the caller's region)
-      if (op === OP.CALL) coldFrom.set(insn.next, entry);
       if (e === stopAt || (e >= THUNK_BASE && e < THUNK_END) || this.blockMap.has(e) || this.libLive?.has(e)) break;
       if (op === OP.CALL || op === OP.RET) {
         // (the callee is an entry, asked for now — not once the caller's translation runs and meets it —; the return goes
@@ -1066,7 +1070,7 @@ export class Jit {
     let over = false;
     if (entry >= 0) {
       cold.set(entry, n + k - k0); over = n + k - k0 >= lim;
-      if (s === EXIT.NONE && (k >= budget || over)) { const e = cpu.eip >>> 0; if (d === null || d.insn.op !== OP.RET) if (e !== entry && !cold.has(e)) coldFrom.set(e, entry); }
+      if (s === EXIT.NONE && (k >= budget || over)) { const e = cpu.eip >>> 0; if ((d === null || (d.insn.op !== OP.RET && d.insn.op !== OP.CALL)) && e !== entry && !cold.has(e)) coldFrom.set(e, entry); }
     }
     if (s !== EXIT.NONE) { this.lastFault = interp.lastFault; return s; }
     if (k === 0) return COLD_TRANSLATE; // (the first instruction is not for the cold tier)
@@ -1105,7 +1109,7 @@ export class Jit {
   /** The instruction at `a` when the cold tier may interpret it now (see runCold), else null. */
   coldSafe(a) { const d = this.coldDecode(a); return d !== null && this.coldMay(d) ? d.insn : null; }
   /** is `d` (coldDecode's, for address `a`) still what the code there says? */
-  coldSame(d, a) { const u8 = this.mem.u8, r = this.coldRaw, at = d.raw, n = d.insn.next - a; for (let i = 0; i < n; i++) if (u8[a + i] !== r[at + i]) return false; return true; }
+  coldSame(d, a) { if (d.gen !== this.coldGen) return false; const u8 = this.mem.u8, r = this.coldRaw, at = d.raw, n = d.insn.next - a; for (let i = 0; i < n; i++) if (u8[a + i] !== r[at + i]) return false; return true; }
   /**
    * The cold tier's own decode at `a` (not the interpreter's cache), checked against the bytes it was made from or redone:
    * { insn, raw: those bytes' place in coldRaw (16 each), never: not for the cold tier, mem: its memory operands (null: none), push, next: the decode of
@@ -1119,12 +1123,12 @@ export class Jit {
     try { insn = decode(this.mem, a); } catch { return null; }
     if (insn.next <= a || insn.next - a > 15) return null;
     this.coldRaw ??= new Uint8Array(COLD_DECODES * 16);
-    if (d === undefined && decodes.size >= COLD_DECODES) decodes.clear(); // (bounded: decoded again)
+    if (d === undefined && decodes.size >= COLD_DECODES) { decodes.clear(); this.coldGen++; } // (bounded: decoded again; the decodes before, still linked to each other, no longer stand: their places in coldRaw are others')
     const op = insn.op, mem = insn.ops.filter((o) => o.t === OT.MEM), raw = d === undefined ? decodes.size * 16 : d.raw;
     this.coldRaw.set(this.mem.u8.subarray(a, insn.next), raw);
     const never = !!COLD_NEVER[op] || (mem.length > 0 && COLD_BITSTRING.has(op) && insn.ops[1]?.t !== OT.IMM);
     // (code rewritten: the same decode redone in place — the one before may be linked to it)
-    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, push: false, next: null });
+    if (d === undefined) decodes.set(a, d = { insn, raw, never, mem: null, push: false, next: null, gen: this.coldGen });
     d.insn = insn; d.never = never; d.mem = mem.length ? mem : null; d.push = !!COLD_PUSHES[op]; d.next = null;
     return d;
   }

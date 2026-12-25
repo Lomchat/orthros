@@ -556,7 +556,7 @@ function startBackground(v) {
         else if (e.data?.type === 'pack') {
           jit.attachPack(e.data.module, e.data.meta);
           log('file', `hot code: ${e.data.meta.regions.length} regions kept from earlier visits here at t=${(performance.now() / 1000).toFixed(1)}s (read in ${Math.round(e.data.ms)} ms)`);
-        } else if (e.data?.type === 'pack-made') log('file', `hot code: ${e.data.regions} regions (${(e.data.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(e.data.ms)} ms ${e.data.error ? `, not kept: ${e.data.error}` : 'and kept for the next visit'}`);
+        } else if (e.data?.type === 'pack-made') { if (hotMade) hotMade.share = e.data.share; log('file', `hot code: ${e.data.regions} regions (${(e.data.bytes / 1048576).toFixed(1)} MiB) translated together in ${Math.round(e.data.ms)} ms ${e.data.error ? `, not kept: ${e.data.error}` : 'and kept for the next visit'}`); }
         else if (e.data?.type === 'pack-error') log('warn', `hot code: ${e.data.message}`);
         else if (e.data?.type === 'cache-error') log('warn', `translated code cache unavailable: ${e.data.message}`);
         else if (e.data?.type === 'cache-stats' && jit.bg && e.data.cache) jit.bgCacheStats(e.data.cache, i);
@@ -959,7 +959,7 @@ function pump() {
       const sites = new Map(); for (let i = 0; i < 1024; i++) { const a = u32[base + 0x40 + i]; if (a) sites.set(a, (sites.get(a) ?? 0) + 1); u32[base + 0x40 + i] = 0; }
       if (per.length) log('jitprof', `fast API calls per s: ${per.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}=${Math.round(n / dt)}`).join(' ')}; return sites (of the last 1024): ${[...sites].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([a, n]) => { let call = '?'; for (const len of [6, 2, 3, 5, 7, 4]) { try { const i = decode(vm.mem, a - len); if (i.next === a && OP_NAMES[i.op] === 'CALL') { call = fmtInsn(i); break; } } catch {} } return `${vm.proc.symbolize(a)} x${n} [${call}]`; }).join(', ')}`);
     }
-    if (vm.jit?.hot) hotPackStep(vm.jit);
+    if (vm.jit?.hotCounts) hotPackStep(vm.jit);
     pumpStats.runs = pumpStats.sleeps = pumpStats.idles = pumpStats.sleepMs = pumpStats.runMs = 0;
     lastApi = vm.apiCalls; lastSlices = vm.slices; lastFrames = host.framesPresented; host.audioPeak = 0; host.audioMs = 0; host.audioFrames = 0;
     flushProfile();
@@ -1005,16 +1005,16 @@ function feedBackground() {
   }
 }
 /**
- * Each half second: where the time went counted (Jit.hot); every HOT_WINDOWS of them, a pack asked for when neither the one
+ * Each half second: where the time went counted (Jit.hotCounts); every HOT_WINDOWS of them, a pack asked for when neither the one
  * in use nor the last one made here holds enough of it (Jit.makePack).
  */
 function hotPackStep(jit) {
-  jit.hot.tick();
-  if (jit.hot.windows < hotLookAt || hotMakes >= HOT_MAKES || !bgTranslator) return;
-  hotLookAt = jit.hot.windows + HOT_WINDOWS;
+  jit.hotCounts.tick();
+  if (jit.hotCounts.windows < hotLookAt || hotMakes >= HOT_MAKES || !bgTranslator || !vm.d3dDevice?.frames) return; // (a launcher's own code: not worth one)
+  hotLookAt = jit.hotCounts.windows + HOT_WINDOWS;
   const made = jit.makePack(vm.proc.moduleList, hotMade);
   if (made) { hotMade = made; hotMakes++; }
-  log('file', `hot code: ${Math.round(100 * jit.hot.held)} % of the time in code kept${jit.pack ? ` (${jit.pack.installed} regions in place in ${Math.round(jit.pack.ms)} ms)` : ''}${made ? `: ${made.size} regions asked for a new pack` : ''}`);
+  log('file', `hot code: ${Math.round(100 * jit.hotCounts.held)} % of the time in code kept${jit.pack ? ` (${jit.pack.installed} regions in place in ${Math.round(jit.pack.ms)} ms)` : ''}${made ? `: ${made.entries.size} regions asked for a new pack` : ''}`);
 }
 /** the entries the game met before their translation, to the feed */
 function feedMisses(jit) {

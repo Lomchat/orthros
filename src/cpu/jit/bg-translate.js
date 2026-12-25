@@ -279,7 +279,7 @@ function makePack(m, reply) {
   const done = b.step(1);
   m.ms = (m.ms ?? 0) + performance.now() - t0;
   if (!done) return false;
-  const h = hot, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, bytes: pack.wasm.length, ms: m.ms };
+  const h = hot, pack = b.finish(), told = { type: 'pack-made', regions: pack.meta.regions.length, share: pack.meta.share, bytes: pack.wasm.length, ms: m.ms };
   h.store.save(h.name, pack).then(() => reply(told), (e) => reply({ ...told, error: String(e?.message ?? e) }));
   return true;
 }
