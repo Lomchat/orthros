@@ -28,7 +28,8 @@ export class Vfs {
   /** @param {string} winPath e.g. 'C:\\Game' @param {any} backend */
   mount(winPath, backend) {
     const prefix = normalizeWin(winPath);
-    this.mounts.push({ prefix, lower: prefix.toLowerCase(), backend }); // (paths match their mount whatever their case)
+    const lower = prefix.toLowerCase();
+    this.mounts.push({ prefix, lower, under: lower.endsWith('\\') ? lower : lower + '\\', backend }); // (paths match their mount whatever their case)
     this.mounts.sort((a, b) => b.prefix.length - a.prefix.length);
   }
 
@@ -37,8 +38,9 @@ export class Vfs {
     const p = normalizeWin(winPath), lp = p.toLowerCase();
     for (const m of this.mounts) {
       if (lp === m.lower) return { backend: m.backend, rel: '', prefix: m.prefix };
-      if (lp.startsWith(m.lower + '\\') || m.lower.endsWith('\\') && lp.startsWith(m.lower)) {
-        const rel = p.slice(m.prefix.length).replace(/^\\+/, '').split('\\').join('/');
+      if (lp.startsWith(m.under)) {
+        // (the part under the mount, without its leading separator, its separators as the backends take them)
+        const n = m.prefix.length, rel = p.slice(p.charCodeAt(n) === 92 ? n + 1 : n).replaceAll('\\', '/');
         return { backend: m.backend, rel, prefix: m.prefix };
       }
     }
