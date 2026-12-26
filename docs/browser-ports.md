@@ -6675,8 +6675,9 @@ no account of the game's publisher — single player (an Orthros account's priva
   client's and the renderer's source archives, given by build.sh, are put in `data/engines/src/` before the release, so
   a release in place always has them). The build tree and its node_modules stay in `/tmp/orthros-scratch/mcbuild/` (or
   `--work <dir>`, erased at each build: only a folder under `/tmp/orthros-scratch/`, not a dev.sh one, absent, empty or
-  an earlier build tree), with the pnpm store and the tools' caches (pnpm, the game's jar its worldgen data is read
-  from, Mojang's files below, each kept by its digest). What a source build takes besides its sources is pinned in
+  an earlier build tree), with the tools' caches (pnpm, the game's jar its worldgen data is read from, Mojang's files below, each kept by
+  its digest): scratch, to delete once a round is over. The pnpm store is in `build/minecraft-pnpm-store/` (`lib.sh` `mc_container`): on
+  Orthros' own disk, it outlives a reboot, and the packages can still be had if one goes from where it was published. What a source build takes besides its sources is pinned in
   `lock.json` and made in one sequence, the same in `build.sh` and `dev.sh build` (`tools/minecraft/lib.sh`): on the
   host, the sound map's inputs (`mc_sounds_map`: the self-host release's `sounds.js` — `lock.json` `soundsMap`, its
   SHA-256; upstream's CI downloads it from a branch that moves — from an installed release, and the sound pack's
