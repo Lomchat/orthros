@@ -2,7 +2,8 @@
 # Orthros backups (docs/backups.md): restic snapshots of everything here that is not disposable — data/ (games,
 # engines, installers, Wine prefix, corpus, proofs), backups/manual/, the Git repository with its unpushed commits and
 # branches, the local notes (CLAUDE.md, DECISIONS.md, STATUS.md), the working tree's uncommitted changes — and of the
-# live services' state in /var/lib, into backups/restic/. Content-addressed and deduplicated: a file is stored once,
+# live services' state in /var/lib, into the repository BACKUP_ENV names (here, a private bucket outside this machine;
+# backups/restic/ without that file). Content-addressed and deduplicated: a file is stored once,
 # whatever the number of snapshots holding it; a snapshot costs what changed since the last one.
 #
 # Usage (as root): tools/backup.sh <command> [...]
@@ -26,6 +27,11 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 FC2M2=${ORTHROS_FC2M2_DIR:-/srv/minecraft_servers/server_pc}
 WORLDS=${ORTHROS_WORLDS_DIR:-/var/lib/private/orthros-minecraft}
+# Where the repository is and what opens it, outside Git (docs/backups.md "Repository"): ORTHROS_RESTIC_REPOSITORY,
+# ORTHROS_RESTIC_PASSWORD_FILE, and the storage's own variables, exported.
+BACKUP_ENV=${ORTHROS_BACKUP_ENV:-/root/.config/orthros/backup.env}
+# shellcheck disable=SC1090
+if [ -r "$BACKUP_ENV" ]; then . "$BACKUP_ENV"; fi
 export RESTIC_REPOSITORY=${ORTHROS_RESTIC_REPOSITORY:-$ROOT/backups/restic}
 export RESTIC_PASSWORD_FILE=${ORTHROS_RESTIC_PASSWORD_FILE:-$ROOT/backups/restic-password}
 export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$ROOT/backups/cache}
@@ -59,7 +65,8 @@ KEEP=(--keep-within 14d --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --keep-t
 
 die() { echo "backup: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run as root (the services' state is readable by root only)"; }
-need_repo() { [ -f "$RESTIC_REPOSITORY/config" ] || die "no repository in $RESTIC_REPOSITORY: tools/backup.sh setup"; }
+has_repo() { case $RESTIC_REPOSITORY in /*) [ -f "$RESTIC_REPOSITORY/config" ] ;; *) restic cat config >/dev/null ;; esac; }
+need_repo() { has_repo || die "no repository in $RESTIC_REPOSITORY, or it does not answer: tools/backup.sh setup"; }
 
 # FC2M2's world held still while it is read: the server keeps playing, writes nothing to disk until save-on (what its
 # players do meanwhile is saved then). Skipped when the server is not running (its files are then whole) or its RCON does
@@ -109,7 +116,8 @@ snapshot() { # <tag> [note]
   # (exit 3: some files unreadable — gone while read, say — and the snapshot saved without them)
   fc2m2_hold; worlds_hold
   local rc=0
-  nice -n 10 ionice -c 3 restic backup "${args[@]}" || rc=$?
+  # (half an hour at most: the worlds are held still meanwhile, and a storage that stopped answering must not keep them so)
+  nice -n 10 ionice -c 3 timeout --foreground -k 60 1800 restic backup "${args[@]}" || rc=$?
   [ "$FC2M2_HELD" = 1 ] && fc2m2_release
   worlds_release
   [ $rc = 0 ] && return 0
@@ -161,17 +169,18 @@ restore() { # <snapshot> <path> [--to <dir>] [--yes]
 }
 
 setup() {
-  mkdir -p "$ROOT/backups/manual"; chmod 700 "$ROOT/backups"
+  mkdir -p "$ROOT/backups"; chmod 700 "$ROOT/backups"
   if [ ! -s "$RESTIC_PASSWORD_FILE" ]; then
     (umask 077; openssl rand -base64 33 > "$RESTIC_PASSWORD_FILE")
     echo "password written to $RESTIC_PASSWORD_FILE (keep a copy elsewhere: without it the snapshots are unreadable)"
   fi
-  [ -f "$RESTIC_REPOSITORY/config" ] || restic init
+  has_repo || restic init
   cat > /etc/systemd/system/orthros-backup.service <<EOF
 # Written by $ROOT/tools/backup.sh setup (docs/backups.md)
 [Unit]
 Description=Orthros nightly restic snapshot (docs/backups.md)
-After=local-fs.target
+After=local-fs.target network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot

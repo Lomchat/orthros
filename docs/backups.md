@@ -1,7 +1,7 @@
 # Backups (restic)
 
 Everything here that cannot be regenerated has one copy on this machine's disks. Since 2026-10-26 a restic repository
-keeps its history: a file deleted or changed by mistake — a game's file, a manifest, an engine release, a player's
+keeps its history, and since 2026-12-28 (D214) that repository is outside this machine, in a private Backblaze B2 bucket: a file deleted or changed by mistake — a game's file, a manifest, an engine release, a player's
 world, a local note — comes back as it was on any snapshot's date. `tools/backup.sh` is the only entry point (its
 header lists the commands); the README's « Sauvegardes » section is the short version of this page.
 
@@ -9,17 +9,23 @@ header lists the commands); the README's « Sauvegardes » section is the short 
 
 | Source | What | Left out (and why) |
 |---|---|---|
-| `/srv/orthros` | `data/` (games, engines and their pinned sources, installers, Wine prefix, corpus, proofs), `backups/manual/`, `.git` (every commit and branch, the unpushed ones too), the local notes `CLAUDE.md`, `DECISIONS.md`, `STATUS.md`, `STATUS-history.md` (outside Git), the working tree and its uncommitted changes, `.charon-uploads/` | `build/`, `node_modules/`, `tests/generated/`, `.claude/worktrees/` (disposable or rebuilt); `backups/restic`, `backups/cache`, `backups/mnt`, `backups/restore-*`, the password file (the backups themselves) |
+| `/srv/orthros` | `data/` (games, engines and their pinned sources, installers, Wine prefix, corpus, proofs), `.git` (every commit and branch, the unpushed ones too), the local notes `CLAUDE.md`, `DECISIONS.md`, `STATUS.md`, `STATUS-history.md` (outside Git), the working tree and its uncommitted changes, `.charon-uploads/` | `build/`, `node_modules/`, `tests/generated/`, `.claude/worktrees/` (disposable or rebuilt); `backups/cache`, `backups/mnt`, `backups/restore-*` (restic's own) |
 | `/var/lib/private/orthros` | the server's accounts (players' cloud saves, Google sign-in configuration), learned data (orders, GL programs, snapshots), telemetry, `minecraft-packs/` (the Minecraft servers' resource packs the manifests declare, kept as fetched: docs/browser-ports.md "Resource packs") | `brcache/` and `covers/`: precompressed copies of the games' files and light covers, remade on demand; `hotcode/`: the packs of translated code browsers leave (docs/hot-pack.md), left again by the browser that has them |
 | `/var/lib/private/orthros-goldsrc` | the GoldSrc dedicated servers' state | `*/game`: the linked game trees, rebuilt at each start |
 | `/var/lib/orthros-openmw` | the OpenMW gateways' worlds, accounts, operator credentials, configuration | `*/gamedata`: the linked game trees, rebuilt at each start |
 | `/var/lib/private/orthros-minecraft` | the Minecraft private worlds (each account's world folders: `orthros-world.json` and the game server's files; a deleted world, renamed `*.deleted-<time>`, until the manager's next start removes it). Read while nothing writes them: the manager holds the saves of the worlds being played (`POST /backup` on its loopback port, which it writes in its state folder's `control.json`: `save-off`, then `save-all flush`, on each) and gives them back on every way out of the script — by itself after 15 minutes, should the script be killed —; their players keep playing — the land they leave meanwhile is written later; the game still writes the creatures of a chunk they leave, its own limit: seen on 2026-12-24, 2 to 5 files in 15 s of flight against 10 to 14, none of them blocks —; a paused world is on the disk already | |
-| `/srv/minecraft_servers/server_pc` | FC2M2, the shared Minecraft server (Paper, `minecraft-pc.service`): its world, settings (`server.properties` with its RCON password: the repository is encrypted), plugins and their data, logs, `paper.jar` and its libraries. Read while the server writes nothing: `save-off`, then `save-all flush`, through its RCON, and `save-on` again on every way out of the script, a failure or Ctrl-C included — its players keep playing, what they do meanwhile is saved at `save-on`. A whole world in every snapshot; when the server is stopped its files are whole anyway, and when its RCON does not answer the files are read as they are (said in the log) | `cache/` (Paper's patched server jar, remade at start), `*.jar.bak` (the 1.21.11 jar, also in `../backups/server_pc-1.21.11-2026-12-10.tar.gz`) |
+| `/srv/minecraft_servers/server_pc` | FC2M2, the shared Minecraft server (Paper, `minecraft-pc.service`): its world, settings (`server.properties` with its RCON password: the bucket is private), plugins and their data, logs, `paper.jar` and its libraries. Read while the server writes nothing: `save-off`, then `save-all flush`, through its RCON, and `save-on` again on every way out of the script, a failure or Ctrl-C included — its players keep playing, what they do meanwhile is saved at `save-on`. A whole world in every snapshot; when the server is stopped its files are whole anyway, and when its RCON does not answer the files are read as they are (said in the log) | `cache/` (Paper's patched server jar, remade at start), `*.jar.bak` (the 1.21.11 jar, also in the archive made before the move to 26.3, now in the bucket) |
 | `/etc` | `orthros-openmw.env`, the `orthros*` systemd units and `minecraft-pc.service` | |
 
-Repository: `backups/restic/` (same NVMe disk as `data/`), password `backups/restic-password` (root, 0600), cache
-`backups/cache/`. `backups/` is mode 0700 and ignored by Git (`/backups`, no trailing slash: a link of that name is
-ignored too).
+## Repository
+
+`/root/.config/orthros/backup.env` (root, 0600, outside Git), read by `tools/backup.sh`, names it: `ORTHROS_RESTIC_REPOSITORY`
+(`s3:https://<endpoint>/<bucket>/orthros`), `ORTHROS_RESTIC_PASSWORD_FILE`, and the bucket's key, exported
+(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), taken from the server's common `.env`. That key opens this bucket only and
+cannot delete for good: what restic removes stays hidden in the bucket for 30 days. The restic password is no secret (the
+owner wants no encryption to look after; restic requires one): the access to the bucket is what protects the snapshots.
+Without `backup.env`, the script falls back to a local repository in `backups/restic/`. On this machine, `backups/` (mode
+0700, ignored by Git) holds only restic's cache, and a restore's stage while it runs.
 
 Restic stores content in deduplicated, compressed, encrypted chunks: a file present in every snapshot is stored once,
 and a snapshot costs only the chunks that changed since the previous one. Game data is already compressed (BIG, BSA,
@@ -28,7 +34,9 @@ the first snapshot read 114,691 files, 72.9 GiB (the hard-link copy of four game
 again), of which 29.9 GiB of distinct content, stored as 22.3 GiB, in 3 min 43 s; the next one, nothing changed but a
 few state files, 5.6 s and 87 KiB. On 2026-12-20, the first snapshot with FC2M2 (a new set of paths: no parent snapshot,
 every file read again) read 259,653 files, 121.4 GiB, in 3 min 16 s, and added 1.21 GiB (869 MiB stored); FC2M2's world
-was held still that long. A nightly run with a parent takes about 2 minutes.
+was held still that long. A nightly run with a parent took about 2 minutes on the
+local disk; to B2 (1 Gbit/s), 27 s on 2026-12-28, retention included, and 5 GB come back in 37 s. A snapshot is stopped after
+half an hour: the Minecraft worlds are held still while it reads, and a storage that no longer answers must not keep them so.
 
 ## Schedule and retention
 
@@ -84,9 +92,9 @@ Restoring:
   `systemctl start minecraft-pc` (owners and modes come back as they were: `minecraft`). Checked on 2026-12-20: the
   whole folder restored with `--to` booted on a scratch port (Java 25, `server-port` changed, RCON off) and loaded its
   world and plugins without an error.
-- **Everything after a disaster** (the folder deleted, the disk replaced): the repository lives on the same disk, so
-  first recover `backups/` itself (see Limits); then
-  `restic -r <repository> --password-file <file> restore latest --target /` puts every path back where it was.
+- **Everything after a disaster** (the machine lost): on the new one, `restic` with the bucket's address, a key made in the
+  Backblaze console and the password written in the bucket's own `LISEZ-MOI.txt`, then `restic restore latest --target /`
+  puts every path back where it was.
 
 Integrity: `tools/backup.sh check` (the repository's structure and a 1 % sample of the data, a minute or two);
 `check --full` reads all of it. A run killed in the middle leaves a stale lock: `tools/backup.sh restic unlock`.
@@ -94,12 +102,8 @@ The nightly run does it itself before the retention (a lock left on 2026-12-01 b
 
 ## Limits — what this does not protect against
 
-- **The disk's loss**: the repository is on the same NVMe disk as `data/` (the owner's choice: inside `/srv/orthros`).
-  It covers deletion and modification by mistake (a person, an agent, a bad merge as on 2026-10-02), not a dead disk
-  or a lost VPS. A second copy is one command away when wanted: `restic copy` into a repository elsewhere — the
-  machine's other disk (`/`, sda) or another machine (SFTP / S3) — run after `daily`.
-- **The password**: without `backups/restic-password` no snapshot can be read. Keep a copy outside this machine
-  (a password manager): `cat /srv/orthros/backups/restic-password`.
+- **The bucket's or the account's loss**: it is the only copy of the history (owner, 2026-12-28: no backup kept on this
+  server). The files themselves are here; should B2 be unreachable, no snapshot can be taken nor read meanwhile.
 - **Databases copied live**: SQLite files (OpenMW's `accounts.db`, …) are read while their service runs, with their
   `-wal` / `-shm` files; SQLite recovers such a copy in practice, but a restore of one is best done with the service
   stopped and checked after its start.
@@ -115,4 +119,7 @@ once the first snapshot was checked. DECISIONS.md D105.
 
 FC2M2 joined the snapshots on 2026-12-20 (owner, D198): until then its world's only copies were the manual archive
 `/srv/minecraft_servers/backups/server_pc-1.21.11-2026-12-10.tar.gz`, made before its move to 26.3, and the plugins-only
-copies beside it. Nothing leaves this server yet (owner, 2026-12-20): see Limits.
+copies beside it.
+
+On 2026-12-28 the repository left the server (D214): copied as it was to the bucket (4,041 files, every hash compared), its
+34 snapshots kept, then the local one deleted with `backups/manual/`, archived in the same bucket.
