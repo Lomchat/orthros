@@ -25,10 +25,11 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-FC2M2=${ORTHROS_FC2M2_DIR:-/srv/minecraft_servers/server_pc}
-ATELIER=${ORTHROS_ATELIER_DIR:-/srv/minecraft_servers/server_atelier}
-# the shared Minecraft servers: each one's folder, and the service that runs it
-declare -A SHARED=(["$FC2M2"]=minecraft-pc ["$ATELIER"]=minecraft-atelier)
+# the shared Minecraft servers: each folder there that has its console (rcon.py) and its unit's file, minecraft-<name>.service
+declare -A SHARED=()
+for unit in "${ORTHROS_SHARED_DIR:-/srv/minecraft_servers}"/*/minecraft-*.service; do
+  dir=$(dirname "$unit"); [ -x "$dir/rcon.py" ] && SHARED["$dir"]=$(basename "$unit" .service)
+done
 WORLDS=${ORTHROS_WORLDS_DIR:-/var/lib/private/orthros-minecraft}
 # Where the repository is and what opens it, outside Git (docs/backups.md "Repository"): ORTHROS_RESTIC_REPOSITORY,
 # ORTHROS_RESTIC_PASSWORD_FILE, and the storage's own variables, exported.
@@ -46,22 +47,22 @@ HOST=orthros                       # (one name whatever the machine's: the reten
 # builds of the page's code (docs/builds.md: copies of the tree for the sessions in progress, the live one cut again at
 # the server's start — a restored stable pin goes back to auto) and the linked game trees their runners rebuild at each
 # start. The Minecraft private worlds (orthros-minecraft@) are read while their servers are told to write nothing
-# (worlds_hold below), their players playing on. The shared Minecraft servers (FC2M2, /srv/minecraft_servers/server_pc,
-# minecraft-pc.service; Atelier, server_atelier, minecraft-atelier.service; settings also in /srv/minecraft_servers' Git
-# repository): their worlds, settings and plugins, read while each server is told to write nothing
+# (worlds_hold below), their players playing on. The shared Minecraft servers (/srv/minecraft_servers: FC2M2 in
+# server_pc, Atelier, any other put there; settings also in that folder's Git repository): their worlds, settings and
+# plugins, read while each server is told to write nothing
 # (save-off, then save-all flush, through its RCON; save-on again whatever happens — shared_hold below): a whole world in
 # every snapshot, its players never stopped.
 SOURCES=("$ROOT" /var/lib/private/orthros /var/lib/private/orthros-goldsrc /var/lib/orthros-openmw /etc/orthros-openmw.env
   "$WORLDS"
-  "$FC2M2" /etc/systemd/system/minecraft-pc.service "$ATELIER" /etc/systemd/system/minecraft-atelier.service
   /etc/orthros-minecraft-builder.env /etc/systemd/system/orthros-minecraft-builder.service
   /etc/systemd/system/orthros.service /etc/systemd/system/orthros-snapshot-jobs.service
   /etc/systemd/system/orthros-goldsrc@.service /etc/systemd/system/orthros-openmw@.service /etc/systemd/system/orthros-minecraft@.service
   /etc/systemd/system/orthros-backup.service /etc/systemd/system/orthros-backup.timer)
+for dir in "${!SHARED[@]}"; do SOURCES+=("$dir" "/etc/systemd/system/${SHARED[$dir]}.service"); done
 EXCLUDES=("$ROOT/build" "$ROOT/node_modules" "$ROOT/tests/generated" "$ROOT/.claude/worktrees"
   "$ROOT/backups/restic" "$ROOT/backups/cache" "$ROOT/backups/mnt" "$ROOT/backups/restore-*" "$ROOT/backups/restic-password"
   /var/lib/private/orthros/brcache /var/lib/private/orthros/covers /var/lib/private/orthros/builds /var/lib/private/orthros/hotcode
-  "$FC2M2/cache" "$FC2M2/*.jar.bak" "$ATELIER/cache"
+  "/srv/minecraft_servers/*/cache" "/srv/minecraft_servers/*/*.jar.bak"
   '/var/lib/private/orthros-goldsrc/*/game' '/var/lib/orthros-openmw/*/gamedata')
 # Retention (owner, 2026-12-20, D199): every snapshot of the last 14 days (manual ones included), then one a day for 7
 # days, one a week for 4 weeks, one a month for 6 months; those taken before a restore, always. Manual snapshots used to
