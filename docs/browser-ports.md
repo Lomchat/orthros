@@ -4561,6 +4561,18 @@ blueprint is block displays of blue glass, which only that player is sent.
   49,684 blocks of land and 5,620 of the build in 23 s at 20 ticks a second.
 - Tests: `tests/minecraft-builder.test.js`. Journal: `journalctl -u orthros-minecraft-builder` (each request, its time, its tokens).
 
+### Minecraft client r27: displayed blocks lit as the game's
+
+Source patch `0224-displayed-blocks-lit` (2026-12-29, minecraft-renderer): a block a display entity shows (`block_display`, and an
+`item_display`'s block) had every face as bright as its texture, so a piece of furniture made of them looked flat. Each face
+now takes the light an entity's face has in the game (light.glsl `minecraft_mix_light` with the level's two lights, or the
+Nether's: `getEntityShading`), by where it looks in the world: the block's own turn, the display's transformation — normals by the
+inverse of its scale — and the entity's yaw and pitch (`shadeDisplayedBlock` in `three/entity/specialEntities.ts`, run when one
+of them changes, the block's own colours kept aside). A face looking up keeps its texture's brightness, north and south 0.74, east and
+west 0.5, down 0.4. A display that turns to the camera is lit as it stands at rest. Checked on cubes turned by their
+`Rotation`, by `left_rotation`, flattened to a tenth, beside a real block. Left as they were: flat items, a display's own
+`brightness` (its light is still that of where its entity stands), a `text_display`'s background colour.
+
 ### Minecraft client r8
 
 Source patches `0104`–`0123` extend the browser client and its pinned dependencies.
