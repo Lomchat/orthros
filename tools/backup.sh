@@ -26,6 +26,9 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 FC2M2=${ORTHROS_FC2M2_DIR:-/srv/minecraft_servers/server_pc}
+ATELIER=${ORTHROS_ATELIER_DIR:-/srv/minecraft_servers/server_atelier}
+# the shared Minecraft servers: each one's folder, and the service that runs it
+declare -A SHARED=(["$FC2M2"]=minecraft-pc ["$ATELIER"]=minecraft-atelier)
 WORLDS=${ORTHROS_WORLDS_DIR:-/var/lib/private/orthros-minecraft}
 # Where the repository is and what opens it, outside Git (docs/backups.md "Repository"): ORTHROS_RESTIC_REPOSITORY,
 # ORTHROS_RESTIC_PASSWORD_FILE, and the storage's own variables, exported.
@@ -43,20 +46,22 @@ HOST=orthros                       # (one name whatever the machine's: the reten
 # builds of the page's code (docs/builds.md: copies of the tree for the sessions in progress, the live one cut again at
 # the server's start — a restored stable pin goes back to auto) and the linked game trees their runners rebuild at each
 # start. The Minecraft private worlds (orthros-minecraft@) are read while their servers are told to write nothing
-# (worlds_hold below), their players playing on. FC2M2, the shared Minecraft server (/srv/minecraft_servers/server_pc, minecraft-pc
-# .service; its settings also in /srv/minecraft_servers' Git repository): its world, settings and plugins, read while the server is told to write nothing
-# (save-off, then save-all flush, through its RCON; save-on again whatever happens — fc2m2_hold below): a whole world in
+# (worlds_hold below), their players playing on. The shared Minecraft servers (FC2M2, /srv/minecraft_servers/server_pc,
+# minecraft-pc.service; Atelier, server_atelier, minecraft-atelier.service; settings also in /srv/minecraft_servers' Git
+# repository): their worlds, settings and plugins, read while each server is told to write nothing
+# (save-off, then save-all flush, through its RCON; save-on again whatever happens — shared_hold below): a whole world in
 # every snapshot, its players never stopped.
 SOURCES=("$ROOT" /var/lib/private/orthros /var/lib/private/orthros-goldsrc /var/lib/orthros-openmw /etc/orthros-openmw.env
   "$WORLDS"
-  "$FC2M2" /etc/systemd/system/minecraft-pc.service
+  "$FC2M2" /etc/systemd/system/minecraft-pc.service "$ATELIER" /etc/systemd/system/minecraft-atelier.service
+  /etc/orthros-minecraft-builder.env /etc/systemd/system/orthros-minecraft-builder.service
   /etc/systemd/system/orthros.service /etc/systemd/system/orthros-snapshot-jobs.service
   /etc/systemd/system/orthros-goldsrc@.service /etc/systemd/system/orthros-openmw@.service /etc/systemd/system/orthros-minecraft@.service
   /etc/systemd/system/orthros-backup.service /etc/systemd/system/orthros-backup.timer)
 EXCLUDES=("$ROOT/build" "$ROOT/node_modules" "$ROOT/tests/generated" "$ROOT/.claude/worktrees"
   "$ROOT/backups/restic" "$ROOT/backups/cache" "$ROOT/backups/mnt" "$ROOT/backups/restore-*" "$ROOT/backups/restic-password"
   /var/lib/private/orthros/brcache /var/lib/private/orthros/covers /var/lib/private/orthros/builds /var/lib/private/orthros/hotcode
-  "$FC2M2/cache" "$FC2M2/*.jar.bak"
+  "$FC2M2/cache" "$FC2M2/*.jar.bak" "$ATELIER/cache"
   '/var/lib/private/orthros-goldsrc/*/game' '/var/lib/orthros-openmw/*/gamedata')
 # Retention (owner, 2026-12-20, D199): every snapshot of the last 14 days (manual ones included), then one a day for 7
 # days, one a week for 4 weeks, one a month for 6 months; those taken before a restore, always. Manual snapshots used to
@@ -68,25 +73,27 @@ need_root() { [ "$(id -u)" = 0 ] || die "run as root (the services' state is rea
 has_repo() { case $RESTIC_REPOSITORY in /*) [ -f "$RESTIC_REPOSITORY/config" ] ;; *) restic cat config >/dev/null ;; esac; }
 need_repo() { has_repo || die "no repository in $RESTIC_REPOSITORY, or it does not answer: tools/backup.sh setup"; }
 
-# FC2M2's world held still while it is read: the server keeps playing, writes nothing to disk until save-on (what its
+# The shared servers' worlds held still while they are read: the server keeps playing, writes nothing to disk until save-on (what its
 # players do meanwhile is saved then). Skipped when the server is not running (its files are then whole) or its RCON does
 # not answer (the snapshot reads the files as they are, as before). save-on is sent on every way out of the script.
-FC2M2_HELD=0 WORLDS_HELD='' STAGE=''
+SHARED_HELD='' WORLDS_HELD='' STAGE=''
 # (every way out of the script — an error, Ctrl-C, systemd's stop — gives the servers their saves back and removes a restore's stage)
-on_exit() { [ "$FC2M2_HELD" = 1 ] && fc2m2_release; [ -n "$WORLDS_HELD" ] && worlds_release; [ -n "$STAGE" ] && rm -rf "$STAGE"; return 0; }
+on_exit() { [ -n "$SHARED_HELD" ] && shared_release; [ -n "$WORLDS_HELD" ] && worlds_release; [ -n "$STAGE" ] && rm -rf "$STAGE"; return 0; }
 trap on_exit EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
-fc2m2_hold() {
-  [ -x "$FC2M2/rcon.py" ] && systemctl is-active --quiet minecraft-pc || return 0
-  local out
-  out=$(cd "$FC2M2" && timeout 20 ./rcon.py save-off 2>&1) || { echo "backup: FC2M2's RCON did not answer ($out): its world read as it is" >&2; return 0; }
-  FC2M2_HELD=1
-  out=$(cd "$FC2M2" && timeout 120 ./rcon.py 'save-all flush' 2>&1) || true
-  case $out in *'Saved the game'*) echo "backup: FC2M2 saved, holding its world still" >&2 ;;
-    *) echo "backup: FC2M2's save-all flush answered: $out" >&2 ;; esac
+shared_hold() {
+  local dir out
+  for dir in "${!SHARED[@]}"; do
+    [ -x "$dir/rcon.py" ] && systemctl is-active --quiet "${SHARED[$dir]}" || continue
+    out=$(cd "$dir" && timeout 20 ./rcon.py save-off 2>&1) || { echo "backup: ${SHARED[$dir]}'s RCON did not answer ($out): its world read as it is" >&2; continue; }
+    SHARED_HELD="$SHARED_HELD $dir"
+    out=$(cd "$dir" && timeout 120 ./rcon.py 'save-all flush' 2>&1) || true
+    case $out in *'Saved the game'*) echo "backup: ${SHARED[$dir]} saved, holding its world still" >&2 ;;
+      *) echo "backup: ${SHARED[$dir]}'s save-all flush answered: $out" >&2 ;; esac
+  done
 }
-fc2m2_release() {
-  FC2M2_HELD=0
-  (cd "$FC2M2" && timeout 20 ./rcon.py save-on >/dev/null 2>&1) || echo "backup: FC2M2's save-on failed: send it by hand (./rcon.py save-on)" >&2
+shared_release() {
+  local dir dirs=$SHARED_HELD; SHARED_HELD=''
+  for dir in $dirs; do (cd "$dir" && timeout 20 ./rcon.py save-on >/dev/null 2>&1) || echo "backup: ${SHARED[$dir]}'s save-on failed: send it by hand ($dir/rcon.py save-on)" >&2; done
 }
 
 # The Minecraft private worlds held the same way, through their managers (tools/minecraft/worlds.mjs POST /backup, on the
@@ -114,11 +121,11 @@ snapshot() { # <tag> [note]
   args+=(--host "$HOST" --tag "$tag")
   [ -n "$note" ] && args+=(--tag "note:${note//,/;}")
   # (exit 3: some files unreadable — gone while read, say — and the snapshot saved without them)
-  fc2m2_hold; worlds_hold
+  shared_hold; worlds_hold
   local rc=0
   # (half an hour at most: the worlds are held still meanwhile, and a storage that stopped answering must not keep them so)
   nice -n 10 ionice -c 3 timeout --foreground -k 60 1800 restic backup "${args[@]}" || rc=$?
-  [ "$FC2M2_HELD" = 1 ] && fc2m2_release
+  [ -n "$SHARED_HELD" ] && shared_release
   worlds_release
   [ $rc = 0 ] && return 0
   [ $rc = 3 ] || return $rc; echo "backup: snapshot saved, some files unreadable (above)" >&2

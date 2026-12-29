@@ -1,0 +1,11 @@
+# /etc/systemd/system/orthros-minecraft-builder-login@.path
+# The instance is Claude Code's folder, escaped (systemd-escape -p /root/.claude): see orthros-minecraft-builder.service
+[Unit]
+Description=Orthros Minecraft builder: the Claude Code login of %f
+
+[Path]
+PathChanged=%f/.credentials.json
+Unit=orthros-minecraft-builder-login.service
+
+[Install]
+WantedBy=multi-user.target

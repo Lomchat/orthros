@@ -4529,6 +4529,38 @@ never stopped there, and `tools/re3/check.mjs` uses it — a fault of the headle
 
 ## Minecraft ports
 
+### The builder: `/claude` on a shared server (D215)
+
+On the shared server **Atelier** (`/srv/minecraft_servers/server_atelier`, `minecraft-atelier.service`, Paper on 127.0.0.1:25566, second
+of the version's `servers`), a player types `/claude une cabane en bois`: a plan is in their hand at once, its blueprint grows where
+they look while it is drawn, a right click builds it there, `/claude annule` puts everything back. No client mod: the
+blueprint is block displays of blue glass, which only that player is sent.
+
+- **The service**, `orthros-minecraft-builder.service` (`tools/minecraft/builder.mjs`, 127.0.0.1:25578, a key shared with the plugin in
+  `/etc/orthros-minecraft-builder.env`; `src/server/ports/minecraft-builder.js`). A request goes to Claude Code (`claude -p`, no
+  tool, instructions in `tools/minecraft/builder-prompt.md`; Sonnet at low effort, `/claude opus …` for Opus at medium), which
+  answers with a JavaScript program of `plan`, `set`, `fill`. `minecraft-builder-sandbox.mjs` runs it statement by statement
+  as it is written, in a process without files, child processes or environment, the program's context holding nothing of the
+  process; `minecraft-builder-boxes.js` merges what it lays into boxes (a hut ~80, a house with its garden ~330; past 650, drawn
+  in cells of two blocks). The build kept is the whole program's, run again from nothing. Blocks are checked against the list
+  the plugin sends at the first request (the server's own version): unknown properties left out, TNT, lava, command blocks…
+  refused; a program that fails is given back once with its errors.
+- **Its login** is the Claude Code account of the folder `ORTHROS_BUILDER_LOGIN`, whose short-lived login
+  `orthros-minecraft-builder-login.service` copies for the service's own user each time it is renewed; or a
+  `CLAUDE_CODE_OAUTH_TOKEN` in the same env file (`claude setup-token`, a year). Every request counts in that account's
+  limits. Anthropic's terms keep a personal plan for its holder's own use: a server open to other people needs API billing.
+- **The plugin**, `custom_plugins/OrthrosBuilder` in the server's folder (`./build.sh`, against the server's own jars). `Preview`: every
+  box rides one entity, the only one that moves; it hangs above the build, because our client lights a display by where
+  its entity is and ignores `brightness`. `Site`, off the server's thread, from chunk snapshots: the ground level under what touches it,
+  slopes up to 20 blocks around instead of cliffs, trees cut whole, somebody's blocks around left alone (those under the
+  build are replaced, and the player is told how many). `Works`: a few blocks a tick within 12 ms, no physics, then
+  fences, panes and stairs joined; what was there goes to `plugins/OrthrosBuilder/undo/` (five builds a player), plans to `plans/`
+  (90 days).
+- Measured 2026-12-29, Sonnet at low effort: first blocks 0.8 to 21 s after the request, whole plan in 8 s (a fountain), 16-21 s (a
+  hut), 48-50 s (a lighthouse on its rock, a Japanese house and garden: 5,600 to 15,800 blocks); that house on a hillside,
+  49,684 blocks of land and 5,620 of the build in 23 s at 20 ticks a second.
+- Tests: `tests/minecraft-builder.test.js`. Journal: `journalctl -u orthros-minecraft-builder` (each request, its time, its tokens).
+
 ### Minecraft client r8
 
 Source patches `0104`–`0123` extend the browser client and its pinned dependencies.

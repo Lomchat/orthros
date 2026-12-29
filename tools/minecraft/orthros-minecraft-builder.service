@@ -1,0 +1,50 @@
+# /etc/systemd/system/orthros-minecraft-builder.service
+# What a Minecraft server's players ask Claude to build (docs/browser-ports.md, "The builder"): tools/minecraft/builder.mjs
+# on 127.0.0.1:25578 for the OrthrosBuilder plugin. It runs Claude Code without any tool, with the login of
+# /etc/orthros-minecraft-builder.env, and the programs it writes in a process without files. Install:
+#   useradd --system --no-create-home --shell /usr/sbin/nologin orthros-builder
+#   (umask 077; printf 'ORTHROS_BUILDER_KEY=%s\nORTHROS_BUILDER_LOGIN=%s\n' "$(openssl rand -hex 24)" <Claude Code's folder> > /etc/orthros-minecraft-builder.env)
+#   install -m 644 tools/minecraft/orthros-minecraft-builder*.{service,path} /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable --now orthros-minecraft-builder "orthros-minecraft-builder-login@$(systemd-escape -p <Claude Code's folder>).path"
+[Unit]
+Description=Orthros Minecraft builder (/claude: plans drawn by Claude Code)
+After=network-online.target orthros-minecraft-builder-login.service
+Wants=network-online.target
+Requires=orthros-minecraft-builder-login.service
+
+[Service]
+User=orthros-builder
+Group=orthros-builder
+EnvironmentFile=/etc/orthros-minecraft-builder.env
+Environment=CLAUDE_CONFIG_DIR=/run/orthros-minecraft-builder HOME=/run/orthros-minecraft-builder
+ExecStart=/usr/local/bin/node /srv/orthros/tools/minecraft/builder.mjs --port 25578 --claude /var/lib/orthros-minecraft-builder/claude
+Restart=on-failure
+RestartSec=5
+# (its program and its login: put there by orthros-minecraft-builder-login.service)
+ReadWritePaths=/run/orthros-minecraft-builder
+ProtectHome=yes
+# (this machine's instructions to its coding agents, which every question would carry along)
+InaccessiblePaths=-/etc/claude-code
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=3G
+CPUQuota=300%
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

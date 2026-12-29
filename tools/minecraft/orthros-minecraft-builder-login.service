@@ -1,0 +1,10 @@
+# /etc/systemd/system/orthros-minecraft-builder-login.service
+# The builder's Claude Code and its login (tools/minecraft/builder-login.sh): before orthros-minecraft-builder.service
+# starts, and when the login is renewed (orthros-minecraft-builder-login@.path)
+[Unit]
+Description=Orthros Minecraft builder: its Claude Code and its login
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/orthros-minecraft-builder.env
+ExecStart=/srv/orthros/tools/minecraft/builder-login.sh
